@@ -35,8 +35,8 @@ namespace detail {
 
 /// Interned canonical key. Zero is the empty key; other ids are assigned in
 /// first-seen order and never removed, so a borrowed view stays valid for the
-/// lifetime of the pool.
-using string_id = std::uint32_t;
+/// lifetime of the pool. A size_t id cannot narrow the pool's index.
+using string_id = std::size_t;
 
 /// Stable intern pool for canonical strings. Components store ids, never a
 /// per-entity copy of a type key; string values are materialised only when a
@@ -362,9 +362,9 @@ class entity_store {
     /// Handle of the live entity with `id`; `entt::null` when it is absent.
     [[nodiscard]] auto find(entity_id id) const noexcept -> entt::entity;
 
-    /// Create one point entity with the given components and append it to the
-    /// orders. A fresh logical id is always the highest live id, so appending
-    /// keeps every order sorted. `column` marks an entity a loaded column owns.
+    /// Create one point entity with the given components and insert it into the
+    /// sorted orders. Returns `entt::null` when `id` is already live.
+    /// `column` marks an entity a loaded column owns.
     auto
     create(entity_id id, std::string type, double x, double y, double z,
            float yaw, float pitch, bool pinned,
@@ -400,13 +400,18 @@ class entity_store {
     template <typename... Cs, typename F> void for_each(F &&visit) {
         const auto &ids{select<Cs...>()};
         const auto version{structural_version_};
-        for (const auto id : ids) {
+        // Walk a reused scratch copy rather than the cached vector: a visitor
+        // that changes the component layout would otherwise invalidate the
+        // vector being iterated. Structural changes abort the walk; systems
+        // defer spawn/despawn to the end of their phase.
+        iteration_scratch_.assign(ids.begin(), ids.end());
+        for (const auto id : iteration_scratch_) {
+            if (structural_version_ != version) {
+                break;
+            }
             payload_invoker<payload_tuple<Cs...>>::invoke(registry_, find(id),
                                                           id, visit);
         }
-        // Caches are invalidated only on structural change; a system that
-        // creates or destroys an entity inside a query would invalidate the
-        // vector it is walking.
         if (version != structural_version_) {
             query_cache_dirty_ = true;
         }
@@ -415,7 +420,11 @@ class entity_store {
     template <typename... Cs, typename F> void for_each(F &&visit) const {
         const auto &ids{select<Cs...>()};
         const auto version{structural_version_};
-        for (const auto id : ids) {
+        iteration_scratch_.assign(ids.begin(), ids.end());
+        for (const auto id : iteration_scratch_) {
+            if (structural_version_ != version) {
+                break;
+            }
             payload_invoker<payload_tuple<Cs...>>::invoke(registry_, find(id),
                                                           id, visit);
         }
@@ -439,8 +448,12 @@ class entity_store {
     /// Materialise a boundary `player_state` projection from components.
     [[nodiscard]] auto read_player(entity_id id) const
         -> std::optional<player_state>;
-    /// Refresh an existing boundary projection from components.
+    /// Refresh an existing boundary projection from components with field-level
+    /// diffing, including session identity and inventory.
     void read_player(player_state &state) const;
+    /// Refresh only fields that simulation systems write, skipping session
+    /// identity and inventory slots; used after each tick.
+    void refresh_player(player_state &state) const;
     /// Write a boundary projection back into its entity's components.
     void write_player(const player_state &state);
 
@@ -516,6 +529,9 @@ class entity_store {
     mutable std::unordered_map<component_mask, std::vector<entity_id>,
                                component_mask_hash>
         query_cache_{};
+    /// Reused id buffer for `for_each`, so iteration never holds a reference
+    /// into a cache that a visitor could invalidate.
+    mutable std::vector<entity_id> iteration_scratch_{};
     mutable bool query_cache_dirty_{true};
     mutable std::uint64_t structural_version_{0};
     mutable std::uint64_t query_rebuilds_{0};

@@ -117,10 +117,9 @@ inline constexpr std::uint32_t game_mode_creative = 1;
 inline constexpr std::uint32_t game_mode_adventure = 2;
 inline constexpr std::uint32_t game_mode_spectator = 3;
 
-/// The one authoritative record of a player. The simulation owns the table of
-/// these records; the session layer only projects a record onto the fields the
-/// protocol needs. Every mutable gameplay field lives here, so the console and
-/// the protocol never act on two different copies.
+/// Boundary projection of one player's component state. Simulation systems
+/// read and write the player's components directly; this value type is what
+/// the session, command, network and test layers see through `player_table`.
 struct player_state {
     /// Entity id, unique across players and spawned entities.
     entity_id id{0};
@@ -228,23 +227,26 @@ struct player_state {
 /// Player gameplay state lives in components of the entity registry. This
 /// table keeps the ascending entity-id index, the connection index and a
 /// coherent `player_state` projection cache for session, command, network and
-/// test callers. Every mutating pointer handed out by the table is written
-/// back into its entity's components before components are read by a system,
-/// a hash or another adapter; the components are the single source of truth.
+/// test callers. A projection whose mutable pointer was handed out is kept in
+/// the write-back set until the player is removed: adapter writes on a retained
+/// pointer are committed to components on the next boundary, with field-level
+/// diffing so unchanged strings and inventory slots are never copied. Lookups
+/// synchronise only the requested player; the components are the single source
+/// of truth.
 /// A table constructed without a store owns one, so the session layer can run
 /// standalone.
 class player_table {
   public:
     /// A table that allocates its own ids, for a session layer with no world.
-    player_table() noexcept;
+    player_table();
 
     /// A table that indexes player entities of `store`.
-    explicit player_table(detail::entity_store &store) noexcept;
+    explicit player_table(detail::entity_store &store);
 
     player_table(const player_table &) = delete;
     auto operator=(const player_table &) -> player_table & = delete;
-    player_table(player_table &&other) noexcept;
-    auto operator=(player_table &&other) noexcept -> player_table &;
+    player_table(player_table &&other);
+    auto operator=(player_table &&other) -> player_table &;
     ~player_table();
 
     /// Everything needed to create one player record.

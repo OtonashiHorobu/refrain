@@ -1295,7 +1295,7 @@ auto world::cancel_timer(timer_id id) -> bool {
     return true;
 }
 
-void world::tick() noexcept {
+void world::tick() {
     // Adapter writes from session/command/network callers are flushed into the
     // component storage before any system runs. The fixed system table visits
     // entities through the ascending logical-id query, never a raw pool.
@@ -1575,7 +1575,7 @@ auto world::entity_store() const noexcept -> const detail::entity_store & {
     return *entities_;
 }
 
-void world::tick_entities() noexcept {
+void world::tick_entities() {
     constexpr double gravity{0.08};
     constexpr double vertical_drag{0.98};
     constexpr double horizontal_drag{0.91};

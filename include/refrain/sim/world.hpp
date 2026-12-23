@@ -459,7 +459,7 @@ class world {
     /// Advance one simulation tick. The per-tick RNG draw is intentionally part
     /// of the contract: replay hashes include both the tick counter and the RNG
     /// state, so a changed draw count is visible immediately.
-    void tick() noexcept;
+    void tick();
 
     using timer_id = std::uint64_t;
 
@@ -704,7 +704,7 @@ class world {
     /// Apply one deterministic gravity/floor tick to every entity, in
     /// ascending logical id order (called by `tick()` before the tick counter
     /// advances).
-    void tick_entities() noexcept;
+    void tick_entities();
 
     /// Deterministic BLAKE3 over the loaded chunks (sorted by position), every
     /// section's block ids, every player record in ascending entity id order,

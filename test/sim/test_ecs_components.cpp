@@ -23,6 +23,7 @@
 #include <boost/ut.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -31,6 +32,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -529,5 +531,100 @@ suite<"sim/ecs-components"> ecs_components_tests = [] {
             }
             expect(data::to_hex(first->state_hash()) ==
                    data::to_hex(second->state_hash()));
+        };
+
+    "allocating sim boundaries do not claim noexcept"_test = [] {
+        static_assert(!noexcept(std::declval<sim::world &>().tick()));
+        static_assert(!noexcept(std::declval<sim::world &>().tick_entities()));
+        static_assert(!noexcept(sim::player_table{}));
+        static_assert(!noexcept(std::declval<sim::player_table &>().find(1)));
+        static_assert(!noexcept(
+            std::declval<sim::player_table &>().find_by_connection(1)));
+        static_assert(!noexcept(
+            std::declval<const sim::player_table &>().find_by_name("Alice")));
+        static_assert(!noexcept(std::declval<sim::player_table &>().first()));
+        static_assert(
+            !noexcept(std::declval<const sim::player_table &>().nth(0)));
+        expect(true);
+    };
+
+    "duplicate logical ids and structural writes during queries are rejected"_test =
+        [] {
+            detail::entity_store store{};
+            static_cast<void>(store.create(1, "minecraft:pig", 0.0, 1.0, 0.0,
+                                           0.0F, 0.0F, false));
+            expect(store.create(1, "minecraft:cow", 0.0, 2.0, 0.0, 0.0F, 0.0F,
+                                false) == entt::null);
+            expect(store.total_count() == 1U);
+            expect(store.select<detail::component::identity>() ==
+                   std::vector<sim::entity_id>{1});
+            static_cast<void>(store.create(3, "minecraft:cow", 0.0, 3.0, 0.0,
+                                           0.0F, 0.0F, false));
+
+            // A visitor that structurally mutates the registry stops the walk
+            // instead of iterating an invalidated cache vector.
+            std::size_t visited{0};
+            store.for_each<detail::component::identity>(
+                [&](sim::entity_id id, const detail::component::identity &) {
+                    ++visited;
+                    if (id == 1) {
+                        expect(store.destroy(3));
+                    }
+                });
+            expect(visited == 1U);
+            expect(store.select<detail::component::identity>() ==
+                   std::vector<sim::entity_id>{1});
+        };
+
+    "lookups synchronise only the requested player and preserve other inventories"_test =
+        [] {
+            const refrain::test_support::scratch_directory scratch;
+            auto level{open_empty_world(scratch.path() / "world")};
+            expect(level.has_value());
+            if (!level) {
+                return;
+            }
+            const auto alice{level->add_player(
+                sim::player_table::registration{.connection = 1,
+                                                .name = "Alice",
+                                                .world = "overworld",
+                                                .inventory_slots = 36})};
+            const auto bob{level->add_player(
+                sim::player_table::registration{.connection = 2,
+                                                .name = "Bob",
+                                                .world = "overworld",
+                                                .inventory_slots = 36})};
+            expect(alice.has_value() && bob.has_value());
+            if (!alice || !bob) {
+                return;
+            }
+            auto *first{level->players().find_by_connection(1)};
+            auto *second{level->players().find_by_connection(2)};
+            expect(first != nullptr && second != nullptr);
+            if (first == nullptr || second == nullptr) {
+                return;
+            }
+            first->inventory[0] = {.item = "minecraft:stone", .count = 7};
+            // Looking up Bob must not copy Alice's inventory or alter it.
+            expect(level->players().find_by_connection(2) == second);
+            expect(second->inventory[0].count == 0);
+            expect(level->players().find_by_connection(1) == first);
+            expect(first->inventory[0].item == "minecraft:stone");
+            expect(level->entity_store()
+                       .registry()
+                       .get<detail::component::inventory>(
+                           level->entity_store().find(*alice))
+                       .slots[0]
+                       .count == 7U);
+            expect(level->entity_store()
+                       .registry()
+                       .get<detail::component::inventory>(
+                           level->entity_store().find(*bob))
+                       .slots[0]
+                       .count == 0U);
+            level->tick();
+            expect(level->player(*alice) == first);
+            expect(first->inventory[0].count == 7U);
+            expect(second->inventory[0].count == 0U);
         };
 };

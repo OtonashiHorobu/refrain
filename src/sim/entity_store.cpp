@@ -19,9 +19,19 @@ namespace refrain::sim::detail {
 
 namespace {
 
-/// Copy one player entity's components into the boundary projection.
+/// Assign only when the value differs, so a boundary synchronisation of an
+/// unchanged field never allocates or touches a string/vector payload.
+template <typename T> void sync_field(T &destination, const T &source) {
+    if (!(destination == source)) {
+        destination = source;
+    }
+}
+
+/// Copy one player entity's components into the boundary projection. When
+/// `full` is false, fields that simulation systems never write (session
+/// identity, game mode and inventory slots) are left untouched.
 void extract_player(const entt::registry &registry, entt::entity handle,
-                    player_state &state) {
+                    player_state &state, bool full) {
     const auto &identity{registry.get<component::identity>(handle)};
     const auto &transform{registry.get<component::transform>(handle)};
     const auto &rotation{registry.get<component::rotation>(handle)};
@@ -31,50 +41,54 @@ void extract_player(const entt::registry &registry, entt::entity handle,
     const auto &mode{registry.get<component::game_mode_state>(handle)};
     const auto &session{registry.get<component::session_link>(handle)};
 
-    state.id = identity.id;
-    state.connection = session.connection;
-    state.client_driven = session.client_driven;
-    state.profile_id = session.profile_id;
-    state.name = session.name;
-    state.world = session.world;
-    state.x = transform.x;
-    state.y = transform.y;
-    state.z = transform.z;
-    state.vx = movement.vx;
-    state.vy = movement.vy;
-    state.vz = movement.vz;
-    state.yaw = rotation.yaw;
-    state.pitch = rotation.pitch;
-    state.on_ground = movement.on_ground;
-    state.game_mode = mode.mode;
-    state.view_distance = mode.view_distance;
-    state.inventory = inventory.slots;
-    state.selected_slot = inventory.selected_slot;
-    state.input = movement.input;
-    state.flying = movement.flying;
-    state.ground_y = movement.ground_y;
-    state.health = survival.health;
-    state.food_level = survival.food_level;
-    state.saturation = survival.saturation;
-    state.exhaustion = survival.exhaustion;
-    state.food_timer = survival.food_timer;
-    state.air_supply = survival.air_supply;
-    state.fall_distance = survival.fall_distance;
-    state.invulnerable_time = survival.invulnerable_time;
-    state.last_hurt = survival.last_hurt;
-    state.experience_progress = survival.experience_progress;
-    state.experience_level = survival.experience_level;
-    state.total_experience = survival.total_experience;
-    state.dead = survival.dead;
-    state.death_time = survival.death_time;
-    state.last_damage = survival.last_damage;
-    state.last_attacker = survival.last_attacker;
-    state.age = survival.age;
-    state.has_move_request = movement.has_move_request;
-    state.move_x = movement.move_x;
-    state.move_y = movement.move_y;
-    state.move_z = movement.move_z;
-    state.move_on_ground = movement.move_on_ground;
+    sync_field(state.id, identity.id);
+    if (full) {
+        sync_field(state.connection, session.connection);
+        sync_field(state.client_driven, session.client_driven);
+        sync_field(state.profile_id, session.profile_id);
+        sync_field(state.name, session.name);
+        sync_field(state.world, session.world);
+    }
+    sync_field(state.x, transform.x);
+    sync_field(state.y, transform.y);
+    sync_field(state.z, transform.z);
+    sync_field(state.vx, movement.vx);
+    sync_field(state.vy, movement.vy);
+    sync_field(state.vz, movement.vz);
+    sync_field(state.yaw, rotation.yaw);
+    sync_field(state.pitch, rotation.pitch);
+    sync_field(state.on_ground, movement.on_ground);
+    if (full) {
+        sync_field(state.game_mode, mode.mode);
+        sync_field(state.view_distance, mode.view_distance);
+        sync_field(state.inventory, inventory.slots);
+    }
+    sync_field(state.selected_slot, inventory.selected_slot);
+    sync_field(state.input, movement.input);
+    sync_field(state.flying, movement.flying);
+    sync_field(state.ground_y, movement.ground_y);
+    sync_field(state.health, survival.health);
+    sync_field(state.food_level, survival.food_level);
+    sync_field(state.saturation, survival.saturation);
+    sync_field(state.exhaustion, survival.exhaustion);
+    sync_field(state.food_timer, survival.food_timer);
+    sync_field(state.air_supply, survival.air_supply);
+    sync_field(state.fall_distance, survival.fall_distance);
+    sync_field(state.invulnerable_time, survival.invulnerable_time);
+    sync_field(state.last_hurt, survival.last_hurt);
+    sync_field(state.experience_progress, survival.experience_progress);
+    sync_field(state.experience_level, survival.experience_level);
+    sync_field(state.total_experience, survival.total_experience);
+    sync_field(state.dead, survival.dead);
+    sync_field(state.death_time, survival.death_time);
+    sync_field(state.last_damage, survival.last_damage);
+    sync_field(state.last_attacker, survival.last_attacker);
+    sync_field(state.age, survival.age);
+    sync_field(state.has_move_request, movement.has_move_request);
+    sync_field(state.move_x, movement.move_x);
+    sync_field(state.move_y, movement.move_y);
+    sync_field(state.move_z, movement.move_z);
+    sync_field(state.move_on_ground, movement.move_on_ground);
 }
 
 /// Copy one boundary projection into the entity's components.
@@ -88,49 +102,49 @@ void apply_player(entt::registry &registry, entt::entity handle,
     auto &mode{registry.get<component::game_mode_state>(handle)};
     auto &session{registry.get<component::session_link>(handle)};
 
-    session.connection = state.connection;
-    session.client_driven = state.client_driven;
-    session.profile_id = state.profile_id;
-    session.name = state.name;
-    session.world = state.world;
-    transform.x = state.x;
-    transform.y = state.y;
-    transform.z = state.z;
-    movement.vx = state.vx;
-    movement.vy = state.vy;
-    movement.vz = state.vz;
-    rotation.yaw = state.yaw;
-    rotation.pitch = state.pitch;
-    movement.on_ground = state.on_ground;
-    mode.mode = state.game_mode;
-    mode.view_distance = state.view_distance;
-    inventory.slots = state.inventory;
-    inventory.selected_slot = state.selected_slot;
-    movement.input = state.input;
-    movement.flying = state.flying;
-    movement.ground_y = state.ground_y;
-    survival.health = state.health;
-    survival.food_level = state.food_level;
-    survival.saturation = state.saturation;
-    survival.exhaustion = state.exhaustion;
-    survival.food_timer = state.food_timer;
-    survival.air_supply = state.air_supply;
-    survival.fall_distance = state.fall_distance;
-    survival.invulnerable_time = state.invulnerable_time;
-    survival.last_hurt = state.last_hurt;
-    survival.experience_progress = state.experience_progress;
-    survival.experience_level = state.experience_level;
-    survival.total_experience = state.total_experience;
-    survival.dead = state.dead;
-    survival.death_time = state.death_time;
-    survival.last_damage = state.last_damage;
-    survival.last_attacker = state.last_attacker;
-    survival.age = state.age;
-    movement.has_move_request = state.has_move_request;
-    movement.move_x = state.move_x;
-    movement.move_y = state.move_y;
-    movement.move_z = state.move_z;
-    movement.move_on_ground = state.move_on_ground;
+    sync_field(session.connection, state.connection);
+    sync_field(session.client_driven, state.client_driven);
+    sync_field(session.profile_id, state.profile_id);
+    sync_field(session.name, state.name);
+    sync_field(session.world, state.world);
+    sync_field(transform.x, state.x);
+    sync_field(transform.y, state.y);
+    sync_field(transform.z, state.z);
+    sync_field(movement.vx, state.vx);
+    sync_field(movement.vy, state.vy);
+    sync_field(movement.vz, state.vz);
+    sync_field(rotation.yaw, state.yaw);
+    sync_field(rotation.pitch, state.pitch);
+    sync_field(movement.on_ground, state.on_ground);
+    sync_field(mode.mode, state.game_mode);
+    sync_field(mode.view_distance, state.view_distance);
+    sync_field(inventory.slots, state.inventory);
+    sync_field(inventory.selected_slot, state.selected_slot);
+    sync_field(movement.input, state.input);
+    sync_field(movement.flying, state.flying);
+    sync_field(movement.ground_y, state.ground_y);
+    sync_field(survival.health, state.health);
+    sync_field(survival.food_level, state.food_level);
+    sync_field(survival.saturation, state.saturation);
+    sync_field(survival.exhaustion, state.exhaustion);
+    sync_field(survival.food_timer, state.food_timer);
+    sync_field(survival.air_supply, state.air_supply);
+    sync_field(survival.fall_distance, state.fall_distance);
+    sync_field(survival.invulnerable_time, state.invulnerable_time);
+    sync_field(survival.last_hurt, state.last_hurt);
+    sync_field(survival.experience_progress, state.experience_progress);
+    sync_field(survival.experience_level, state.experience_level);
+    sync_field(survival.total_experience, state.total_experience);
+    sync_field(survival.dead, state.dead);
+    sync_field(survival.death_time, state.death_time);
+    sync_field(survival.last_damage, state.last_damage);
+    sync_field(survival.last_attacker, state.last_attacker);
+    sync_field(survival.age, state.age);
+    sync_field(movement.has_move_request, state.has_move_request);
+    sync_field(movement.move_x, state.move_x);
+    sync_field(movement.move_y, state.move_y);
+    sync_field(movement.move_z, state.move_z);
+    sync_field(movement.move_on_ground, state.move_on_ground);
 }
 
 /// Flatten the components of one non-player entity into the read projection.
@@ -265,6 +279,9 @@ auto entity_store::create(entity_id id, std::string type, double x, double y,
                           double z, float yaw, float pitch, bool pinned,
                           std::optional<::refrain::world::chunk_pos> column)
     -> entt::entity {
+    if (by_id_.contains(id)) {
+        return entt::null;
+    }
     const auto handle{registry_.create()};
     registry_.emplace<component::identity>(
         handle, component::identity{.id = id, .type = strings_.intern(type)});
@@ -294,6 +311,10 @@ auto entity_store::create_player(const player_table::registration &record)
     auto id{ids_.allocate()};
     if (!id) {
         return std::unexpected{std::move(id.error())};
+    }
+    if (by_id_.contains(*id)) {
+        return std::unexpected{make_error(error_code::invalid_argument,
+                                          "logical entity id already live")};
     }
     const auto handle{registry_.create()};
     registry_.emplace<component::identity>(
@@ -485,7 +506,7 @@ auto entity_store::read_player(entity_id id) const
         return std::nullopt;
     }
     player_state state{};
-    extract_player(registry_, handle, state);
+    extract_player(registry_, handle, state, true);
     return state;
 }
 
@@ -493,7 +514,15 @@ void entity_store::read_player(player_state &state) const {
     const auto handle{find(state.id)};
     if (handle != entt::null &&
         registry_.all_of<component::player_entity>(handle)) {
-        extract_player(registry_, handle, state);
+        extract_player(registry_, handle, state, true);
+    }
+}
+
+void entity_store::refresh_player(player_state &state) const {
+    const auto handle{find(state.id)};
+    if (handle != entt::null &&
+        registry_.all_of<component::player_entity>(handle)) {
+        extract_player(registry_, handle, state, false);
     }
 }
 
