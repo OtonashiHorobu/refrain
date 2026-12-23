@@ -606,8 +606,9 @@ auto world::encode_chunk(const chunk &value) -> result<storage_chunk> {
     out.sections.reserve(value.sections.size());
     // Clean sections are bit-identical to the record they were decoded from:
     // reuse that record instead of re-serializing its palette (dirty
-    // section reuse). Only sections touched since the last successful flush
-    // are rebuilt; the record as a whole is still written as one chunk.
+    // section reuse). Sections edited since the column was decoded have no
+    // such record any more and are rebuilt; the record as a whole is still
+    // written as one chunk.
     std::map<std::int32_t, const storage_section *> original{};
     for (const auto &section : value.storage.sections) {
         original.emplace(section.y, &section);
@@ -1136,7 +1137,18 @@ void world::mark_clean(std::span<const snapshot_entry> snapshot) noexcept {
         auto *column{find_chunk(entry.pos)};
         if (column != nullptr && column->revision == entry.revision) {
             column->dirty = false;
+            auto &records{column->storage.sections};
             for (auto &section : column->sections) {
+                if (!section.dirty) {
+                    continue;
+                }
+                // The decoded record predates the edit that was just written.
+                // `encode_chunk()` reuses the record of a clean section, so a
+                // kept one would revert the edit on the next save of this
+                // column. Without it the section is rebuilt from its blocks.
+                std::erase_if(records, [&section](const auto &record) {
+                    return record.y == section.y;
+                });
                 section.dirty = false;
             }
         }
