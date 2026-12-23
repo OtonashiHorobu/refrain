@@ -167,6 +167,7 @@ jobs:
             throw "crash smoke: $($dump.FullName) is not a minidump"
           }
           Write-Host "minidump: $($dump.FullName)"
+          exit 0
 
       - name: Upload test logs
         if: failure()
