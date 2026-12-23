@@ -525,6 +525,11 @@ class world {
                                            double dx, double dy,
                                            double dz) const noexcept
         -> player_collision_result;
+    /// Position-based form used by the component-bound player system.
+    [[nodiscard]] auto
+    resolve_player_move_from(double x, double y, double z, double dx, double dy,
+                             double dz, bool was_on_ground) const noexcept
+        -> player_collision_result;
 
     /// Validate one client movement request; see `player_physics.hpp`.
     [[nodiscard]] auto submit_player_move(player_state &player,
@@ -546,6 +551,10 @@ class world {
     /// collision box. Suffocation damage and the debug view read it.
     [[nodiscard]] auto
     player_overlaps_solid(const player_state &player) const noexcept -> bool;
+    /// Position-based form used by the component-bound player system.
+    [[nodiscard]] auto player_overlaps_solid_at(double x, double y,
+                                                double z) const noexcept
+        -> bool;
 
     /// Fluid a block state holds, if any. Player movement reads it for
     /// swimming, sinking and fall resets.
@@ -680,6 +689,12 @@ class world {
     /// stream all see this order. The view borrows this world and is invalid
     /// once the world is destroyed.
     [[nodiscard]] auto entities() const noexcept -> entity_view;
+
+    /// Internal component store accessor for simulation systems. The EnTT
+    /// handle type never appears in a public signature.
+    [[nodiscard]] auto entity_store() noexcept -> detail::entity_store &;
+    [[nodiscard]] auto entity_store() const noexcept
+        -> const detail::entity_store &;
 
     /// Projection of one live entity, or nullopt when the id is unknown. The
     /// value is a snapshot of the component state at the call.

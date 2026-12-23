@@ -197,26 +197,36 @@ id. The event bus is single-threaded and preserves subscription order.
 
 ### Entities
 
-Runtime entities are stored in an EnTT registry owned by the simulation. An
-entity is a set of minimal components: identity (logical id and type key),
-transform (position and velocity), body rotation, a pinned tag for the entities
-a column carries, and the origin column of a generated entity. New gameplay
-state becomes its own component instead of a field on a growing entity struct.
-The registry handle is an implementation detail: `entt::entity` never leaves the
-simulation, and the protocol, the save format, the state hash and the mod ABI
-only ever see the logical entity id.
+Runtime entities are stored in an EnTT registry owned by the simulation. Each
+entity is identified by a logical id and a set of components grouped by write
+set: identity (logical id and interned type id), transform (feet position),
+rotation, movement (velocity, ground contact, held input, flight and pending
+validated move), survival (health, food, air, experience and death state),
+inventory (slots and selected slot), game mode and view distance, session link
+(connection, client authority and profile), column origin, and tags for pinned,
+point-physics, runtime and player entities. Type keys live in a stable intern
+pool so a component stores an id rather than a per-entity string; canonical
+strings are materialised only for protocol, save, host and test projections.
+New gameplay state is added as a component rather than as a field on a growing
+struct. The registry handle is an implementation detail: `entt::entity` never
+leaves the simulation, and the protocol, the save format, the state hash and
+the mod ABI only ever see the logical entity id.
 
 Logical ids are allocated in spawn order, start at one and are never reused.
 Player and non-player entity ids come from one sequence, so a client never sees
-two entities with one id. The ascending logical-id view is the only supported
-way to read the entity set: a spawn appends because a new id is always the
-highest, a despawn removes its entry, and adopting or reloading a column
-rebuilds and sorts it. Component pools iterate in creation order and are never
-walked directly, so the state hash and the clientbound entity stream see the
-same order regardless of which entity was created or destroyed first. Player
-records live in the same store: the player table is a component of the registry,
-the store owns it next to the entity components, and player registration and
-entity spawn allocate their ids from the store's one sequence.
+two entities with one id. A single query entry point in the entity store filters
+by required components over the ascending logical-id order and returns cached
+id lists that rebuild deterministically on structural change. Systems call that
+query and declare the component sets they read and write; they run in a fixed
+phase order, and structural listeners only maintain the query cache. Component
+pools, raw views and registry contexts are never used to decide iteration order
+or to carry gameplay state, so the state hash and the clientbound entity stream
+see the same order regardless of which entity was created or destroyed first.
+
+Players are entities with the full player component set. The player table is an
+index and boundary adapter in the same registry: it maps connections to logical
+ids and keeps a coherent value projection for session, command and network
+callers while systems read and write the components directly.
 
 ### Player physics and survival
 

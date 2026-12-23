@@ -5,6 +5,7 @@
 #include <refrain/sim/world.hpp>
 
 #include "entity_store.hpp"
+#include "systems.hpp"
 
 #include <refrain/data/checksum.hpp>
 #include <refrain/world/model.hpp>
@@ -1295,12 +1296,14 @@ auto world::cancel_timer(timer_id id) -> bool {
 }
 
 void world::tick() noexcept {
-    // Players tick in ascending entity id order; a player record's physics
-    // depends only on its own state and the world blocks, so the order does not
-    // couple the records but stays fixed for the state hash.
-    entities_->players().for_each(
-        [this](player_state &player) { tick_player(player); });
-    tick_entities();
+    // Adapter writes from session/command/network callers are flushed into the
+    // component storage before any system runs. The fixed system table visits
+    // entities through the ascending logical-id query, never a raw pool.
+    entities_->players().flush();
+    entities_->run_systems(*this);
+    // Refresh the boundary projections so pointers held across ticks observe
+    // the component state written by the systems.
+    entities_->players().refresh();
     ++tick_;
     (void)rng_.next_u64();
     // A block edit already drained its light update synchronously; this is the
@@ -1564,67 +1567,66 @@ auto world::entity(entity_id id) const -> std::optional<entity_state> {
     return entities_->projection(id);
 }
 
+auto world::entity_store() noexcept -> detail::entity_store & {
+    return *entities_;
+}
+
+auto world::entity_store() const noexcept -> const detail::entity_store & {
+    return *entities_;
+}
+
 void world::tick_entities() noexcept {
     constexpr double gravity{0.08};
     constexpr double vertical_drag{0.98};
     constexpr double horizontal_drag{0.91};
-    auto &entity_registry{entities_->registry()};
-    // The two component pools are fetched once per tick: the per-entity step
-    // then only pays the sparse-set index, not a component-id lookup.
-    const auto &pinned_entities{
-        entity_registry.storage<detail::component::pinned>()};
-    auto &transforms{entity_registry.storage<detail::component::transform>()};
-    // The ascending order is the simulation contract: the state hash and the
-    // clientbound stream depend on it, and an entity's step reads only its own
-    // state and the world blocks, so the order does not couple the entities.
-    for (const auto handle : entities_->order()) {
-        if (pinned_entities.contains(handle)) {
-            // A generated entity is held where its structure placed it: this
-            // build has no entity AI or living-entity physics, so applying the
-            // point-entity gravity would only drag a shulker or an item frame
-            // off its structure.
-            continue;
-        }
-        auto &value{transforms.get(handle)};
-        value.vy = (value.vy - gravity) * vertical_drag;
-        value.vx *= horizontal_drag;
-        value.vz *= horizontal_drag;
-        const auto before_y{value.y};
-        value.x += value.vx;
-        value.z += value.vz;
-        value.y += value.vy;
-        if (value.vy <= 0.0) {
-            // Collision: the entity is a point at its feet; clamp to
-            // the first solid block crossed in this tick (no AABB sweep yet).
-            // Both scan bounds are derived through the clamped block helper:
-            // the block model only covers the build range, and an entity can
-            // be spawned (or fall) far outside it. Deriving the rows from a
-            // clamped Y makes the narrowing conversion defined and bounds the
-            // downward scan to the build height instead of the whole distance
-            // between two unclamped coordinates.
-            const auto start{static_cast<std::int32_t>(block_y_of(before_y))};
-            const auto end{static_cast<std::int32_t>(block_y_of(value.y))};
-            for (auto block_y{start}; block_y >= end; --block_y) {
-                const auto block{block_at(
-                    block_pos{static_cast<std::int32_t>(std::floor(value.x)),
-                              static_cast<std::int16_t>(block_y),
-                              static_cast<std::int32_t>(std::floor(value.z))})};
-                if (!block_solid(block)) {
-                    continue;
+    // The query returns ascending logical ids of entities carrying every
+    // required component; pinned column entities lack `point_physics`, so they
+    // stay where their structure placed them. The order is the simulation
+    // contract: the state hash and the clientbound stream depend on it.
+    entities_
+        ->for_each<detail::component::point_physics,
+                   detail::component::transform, detail::component::movement>(
+            [this](entity_id, detail::component::transform &value,
+                   detail::component::movement &motion) {
+                motion.vy = (motion.vy - gravity) * vertical_drag;
+                motion.vx *= horizontal_drag;
+                motion.vz *= horizontal_drag;
+                const auto before_y{value.y};
+                value.x += motion.vx;
+                value.z += motion.vz;
+                value.y += motion.vy;
+                if (motion.vy <= 0.0) {
+                    // Collision: the entity is a point at its feet; clamp to
+                    // the first solid block crossed in this tick (no AABB sweep
+                    // yet). Both scan bounds are derived through the clamped
+                    // block helper: the block model only covers the build
+                    // range, and an entity can be spawned (or fall) far outside
+                    // it.
+                    const auto start{
+                        static_cast<std::int32_t>(block_y_of(before_y))};
+                    const auto end{
+                        static_cast<std::int32_t>(block_y_of(value.y))};
+                    for (auto block_y{start}; block_y >= end; --block_y) {
+                        const auto block{block_at(block_pos{
+                            static_cast<std::int32_t>(std::floor(value.x)),
+                            static_cast<std::int16_t>(block_y),
+                            static_cast<std::int32_t>(std::floor(value.z))})};
+                        if (!block_solid(block)) {
+                            continue;
+                        }
+                        const auto top{static_cast<double>(block_y) + 1.0};
+                        if (before_y >= top && value.y < top) {
+                            value.y = top;
+                            motion.vy = 0.0;
+                            motion.on_ground = true;
+                            break;
+                        }
+                    }
                 }
-                const auto top{static_cast<double>(block_y) + 1.0};
-                if (before_y >= top && value.y < top) {
-                    value.y = top;
-                    value.vy = 0.0;
-                    value.on_ground = true;
-                    break;
+                if (motion.vy != 0.0) {
+                    motion.on_ground = false;
                 }
-            }
-        }
-        if (value.vy != 0.0) {
-            value.on_ground = false;
-        }
-    }
+            });
 }
 
 namespace {
@@ -1974,6 +1976,11 @@ auto world::player_overlaps_solid(const player_state &player) const noexcept
     return player_box_collides(player_box(player.x, player.y, player.z));
 }
 
+auto world::player_overlaps_solid_at(double x, double y,
+                                     double z) const noexcept -> bool {
+    return player_box_collides(player_box(x, y, z));
+}
+
 auto world::block_fluid(block_state_id id) const noexcept -> fluid_kind {
     return collision_of(id).fluid;
 }
@@ -2115,8 +2122,15 @@ auto world::resolve_movement(double x, double y, double z, double dx, double dy,
 auto world::resolve_player_move(const player_state &player, double dx,
                                 double dy, double dz) const noexcept
     -> player_collision_result {
-    const auto resolved{resolve_movement(player.x, player.y, player.z, dx, dy,
-                                         dz, player.on_ground)};
+    return resolve_player_move_from(player.x, player.y, player.z, dx, dy, dz,
+                                    player.on_ground);
+}
+
+auto world::resolve_player_move_from(double x, double y, double z, double dx,
+                                     double dy, double dz,
+                                     bool was_on_ground) const noexcept
+    -> player_collision_result {
+    const auto resolved{resolve_movement(x, y, z, dx, dy, dz, was_on_ground)};
     return player_collision_result{
         .x = resolved.x,
         .y = resolved.y,
@@ -2307,100 +2321,116 @@ auto world::state_hash() const -> data::digest32 {
     // Every player record in ascending entity id order. The key is the entity
     // id, not the insertion order; identity fields are excluded because they
     // are not simulation state.
-    append_u64(static_cast<std::uint64_t>(entities_->players().size()));
-    for (const auto &[id, player] : entities_->players().records()) {
-        append_u64(id);
-        append_double(player.x);
-        append_double(player.y);
-        append_double(player.z);
-        append_double(player.vx);
-        append_double(player.vy);
-        append_double(player.vz);
-        append_u32(std::bit_cast<std::uint32_t>(player.yaw));
-        append_u32(std::bit_cast<std::uint32_t>(player.pitch));
-        append_u32(player.on_ground ? 1U : 0U);
-        append_u32(player.game_mode);
-        append_u32(player.selected_slot);
-        append_u32(std::bit_cast<std::uint32_t>(player.health));
-        append_u32(static_cast<std::uint32_t>(player.food_level));
-        append_u32(std::bit_cast<std::uint32_t>(player.saturation));
-        append_u32(std::bit_cast<std::uint32_t>(player.exhaustion));
-        append_u32(static_cast<std::uint32_t>(player.air_supply));
-        append_u32(static_cast<std::uint32_t>(player.experience_level));
-        append_u32(static_cast<std::uint32_t>(player.total_experience));
-        append_u32(player.dead ? 1U : 0U);
-        append_u64(std::bit_cast<std::uint64_t>(player.fall_distance));
-        append_u32(static_cast<std::uint32_t>(player.input));
-        append_u32(player.flying ? 1U : 0U);
-        append_u32(player.client_driven ? 1U : 0U);
-        append_u32(static_cast<std::uint32_t>(player.age));
-        append_u32(static_cast<std::uint32_t>(player.inventory.size()));
-        for (const auto &stack : player.inventory) {
-            append_u32(static_cast<std::uint32_t>(stack.item.size()));
-            for (const char character : stack.item) {
-                bytes.push_back(static_cast<std::byte>(character));
-            }
-            append_u32(stack.count);
-            append_u32(static_cast<std::uint32_t>(stack.components.size()));
-            for (const auto &[kind, value] : stack.components) {
-                append_u32(static_cast<std::uint32_t>(kind));
-                std::visit(
-                    [&bytes, &append_u32](const auto &component) {
-                        using type = std::decay_t<decltype(component)>;
-                        if constexpr (std::is_same_v<type, component_damage>) {
-                            append_u32(component.amount);
-                        } else if constexpr (std::is_same_v<
-                                                 type, component_custom_name>) {
-                            append_u32(static_cast<std::uint32_t>(
-                                component.text.size()));
-                            for (const char character : component.text) {
-                                bytes.push_back(
-                                    static_cast<std::byte>(character));
-                            }
-                        } else {
-                            append_u32(static_cast<std::uint32_t>(
-                                component.entries.size()));
-                            for (const auto &entry : component.entries) {
+    entities_->players().sync();
+    append_u64(static_cast<std::uint64_t>(entities_->player_count()));
+    entities_->for_each<
+        detail::component::player_entity, detail::component::transform,
+        detail::component::movement, detail::component::rotation,
+        detail::component::game_mode_state, detail::component::inventory,
+        detail::component::survival, detail::component::session_link>(
+        [&](entity_id id, const detail::component::transform &tf,
+            const detail::component::movement &mv,
+            const detail::component::rotation &rot,
+            const detail::component::game_mode_state &mode,
+            const detail::component::inventory &inv,
+            const detail::component::survival &sv,
+            const detail::component::session_link &link) {
+            append_u64(id);
+            append_double(tf.x);
+            append_double(tf.y);
+            append_double(tf.z);
+            append_double(mv.vx);
+            append_double(mv.vy);
+            append_double(mv.vz);
+            append_u32(std::bit_cast<std::uint32_t>(rot.yaw));
+            append_u32(std::bit_cast<std::uint32_t>(rot.pitch));
+            append_u32(mv.on_ground ? 1U : 0U);
+            append_u32(mode.mode);
+            append_u32(inv.selected_slot);
+            append_u32(std::bit_cast<std::uint32_t>(sv.health));
+            append_u32(static_cast<std::uint32_t>(sv.food_level));
+            append_u32(std::bit_cast<std::uint32_t>(sv.saturation));
+            append_u32(std::bit_cast<std::uint32_t>(sv.exhaustion));
+            append_u32(static_cast<std::uint32_t>(sv.air_supply));
+            append_u32(static_cast<std::uint32_t>(sv.experience_level));
+            append_u32(static_cast<std::uint32_t>(sv.total_experience));
+            append_u32(sv.dead ? 1U : 0U);
+            append_u64(std::bit_cast<std::uint64_t>(sv.fall_distance));
+            append_u32(static_cast<std::uint32_t>(mv.input));
+            append_u32(mv.flying ? 1U : 0U);
+            append_u32(link.client_driven ? 1U : 0U);
+            append_u32(static_cast<std::uint32_t>(sv.age));
+            append_u32(static_cast<std::uint32_t>(inv.slots.size()));
+            for (const auto &stack : inv.slots) {
+                append_u32(static_cast<std::uint32_t>(stack.item.size()));
+                for (const char character : stack.item) {
+                    bytes.push_back(static_cast<std::byte>(character));
+                }
+                append_u32(stack.count);
+                append_u32(static_cast<std::uint32_t>(stack.components.size()));
+                for (const auto &[kind, value] : stack.components) {
+                    append_u32(static_cast<std::uint32_t>(kind));
+                    std::visit(
+                        [&bytes, &append_u32](const auto &component) {
+                            using type = std::decay_t<decltype(component)>;
+                            if constexpr (std::is_same_v<type,
+                                                         component_damage>) {
+                                append_u32(component.amount);
+                            } else if constexpr (std::is_same_v<
+                                                     type,
+                                                     component_custom_name>) {
                                 append_u32(static_cast<std::uint32_t>(
-                                    entry.enchantment.size()));
-                                for (const char character : entry.enchantment) {
+                                    component.text.size()));
+                                for (const char character : component.text) {
                                     bytes.push_back(
                                         static_cast<std::byte>(character));
                                 }
-                                append_u32(entry.level);
+                            } else {
+                                append_u32(static_cast<std::uint32_t>(
+                                    component.entries.size()));
+                                for (const auto &entry : component.entries) {
+                                    append_u32(static_cast<std::uint32_t>(
+                                        entry.enchantment.size()));
+                                    for (const char character :
+                                         entry.enchantment) {
+                                        bytes.push_back(
+                                            static_cast<std::byte>(character));
+                                    }
+                                    append_u32(entry.level);
+                                }
                             }
-                        }
-                    },
-                    value);
+                        },
+                        value);
+                }
             }
-        }
-    }
+        });
     // Every runtime entity in ascending logical id order. The registry's own
     // creation order never reaches the hash.
-    const auto &entity_registry{entities_->registry()};
     append_u64(static_cast<std::uint64_t>(entities_->size()));
-    for (const auto handle : entities_->order()) {
-        const auto &identity{
-            entity_registry.get<detail::component::identity>(handle)};
-        const auto &value{
-            entity_registry.get<detail::component::transform>(handle)};
-        const auto &body_rotation{
-            entity_registry.get<detail::component::rotation>(handle)};
-        append_u64(identity.id);
-        append_u32(static_cast<std::uint32_t>(identity.type.size()));
-        for (const char character : identity.type) {
-            bytes.push_back(static_cast<std::byte>(character));
-        }
-        append_double(value.x);
-        append_double(value.y);
-        append_double(value.z);
-        append_double(value.vx);
-        append_double(value.vy);
-        append_double(value.vz);
-        append_u32(std::bit_cast<std::uint32_t>(body_rotation.yaw));
-        append_u32(std::bit_cast<std::uint32_t>(body_rotation.pitch));
-        append_u32(value.on_ground ? 1U : 0U);
-    }
+    entities_
+        ->for_each<detail::component::runtime_entity,
+                   detail::component::identity, detail::component::transform,
+                   detail::component::rotation, detail::component::movement>(
+            [&](entity_id, const detail::component::identity &identity,
+                const detail::component::transform &value,
+                const detail::component::rotation &body_rotation,
+                const detail::component::movement &motion) {
+                append_u64(identity.id);
+                const auto type{entities_->strings().view(identity.type)};
+                append_u32(static_cast<std::uint32_t>(type.size()));
+                for (const char character : type) {
+                    bytes.push_back(static_cast<std::byte>(character));
+                }
+                append_double(value.x);
+                append_double(value.y);
+                append_double(value.z);
+                append_double(motion.vx);
+                append_double(motion.vy);
+                append_double(motion.vz);
+                append_u32(std::bit_cast<std::uint32_t>(body_rotation.yaw));
+                append_u32(std::bit_cast<std::uint32_t>(body_rotation.pitch));
+                append_u32(motion.on_ground ? 1U : 0U);
+            });
     append_u64(static_cast<std::uint64_t>(chunks_.size()));
     for (const auto &[pos, column] : chunks_) {
         append_u32(static_cast<std::uint32_t>(pos.x));

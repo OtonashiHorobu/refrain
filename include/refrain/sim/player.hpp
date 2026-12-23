@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -32,6 +33,9 @@ namespace refrain::sim {
 using entity_id = std::uint64_t;
 
 namespace detail {
+
+class entity_store;
+struct player_table_impl;
 
 /// Monotonic process-local logical-id sequence shared by player registration
 /// and runtime entity spawn, so a client never receives two entities with one
@@ -219,29 +223,29 @@ struct player_state {
     bool move_on_ground{false};
 };
 
-/// Table of player records, keyed and addressed by entity id.
+/// Index and boundary adapter over player entities, addressed by entity id.
 ///
-/// The map orders records by ascending entity id, which is the canonical order
-/// for the state hash, console selection and packet emission. A world's table
-/// lives in the entity registry as the `players` component: the store owns it
-/// next to the runtime entity components, and both player registration and
-/// entity spawn draw their ids from the store's one sequence. A table
-/// constructed without a sequence serves callers that run the session layer on
-/// their own.
+/// Player gameplay state lives in components of the entity registry. This
+/// table keeps the ascending entity-id index, the connection index and a
+/// coherent `player_state` projection cache for session, command, network and
+/// test callers. Every mutating pointer handed out by the table is written
+/// back into its entity's components before components are read by a system,
+/// a hash or another adapter; the components are the single source of truth.
+/// A table constructed without a store owns one, so the session layer can run
+/// standalone.
 class player_table {
   public:
     /// A table that allocates its own ids, for a session layer with no world.
-    player_table() noexcept = default;
+    player_table() noexcept;
 
-    /// A table that draws its ids from `ids`. The entity store constructs its
-    /// table this way so player and entity ids stay one sequence.
-    explicit player_table(detail::id_sequence &ids) noexcept : ids_{&ids} {}
+    /// A table that indexes player entities of `store`.
+    explicit player_table(detail::entity_store &store) noexcept;
 
     player_table(const player_table &) = delete;
     auto operator=(const player_table &) -> player_table & = delete;
     player_table(player_table &&other) noexcept;
     auto operator=(player_table &&other) noexcept -> player_table &;
-    ~player_table() = default;
+    ~player_table();
 
     /// Everything needed to create one player record.
     struct registration {
@@ -271,58 +275,55 @@ class player_table {
     /// Remove the player owned by `connection`; false when it is unknown.
     [[nodiscard]] auto remove(std::uint64_t connection) -> bool;
 
-    [[nodiscard]] auto find(entity_id id) noexcept -> player_state *;
-    [[nodiscard]] auto find(entity_id id) const noexcept
-        -> const player_state *;
+    [[nodiscard]] auto find(entity_id id) -> player_state *;
+    [[nodiscard]] auto find(entity_id id) const -> const player_state *;
     /// O(1) lookup by connection; the record map is keyed by entity id.
-    [[nodiscard]] auto find_by_connection(std::uint64_t connection) noexcept
+    [[nodiscard]] auto find_by_connection(std::uint64_t connection)
         -> player_state *;
-    [[nodiscard]] auto
-    find_by_connection(std::uint64_t connection) const noexcept
+    [[nodiscard]] auto find_by_connection(std::uint64_t connection) const
         -> const player_state *;
 
     /// First record with `name` in ascending entity id order; names are not
     /// required to be unique, so a duplicate resolves to the lowest id.
-    [[nodiscard]] auto find_by_name(std::string_view name) noexcept
-        -> player_state *;
-    [[nodiscard]] auto find_by_name(std::string_view name) const noexcept
+    [[nodiscard]] auto find_by_name(std::string_view name) -> player_state *;
+    [[nodiscard]] auto find_by_name(std::string_view name) const
         -> const player_state *;
 
     /// First record in ascending entity id order, or nullptr for an empty
     /// table. This is the console's default selection.
-    [[nodiscard]] auto first() noexcept -> player_state *;
-    [[nodiscard]] auto first() const noexcept -> const player_state *;
+    [[nodiscard]] auto first() -> player_state *;
+    [[nodiscard]] auto first() const -> const player_state *;
 
     /// Record at `index` in ascending entity id order, or nullptr past the
     /// end. This is the indexed form of `records()` used by the contract's
     /// player projection: the projection walks the table once per tick, so the
     /// lookup is O(1) instead of advancing the map iterator per index.
-    [[nodiscard]] auto nth(std::size_t index) const noexcept
-        -> const player_state *;
+    [[nodiscard]] auto nth(std::size_t index) const -> const player_state *;
 
     /// Records in ascending entity id order.
-    [[nodiscard]] auto records() const noexcept
+    [[nodiscard]] auto records() const
         -> const std::map<entity_id, player_state> & {
-        return players_;
+        return records_impl();
     }
 
     template <typename F> void for_each(F &&visit) {
-        for (auto &[id, value] : players_) {
+        sync();
+        mark_all_dirty();
+        for (auto &[id, value] : mutable_records()) {
             static_cast<void>(id);
             visit(value);
         }
     }
 
     template <typename F> void for_each(F &&visit) const {
-        for (const auto &[id, value] : players_) {
+        sync();
+        for (const auto &[id, value] : records_impl()) {
             static_cast<void>(id);
             visit(value);
         }
     }
 
-    [[nodiscard]] auto size() const noexcept -> std::size_t {
-        return players_.size();
-    }
+    [[nodiscard]] auto size() const noexcept -> std::size_t;
 
     /// Allocate the next process-local logical id. `world::spawn_entity()`
     /// draws from the same sequence as player registration, so the ids of
@@ -330,23 +331,22 @@ class player_table {
     /// 32-bit wire range is exhausted.
     [[nodiscard]] auto allocate_entity_id() -> result<entity_id>;
 
+    /// Flush every mutated projection into components and refresh the
+    /// projections from components. Called at simulation boundaries.
+    void sync() const;
+    /// Write every dirty projection into components without refreshing.
+    void flush() const;
+    /// Refresh projections from components without writing adapters back.
+    /// Called after systems have written the component storage.
+    void refresh() const;
+
   private:
-    /// Sequence of a table that was constructed without one. Declared before
-    /// the pointer below so the default member initialiser can take its
-    /// address.
-    detail::id_sequence own_ids_{};
-    /// Sequence this table draws from; points at `own_ids_` unless a store
-    /// attached its shared sequence at construction.
-    detail::id_sequence *ids_{&own_ids_};
-    std::map<entity_id, player_state> players_{};
-    /// Entity ids in ascending order, which is the order of the map. A new
-    /// player always receives the highest id, so an addition appends and a
-    /// removal erases; `nth()` indexes this vector.
-    std::vector<entity_id> order_{};
-    /// Connection to entity id. A record's connection never changes, so the
-    /// index only follows `add()` and `remove()`; no ordering decision reads
-    /// it.
-    std::unordered_map<std::uint64_t, entity_id> by_connection_{};
+    [[nodiscard]] auto records_impl() const
+        -> const std::map<entity_id, player_state> &;
+    [[nodiscard]] auto mutable_records() -> std::map<entity_id, player_state> &;
+    void mark_all_dirty() const;
+
+    std::unique_ptr<detail::player_table_impl> impl_{};
 };
 
 } // namespace refrain::sim
