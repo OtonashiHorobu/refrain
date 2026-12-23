@@ -243,9 +243,12 @@ struct region_file::impl {
         metadata.crc32c = data::crc32c(frame);
         metadata.uncompressed = static_cast<std::uint32_t>(uncompressed_size);
         metadata.generation = generation + 1;
+        // A rewrite replaces the live record of its slot.
+        if (entries[slot].empty()) {
+            ++record_count;
+        }
         entries[slot] = metadata;
         data_tail = offset + padded.size();
-        ++record_count;
         dirty = true;
         return status_ok();
     }
@@ -528,10 +531,15 @@ auto region_file::close() -> status {
     if (impl_ == nullptr) {
         return status_ok();
     }
-    auto committed{impl_->commit()};
+    // The pending index exists only in this handle. Dropping it after a failed
+    // commit would lose the appended records and leave the owner with a closed
+    // handle, so the handle stays usable and the caller can retry.
+    if (auto committed{impl_->commit()}; !committed) {
+        return committed;
+    }
     impl_->file = platform::file::random_access_file{};
     impl_.reset();
-    return committed;
+    return status_ok();
 }
 
 auto region_file::compact() -> result<region_stats> {

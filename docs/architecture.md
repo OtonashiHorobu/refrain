@@ -232,10 +232,15 @@ itself must be collision-free as well: a request whose player box overlaps a
 solid block is rejected even when the sweep stops within the position
 tolerance, so an accepted report can never become the next report's anchor
 inside a wall. The runtime answers a rejected request with a teleport back to
-the authoritative position, and the client's acknowledgement of that teleport
-is adopted without a second validation. A provider-owned simulation keeps its
-own movement rules; the runtime then only projects the reported position for
-visibility and chunk streaming.
+the authoritative position. The client's acknowledgement has to carry the id of
+the last teleport. In the default vanilla policy the server snaps the player to
+the position it sent and runs the reported position and rotation through the
+same movement validator as a regular move, so a forged acknowledgement is
+corrected like any other rejected movement. The optional hardened policy
+(`teleport_confirmation = "hardened"` in `network.toml`) keeps the server-sent
+position and ignores the reported position, adopting only the reported view
+angle. A provider-owned simulation keeps its own movement rules; the runtime
+then only projects the reported position for visibility and chunk streaming.
 
 A record owned by a network connection is client-driven: the simulation only
 applies its validated requests and never predicts its motion between reports.

@@ -126,9 +126,10 @@ struct section {
     std::vector<block_state_id> blocks{};
     storage_section base{};
     /// Set by a runtime edit; cleared only after the chunk snapshot is safely
-    /// written. `encode_chunk()` rebuilds only dirty sections and copies the
-    /// decoded record of clean ones verbatim; the chunk record itself is still
-    /// written as one unit (no record-level delta yet).
+    /// written. `encode_chunk()` copies the decoded record of a clean section
+    /// verbatim and rebuilds a section that is dirty or has no such record;
+    /// the chunk record itself is still written as one unit (no record-level
+    /// delta yet).
     bool dirty{false};
 };
 
@@ -170,7 +171,8 @@ struct snapshot_entry {
 };
 
 /// A loaded chunk column. `storage` is the original decoded record; it keeps
-/// heightmaps/light/block entities/extensions intact across a runtime edit.
+/// heightmaps/light/block entities/extensions intact across a runtime edit. A
+/// section record is dropped from it once an edit of that section is written.
 struct chunk {
     chunk_pos pos{};
     std::int32_t y_pos{0};
@@ -412,7 +414,8 @@ class world {
 
     /// Clear dirty flags for a successfully written batch. Must run on the sim
     /// thread (it mutates the runtime chunks); a newer edit keeps its revision
-    /// and stays dirty for the next snapshot.
+    /// and stays dirty for the next snapshot. Decoded records that the written
+    /// edits replaced are dropped, so a later save cannot bring them back.
     void mark_clean(std::span<const snapshot_entry> snapshot) noexcept;
 
     /// Compact the aux object store and blob store (all dimensions).

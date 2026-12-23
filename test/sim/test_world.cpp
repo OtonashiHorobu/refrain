@@ -268,6 +268,66 @@ namespace world = refrain::world;
         fs::remove_all(directory, error);
     };
 
+    "sim/an edit survives a later save of another section"_test = [] {
+        const auto directory{scratch_directory()};
+        {
+            auto store{world::world_store::create(directory.string())};
+            expect(store.has_value());
+            if (!store) {
+                return;
+            }
+            auto chunk{make_chunk()};
+            auto upper{chunk.sections.front()};
+            upper.y = 1;
+            chunk.sections.push_back(std::move(upper));
+            expect(
+                store->write_chunk(world::chunk_pos{0, 0}, chunk).has_value());
+            expect(store->commit().has_value());
+        }
+        constexpr refrain::sim::block_pos lower_block{0, 2, 3};
+        constexpr refrain::sim::block_pos upper_block{0, 18, 3};
+        {
+            auto runtime{refrain::sim::world::open(directory.string())};
+            expect(runtime.has_value());
+            if (!runtime) {
+                return;
+            }
+            expect(runtime->ensure_chunk({0, 0}).has_value());
+            const auto dirt{runtime->registry().intern("minecraft:dirt")};
+            // The second save finds the lower section clean. It must write the
+            // section as the first save left it, not as it was loaded.
+            for (const auto &pos : {lower_block, upper_block}) {
+                expect(runtime->set_block(pos, dirt).has_value());
+                const auto pending{runtime->snapshot_pending()};
+                expect(pending.size() == 1U);
+                auto written{runtime->write_pending(pending)};
+                expect(written.has_value());
+                if (!written) {
+                    return;
+                }
+                runtime->mark_clean(*written);
+                expect(runtime->snapshot_pending().empty());
+            }
+        }
+        {
+            auto reopened{refrain::sim::world::open(directory.string())};
+            expect(reopened.has_value());
+            if (!reopened) {
+                return;
+            }
+            expect(reopened->ensure_chunk({0, 0}).has_value());
+            const auto dirt{reopened->registry().find("minecraft:dirt")};
+            expect(dirt.has_value());
+            if (!dirt) {
+                return;
+            }
+            expect(reopened->block_at(lower_block) == *dirt);
+            expect(reopened->block_at(upper_block) == *dirt);
+        }
+        std::error_code error;
+        fs::remove_all(directory, error);
+    };
+
     "sim/flush reuses clean section records and rewrites dirty ones"_test = [] {
         const auto directory{scratch_directory()};
         {

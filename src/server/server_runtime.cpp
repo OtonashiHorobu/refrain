@@ -1118,27 +1118,45 @@ auto run_server(const server_run_options &options,
         }
     };
     network_inputs.teleport_confirm =
-        [&players, &views, view_distance, &world,
-         &mining](const refrain::net::teleport_confirm_event &event) {
-            // The reported position becomes the authoritative record and a
-            // chunk coordinate below. A non-finite component or a position
-            // outside the addressable world has no valid conversion, so the
-            // confirmation is dropped before anything is written. The network
-            // layer disconnects such a client before this callback runs; a
-            // transport provider or an embedding can still deliver the event.
+        [&players, &views, view_distance, &world, &mining,
+         &active_listener](const refrain::net::teleport_confirm_event &event) {
+            const auto update_view =
+                [&views, view_distance](std::uint64_t connection,
+                                        const sim::player_state &record) {
+                    static_cast<void>(views.update(
+                        connection, view_chunk(record.x), view_chunk(record.z),
+                        std::min(record.view_distance, view_distance)));
+                };
+            // The server pose is the snap anchor and a chunk coordinate
+            // below, so a non-finite component or a position outside the
+            // addressable world has no valid conversion. The reported
+            // rotation is adopted by both policies, so it must be finite as
+            // well; the reported position is validated as movement in the
+            // default vanilla mode instead of being checked here.
             if (!finite_position(event.x, event.y, event.z, event.yaw,
                                  event.pitch) ||
                 !addressable_position(event.x, event.y, event.z)) {
                 log_net.warn(
                     "refused the teleport confirmation of connection {} "
-                    "because the reported position is not finite or outside "
-                    "the world",
+                    "because the server position is not finite or outside the "
+                    "world",
+                    event.connection);
+                return;
+            }
+            if (!std::isfinite(event.reported_yaw) ||
+                !std::isfinite(event.reported_pitch)) {
+                log_net.warn(
+                    "refused the teleport confirmation of connection {} "
+                    "because the reported rotation is not finite",
                     event.connection);
                 return;
             }
             if (mining) {
                 mining->reset(event.connection);
             }
+            const auto hardened{
+                event.mode ==
+                refrain::net::teleport_confirmation_mode::hardened};
             if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
                 if (auto *record{sim_level->players().find_by_connection(
                         event.connection)};
@@ -1155,16 +1173,77 @@ auto run_server(const server_run_options &options,
                     record->has_move_request = false;
                     record->fall_distance = 0.0;
                     record->ground_y = event.y;
-                    static_cast<void>(views.update(
-                        event.connection, view_chunk(record->x),
-                        view_chunk(record->z),
-                        std::min(record->view_distance, view_distance)));
+                    if (hardened) {
+                        // Keep the server-sent position and the client's view
+                        // angle; the reported position never reaches the
+                        // authoritative record.
+                        record->yaw = event.reported_yaw;
+                        record->pitch = event.reported_pitch;
+                        update_view(event.connection, *record);
+                        return;
+                    }
+                    // Vanilla mode: the acknowledgement ends the handshake
+                    // at the server-sent position and then reports a movement
+                    // from that position. The shared movement validator
+                    // accepts a reachable delta or rejects it with a fresh
+                    // corrective teleport.
+                    const auto verdict{sim_level->submit_player_move(
+                        *record, sim::player_move_request{
+                                     .x = event.reported_x,
+                                     .y = event.reported_y,
+                                     .z = event.reported_z,
+                                     .yaw = event.reported_yaw,
+                                     .pitch = event.reported_pitch,
+                                     .on_ground = false,
+                                 })};
+                    if (verdict == sim::player_move_verdict::corrected) {
+                        const auto target_yaw{
+                            sim::wrap_degrees(event.reported_yaw)};
+                        const auto target_pitch{
+                            sim::wrap_degrees(event.reported_pitch)};
+                        log_net.debug(
+                            "rejected the teleport confirmation position of "
+                            "connection {} at ({:.3f}, {:.3f}, {:.3f}) and "
+                            "sent the position ({:.3f}, {:.3f}, {:.3f}) back",
+                            event.connection, event.reported_x,
+                            event.reported_y, event.reported_z, record->x,
+                            record->y, record->z);
+                        record->yaw = target_yaw;
+                        record->pitch = target_pitch;
+                        if (active_listener != nullptr) {
+                            active_listener->teleport_player(
+                                event.connection, record->x, record->y,
+                                record->z, target_yaw, target_pitch);
+                        }
+                    }
+                    update_view(event.connection, *record);
                 }
                 return;
             }
-            static_cast<void>(players.update_position(event.connection, event.x,
-                                                      event.y, event.z,
-                                                      event.yaw, event.pitch));
+            // A provider-owned simulation keeps its own movement rules; the
+            // runtime projects the pose the selected policy exposes.
+            if (hardened) {
+                static_cast<void>(players.update_position(
+                    event.connection, event.x, event.y, event.z,
+                    event.reported_yaw, event.reported_pitch));
+                return;
+            }
+            if (finite_position(event.reported_x, event.reported_y,
+                                event.reported_z, event.reported_yaw,
+                                event.reported_pitch) &&
+                addressable_position(event.reported_x, event.reported_y,
+                                     event.reported_z)) {
+                static_cast<void>(players.update_position(
+                    event.connection, event.reported_x, event.reported_y,
+                    event.reported_z, event.reported_yaw,
+                    event.reported_pitch));
+            } else {
+                log_net.warn(
+                    "refused the teleport confirmation of connection {} "
+                    "because the reported position is not finite or outside "
+                    "the world",
+                    event.connection);
+            }
         };
     network_inputs.view_distance =
         [&players, &views,

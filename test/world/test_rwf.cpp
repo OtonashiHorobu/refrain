@@ -5,6 +5,8 @@
 #include <refrain/data/checksum.hpp>
 #include <refrain/world/rwf.hpp>
 
+#include "support/blocked_file_writes.hpp"
+
 #include <boost/ut.hpp>
 
 #include <fmt/format.h>
@@ -184,6 +186,66 @@ suite rwf_containers = [] {
         expect(static_cast<bool>(stored));
         expect(*stored == to_bytes("payload 3"));
         expect(reopened->stats()->garbage_bytes > 0U);
+    };
+
+    "region_stats_count_a_rewritten_chunk_once"_test = [] {
+        const temp_directory directory;
+        const auto path{directory.file("r.0.0.rfw")};
+        auto region{region_file::create(path, {.x = 0, .z = 0})};
+        expect(static_cast<bool>(region));
+        if (!region) {
+            return;
+        }
+        for (int version{0}; version < 5; ++version) {
+            expect(static_cast<bool>(
+                region->write({.x = 0, .z = 0}, chunk_status::full,
+                              to_bytes("payload " + std::to_string(version)))));
+        }
+        expect(static_cast<bool>(region->write(
+            {.x = 1, .z = 0}, chunk_status::full, to_bytes("neighbor"))));
+        expect(region->stats()->chunks == 2U);
+        expect(static_cast<bool>(region->close()));
+        auto reopened{region_file::load(path, {.x = 0, .z = 0})};
+        expect(static_cast<bool>(reopened));
+        if (reopened) {
+            expect(reopened->stats()->chunks == 2U);
+        }
+    };
+
+    "region_close_keeps_pending_records_after_a_failed_commit"_test = [] {
+        if (!refrain::test::blocked_file_writes::supported) {
+            return;
+        }
+        const temp_directory directory;
+        const auto path{directory.file("r.0.0.rfw")};
+        auto region{region_file::create(path, {.x = 0, .z = 0})};
+        expect(static_cast<bool>(region));
+        if (!region) {
+            return;
+        }
+        const chunk_pos pos{.x = 3, .z = 7};
+        const auto payload{to_bytes("pending chunk")};
+        expect(
+            static_cast<bool>(region->write(pos, chunk_status::full, payload)));
+        {
+            const refrain::test::blocked_file_writes blocked{};
+            expect(blocked.active());
+            expect(!region->close());
+        }
+        expect(region->valid());
+        expect(static_cast<bool>(region->close()));
+        expect(!region->valid());
+
+        auto reopened{region_file::load(path, {.x = 0, .z = 0})};
+        expect(static_cast<bool>(reopened));
+        if (!reopened) {
+            return;
+        }
+        const auto stored{reopened->read(pos)};
+        expect(static_cast<bool>(stored));
+        if (stored) {
+            expect(static_cast<bool>(*stored == payload));
+        }
     };
 
     "region_compresses_repetitive_payload"_test = [] {

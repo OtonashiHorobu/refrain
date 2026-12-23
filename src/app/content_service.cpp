@@ -1050,29 +1050,6 @@ auto run_content_verify(const content_verify_options &options) -> int {
     return 0;
 }
 
-/// GC roots supplied by the caller: every installed-mod receipt's
-/// `files[].blake3` digest (one vector element per file, duplicates included).
-/// Receipts are a mod-layer concept, so `data::collect_garbage` only receives
-/// the resulting digests.
-[[nodiscard]] auto load_receipt_roots(std::string_view store)
-    -> refrain::result<std::vector<data::digest32>> {
-    std::vector<data::digest32> roots;
-    auto paths{mod::list_receipt_paths(store)};
-    if (!paths) {
-        return std::unexpected{paths.error()};
-    }
-    for (const auto &path : *paths) {
-        auto receipt{mod::read_receipt(path)};
-        if (!receipt) {
-            return std::unexpected{receipt.error()};
-        }
-        for (const auto &file : receipt->files) {
-            roots.push_back(file.blake3);
-        }
-    }
-    return roots;
-}
-
 auto run_content_gc(const content_gc_options &options) -> int {
     if (auto status{validate_content_store(options.store, "content gc")};
         !status) {
@@ -1118,7 +1095,7 @@ auto run_content_gc(const content_gc_options &options) -> int {
     // fails closed here, before any table or blob is touched. Reading
     // the receipts under the lock makes the snapshot consistent with the
     // writers that share it.
-    auto extra_roots{load_receipt_roots(options.store)};
+    auto extra_roots{mod::collect_receipt_roots(options.store)};
     if (!extra_roots) {
         return report_error(extra_roots.error());
     }

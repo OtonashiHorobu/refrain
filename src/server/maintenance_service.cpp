@@ -205,16 +205,22 @@ class gc_delete_worker {
 
     [[nodiscard]] auto queue_mutex() -> std::mutex & { return mutex_; }
 
-    /// Wake the worker after an enqueue. Takes no lock, so it is safe while
-    /// the caller holds `queue_mutex()`.
+    /// Wake the worker after an enqueue. Takes no lock; the caller must hold
+    /// `queue_mutex()`, or the worker can miss the notification.
     void notify() noexcept {
         wake_requested_.store(true, std::memory_order_release);
         condition_.notify_one();
     }
 
     void stop() noexcept {
-        if (stopping_.exchange(true, std::memory_order_acq_rel)) {
-            return;
+        {
+            // The flag changes under the mutex the worker waits with. Without
+            // it the worker can read the flag, miss this notification and then
+            // block, and the join below never returns.
+            const std::lock_guard lock{mutex_};
+            if (stopping_.exchange(true, std::memory_order_acq_rel)) {
+                return;
+            }
         }
         condition_.notify_all();
         if (thread_.joinable()) {
@@ -314,14 +320,16 @@ auto run_content_gc(const server_run_options &options, gc_delete_worker *worker)
         log_content.debug("skipped garbage collection because no index exists");
         return refrain::status_ok();
     }
-    auto receipts{refrain::mod::list_receipt_paths(options.content_store)};
-    if (!receipts) {
-        log_content.error("failed to scan install receipts: {}",
-                          receipts.error().message);
+    // An unreadable receipt stops the run: its files would lose their only
+    // root and an apply run would delete installed content.
+    auto receipt_roots{
+        refrain::mod::collect_receipt_roots(options.content_store)};
+    if (!receipt_roots) {
+        log_content.error("failed to read the install receipts: {}",
+                          receipt_roots.error().message);
         return std::unexpected{refrain::make_error(
-            refrain::error_code::io_error,
-            fmt::format("content-gc: receipt scan failed: {}",
-                        receipts.error().message))};
+            receipt_roots.error().code,
+            fmt::format("content-gc: {}", receipt_roots.error().message))};
     }
     refrain::data::gc_options gc{};
     gc.apply = options.content_gc_apply;
@@ -332,17 +340,7 @@ auto run_content_gc(const server_run_options &options, gc_delete_worker *worker)
     // drains it; the tick thread never unlinks. dry-run: apply stays false, so
     // nothing is enqueued or deleted (defer_deletes is irrelevant).
     gc.defer_deletes = options.content_gc_apply;
-    for (const auto &path : *receipts) {
-        auto receipt{refrain::mod::read_receipt(path)};
-        if (!receipt) {
-            log_content.error("failed to read the install receipt '{}': {}",
-                              path, receipt.error().message);
-            continue;
-        }
-        for (const auto &file : receipt->files) {
-            gc.extra_roots.push_back(file.blake3);
-        }
-    }
+    gc.extra_roots = std::move(*receipt_roots);
     auto report{refrain::data::collect_garbage(
         options.content_store, gc,
         [](std::string_view line) { log_content.info("{}", line); })};
