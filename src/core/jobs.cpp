@@ -412,6 +412,10 @@ void executor::shutdown() {
     // dangling `&fn` behind.
     state.shutdown_complete.store(true, std::memory_order_release);
     for (auto &waiter : waiters) {
+        // Notify under the waiter's mutex: a caller that evaluated its
+        // predicate before the store above but has not blocked yet would miss
+        // an unlocked notification and wait forever.
+        std::lock_guard lock{waiter->mutex};
         waiter->cv.notify_all();
     }
 }

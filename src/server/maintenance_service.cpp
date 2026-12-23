@@ -205,16 +205,22 @@ class gc_delete_worker {
 
     [[nodiscard]] auto queue_mutex() -> std::mutex & { return mutex_; }
 
-    /// Wake the worker after an enqueue. Takes no lock, so it is safe while
-    /// the caller holds `queue_mutex()`.
+    /// Wake the worker after an enqueue. Takes no lock; the caller must hold
+    /// `queue_mutex()`, or the worker can miss the notification.
     void notify() noexcept {
         wake_requested_.store(true, std::memory_order_release);
         condition_.notify_one();
     }
 
     void stop() noexcept {
-        if (stopping_.exchange(true, std::memory_order_acq_rel)) {
-            return;
+        {
+            // The flag changes under the mutex the worker waits with. Without
+            // it the worker can read the flag, miss this notification and then
+            // block, and the join below never returns.
+            const std::lock_guard lock{mutex_};
+            if (stopping_.exchange(true, std::memory_order_acq_rel)) {
+                return;
+            }
         }
         condition_.notify_all();
         if (thread_.joinable()) {
