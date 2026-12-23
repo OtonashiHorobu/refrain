@@ -580,7 +580,7 @@ const suite loader_bootstrap_tests = [] {
             expect(state.payload == expected);
             expect(state.last_package_root ==
                    (fs::path{*store_root} / "mods" / std::string{guest_mod_id})
-                       .string());
+                       .generic_string());
 
             expect(host.mods().size() == 2U);
             if (host.mods().size() == 2U) {
