@@ -317,7 +317,12 @@ auto structure_generator::generate(const chunk_pos &pos)
         }
     }
     auto *center = chunks[4].get();
-    chunk_region region{*center, 1};
+    chunk_region region{*center,
+                        1,
+                        {.min_x = pos.x - 1,
+                         .max_x = pos.x + 1,
+                         .min_z = pos.z - 1,
+                         .max_z = pos.z + 1}};
     for (std::size_t index = 0; index < chunks.size(); ++index) {
         if (chunks[index].get() != center) {
             region.attach(*chunks[index]);

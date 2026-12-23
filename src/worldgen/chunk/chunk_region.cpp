@@ -4,6 +4,7 @@
 
 #include <refrain/worldgen/chunk/chunk_region.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 
@@ -18,11 +19,27 @@ constexpr auto floor_div16(jint value) -> jint {
 } // namespace
 
 chunk_region::chunk_region(proto_chunk &center, jint write_radius)
-    : center_{&center}, origin_x_{center.chunk_x()},
-      origin_z_{center.chunk_z()},
+    : chunk_region{center,
+                   write_radius,
+                   {.min_x = center.chunk_x() - 2,
+                    .max_x = center.chunk_x() + 2,
+                    .min_z = center.chunk_z() - 2,
+                    .max_z = center.chunk_z() + 2}} {}
+
+chunk_region::chunk_region(proto_chunk &center, jint write_radius,
+                           const window_rect &window)
+    : center_{&center}, min_x_{window.min_x}, max_x_{window.max_x},
+      min_z_{window.min_z}, max_z_{window.max_z},
+      depth_{window.max_z - window.min_z + 1},
       write_center_{.x = center.chunk_x(), .z = center.chunk_z()},
-      write_radius_{write_radius} {
-    chunks_[slot({.x = center.chunk_x(), .z = center.chunk_z()})] = &center;
+      write_radius_{write_radius},
+      chunks_(static_cast<std::size_t>(window.max_x - window.min_x + 1) *
+                  static_cast<std::size_t>(depth_),
+              nullptr),
+      read_only_(static_cast<std::size_t>(window.max_x - window.min_x + 1) *
+                     static_cast<std::size_t>(depth_),
+                 0) {
+    set({.x = center.chunk_x(), .z = center.chunk_z()}, &center, false);
 }
 
 void chunk_region::set_write_focus(const chunk_pos &center, jint radius) {
@@ -31,46 +48,82 @@ void chunk_region::set_write_focus(const chunk_pos &center, jint radius) {
 }
 
 void chunk_region::attach(proto_chunk &chunk) {
-    const auto at = slot({.x = chunk.chunk_x(), .z = chunk.chunk_z()});
-    if (at == window_size) {
-        return;
-    }
-    chunks_[at] = &chunk;
-    read_only_[at] = 0;
+    set({.x = chunk.chunk_x(), .z = chunk.chunk_z()}, &chunk, false);
 }
 
 void chunk_region::attach_read_only(proto_chunk &chunk) {
-    const auto at = slot({.x = chunk.chunk_x(), .z = chunk.chunk_z()});
-    if (at == window_size) {
-        return;
-    }
-    chunks_[at] = &chunk;
-    read_only_[at] = 1;
+    set({.x = chunk.chunk_x(), .z = chunk.chunk_z()}, &chunk, true);
 }
 
 auto chunk_region::read_only(const chunk_pos &pos) const -> bool {
     const auto at = slot(pos);
-    return at != window_size && read_only_[at] != 0;
+    return at != out_of_window && read_only_[at] != 0;
+}
+
+auto chunk_region::contains(const chunk_pos &pos) const noexcept -> bool {
+    return pos.x >= min_x_ && pos.x <= max_x_ && pos.z >= min_z_ &&
+           pos.z <= max_z_;
 }
 
 auto chunk_region::slot(const chunk_pos &pos) const noexcept -> std::size_t {
-    const auto dx = static_cast<std::int64_t>(pos.x) - origin_x_;
-    const auto dz = static_cast<std::int64_t>(pos.z) - origin_z_;
-    if (dx < -window_radius || dx > window_radius || dz < -window_radius ||
-        dz > window_radius) {
-        return window_size;
+    if (!contains(pos)) {
+        return out_of_window;
     }
-    return static_cast<std::size_t>((dx + window_radius) * window_side +
-                                    (dz + window_radius));
+    return static_cast<std::size_t>(static_cast<std::int64_t>(pos.x) - min_x_) *
+               static_cast<std::size_t>(depth_) +
+           static_cast<std::size_t>(static_cast<std::int64_t>(pos.z) - min_z_);
 }
 
 auto chunk_region::entry_at(const chunk_pos &pos) const noexcept
     -> window_entry {
     const auto at = slot(pos);
-    if (at == window_size) {
+    if (at == out_of_window) {
         return {};
     }
     return {.chunk = chunks_[at], .read_only = read_only_[at] != 0};
+}
+
+void chunk_region::include(const chunk_pos &pos) {
+    if (contains(pos)) {
+        return;
+    }
+    const jint new_min_x = std::min(min_x_, pos.x);
+    const jint new_max_x = std::max(max_x_, pos.x);
+    const jint new_min_z = std::min(min_z_, pos.z);
+    const jint new_max_z = std::max(max_z_, pos.z);
+    const auto new_depth = static_cast<std::int64_t>(new_max_z) - new_min_z + 1;
+    const auto count =
+        (static_cast<std::int64_t>(new_max_x) - new_min_x + 1) * new_depth;
+    std::vector<proto_chunk *> new_chunks(static_cast<std::size_t>(count),
+                                          nullptr);
+    std::vector<std::uint8_t> new_read_only(static_cast<std::size_t>(count), 0);
+    for (std::int64_t x = min_x_; x <= max_x_; ++x) {
+        for (std::int64_t z = min_z_; z <= max_z_; ++z) {
+            const auto from = static_cast<std::size_t>(x - min_x_) *
+                                  static_cast<std::size_t>(depth_) +
+                              static_cast<std::size_t>(z - min_z_);
+            const auto to = static_cast<std::size_t>(x - new_min_x) *
+                                static_cast<std::size_t>(new_depth) +
+                            static_cast<std::size_t>(z - new_min_z);
+            new_chunks[to] = chunks_[from];
+            new_read_only[to] = read_only_[from];
+        }
+    }
+    min_x_ = new_min_x;
+    max_x_ = new_max_x;
+    min_z_ = new_min_z;
+    max_z_ = new_max_z;
+    depth_ = static_cast<jint>(new_depth);
+    chunks_ = std::move(new_chunks);
+    read_only_ = std::move(new_read_only);
+}
+
+void chunk_region::set(const chunk_pos &pos, proto_chunk *chunk,
+                       bool is_read_only) {
+    include(pos);
+    const auto at = slot(pos);
+    chunks_[at] = chunk;
+    read_only_[at] = is_read_only ? 1U : 0U;
 }
 
 auto chunk_region::find(const chunk_pos &pos) const -> proto_chunk * {
