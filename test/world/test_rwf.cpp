@@ -356,6 +356,124 @@ suite rwf_containers = [] {
         expect(!region->contains(pos));
     };
 
+    "region_append_rejects_a_record_past_the_file_limit"_test = [] {
+        const temp_directory directory;
+        const auto path{directory.file("near-limit.0.0.rfw")};
+        {
+            auto created{region_file::create(path, {.x = 0, .z = 0})};
+            expect(static_cast<bool>(created));
+            if (!created) {
+                return;
+            }
+            expect(static_cast<bool>(created->close()));
+        }
+        // Put the data tail eight bytes below the bound without allocating a
+        // 4 GiB region: patch the header tail and recompute its checksum.
+        // Every record frame is at least 32 bytes, so the next append must be
+        // rejected before it can touch the file or the index.
+        const auto tail{static_cast<std::uint64_t>(rwf::max_region_file_bytes) -
+                        8U};
+        {
+            auto bytes{read_whole(path)};
+            expect(bytes.size() >= 4096U);
+            for (std::size_t byte{0}; byte < 8U; ++byte) {
+                bytes[40U + byte] =
+                    static_cast<char>((tail >> (8U * byte)) & 0xFFU);
+            }
+            std::array<std::byte, 4096> header{};
+            std::memcpy(header.data(), bytes.data(), header.size());
+            std::memset(header.data() + 36, 0, 4);
+            const auto crc{refrain::data::crc32c(header)};
+            std::memcpy(bytes.data() + 36, &crc, 4);
+            write_whole(path, bytes);
+        }
+        auto region{region_file::load(path, {.x = 0, .z = 0})};
+        expect(static_cast<bool>(region));
+        if (!region) {
+            return;
+        }
+        const auto before{region->stats()};
+        expect(static_cast<bool>(before));
+        if (!before) {
+            return;
+        }
+        expect(before->data_tail == tail);
+        const auto file_before{read_whole(path)};
+        const chunk_pos pos{.x = 4, .z = 5};
+        const auto payload{to_bytes(std::string(128, 'n'))};
+        const auto rejected{region->write(pos, chunk_status::full, payload)};
+        expect(!rejected);
+        if (!rejected) {
+            expect(rejected.error().code ==
+                   refrain::error_code::invalid_argument);
+            expect(rejected.error().message.find(std::to_string(
+                       rwf::max_region_file_bytes)) != std::string::npos);
+            expect(rejected.error().message.find("region file limit") !=
+                   std::string::npos);
+        }
+        const auto after{region->stats()};
+        expect(static_cast<bool>(after));
+        if (after) {
+            expect(after->data_tail == before->data_tail);
+            expect(after->chunks == before->chunks);
+            expect(after->live_bytes == before->live_bytes);
+            expect(after->garbage_bytes == before->garbage_bytes);
+            expect(after->generation == before->generation);
+        }
+        expect(!region->contains(pos));
+        expect(region->entries()[region_file::slot_for(pos)].empty());
+        expect(read_whole(path) == file_before);
+        // Nothing was made dirty, so commit leaves the bytes untouched too.
+        expect(static_cast<bool>(region->commit()));
+        expect(read_whole(path) == file_before);
+    };
+
+    "region_load_and_fsck_reject_files_past_the_file_limit"_test = [] {
+        const temp_directory directory;
+        const auto path{directory.file("oversize.0.0.rfw")};
+        {
+            auto created{region_file::create(path, {.x = 0, .z = 0})};
+            expect(static_cast<bool>(created));
+            if (!created) {
+                return;
+            }
+            expect(static_cast<bool>(created->close()));
+        }
+        // Sparse extension: the logical size exceeds the bound without
+        // allocating the bytes.
+        std::error_code error;
+        fs::resize_file(
+            path, static_cast<std::uintmax_t>(rwf::max_region_file_bytes) + 1U,
+            error);
+        expect(!error) << "cannot create the sparse oversized region";
+        if (error) {
+            return;
+        }
+        const auto loaded{region_file::load(path, {.x = 0, .z = 0})};
+        expect(!loaded);
+        if (!loaded) {
+            expect(loaded.error().code == refrain::error_code::parse_error);
+            expect(loaded.error().message.find(std::to_string(
+                       rwf::max_region_file_bytes)) != std::string::npos);
+        }
+        const auto checked{rwf::check_region(path, {.x = 0, .z = 0}, false)};
+        expect(!checked);
+        if (!checked) {
+            expect(checked.error().code == refrain::error_code::parse_error);
+        }
+        // Exactly at the bound is allowed; only larger files are rejected.
+        fs::resize_file(path,
+                        static_cast<std::uintmax_t>(rwf::max_region_file_bytes),
+                        error);
+        expect(!error);
+        auto at_limit{region_file::load(path, {.x = 0, .z = 0})};
+        expect(static_cast<bool>(at_limit));
+        if (at_limit) {
+            expect(at_limit->stats()->chunks == 0U);
+            expect(static_cast<bool>(at_limit->close()));
+        }
+    };
+
     "region_default_level_uses_region_options"_test = [] {
         const temp_directory directory;
         const auto default_path{directory.file("default.0.0.rfw")};

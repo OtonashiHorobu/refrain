@@ -454,13 +454,23 @@ struct world_store::impl {
         return dictionary.get();
     }
 
-    std::map<std::pair<std::int32_t, std::int32_t>, rwf::region_file> regions;
+    struct open_region {
+        rwf::region_file handle;
+        std::uint64_t last_used{0};
+    };
+
+    /// Open region handles in position order. Every access advances
+    /// `last_used`; eviction picks the least recently used handle and breaks
+    /// ties on the map key (the region position) so runs stay deterministic.
+    std::map<std::pair<std::int32_t, std::int32_t>, open_region> regions;
+    std::uint64_t region_use_clock{0};
 
     [[nodiscard]] auto region_for(std::int32_t x, std::int32_t z, bool create)
         -> result<rwf::region_file *> {
         const auto key{std::pair{x, z}};
         if (const auto found{regions.find(key)}; found != regions.end()) {
-            return &found->second;
+            found->second.last_used = ++region_use_clock;
+            return &found->second.handle;
         }
         const auto path{region_path(overworld_root, x, z)};
         if (!create && !core::io::exists(path)) {
@@ -496,15 +506,26 @@ struct world_store::impl {
         // pointer immediately; eviction happens only on the next open.
         while (regions.size() >= max_open_regions) {
             auto victim{regions.begin()};
-            if (auto closed{victim->second.close()}; !closed) {
+            for (auto candidate{regions.begin()}; candidate != regions.end();
+                 ++candidate) {
+                if (candidate->second.last_used < victim->second.last_used ||
+                    (candidate->second.last_used == victim->second.last_used &&
+                     candidate->first < victim->first)) {
+                    victim = candidate;
+                }
+            }
+            if (auto closed{victim->second.handle.close()}; !closed) {
+                // Keep the victim cached so a later open can retry the close
+                // once the cause clears.
                 return std::unexpected{closed.error()};
             }
             regions.erase(victim);
         }
         const auto [position, inserted] =
-            regions.emplace(key, std::move(*opened));
+            regions.emplace(key, open_region{.handle = std::move(*opened),
+                                             .last_used = ++region_use_clock});
         static_cast<void>(inserted);
-        return &position->second;
+        return &position->second.handle;
     }
 
     /// Encode and append one chunk. An empty `level` keeps the level the
@@ -560,9 +581,9 @@ struct world_store::impl {
                 palette_dirty = false;
             }
         }
-        for (auto &[key, region] : regions) {
+        for (auto &[key, cached] : regions) {
             static_cast<void>(key);
-            if (auto status{region.commit()}; !status) {
+            if (auto status{cached.handle.commit()}; !status) {
                 return status;
             }
         }
@@ -1224,7 +1245,8 @@ auto world_store::compact_regions(std::uint64_t min_bytes, unsigned min_percent)
 
     std::set<std::string> open_paths{};
     std::size_t compacted{0};
-    for (auto &[key, region] : impl_->regions) {
+    for (auto &[key, cached] : impl_->regions) {
+        auto &region{cached.handle};
         open_paths.insert(
             region_path(impl_->overworld_root, key.first, key.second));
         auto stats{region.stats()};

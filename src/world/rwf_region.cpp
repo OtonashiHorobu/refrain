@@ -232,9 +232,24 @@ struct region_file::impl {
                                      std::span<const std::byte> frame,
                                      std::size_t uncompressed_size,
                                      region_entry metadata) -> status {
-        std::vector<std::byte> padded{frame.begin(), frame.end()};
-        padded.resize(static_cast<std::size_t>(align_up(padded.size(), 8)));
+        const auto padded_size{align_up(frame.size(), 8)};
         const auto offset{data_tail};
+        // The file may never grow past its documented bound: opening and fsck
+        // reject a larger file outright. Check the padded stored frame (the
+        // bytes actually written at the tail) before touching the file or the
+        // index, so a rejected append leaves no partial record behind.
+        if (offset > max_region_file_bytes ||
+            padded_size > max_region_file_bytes - offset) {
+            return failing(
+                error_code::invalid_argument,
+                fmt::format("region ({}, {}) slot {} record of {} bytes at "
+                            "offset {} would exceed the {} byte region file "
+                            "limit",
+                            options.x, options.z, slot, padded_size, offset,
+                            max_region_file_bytes));
+        }
+        std::vector<std::byte> padded{frame.begin(), frame.end()};
+        padded.resize(static_cast<std::size_t>(padded_size));
         if (auto written{file.write_at(offset, padded)}; !written) {
             return written;
         }
@@ -248,7 +263,7 @@ struct region_file::impl {
             ++record_count;
         }
         entries[slot] = metadata;
-        data_tail = offset + padded.size();
+        data_tail = offset + padded_size;
         dirty = true;
         return status_ok();
     }

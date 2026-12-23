@@ -5,6 +5,7 @@
 #include <refrain/core/error.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/data/nbt.hpp>
+#include <refrain/world/chunk_codec.hpp>
 #include <refrain/world/store.hpp>
 
 #include "support/blocked_file_writes.hpp"
@@ -565,4 +566,179 @@ suite world_store_gameplay = [] {
         }
         expect(!io::exists(meta_path(*store)));
     };
+};
+
+suite world_store_region_eviction = [] {
+    "region eviction follows least recent use"_test = [] {
+        constexpr std::int32_t region_width{32};
+        constexpr std::int32_t open_regions{64};
+        const temp_directory directory;
+        const auto root{directory.sub("world-lru")};
+        auto store{world::world_store::create(root)};
+        expect(static_cast<bool>(store));
+        if (!store) {
+            return;
+        }
+        world::chunk value{};
+        value.format_version = world::chunk_format_version;
+        value.status = world::chunk_status::full;
+        value.y_pos = 0;
+        world::section_record section{};
+        section.y = 0;
+        section.kind = world::section_kind::single_value;
+        section.bits_per_entry = 0;
+        section.block_count = static_cast<std::uint16_t>(world::section_volume);
+        section.biome_kind = world::section_kind::single_value;
+        section.biome_bits_per_entry = 0;
+        section.biome_palette.push_back("minecraft:plains");
+        section.palette.push_back(world::palette_entry{
+            .key = "minecraft:stone",
+            .count = static_cast<std::uint16_t>(world::section_volume),
+            .state = 0,
+        });
+        value.sections.push_back(std::move(section));
+        for (std::int32_t index{0}; index < open_regions; ++index) {
+            const auto written{
+                store->write_chunk({.x = index * region_width, .z = 0}, value)};
+            expect(static_cast<bool>(written)) << index;
+        }
+        // Touch region 0 so it becomes the most recently used one. Opening
+        // region 64 must then evict region 1 (the least recently used), not
+        // region 0 as a lowest-coordinate policy would.
+        auto touched{store->read_chunk({.x = 0, .z = 0})};
+        expect(static_cast<bool>(touched));
+        const auto written{store->write_chunk(
+            {.x = open_regions * region_width, .z = 0}, value)};
+        expect(static_cast<bool>(written));
+        const auto regions{root + "/dimensions/minecraft/overworld/regions/"};
+        {
+            auto evicted{world::rwf::region_file::load(regions + "1.0.rfw",
+                                                       {.x = 1, .z = 0})};
+            expect(static_cast<bool>(evicted));
+            if (evicted) {
+                expect(evicted->contains({.x = region_width, .z = 0}));
+                expect(static_cast<bool>(evicted->close()));
+            }
+        }
+        {
+            auto resident{world::rwf::region_file::load(regions + "0.0.rfw",
+                                                        {.x = 0, .z = 0})};
+            expect(static_cast<bool>(resident));
+            if (resident) {
+                // Region 0 stayed open and dirty: its first record has not
+                // been committed to the on-disk index yet.
+                expect(!resident->contains({.x = 0, .z = 0}));
+                expect(static_cast<bool>(resident->close()));
+            }
+        }
+        const auto committed{store->commit()};
+        expect(static_cast<bool>(committed))
+            << (committed ? std::string{} : committed.error().message);
+    };
+
+    "repeated access to a working set stays cached and evicts deterministically"_test =
+        [] {
+            constexpr std::int32_t region_width{32};
+            constexpr std::int32_t open_regions{64};
+            constexpr std::int32_t working_set{4};
+            constexpr std::int32_t extra_regions{open_regions + 4};
+            const auto build_chunk = [](std::int64_t stamp) {
+                world::chunk value{};
+                value.format_version = world::chunk_format_version;
+                value.status = world::chunk_status::full;
+                value.last_update = stamp;
+                value.y_pos = 0;
+                world::section_record section{};
+                section.y = 0;
+                section.kind = world::section_kind::single_value;
+                section.bits_per_entry = 0;
+                section.block_count =
+                    static_cast<std::uint16_t>(world::section_volume);
+                section.biome_kind = world::section_kind::single_value;
+                section.biome_bits_per_entry = 0;
+                section.biome_palette.push_back("minecraft:plains");
+                section.palette.push_back(world::palette_entry{
+                    .key = "minecraft:stone",
+                    .count = static_cast<std::uint16_t>(world::section_volume),
+                    .state = 0,
+                });
+                value.sections.push_back(std::move(section));
+                return value;
+            };
+            const auto scenario = [&](const std::string &root) {
+                std::vector<std::int64_t> observed;
+                auto store{world::world_store::create(root)};
+                expect(static_cast<bool>(store));
+                if (!store) {
+                    return observed;
+                }
+                const auto base{build_chunk(1)};
+                const auto updated{build_chunk(2)};
+                for (std::int32_t index{0}; index < open_regions; ++index) {
+                    expect(static_cast<bool>(store->write_chunk(
+                        {.x = index * region_width, .z = 0}, base)))
+                        << index;
+                }
+                const auto committed{store->commit()};
+                expect(static_cast<bool>(committed))
+                    << (committed ? std::string{} : committed.error().message);
+                for (std::int32_t index{0}; index < working_set; ++index) {
+                    expect(static_cast<bool>(store->write_chunk(
+                        {.x = index * region_width, .z = 0}, updated)))
+                        << index;
+                }
+                // Open more than the capacity while touching the working set
+                // in rotation. The working set must stay resident and dirty.
+                for (std::int32_t step{0}; step < extra_regions; ++step) {
+                    const auto hot{step % working_set};
+                    auto touched{
+                        store->read_chunk({.x = hot * region_width, .z = 0})};
+                    expect(static_cast<bool>(touched)) << step;
+                    if (touched) {
+                        expect(touched->last_update == 2) << step;
+                    }
+                    expect(static_cast<bool>(store->write_chunk(
+                        {.x = (open_regions + step) * region_width, .z = 0},
+                        base)))
+                        << step;
+                }
+                // Probe the on-disk state while the store still holds its
+                // dirty handles.
+                const auto regions{root +
+                                   "/dimensions/minecraft/overworld/regions/"};
+                for (std::int32_t index{0};
+                     index < open_regions + extra_regions; ++index) {
+                    auto loaded{world::rwf::region_file::load(
+                        regions + std::to_string(index) + ".0.rfw",
+                        {.x = index, .z = 0})};
+                    expect(static_cast<bool>(loaded)) << index;
+                    if (!loaded) {
+                        observed.push_back(-2);
+                        continue;
+                    }
+                    auto payload{
+                        loaded->read({.x = index * region_width, .z = 0})};
+                    if (!payload) {
+                        observed.push_back(-1);
+                        continue;
+                    }
+                    auto decoded{
+                        world::decode_chunk(*payload, &store->palette())};
+                    expect(static_cast<bool>(decoded)) << index;
+                    observed.push_back(decoded ? decoded->last_update : -2);
+                }
+                for (std::int32_t index{0}; index < working_set; ++index) {
+                    expect(observed[static_cast<std::size_t>(index)] == 1)
+                        << index;
+                }
+                return observed;
+            };
+            const temp_directory first;
+            const temp_directory second;
+            const auto first_state{scenario(first.sub("world-lru-a"))};
+            const auto second_state{scenario(second.sub("world-lru-b"))};
+            expect(first_state.size() ==
+                   static_cast<std::size_t>(open_regions + extra_regions));
+            expect(first_state == second_state);
+        };
 };
