@@ -1120,12 +1120,12 @@ auto run_server(const server_run_options &options,
     network_inputs.teleport_confirm =
         [&players, &views, view_distance, &world,
          &mining](const refrain::net::teleport_confirm_event &event) {
-            // The reported position becomes the authoritative record and a
+            // The event position becomes the authoritative record and a
             // chunk coordinate below. A non-finite component or a position
             // outside the addressable world has no valid conversion, so the
             // confirmation is dropped before anything is written. The network
-            // layer disconnects such a client before this callback runs; a
-            // transport provider or an embedding can still deliver the event.
+            // layer reports the position the server sent; a transport provider
+            // or an embedding can still deliver any other one.
             if (!finite_position(event.x, event.y, event.z, event.yaw,
                                  event.pitch) ||
                 !addressable_position(event.x, event.y, event.z)) {

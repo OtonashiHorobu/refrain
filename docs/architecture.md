@@ -232,8 +232,10 @@ itself must be collision-free as well: a request whose player box overlaps a
 solid block is rejected even when the sweep stops within the position
 tolerance, so an accepted report can never become the next report's anchor
 inside a wall. The runtime answers a rejected request with a teleport back to
-the authoritative position, and the client's acknowledgement of that teleport
-is adopted without a second validation. A provider-owned simulation keeps its
+the authoritative position. The client's acknowledgement has to carry the id of
+the last teleport and only ends the handshake: the player continues from the
+position the server sent, not from the one the acknowledgement reports. A
+provider-owned simulation keeps its
 own movement rules; the runtime then only projects the reported position for
 visibility and chunk streaming.
 

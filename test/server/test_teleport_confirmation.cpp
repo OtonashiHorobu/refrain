@@ -2,11 +2,11 @@
 //
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
-// End-to-end coverage for the teleport confirmation: a client reports the
-// position it adopted after the server started the teleport handshake. The
-// network boundary refuses a confirmation the server cannot represent before
-// the runtime writes it into the authoritative player record, and the refused
-// connection is disconnected; a normal confirmation is adopted as before.
+// End-to-end coverage for the teleport confirmation: a client acknowledges the
+// position the server sent. Only the acknowledgement that echoes the issued id
+// completes the handshake, and the authoritative record keeps the position the
+// server chose, whatever position the client reports. A non-finite report
+// disconnects the client before the runtime sees it.
 
 #include <refrain/core/config.hpp>
 #include <refrain/net/protocol_codec.hpp>
@@ -251,6 +251,28 @@ class scripted_codec final : public net::protocol_codec {
         return false;
     }
 
+    /// Teleport id of the last position packet the connection received.
+    [[nodiscard]] auto issued_teleport_id(std::uint64_t connection)
+        -> std::optional<std::uint32_t> {
+        const std::lock_guard lock{mutex_};
+        const auto found{sent_.find(connection)};
+        if (found == sent_.end()) {
+            return std::nullopt;
+        }
+        std::optional<std::uint32_t> issued{};
+        for (const auto &[packet_id, payload] : found->second) {
+            if (packet_id != play_cb::player_position::packet_id) {
+                continue;
+            }
+            net::reader in{payload};
+            play_cb::player_position position{};
+            if (play_cb::decode_player_position(in, position)) {
+                issued = position.id;
+            }
+        }
+        return issued;
+    }
+
   private:
     std::mutex mutex_{};
     std::unordered_map<std::uint64_t, int> released_{};
@@ -353,9 +375,10 @@ void join_play(const client_wire &wire, std::uint64_t connection,
 }
 
 void confirm_teleport(const client_wire &wire, std::uint64_t connection,
-                      double x, double y, double z, float yaw, float pitch) {
+                      std::uint32_t teleport_id, double x, double y, double z,
+                      float yaw, float pitch) {
     play_sb::accept_teleportation ack{};
-    ack.id = 0;
+    ack.id = teleport_id;
     ack.x = x;
     ack.y = y;
     ack.z = z;
@@ -451,6 +474,8 @@ suite<"server/teleport-confirmation"> teleport_confirmation_tests = [] {
                 capture(2);
                 capture(3);
                 capture(4);
+                capture(5);
+                capture(6);
             };
             int exit_code{1};
             std::thread runtime{[&] {
@@ -470,24 +495,42 @@ suite<"server/teleport-confirmation"> teleport_confirmation_tests = [] {
                 constexpr std::uint64_t infinite{2};
                 constexpr std::uint64_t out_of_range{3};
                 constexpr std::uint64_t valid{4};
-                for (const auto connection : std::array<std::uint64_t, 4>{
-                         non_finite, infinite, out_of_range, valid}) {
+                constexpr std::uint64_t forged_position{5};
+                constexpr std::uint64_t wrong_id{6};
+                for (const auto connection : std::array<std::uint64_t, 6>{
+                         non_finite, infinite, out_of_range, valid,
+                         forged_position, wrong_id}) {
                     wire.record->handler.on_open(connection);
                 }
                 join_play(wire, non_finite, "NonFinite");
                 join_play(wire, infinite, "Infinite");
                 join_play(wire, out_of_range, "OutOfRange");
                 join_play(wire, valid, "Valid");
+                join_play(wire, forged_position, "Forged");
+                join_play(wire, wrong_id, "WrongId");
+                const auto issued = [&codec](std::uint64_t connection) {
+                    const auto id{codec->issued_teleport_id(connection)};
+                    expect(id.has_value()) << "connection " << connection;
+                    return id.value_or(0U);
+                };
                 const auto nan{std::numeric_limits<double>::quiet_NaN()};
                 const auto inf{std::numeric_limits<double>::infinity()};
-                confirm_teleport(wire, non_finite, nan, 64.0, 0.5, 0.0F, 0.0F);
-                confirm_teleport(wire, infinite, 0.5, inf, 0.5, 0.0F, 0.0F);
-                confirm_teleport(wire, out_of_range, 1.0e300, 64.0, 0.5, 0.0F,
-                                 0.0F);
-                // The server started the handshake at this position, so the
-                // normal confirmation has to be adopted, including the view
-                // angle the client reports with it.
-                confirm_teleport(wire, valid, 0.5, 64.0, 0.5, 90.0F, 0.0F);
+                confirm_teleport(wire, non_finite, issued(non_finite), nan,
+                                 64.0, 0.5, 0.0F, 0.0F);
+                confirm_teleport(wire, infinite, issued(infinite), 0.5, inf,
+                                 0.5, 0.0F, 0.0F);
+                confirm_teleport(wire, out_of_range, issued(out_of_range),
+                                 1.0e300, 64.0, 0.5, 0.0F, 0.0F);
+                // The view angle belongs to the client, so a confirmation
+                // carries it into the record.
+                confirm_teleport(wire, valid, issued(valid), 0.5, 64.0, 0.5,
+                                 90.0F, 0.0F);
+                // An addressable place the server never sent.
+                confirm_teleport(wire, forged_position, issued(forged_position),
+                                 9.5, 80.0, 9.5, 90.0F, 0.0F);
+                // An id the server never issued.
+                confirm_teleport(wire, wrong_id, issued(wrong_id) + 1U, 0.5,
+                                 64.0, 0.5, 90.0F, 0.0F);
             }
             runtime.join();
             expect(exit_code == 0) << exit_code;
@@ -517,10 +560,10 @@ suite<"server/teleport-confirmation"> teleport_confirmation_tests = [] {
                 expect(record.yaw == 0.0F);
                 expect(record.pitch == 0.0F);
             }
-            // A finite position outside the addressable world is refused by
-            // the gameplay consumer without touching the record; the network
-            // layer only rejects the non-finite report, which is the report
-            // the reference disconnects for.
+            // The reported position is never adopted, so a finite one outside
+            // the addressable world changes nothing. The client stays
+            // connected: the reference disconnects only for a non-finite
+            // report.
             expect(!codec->has_sent(std::uint64_t{3},
                                     play_cb::disconnect::packet_id));
             const auto out_of_range_record{last_record.find(std::uint64_t{3})};
@@ -545,6 +588,25 @@ suite<"server/teleport-confirmation"> teleport_confirmation_tests = [] {
                 expect(std::fabs(valid_record->second.z - 0.5) < 1.0e-9);
                 expect(std::fabs(valid_record->second.yaw - 90.0F) < 1.0e-9)
                     << valid_record->second.yaw;
+            }
+            // The handshake completes, but at the position the server sent.
+            const auto forged_record{last_record.find(std::uint64_t{5})};
+            expect(forged_record != last_record.end());
+            if (forged_record != last_record.end()) {
+                const auto &record{forged_record->second};
+                expect(std::fabs(record.x - 0.5) < 1.0e-9) << record.x;
+                expect(record.y <= 64.0) << record.y;
+                expect(std::fabs(record.z - 0.5) < 1.0e-9) << record.z;
+                expect(std::fabs(record.yaw - 90.0F) < 1.0e-9) << record.yaw;
+            }
+            // A confirmation with another id is ignored as a whole.
+            expect(!codec->has_sent(std::uint64_t{6},
+                                    play_cb::disconnect::packet_id));
+            const auto wrong_id_record{last_record.find(std::uint64_t{6})};
+            expect(wrong_id_record != last_record.end());
+            if (wrong_id_record != last_record.end()) {
+                expect(wrong_id_record->second.yaw == 0.0F)
+                    << wrong_id_record->second.yaw;
             }
         };
 };

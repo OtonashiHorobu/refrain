@@ -60,6 +60,9 @@ namespace play_sb = ::refrain::protocol::current::play::serverbound;
 /// Packets whose payload contains NBT keep hand-written codecs; only their
 /// protocol ids are shared with the schema-generated packet table.
 
+/// Teleport id of the login position packet. Zero is never issued.
+constexpr std::uint32_t initial_teleport_id{1U};
+
 [[nodiscard]] auto overworld() -> const data::resource_location & {
     static const auto location{
         *data::resource_location::parse("minecraft:overworld")};
@@ -231,8 +234,9 @@ struct server::impl {
         float pitch{0.0F};
         bool on_ground{false};
         bool awaiting_teleport{true};
-        /// Monotonic id the client echoes back in `accept_teleportation`.
-        std::uint32_t next_teleport_id{2U};
+        /// Id of the last position the server sent. Only the
+        /// `accept_teleportation` that echoes it completes the handshake.
+        std::uint32_t teleport_id{initial_teleport_id};
         /// Keys the client last reported; kept for the connection's flight
         /// validation and diagnostics.
         std::uint8_t last_input{0};
@@ -2023,6 +2027,7 @@ void server::impl::send_play_login(std::uint64_t id) {
                              data.y = config.spawn_y;
                              data.z = config.spawn_z;
                              data.awaiting_teleport = true;
+                             data.teleport_id = initial_teleport_id;
                              name = data.name;
                              profile = data.profile;
                          })) {
@@ -2121,7 +2126,7 @@ void server::impl::send_play_login(std::uint64_t id) {
     };
     const auto send_position = [&] {
         play_cb::player_position position{
-            .id = 1,
+            .id = initial_teleport_id,
             .x = config.spawn_x,
             .y = config.spawn_y,
             .z = config.spawn_z,
@@ -2862,11 +2867,11 @@ void server::impl::teleport_player(std::uint64_t id, double x, double y,
         data.z = z;
         data.yaw = yaw;
         data.pitch = pitch;
-        data.next_teleport_id = data.next_teleport_id + 1U;
-        if (data.next_teleport_id == 0U) {
-            data.next_teleport_id = 1U;
+        data.teleport_id = data.teleport_id + 1U;
+        if (data.teleport_id == 0U) {
+            data.teleport_id = initial_teleport_id;
         }
-        position.id = data.next_teleport_id;
+        position.id = data.teleport_id;
     }
     position.x = x;
     position.y = y;
@@ -3022,21 +3027,22 @@ void server::impl::handle_play(std::uint64_t id,
             const std::lock_guard lock{live->mutex};
             auto &data{live->data};
             if (live->closed.load(std::memory_order_relaxed) ||
-                !data.awaiting_teleport) {
-                // A confirmation without a pending teleport is a stale or
-                // forged packet; only the server starts the handshake.
+                !data.awaiting_teleport || packet.id != data.teleport_id) {
+                // A confirmation without a pending teleport, or for one that
+                // a newer teleport replaced, is a stale or forged packet;
+                // only the server starts the handshake.
                 return;
             }
+            // `data` already holds the position the server sent. The reported
+            // one is not adopted: a client could answer any correction with a
+            // place of its choice. Only the view angle belongs to the client.
             data.awaiting_teleport = false;
-            data.x = packet.x;
-            data.y = packet.y;
-            data.z = packet.z;
             data.yaw = packet.y_rot;
             data.pitch = packet.x_rot;
             event = teleport_confirm_event{.connection = id,
-                                           .x = packet.x,
-                                           .y = packet.y,
-                                           .z = packet.z,
+                                           .x = data.x,
+                                           .y = data.y,
+                                           .z = data.z,
                                            .yaw = packet.y_rot,
                                            .pitch = packet.x_rot};
         }

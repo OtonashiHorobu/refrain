@@ -99,9 +99,10 @@ struct flight_event {
     bool flying{false};
 };
 
-/// A client acknowledged a teleport with its new position. The gameplay layer
-/// adopts the position without running the movement validator again: the
-/// server chose it.
+/// A client acknowledged the pending teleport. `x`, `y` and `z` are the
+/// position the server sent, never the one the client reports, so the gameplay
+/// layer adopts them without running the movement validator again. The view
+/// angle is the client's.
 struct teleport_confirm_event {
     std::uint64_t connection{0};
     double x{0.0};
