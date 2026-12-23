@@ -922,7 +922,8 @@ if(REFRAIN_BUILD_TESTS)
     add_dependencies(refrain-tests refrain-test-external-mod
                      refrain-test-dynamic-mod)
     target_include_directories(refrain-tests PRIVATE
-                               "${PROJECT_SOURCE_DIR}/test")
+                               "${PROJECT_SOURCE_DIR}/test"
+                               "${PROJECT_SOURCE_DIR}/src")
     target_link_libraries(refrain-tests PRIVATE refrain-app refrain-kernel
                                               refrain-schema refrain-contracts
                                               refrain-archive refrain-data
@@ -960,11 +961,14 @@ if(REFRAIN_BUILD_BENCH)
     file(GLOB_RECURSE REFRAIN_BENCH_SOURCES CONFIGURE_DEPENDS
          "${PROJECT_SOURCE_DIR}/bench/src/*.cpp")
     add_executable(refrain-bench ${REFRAIN_BENCH_SOURCES})
-    target_include_directories(refrain-bench PRIVATE "${PROJECT_SOURCE_DIR}/bench/include")
+    target_include_directories(refrain-bench PRIVATE
+                               "${PROJECT_SOURCE_DIR}/bench/include"
+                               "${PROJECT_SOURCE_DIR}/src")
     target_link_libraries(refrain-bench PRIVATE refrain-kernel
                           refrain-contracts refrain-world refrain-sim
                           refrain-worldgen refrain-data
-                          refrain-server-runtime benchmark::benchmark_main)
+                          refrain-server-runtime benchmark::benchmark_main
+                          EnTT::EnTT)
     refrain_apply_warnings(refrain-bench)
 
     # Runtime generator benchmark: a standalone executable because it reports

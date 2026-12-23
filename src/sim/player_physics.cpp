@@ -4,6 +4,8 @@
 
 #include <refrain/sim/player_physics.hpp>
 
+#include "entity_store.hpp"
+
 #include <refrain/sim/world.hpp>
 
 #include <algorithm>
@@ -17,16 +19,26 @@ namespace {
 
 constexpr float max_health_points = 20.0F;
 
-[[nodiscard]] auto is_survival(const player_state &player) noexcept -> bool {
+template <typename Player>
+void heal_player_impl(Player &player, float amount) noexcept;
+
+template <typename Player>
+auto damage_player_impl(world &level, Player &player, damage_source source,
+                        float amount, std::uint64_t attacker = 0) -> bool;
+
+template <typename Player>
+[[nodiscard]] auto is_survival(const Player &player) noexcept -> bool {
     return player.game_mode == game_mode_survival ||
            player.game_mode == game_mode_adventure;
 }
 
-[[nodiscard]] auto is_creative(const player_state &player) noexcept -> bool {
+template <typename Player>
+[[nodiscard]] auto is_creative(const Player &player) noexcept -> bool {
     return player.game_mode == game_mode_creative;
 }
 
-[[nodiscard]] auto is_spectator(const player_state &player) noexcept -> bool {
+template <typename Player>
+[[nodiscard]] auto is_spectator(const Player &player) noexcept -> bool {
     return player.game_mode == game_mode_spectator;
 }
 
@@ -37,8 +49,8 @@ constexpr float max_health_points = 20.0F;
 
 /// Block state at the player's feet plus `offset_y`, or air outside the
 /// loaded columns.
-[[nodiscard]] auto block_at_height(const world &level,
-                                   const player_state &player,
+template <typename Player>
+[[nodiscard]] auto block_at_height(const world &level, const Player &player,
                                    double offset_y) noexcept -> block_state_id {
     return level.block_at(
         block_pos{static_cast<std::int32_t>(std::floor(player.x)),
@@ -46,7 +58,8 @@ constexpr float max_health_points = 20.0F;
                   static_cast<std::int32_t>(std::floor(player.z))});
 }
 
-[[nodiscard]] auto in_fluid(const world &level, const player_state &player,
+template <typename Player>
+[[nodiscard]] auto in_fluid(const world &level, const Player &player,
                             world::fluid_kind kind) noexcept -> bool {
     for (const auto offset : {0.1, 0.9, player_eye_height}) {
         if (level.block_fluid(block_at_height(level, player, offset)) == kind) {
@@ -56,8 +69,9 @@ constexpr float max_health_points = 20.0F;
     return false;
 }
 
+template <typename Player>
 [[nodiscard]] auto on_climbable(const world &level,
-                                const player_state &player) noexcept -> bool {
+                                const Player &player) noexcept -> bool {
     return level.block_climbable(block_at_height(level, player, 0.1)) ||
            level.block_climbable(block_at_height(level, player, 0.9));
 }
@@ -71,8 +85,8 @@ struct move_intent {
     double length{0.0};
 };
 
-[[nodiscard]] auto intent_of(const player_state &player) noexcept
-    -> move_intent {
+template <typename Player>
+[[nodiscard]] auto intent_of(const Player &player) noexcept -> move_intent {
     const auto left{has_input(player.input, player_input::left)};
     const auto right{has_input(player.input, player_input::right)};
     const auto forward{has_input(player.input, player_input::forward)};
@@ -99,13 +113,15 @@ struct move_intent {
     return intent;
 }
 
-[[nodiscard]] auto sprinting(const player_state &player) noexcept -> bool {
+template <typename Player>
+[[nodiscard]] auto sprinting(const Player &player) noexcept -> bool {
     return has_input(player.input, player_input::sprint);
 }
 
 /// Apply one damage hit. The caller has already rejected immune and dead
 /// records.
-auto apply_damage(player_state &player, damage_source source, float amount,
+template <typename Player>
+auto apply_damage(Player &player, damage_source source, float amount,
                   std::uint64_t attacker) -> bool {
     if (amount <= 0.0F) {
         return false;
@@ -135,7 +151,8 @@ auto apply_damage(player_state &player, damage_source source, float amount,
 }
 
 /// One `FoodData.tick` equivalent.
-void tick_food(world &level, player_state &player) noexcept {
+template <typename Player>
+void tick_food(world &level, Player &player) noexcept {
     const auto difficulty{level.difficulty()};
     if (player.exhaustion > 4.0F) {
         player.exhaustion -= 4.0F;
@@ -150,14 +167,14 @@ void tick_food(world &level, player_state &player) noexcept {
         ++player.food_timer;
         if (player.food_timer >= 10) {
             const auto spent{std::min(player.saturation, 6.0F)};
-            heal_player(player, spent / 6.0F);
+            heal_player_impl(player, spent / 6.0F);
             player.exhaustion = std::min(player.exhaustion + spent, 40.0F);
             player.food_timer = 0;
         }
     } else if (player.food_level >= 18 && hurt) {
         ++player.food_timer;
         if (player.food_timer >= 80) {
-            heal_player(player, 1.0F);
+            heal_player_impl(player, 1.0F);
             player.exhaustion = std::min(player.exhaustion + 6.0F, 40.0F);
             player.food_timer = 0;
         }
@@ -168,8 +185,8 @@ void tick_food(world &level, player_state &player) noexcept {
                                (difficulty == 2 && player.health > 1.0F) ||
                                (difficulty == 1 && player.health > 10.0F)};
             if (starves) {
-                static_cast<void>(
-                    damage_player(level, player, damage_source::starve, 1.0F));
+                static_cast<void>(damage_player_impl(
+                    level, player, damage_source::starve, 1.0F));
             }
             player.food_timer = 0;
         }
@@ -180,9 +197,9 @@ void tick_food(world &level, player_state &player) noexcept {
 
 /// Peaceful difficulty regenerates health, saturation and food on fixed
 /// tick intervals, keyed off the record's age rather than wall time.
-void tick_peaceful(player_state &player) noexcept {
+template <typename Player> void tick_peaceful(Player &player) noexcept {
     if (player.age % 20 == 0) {
-        heal_player(player, 1.0F);
+        heal_player_impl(player, 1.0F);
         if (player.saturation < 20.0F) {
             player.saturation += 1.0F;
         }
@@ -194,17 +211,59 @@ void tick_peaceful(player_state &player) noexcept {
 
 /// The grounded probe: the collision sweep reports `collided` for any contact,
 /// so a tiny downward sweep answers whether a support is under the feet.
-[[nodiscard]] auto grounded(const world &level,
-                            const player_state &player) noexcept -> bool {
-    return level.resolve_player_move(player, 0.0, -1.0e-4, 0.0).collided;
+template <typename Player>
+[[nodiscard]] auto grounded(const world &level, const Player &player) noexcept
+    -> bool {
+    return level
+        .resolve_player_move_from(player.x, player.y, player.z, 0.0, -1.0e-4,
+                                  0.0, player.on_ground)
+        .collided;
 }
 
-void apply_predicted_move(world &level, player_state &player) noexcept {
+template <typename Player>
+void apply_predicted_move(world &level, Player &player) noexcept {
     const auto resolved{
-        level.resolve_player_move(player, player.vx, player.vy, player.vz)};
+        level.resolve_player_move_from(player.x, player.y, player.z, player.vx,
+                                       player.vy, player.vz, player.on_ground)};
     player.x = resolved.x;
     player.y = resolved.y;
     player.z = resolved.z;
+}
+
+template <typename Player>
+void heal_player_impl(Player &player, float amount) noexcept {
+    if (player.dead || amount <= 0.0F) {
+        return;
+    }
+    player.health = std::min(max_health_points, player.health + amount);
+}
+
+template <typename Player>
+auto damage_player_impl(world & /*level*/, Player &player, damage_source source,
+                        float amount, std::uint64_t attacker) -> bool {
+    if (player.dead || amount <= 0.0F) {
+        return false;
+    }
+    if (is_creative(player) || is_spectator(player)) {
+        return false;
+    }
+    // TODO: armour, enchantment protection and the absorption pool do not
+    // reduce damage yet; the equipment slots and attributes that carry them
+    // are not modelled, so every hit lands at full strength.
+    const auto bypasses_immunity{source == damage_source::out_of_world};
+    if (!bypasses_immunity && player.invulnerable_time > 0) {
+        if (amount <= player.last_hurt) {
+            return false;
+        }
+        const auto extra{amount - player.last_hurt};
+        player.last_hurt = amount;
+        return apply_damage(player, source, extra, attacker);
+    }
+    if (!bypasses_immunity) {
+        player.invulnerable_time = player_hurt_immunity;
+        player.last_hurt = amount;
+    }
+    return apply_damage(player, source, amount, attacker);
 }
 
 } // namespace
@@ -262,38 +321,12 @@ void add_experience(player_state &player, std::int32_t points) noexcept {
 }
 
 void heal_player(player_state &player, float amount) noexcept {
-    if (player.dead || amount <= 0.0F) {
-        return;
-    }
-    player.health = std::min(max_health_points, player.health + amount);
+    heal_player_impl(player, amount);
 }
 
-auto damage_player(world & /*level*/, player_state &player,
-                   damage_source source, float amount, std::uint64_t attacker)
-    -> bool {
-    if (player.dead || amount <= 0.0F) {
-        return false;
-    }
-    if (is_creative(player) || is_spectator(player)) {
-        return false;
-    }
-    // TODO: armour, enchantment protection and the absorption pool do not
-    // reduce damage yet; the equipment slots and attributes that carry them
-    // are not modelled, so every hit lands at full strength.
-    const auto bypasses_immunity{source == damage_source::out_of_world};
-    if (!bypasses_immunity && player.invulnerable_time > 0) {
-        if (amount <= player.last_hurt) {
-            return false;
-        }
-        const auto extra{amount - player.last_hurt};
-        player.last_hurt = amount;
-        return apply_damage(player, source, extra, attacker);
-    }
-    if (!bypasses_immunity) {
-        player.invulnerable_time = player_hurt_immunity;
-        player.last_hurt = amount;
-    }
-    return apply_damage(player, source, amount, attacker);
+auto damage_player(world &level, player_state &player, damage_source source,
+                   float amount, std::uint64_t attacker) -> bool {
+    return damage_player_impl(level, player, source, amount, attacker);
 }
 
 void respawn_player(world & /*level*/, player_state &player, double x, double y,
@@ -340,7 +373,8 @@ void set_player_game_mode(world & /*level*/, player_state &player,
     }
 }
 
-void tick_player(world &level, player_state &player) noexcept {
+template <typename Player>
+void tick_player_impl(world &level, Player &player) noexcept {
     if (player.dead) {
         ++player.death_time;
         return;
@@ -505,9 +539,9 @@ void tick_player(world &level, player_state &player) noexcept {
             const auto power{static_cast<int>(std::floor(
                 player.fall_distance + 1.0e-6 - player_safe_fall_distance))};
             if (power > 0) {
-                static_cast<void>(damage_player(level, player,
-                                                damage_source::fall,
-                                                static_cast<float>(power)));
+                static_cast<void>(
+                    damage_player_impl(level, player, damage_source::fall,
+                                       static_cast<float>(power)));
             }
             player.fall_distance = 0.0;
         }
@@ -534,7 +568,7 @@ void tick_player(world &level, player_state &player) noexcept {
         if (player.air_supply <= player_drowning_air) {
             player.air_supply = 0;
             static_cast<void>(
-                damage_player(level, player, damage_source::drown, 2.0F));
+                damage_player_impl(level, player, damage_source::drown, 2.0F));
         }
     } else if (player.air_supply < player_max_air_supply) {
         player.air_supply =
@@ -545,15 +579,16 @@ void tick_player(world &level, player_state &player) noexcept {
     // window so a player outside the world dies.
     if (player.y <
         static_cast<double>(world::build_min_y()) - player_void_depth) {
-        static_cast<void>(
-            damage_player(level, player, damage_source::out_of_world, 4.0F));
+        static_cast<void>(damage_player_impl(
+            level, player, damage_source::out_of_world, 4.0F));
     }
 
     // Suffocation: an AABB overlapping a solid block hurts until the player
     // moves out.
-    if (is_survival(player) && level.player_overlaps_solid(player)) {
+    if (is_survival(player) &&
+        level.player_overlaps_solid_at(player.x, player.y, player.z)) {
         static_cast<void>(
-            damage_player(level, player, damage_source::in_wall, 1.0F));
+            damage_player_impl(level, player, damage_source::in_wall, 1.0F));
     }
 
     tick_food(level, player);
@@ -567,5 +602,25 @@ void tick_player(world &level, player_state &player) noexcept {
     player.x = std::clamp(player.x, -3.0e7, 3.0e7);
     player.z = std::clamp(player.z, -3.0e7, 3.0e7);
 }
+
+void tick_player(world &level, player_state &player) noexcept {
+    tick_player_impl(level, player);
+}
+
+namespace detail {
+
+/// One player physics/survival system step over the component query. The view
+/// binds directly to the entity's components, so no `player_state` is copied
+/// on the tick path.
+void run_player_system(world &level, entity_store &store) {
+    store.for_each<component::player_entity>([&level, &store](entity_id id) {
+        auto view{store.player_view(id)};
+        if (view.has_value()) {
+            tick_player_impl(level, *view);
+        }
+    });
+}
+
+} // namespace detail
 
 } // namespace refrain::sim

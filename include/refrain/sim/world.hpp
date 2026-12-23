@@ -459,7 +459,7 @@ class world {
     /// Advance one simulation tick. The per-tick RNG draw is intentionally part
     /// of the contract: replay hashes include both the tick counter and the RNG
     /// state, so a changed draw count is visible immediately.
-    void tick() noexcept;
+    void tick();
 
     using timer_id = std::uint64_t;
 
@@ -525,6 +525,11 @@ class world {
                                            double dx, double dy,
                                            double dz) const noexcept
         -> player_collision_result;
+    /// Position-based form used by the component-bound player system.
+    [[nodiscard]] auto
+    resolve_player_move_from(double x, double y, double z, double dx, double dy,
+                             double dz, bool was_on_ground) const noexcept
+        -> player_collision_result;
 
     /// Validate one client movement request; see `player_physics.hpp`.
     [[nodiscard]] auto submit_player_move(player_state &player,
@@ -546,6 +551,10 @@ class world {
     /// collision box. Suffocation damage and the debug view read it.
     [[nodiscard]] auto
     player_overlaps_solid(const player_state &player) const noexcept -> bool;
+    /// Position-based form used by the component-bound player system.
+    [[nodiscard]] auto player_overlaps_solid_at(double x, double y,
+                                                double z) const noexcept
+        -> bool;
 
     /// Fluid a block state holds, if any. Player movement reads it for
     /// swimming, sinking and fall resets.
@@ -681,6 +690,12 @@ class world {
     /// once the world is destroyed.
     [[nodiscard]] auto entities() const noexcept -> entity_view;
 
+    /// Internal component store accessor for simulation systems. The EnTT
+    /// handle type never appears in a public signature.
+    [[nodiscard]] auto entity_store() noexcept -> detail::entity_store &;
+    [[nodiscard]] auto entity_store() const noexcept
+        -> const detail::entity_store &;
+
     /// Projection of one live entity, or nullopt when the id is unknown. The
     /// value is a snapshot of the component state at the call.
     [[nodiscard]] auto entity(entity_id id) const
@@ -689,7 +704,7 @@ class world {
     /// Apply one deterministic gravity/floor tick to every entity, in
     /// ascending logical id order (called by `tick()` before the tick counter
     /// advances).
-    void tick_entities() noexcept;
+    void tick_entities();
 
     /// Deterministic BLAKE3 over the loaded chunks (sorted by position), every
     /// section's block ids, every player record in ascending entity id order,
