@@ -7,6 +7,8 @@
 #include <refrain/data/nbt.hpp>
 #include <refrain/world/store.hpp>
 
+#include "support/blocked_file_writes.hpp"
+
 #include <boost/ut.hpp>
 
 #include <atomic>
@@ -120,6 +122,29 @@ void set(value &parent, std::string key, value child) {
     return store.root() + "/meta.rfw";
 }
 
+/// One stone section with uniform plains biomes.
+[[nodiscard]] auto make_stone_chunk() -> world::chunk {
+    world::chunk value{};
+    value.format_version = world::chunk_format_version;
+    value.status = world::chunk_status::full;
+    value.y_pos = 0;
+    world::section_record section{};
+    section.y = 0;
+    section.kind = world::section_kind::single_value;
+    section.bits_per_entry = 0;
+    section.block_count = static_cast<std::uint16_t>(world::section_volume);
+    section.biome_kind = world::section_kind::single_value;
+    section.biome_bits_per_entry = 0;
+    section.biome_palette.push_back("minecraft:plains");
+    section.palette.push_back(world::palette_entry{
+        .key = "minecraft:stone",
+        .count = static_cast<std::uint16_t>(world::section_volume),
+        .state = 0,
+    });
+    value.sections.push_back(std::move(section));
+    return value;
+}
+
 } // namespace
 
 suite world_store_gameplay = [] {
@@ -140,24 +165,7 @@ suite world_store_gameplay = [] {
         expect(fs::remove_all(regions, error) > 0);
         expect(!fs::is_directory(regions));
 
-        world::chunk value{};
-        value.format_version = world::chunk_format_version;
-        value.status = world::chunk_status::full;
-        value.y_pos = 0;
-        world::section_record section{};
-        section.y = 0;
-        section.kind = world::section_kind::single_value;
-        section.bits_per_entry = 0;
-        section.block_count = static_cast<std::uint16_t>(world::section_volume);
-        section.biome_kind = world::section_kind::single_value;
-        section.biome_bits_per_entry = 0;
-        section.biome_palette.push_back("minecraft:plains");
-        section.palette.push_back(world::palette_entry{
-            .key = "minecraft:stone",
-            .count = static_cast<std::uint16_t>(world::section_volume),
-            .state = 0,
-        });
-        value.sections.push_back(std::move(section));
+        const auto value{make_stone_chunk()};
 
         const auto written{store->write_chunk(world::chunk_pos{64, 64}, value)};
         expect(static_cast<bool>(written))
@@ -166,6 +174,58 @@ suite world_store_gameplay = [] {
         expect(fs::is_regular_file(regions + "/2.2.rfw"));
         expect(store->contains(world::chunk_pos{64, 64}));
     };
+
+    "a failed region eviction does not lose chunks or block later commits"_test =
+        [] {
+            if (!refrain::test::blocked_file_writes::supported) {
+                return;
+            }
+            // More regions than the store keeps open, so opening the last one
+            // evicts another.
+            constexpr std::int32_t open_regions{64};
+            constexpr std::int32_t region_width{32};
+            const temp_directory directory;
+            const auto root{directory.sub("world-eviction")};
+            const auto value{make_stone_chunk()};
+            const world::chunk_pos far{100 * region_width, 0};
+            {
+                auto store{world::world_store::create(root)};
+                expect(static_cast<bool>(store));
+                if (!store) {
+                    return;
+                }
+                expect(static_cast<bool>(store->write_chunk(far, value)));
+                expect(static_cast<bool>(store->commit()));
+            }
+            {
+                auto store{world::world_store::open(root)};
+                expect(static_cast<bool>(store));
+                if (!store) {
+                    return;
+                }
+                for (std::int32_t index{0}; index < open_regions; ++index) {
+                    expect(static_cast<bool>(
+                        store->write_chunk({index * region_width, 0}, value)));
+                }
+                {
+                    const refrain::test::blocked_file_writes blocked{};
+                    expect(blocked.active());
+                    expect(!store->read_chunk(far));
+                }
+                expect(static_cast<bool>(store->read_chunk(far)));
+                const auto committed{store->commit()};
+                expect(static_cast<bool>(committed))
+                    << (committed ? std::string{} : committed.error().message);
+            }
+            auto reopened{world::world_store::open(root)};
+            expect(static_cast<bool>(reopened));
+            if (!reopened) {
+                return;
+            }
+            for (std::int32_t index{0}; index < open_regions; ++index) {
+                expect(reopened->contains({index * region_width, 0})) << index;
+            }
+        };
 
     "missing_gameplay_tags_use_defaults"_test = [] {
         const temp_directory directory;

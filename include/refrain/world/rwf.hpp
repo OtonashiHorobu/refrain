@@ -187,7 +187,9 @@ class region_file {
     /// reopened afterwards; returns the compacted statistics.
     [[nodiscard]] auto compact() -> result<region_stats>;
 
-    /// Commit (best effort) and close the handle.
+    /// Commit and close the handle. A failed commit returns its error and
+    /// keeps the handle open with its pending records, so a later `commit()`
+    /// or `close()` can retry.
     [[nodiscard]] auto close() -> status;
 
   private:

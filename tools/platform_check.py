@@ -65,6 +65,11 @@ ALLOWED_WHITE_BOX_TESTS = (
     # `<windows.h>`/`<shellapi.h>` and frees the parser's block with
     # `LocalFree`; the `_WIN32` branch compiles all of it out elsewhere.
     Path("test/platform/test_subprocess.cpp"),
+    # Storage write failures: `setrlimit(RLIMIT_FSIZE)` is the only way to make
+    # a write to an open region file fail without a full disk, also for a
+    # privileged user. A production fault hook would exist solely for the tests
+    # that include this header. POSIX-only (`#if !defined(_WIN32)`).
+    Path("test/support/blocked_file_writes.hpp"),
 )
 
 SOURCE_DIRS = ("include", "src", "test", "bench", "tools", "sdk", "schema",

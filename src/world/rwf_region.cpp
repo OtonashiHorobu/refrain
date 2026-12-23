@@ -528,10 +528,15 @@ auto region_file::close() -> status {
     if (impl_ == nullptr) {
         return status_ok();
     }
-    auto committed{impl_->commit()};
+    // The pending index exists only in this handle. Dropping it after a failed
+    // commit would lose the appended records and leave the owner with a closed
+    // handle, so the handle stays usable and the caller can retry.
+    if (auto committed{impl_->commit()}; !committed) {
+        return committed;
+    }
     impl_->file = platform::file::random_access_file{};
     impl_.reset();
-    return committed;
+    return status_ok();
 }
 
 auto region_file::compact() -> result<region_stats> {
