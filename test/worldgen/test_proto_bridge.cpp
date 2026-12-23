@@ -657,12 +657,14 @@ suite<"worldgen/proto-bridge"> proto_bridge_tests = [] {
         const auto wreck = start_entries.find("minecraft:shipwreck");
         expect(wreck != start_entries.end());
         if (wreck != start_entries.end()) {
-            const auto &tag = *wreck->second.as_compound();
-            expect(tag.at("id").as_string() ==
+            const auto &wreck_tag = *wreck->second.as_compound();
+            expect(wreck_tag.at("id").as_string() ==
                    std::optional<std::string_view>{"minecraft:shipwreck"});
-            expect(tag.at("ChunkX").as_int() == std::optional<std::int32_t>{0});
-            expect(tag.at("ChunkZ").as_int() == std::optional<std::int32_t>{0});
-            const auto *children = nbt_child(tag, "Children");
+            expect(wreck_tag.at("ChunkX").as_int() ==
+                   std::optional<std::int32_t>{0});
+            expect(wreck_tag.at("ChunkZ").as_int() ==
+                   std::optional<std::int32_t>{0});
+            const auto *children = nbt_child(wreck_tag, "Children");
             expect(children != nullptr && children->as_list() != nullptr);
             if (children != nullptr && children->as_list() != nullptr) {
                 const auto &list = *children->as_list();
@@ -694,8 +696,8 @@ suite<"worldgen/proto-bridge"> proto_bridge_tests = [] {
         const auto shaft = start_entries.find("minecraft:mineshaft");
         expect(shaft != start_entries.end());
         if (shaft != start_entries.end()) {
-            const auto &tag = *shaft->second.as_compound();
-            const auto *children = nbt_child(tag, "Children");
+            const auto &shaft_tag = *shaft->second.as_compound();
+            const auto *children = nbt_child(shaft_tag, "Children");
             expect(children != nullptr && children->as_list() != nullptr);
             if (children != nullptr && children->as_list() != nullptr) {
                 const auto &list = *children->as_list();
@@ -725,8 +727,8 @@ suite<"worldgen/proto-bridge"> proto_bridge_tests = [] {
         const auto village = start_entries.find("minecraft:village_plains");
         expect(village != start_entries.end());
         if (village != start_entries.end()) {
-            const auto &tag = *village->second.as_compound();
-            const auto *children = nbt_child(tag, "Children");
+            const auto &village_tag = *village->second.as_compound();
+            const auto *children = nbt_child(village_tag, "Children");
             expect(children != nullptr && children->as_list() != nullptr);
             if (children != nullptr && children->as_list() != nullptr &&
                 !children->as_list()->items.empty()) {
