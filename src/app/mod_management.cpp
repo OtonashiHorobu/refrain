@@ -345,20 +345,36 @@ using refrain::core::semver_detail::trim;
     return fmt::format("{}{}", prefix, version);
 }
 
+/// Where a requirement lives inside one provider binding. The parser keeps
+/// exclusive candidates and chain wrappers unique, while named instances may
+/// repeat a requirement and a chain base may equal one of its wrappers.
+enum class requirement_kind : std::uint8_t {
+    candidate,
+    instance,
+    base,
+    wrapper,
+};
+
+[[nodiscard]] constexpr auto
+requires_unique_text(requirement_kind kind) noexcept -> bool {
+    return kind == requirement_kind::candidate ||
+           kind == requirement_kind::wrapper;
+}
+
 template <class Function>
 void for_each_requirement(const refrain::mod::provider_binding &binding,
                           Function &&function) {
     for (const auto &candidate : binding.candidates) {
-        function(candidate);
+        function(candidate, requirement_kind::candidate);
     }
     for (const auto &instance : binding.instances) {
-        function(instance.requirement);
+        function(instance.requirement, requirement_kind::instance);
     }
     if (binding.base) {
-        function(*binding.base);
+        function(*binding.base, requirement_kind::base);
     }
     for (const auto &wrapper : binding.wrappers) {
-        function(wrapper);
+        function(wrapper, requirement_kind::wrapper);
     }
 }
 
@@ -1240,9 +1256,10 @@ auto plan_gamepack_sync(const mod::gamepack_spec &spec,
     }
 
     gamepack_sync_plan plan{};
-    // old token -> new token. An exact pin owns its token: a provider
-    // requirement spelling the same text must not override it.
-    std::map<std::string, std::string> replacements{};
+    // (section, old token) -> new token. Each section is rewritten on its own
+    // pass, so the same quoted token in [mods] and [providers] needs two edits.
+    std::map<std::pair<gamepack_sync_section, std::string>, std::string>
+        replacements{};
     for (const auto &entry : spec.mods) {
         const auto found{by_id.find(entry.ref.id)};
         if (found == by_id.end() || found->second == entry.ref.version) {
@@ -1259,48 +1276,72 @@ auto plan_gamepack_sync(const mod::gamepack_spec &spec,
              .old_text = old_text,
              .new_text = new_text,
              .section = gamepack_sync_section::mods_list});
-        replacements.emplace(old_text, new_text);
+        replacements.emplace(
+            std::pair{gamepack_sync_section::mods_list, old_text}, new_text);
     }
 
     for (const auto &binding : spec.providers) {
-        std::vector<mod::mod_requirement> originals{};
-        std::vector<std::string> resulting{};
+        struct pending_requirement {
+            mod::mod_requirement original{};
+            std::string resulting{};
+            sync_detail::requirement_kind kind{};
+        };
+        std::vector<pending_requirement> requirements{};
         sync_detail::for_each_requirement(
-            binding, [&](const mod::mod_requirement &requirement) {
-                originals.push_back(requirement);
+            binding, [&](const mod::mod_requirement &requirement,
+                         sync_detail::requirement_kind kind) {
+                std::string resulting{requirement.text()};
                 const auto found{by_id.find(requirement.id)};
-                if (found == by_id.end()) {
-                    resulting.push_back(requirement.text());
-                    return;
+                if (found != by_id.end()) {
+                    auto range{sync_detail::rebase_range(requirement.range,
+                                                         found->second)};
+                    if (range) {
+                        resulting =
+                            fmt::format("{}@{}", requirement.id, *range);
+                    }
                 }
-                auto range{sync_detail::rebase_range(requirement.range,
-                                                     found->second)};
-                resulting.push_back(
-                    range ? fmt::format("{}@{}", requirement.id, *range)
-                          : requirement.text());
+                requirements.push_back({.original = requirement,
+                                        .resulting = std::move(resulting),
+                                        .kind = kind});
             });
 
-        // Two distinct ranges can rebase onto one text. parse_gamepack rejects
-        // a repeated id@range in one binding, so fail here, before any write.
-        std::set<std::string> unique{};
-        for (const auto &text : resulting) {
-            if (!unique.insert(text).second) {
+        // Two distinct ranges can rebase onto one text. The parser rejects a
+        // repeated id@range in a candidate or wrapper list, so fail before any
+        // write. Named instances and a chain base may legitimately repeat a
+        // requirement and are deliberately outside this check.
+        for (std::size_t index{0}; index < requirements.size(); ++index) {
+            if (!sync_detail::requires_unique_text(requirements[index].kind)) {
+                continue;
+            }
+            for (std::size_t other{index + 1}; other < requirements.size();
+                 ++other) {
+                if (requirements[other].kind != requirements[index].kind ||
+                    requirements[other].resulting !=
+                        requirements[index].resulting ||
+                    requirements[other].original.text() ==
+                        requirements[index].original.text()) {
+                    continue;
+                }
                 return std::unexpected{make_error(
                     error_code::invalid_argument,
                     fmt::format("gamepack sync: provider '{}' would bind '{}' "
                                 "more than once after rebasing; refusing to "
                                 "change the gamepack",
-                                binding.service, text))};
+                                binding.service,
+                                requirements[index].resulting))};
             }
         }
 
-        for (std::size_t index{0}; index < originals.size(); ++index) {
-            if (resulting[index] == originals[index].text()) {
+        for (const auto &requirement : requirements) {
+            if (requirement.resulting == requirement.original.text()) {
                 continue;
             }
-            const auto old_text{fmt::format("\"{}\"", originals[index].text())};
-            const auto new_text{fmt::format("\"{}\"", resulting[index])};
-            if (const auto existing{replacements.find(old_text)};
+            const auto old_text{
+                fmt::format("\"{}\"", requirement.original.text())};
+            const auto new_text{fmt::format("\"{}\"", requirement.resulting)};
+            const auto key{
+                std::pair{gamepack_sync_section::providers, old_text}};
+            if (const auto existing{replacements.find(key)};
                 existing != replacements.end()) {
                 if (existing->second != new_text) {
                     return std::unexpected{make_error(
@@ -1310,16 +1351,16 @@ auto plan_gamepack_sync(const mod::gamepack_spec &spec,
                                     "the gamepack",
                                     old_text, existing->second, new_text))};
                 }
-                continue; // collapse repeated old -> new edits
+                continue; // collapse repeated old -> new edits in this section
             }
             plan.changes.push_back(
-                {.line = fmt::format("provider {}: pinned {}, installed {}",
-                                     binding.service, originals[index].text(),
-                                     resulting[index]),
+                {.line = fmt::format(
+                     "provider {}: pinned {}, installed {}", binding.service,
+                     requirement.original.text(), requirement.resulting),
                  .old_text = old_text,
                  .new_text = new_text,
                  .section = gamepack_sync_section::providers});
-            replacements.emplace(old_text, new_text);
+            replacements.emplace(key, new_text);
         }
     }
     return plan;
@@ -1436,8 +1477,6 @@ auto run_gamepack_sync(const gamepack_sync_options &options) -> int {
             return report_error(written.error());
         }
         wrote_gamepack = true;
-        std::cout << fmt::format("gamepack sync: '{}' updated ({} pin(s))\n",
-                                 options.gamepack, plan->changes.size());
     } else {
         std::cout << fmt::format("gamepack sync: '{}' pins are up to date\n",
                                  options.gamepack);
@@ -1456,13 +1495,30 @@ auto run_gamepack_sync(const gamepack_sync_options &options) -> int {
     lock_options.lock = options.lock;
     lock_options.write = true;
     const auto locked{run_mods_lock(lock_options)};
-    if (locked != 0 && wrote_gamepack) {
+    if (locked != 0) {
+        if (!wrote_gamepack) {
+            return locked;
+        }
         // The gamepack and the lock must describe one composition. A lock that
         // cannot be refreshed leaves the old pins in place so the pair stays
         // consistent; the lock writer is atomic and has not changed on error.
-        (void)refrain::core::io::atomic_write_text(options.gamepack, *original);
+        if (const auto restored{refrain::core::io::atomic_write_text(
+                options.gamepack, *original)};
+            !restored) {
+            return report_error(make_error(
+                error_code::io_error,
+                fmt::format("gamepack sync: failed to roll back '{}' after the "
+                            "lock refresh failed; the gamepack still holds the "
+                            "new pins: {}",
+                            options.gamepack, restored.error().message)));
+        }
+        return locked;
     }
-    return locked;
+    if (wrote_gamepack) {
+        std::cout << fmt::format("gamepack sync: '{}' updated ({} pin(s))\n",
+                                 options.gamepack, plan->changes.size());
+    }
+    return 0;
 }
 
 } // namespace refrain::app
