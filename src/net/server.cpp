@@ -380,6 +380,8 @@ struct server::impl {
     player_input_handler input_hook{};
     flight_handler flight_hook{};
     teleport_confirm_handler teleport_confirm_hook{};
+    teleport_confirmation_mode teleport_confirmation{
+        teleport_confirmation_mode::vanilla};
     held_slot_handler held_slot_hook{};
     break_action_handler start_destroy_block_hook{};
     break_action_handler stop_destroy_block_hook{};
@@ -2974,21 +2976,23 @@ void server::impl::send_keepalive(std::uint64_t id) {
 
 namespace {
 
-/// True when every component of a teleport confirmation is finite.
-///
-/// The confirmed position becomes the authoritative player position and a
-/// chunk coordinate, and the rotation becomes an entity angle; both
-/// conversions are undefined for a NaN and overflow for an infinity. The
-/// reference refuses a movement report with an invalid component and
-/// disconnects the client, and a confirmation is the same class of client
-/// input, so it is refused at the boundary before any connection or player
-/// state is written.
-[[nodiscard]] auto
-finite_teleport_confirmation(const play_sb::accept_teleportation &packet)
-    -> bool {
-    return std::isfinite(packet.x) && std::isfinite(packet.y) &&
-           std::isfinite(packet.z) && std::isfinite(packet.y_rot) &&
-           std::isfinite(packet.x_rot);
+/// The reference `ServerGamePacketListenerImpl` checks a confirmed position
+/// for NaN components and non-finite rotations; infinity coordinates pass the
+/// check and are handled by the movement validator.
+[[nodiscard]] auto invalid_vanilla_teleport_confirmation(
+    const play_sb::accept_teleportation &packet) -> bool {
+    return std::isnan(packet.x) || std::isnan(packet.y) ||
+           std::isnan(packet.z) || !std::isfinite(packet.y_rot) ||
+           !std::isfinite(packet.x_rot);
+}
+
+/// Hardened mode rejects every non-finite component before the
+/// acknowledgement can reach the gameplay callback.
+[[nodiscard]] auto invalid_hardened_teleport_confirmation(
+    const play_sb::accept_teleportation &packet) -> bool {
+    return !std::isfinite(packet.x) || !std::isfinite(packet.y) ||
+           !std::isfinite(packet.z) || !std::isfinite(packet.y_rot) ||
+           !std::isfinite(packet.x_rot);
 }
 
 } // namespace
@@ -3009,16 +3013,10 @@ void server::impl::handle_play(std::uint64_t id,
             reject(id, "malformed or unexpected packet");
             return;
         }
-        if (!finite_teleport_confirmation(packet)) {
-            log_net.warn(
-                "refused the teleport confirmation of connection {} because "
-                "the reported position is not finite",
-                id);
-            send_play_disconnect(id, "Invalid player movement");
-            close(id);
-            return;
-        }
         teleport_confirm_event event{};
+        bool invalid_confirmation{false};
+        const auto hardened{teleport_confirmation ==
+                            teleport_confirmation_mode::hardened};
         {
             const auto live{find_connection(id)};
             if (!live) {
@@ -3026,25 +3024,56 @@ void server::impl::handle_play(std::uint64_t id,
             }
             const std::lock_guard lock{live->mutex};
             auto &data{live->data};
-            if (live->closed.load(std::memory_order_relaxed) ||
-                !data.awaiting_teleport || packet.id != data.teleport_id) {
-                // A confirmation without a pending teleport, or for one that
-                // a newer teleport replaced, is a stale or forged packet;
-                // only the server starts the handshake.
+            if (live->closed.load(std::memory_order_relaxed)) {
                 return;
             }
-            // `data` already holds the position the server sent. The reported
-            // one is not adopted: a client could answer any correction with a
-            // place of its choice. Only the view angle belongs to the client.
-            data.awaiting_teleport = false;
-            data.yaw = packet.y_rot;
-            data.pitch = packet.x_rot;
-            event = teleport_confirm_event{.connection = id,
-                                           .x = data.x,
-                                           .y = data.y,
-                                           .z = data.z,
-                                           .yaw = packet.y_rot,
-                                           .pitch = packet.x_rot};
+            if (packet.id != data.teleport_id) {
+                // The reference ignores a stale or unrequested id before
+                // inspecting the reported pose.
+                return;
+            }
+            if (!data.awaiting_teleport ||
+                (hardened ? invalid_hardened_teleport_confirmation(packet)
+                          : invalid_vanilla_teleport_confirmation(packet))) {
+                invalid_confirmation = true;
+            }
+            if (!invalid_confirmation) {
+                // `data` holds the pose the server sent. Vanilla mode snaps
+                // the player there and validates the reported pose as the
+                // next movement; hardened mode adopts only the server
+                // position and the client's view angle.
+                const auto server_x{data.x};
+                const auto server_y{data.y};
+                const auto server_z{data.z};
+                const auto server_yaw{data.yaw};
+                const auto server_pitch{data.pitch};
+                data.awaiting_teleport = false;
+                data.yaw = packet.y_rot;
+                data.pitch = packet.x_rot;
+                event = teleport_confirm_event{
+                    .connection = id,
+                    .x = server_x,
+                    .y = server_y,
+                    .z = server_z,
+                    .yaw = server_yaw,
+                    .pitch = server_pitch,
+                    .reported_x = packet.x,
+                    .reported_y = packet.y,
+                    .reported_z = packet.z,
+                    .reported_yaw = packet.y_rot,
+                    .reported_pitch = packet.x_rot,
+                    .mode = teleport_confirmation,
+                };
+            }
+        }
+        if (invalid_confirmation) {
+            log_net.warn(
+                "refused the teleport confirmation of connection {} because "
+                "it does not name the pending teleport with a valid pose",
+                id);
+            send_play_disconnect(id, "Invalid player movement");
+            close(id);
+            return;
         }
         if (teleport_confirm_hook) {
             teleport_confirm_hook(event);
@@ -4328,6 +4357,28 @@ auto server::start(server_inputs inputs, core::config::view view)
         return std::unexpected{std::move(checked.error())};
     }
     config.rate_limit = static_cast<std::int32_t>(configured);
+    // Teleport confirmation policy. The reference game validates the reported
+    // pose after snapping to the server position; the hardened policy ignores
+    // the reported position and keeps only the view angle. An unknown value
+    // fails startup instead of silently weakening or strengthening the policy.
+    const auto teleport_confirmation_text{
+        view.contains("teleport_confirmation")
+            ? view.get_string("teleport_confirmation", "vanilla")
+            : std::string{inputs.teleport_confirmation ==
+                                  teleport_confirmation_mode::hardened
+                              ? "hardened"
+                              : "vanilla"}};
+    teleport_confirmation_mode teleport_confirmation{
+        teleport_confirmation_mode::vanilla};
+    if (teleport_confirmation_text == "vanilla") {
+        teleport_confirmation = teleport_confirmation_mode::vanilla;
+    } else if (teleport_confirmation_text == "hardened") {
+        teleport_confirmation = teleport_confirmation_mode::hardened;
+    } else {
+        return std::unexpected{make_error(
+            error_code::invalid_argument,
+            "network.teleport_confirmation must be 'vanilla' or 'hardened'")};
+    }
     // `player_idle_timeout` is documented in minutes, matching the Java
     // `server.properties` key it is imported from. The keepalive path compares
     // packets against a timeout in seconds, so the unit conversion belongs
@@ -4427,6 +4478,7 @@ auto server::start(server_inputs inputs, core::config::view view)
     state->input_hook = std::move(inputs.input);
     state->flight_hook = std::move(inputs.flight);
     state->teleport_confirm_hook = std::move(inputs.teleport_confirm);
+    state->teleport_confirmation = teleport_confirmation;
     state->held_slot_hook = std::move(inputs.held_slot);
     state->start_destroy_block_hook = std::move(inputs.start_destroy_block);
     state->stop_destroy_block_hook = std::move(inputs.stop_destroy_block);

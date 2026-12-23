@@ -199,6 +199,7 @@ or TOML file:
 | MOTD | `A Refrain Server` | `status.motd` in `network.toml` |
 | Game mode, difficulty | the values stored in the world | in-game commands |
 | Compression threshold | 256 | `compression_threshold` in `network.toml` |
+| Teleport confirmation | vanilla | `teleport_confirmation` in `network.toml` (`vanilla` or `hardened`) |
 | Log file | `./logs/refrain.log` (rotating, 16 MiB, 4 files) | none; the file sink is always attached |
 | Crash database | `./crash` | `--crash-dir` |
 
@@ -376,6 +377,7 @@ transport_instance = "asio_tcp"   # provider instance name
 protocol_instance = "java_777"    # provider instance name
 rate_limit = 500        # packets/second per play connection; 0 disables
 player_idle_timeout = 0 # minutes; 0 disables
+teleport_confirmation = "vanilla" # vanilla validates the reported pose; hardened ignores its position
 login_timeout_ms = 30000
 max_connections = 28    # default: [status].max_players + 8
 pre_play_buffer_bytes = 65536
@@ -1043,6 +1045,14 @@ when they walk through a block, report a speed a walking or jumping player
 cannot reach, or jump higher than the game allows. A rejected request is
 answered with the authoritative position, so the client snaps back instead of
 keeping the impossible position.
+
+A teleport acknowledgement follows the same rule by default
+(`teleport_confirmation = "vanilla"` in `network.toml`): the server snaps the
+player to the position it sent and validates the acknowledgement's reported
+position and rotation as a movement, sending a fresh corrective teleport when
+the report is unreachable. Setting `teleport_confirmation = "hardened"` keeps
+the server-sent position and ignores the reported position, adopting only the
+requested view angle.
 
 Falling hurts, drowning and the void hurt, hunger drains while sprinting and
 regenerates health while saturation and food are high, and zero health shows the

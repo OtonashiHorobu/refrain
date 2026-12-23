@@ -99,10 +99,21 @@ struct flight_event {
     bool flying{false};
 };
 
-/// A client acknowledged the pending teleport. `x`, `y` and `z` are the
-/// position the server sent, never the one the client reports, so the gameplay
-/// layer adopts them without running the movement validator again. The view
-/// angle is the client's.
+/// How a teleport acknowledgement's reported pose is handled.
+enum class teleport_confirmation_mode : std::uint8_t {
+    /// Match the reference game: snap to the server-sent position and run the
+    /// reported position and rotation through the movement validator.
+    vanilla,
+    /// Keep the server-sent position and ignore the reported position; only
+    /// the reported view angle is adopted.
+    hardened,
+};
+
+/// A client acknowledged the pending teleport. `x`, `y`, `z`, `yaw` and
+/// `pitch` are the pose the server sent; `reported_*` is the pose the client
+/// reported in its acknowledgement. The default vanilla mode validates the
+/// reported pose as movement after snapping to the server pose; the hardened
+/// mode ignores the reported position and takes only the reported rotation.
 struct teleport_confirm_event {
     std::uint64_t connection{0};
     double x{0.0};
@@ -110,6 +121,12 @@ struct teleport_confirm_event {
     double z{0.0};
     float yaw{0.0F};
     float pitch{0.0F};
+    double reported_x{0.0};
+    double reported_y{0.0};
+    double reported_z{0.0};
+    float reported_yaw{0.0F};
+    float reported_pitch{0.0F};
+    teleport_confirmation_mode mode{teleport_confirmation_mode::vanilla};
 };
 
 /// State the gameplay layer assigns to a joining player.
@@ -330,6 +347,11 @@ struct server_inputs {
     flight_handler flight{};
     /// Position a client confirmed after a server teleport.
     teleport_confirm_handler teleport_confirm{};
+    /// Policy for the confirmed pose: vanilla validates the reported pose
+    /// after snapping to the server pose; hardened ignores the reported
+    /// position and keeps only the reported rotation.
+    teleport_confirmation_mode teleport_confirmation{
+        teleport_confirmation_mode::vanilla};
     /// Selected hotbar slot of a play connection, `0..8`, delivered on the
     /// simulation thread. The gameplay layer mirrors it onto the player record;
     /// the break rules read the held tool from that slot.
