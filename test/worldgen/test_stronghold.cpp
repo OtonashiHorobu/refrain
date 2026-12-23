@@ -451,14 +451,14 @@ suite<"worldgen/stronghold"> stronghold_tests = [] {
         expect(std::ranges::equal(
             structure::concentric_ring_positions(base_seed, placement, context),
             first_reference));
-        expect(biome_queries == 0U);
+        expect(biome_queries == 1U);
 
         for (int index = 1; index < distinct_keys; ++index) {
             const auto seed = base_seed + index;
             biome_queries = 0;
             const auto positions =
                 structure::concentric_ring_positions(seed, placement, context);
-            expect(biome_queries > 0U);
+            expect(biome_queries == 5U);
             expect(std::ranges::equal(
                 positions,
                 reference_ring_positions(seed, placement, reference_context)));
@@ -469,7 +469,7 @@ suite<"worldgen/stronghold"> stronghold_tests = [] {
         expect(std::ranges::equal(
             structure::concentric_ring_positions(base_seed, placement, context),
             first_reference));
-        expect(biome_queries == 0U);
+        expect(biome_queries == 1U);
 
         const auto last_seed = base_seed + distinct_keys - 1;
         biome_queries = 0;
@@ -478,7 +478,7 @@ suite<"worldgen/stronghold"> stronghold_tests = [] {
         expect(std::ranges::equal(
             last_positions,
             reference_ring_positions(last_seed, placement, reference_context)));
-        expect(biome_queries > 0U);
+        expect(biome_queries == 5U);
     };
 
     "the ring cache bypasses entries larger than its memory bound"_test = [] {
@@ -518,13 +518,138 @@ suite<"worldgen/stronghold"> stronghold_tests = [] {
         const auto first =
             structure::concentric_ring_positions(seed, placement, context);
         expect(first.size() == static_cast<std::size_t>(oversized_count));
-        expect(biome_queries == static_cast<std::size_t>(oversized_count));
+        expect(biome_queries == static_cast<std::size_t>(oversized_count) + 1U);
 
         biome_queries = 0;
         const auto second =
             structure::concentric_ring_positions(seed, placement, context);
         expect(std::ranges::equal(second, first));
-        expect(biome_queries == static_cast<std::size_t>(oversized_count));
+        expect(biome_queries == static_cast<std::size_t>(oversized_count) + 1U);
+    };
+
+    "the ring cache distinguishes fixed biomes with identical structure data"_test =
+        [] {
+            structure::structure_data_set data;
+            data.biome_tags["minecraft:stronghold_biased_to"] = {
+                "minecraft:plains"};
+            constexpr jlong seed = -777777777777777LL;
+            const structure::concentric_rings_placement placement{
+                .distance = 32,
+                .spread = 3,
+                .count = 24,
+                .preferred_biomes_tag = "minecraft:stronghold_biased_to",
+            };
+            const auto make_context = [&](std::string_view biome) {
+                return structure::structure_start_context{
+                    .seed = seed,
+                    .data = &data,
+                    .min_y = -64,
+                    .world_height = 384,
+                    .sea_level = 63,
+                    .fixed_biome = true,
+                    .biome_at = [](jint, jint,
+                                   jint) { return std::uint16_t{0}; },
+                    .biome_name = [biome](std::uint16_t) -> std::string_view {
+                        return biome;
+                    },
+                };
+            };
+            const auto plains_context = make_context("minecraft:plains");
+            const auto ocean_context = make_context("minecraft:ocean");
+            const auto plains = structure::concentric_ring_positions(
+                seed, placement, plains_context);
+            const auto ocean = structure::concentric_ring_positions(
+                seed, placement, ocean_context);
+            expect(std::ranges::equal(
+                plains,
+                reference_ring_positions(seed, placement, plains_context)));
+            expect(std::ranges::equal(
+                ocean,
+                reference_ring_positions(seed, placement, ocean_context)));
+            expect(!std::ranges::equal(plains, ocean));
+            expect(std::ranges::equal(structure::concentric_ring_positions(
+                                          seed, placement, plains_context),
+                                      plains));
+            expect(std::ranges::equal(structure::concentric_ring_positions(
+                                          seed, placement, ocean_context),
+                                      ocean));
+        };
+
+    "the ring cache distinguishes sampled biome sources with identical "
+    "structure data"_test = [] {
+        structure::structure_data_set data;
+        data.biome_tags["minecraft:stronghold_biased_to"] = {
+            "minecraft:plains"};
+        constexpr jlong seed = -666666666666666LL;
+        const structure::concentric_rings_placement placement{
+            .distance = 32,
+            .spread = 2,
+            .count = 12,
+            .preferred_biomes_tag = "minecraft:stronghold_biased_to",
+        };
+        const auto make_context = [&](std::uint16_t id,
+                                      std::string_view biome) {
+            return structure::structure_start_context{
+                .seed = seed,
+                .data = &data,
+                .min_y = -64,
+                .world_height = 384,
+                .sea_level = 63,
+                .fixed_biome = false,
+                .biome_at = [id](jint, jint, jint) { return id; },
+                .biome_name = [biome](std::uint16_t) -> std::string_view {
+                    return biome;
+                },
+            };
+        };
+        const auto plains_context = make_context(0, "minecraft:plains");
+        const auto ocean_context = make_context(1, "minecraft:ocean");
+        const auto plains = structure::concentric_ring_positions(
+            seed, placement, plains_context);
+        const auto ocean = structure::concentric_ring_positions(seed, placement,
+                                                                ocean_context);
+        expect(std::ranges::equal(
+            plains, reference_ring_positions(seed, placement, plains_context)));
+        expect(std::ranges::equal(
+            ocean, reference_ring_positions(seed, placement, ocean_context)));
+        expect(!std::ranges::equal(plains, ocean));
+    };
+
+    "the ring cache tracks nested biome tag changes"_test = [] {
+        structure::structure_data_set data;
+        data.biome_tags["minecraft:stronghold_biased_to"] = {
+            "#minecraft:nested"};
+        data.biome_tags["minecraft:nested"] = {"minecraft:desert"};
+        constexpr jlong seed = -555555555555555LL;
+        const structure::concentric_rings_placement placement{
+            .distance = 32,
+            .spread = 3,
+            .count = 24,
+            .preferred_biomes_tag = "minecraft:stronghold_biased_to",
+        };
+        const structure::structure_start_context context{
+            .seed = seed,
+            .data = &data,
+            .min_y = -64,
+            .world_height = 384,
+            .sea_level = 63,
+            .fixed_biome = true,
+            .biome_at = [](jint, jint, jint) { return std::uint16_t{0}; },
+            .biome_name = [](std::uint16_t) -> std::string_view {
+                return "minecraft:desert";
+            },
+        };
+        const auto first =
+            structure::concentric_ring_positions(seed, placement, context);
+        expect(std::ranges::equal(
+            first, reference_ring_positions(seed, placement, context)));
+
+        data.biome_tags["minecraft:nested"] = {"minecraft:plains"};
+        const auto second =
+            structure::concentric_ring_positions(seed, placement, context);
+        expect(std::ranges::equal(
+            second, reference_ring_positions(seed, placement, context)));
+        expect(!std::ranges::equal(first, second));
     };
 
     "the ring cache matches the uncached reference across worker threads"_test =

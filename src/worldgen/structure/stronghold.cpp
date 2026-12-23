@@ -19,7 +19,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -768,9 +767,66 @@ auto ring_data_identity(const structure_start_context &context,
     return data::blake3(canonical);
 }
 
+/// Stable identity of the biome source the ring search reads. On the
+/// fixed-biome path the search reads only the biome id and name at the origin,
+/// so this identity is exact. On the sampled path it also binds the dimension
+/// configuration, the biome-filtered structure set ids and a fixed set of
+/// biome probes; no address or callback target pointer is used.
+auto ring_biome_identity(const structure_start_context &context)
+    -> data::digest32 {
+    std::vector<std::byte> canonical;
+    canonical.push_back(context.fixed_biome ? std::byte{1} : std::byte{0});
+    canonical.push_back(context.biome_at ? std::byte{1} : std::byte{0});
+    canonical.push_back(context.biome_name ? std::byte{1} : std::byte{0});
+    append_u64(canonical, static_cast<std::uint64_t>(context.min_y));
+    append_u64(canonical, static_cast<std::uint64_t>(context.world_height));
+    append_u64(canonical, static_cast<std::uint64_t>(context.sea_level));
+    append_u64(canonical, static_cast<std::uint64_t>(context.generation_min_y));
+    append_u64(canonical,
+               static_cast<std::uint64_t>(context.generation_height));
+
+    std::vector<std::string> set_ids;
+    for (const auto *set : context.sets) {
+        if (set != nullptr) {
+            set_ids.push_back(set->id);
+        }
+    }
+    std::ranges::sort(set_ids);
+    append_u64(canonical, set_ids.size());
+    for (const auto &id : set_ids) {
+        append_text(canonical, id);
+    }
+
+    if (context.biome_at && context.biome_name) {
+        const auto append_probe = [&](jint quart_x, jint quart_z) {
+            const auto id = context.biome_at(quart_x, 0, quart_z);
+            append_u64(canonical, static_cast<std::uint64_t>(id));
+            append_text(canonical, context.biome_name(id));
+        };
+        append_probe(0, 0);
+        if (!context.fixed_biome) {
+            constexpr std::array<std::pair<jint, jint>, 8> probes{{
+                {1, 0},
+                {-1, 0},
+                {0, 1},
+                {0, -1},
+                {7, -3},
+                {-11, 5},
+                {17, 13},
+                {-23, -19},
+            }};
+            for (const auto &[quart_x, quart_z] : probes) {
+                append_probe(quart_x, quart_z);
+            }
+        }
+    }
+    return data::blake3(canonical);
+}
+
 struct ring_cache_key {
     jlong seed{0};
     data::digest32 data_identity{};
+    data::digest32 biome_identity{};
     jint distance{0};
     jint spread{0};
     jint count{0};
@@ -789,10 +845,10 @@ struct ring_cache_entry {
 
 /// Ring positions depend only on the seed, placement and biome source, not on
 /// the requested chunk. The cache is shared by every worker and bounded in
-/// both entry count and memory. When a new entry pushes the cache over either
-/// budget, larger keys are dropped and the lexicographically smallest entries
-/// that fit remain, so the retained set depends neither on worker count nor on
-/// thread scheduling.
+/// both entry count and memory. Eviction keeps the lexicographically smallest
+/// prefix of the sorted entries that fits both budgets, so the retained subset
+/// of any inserted set of keys is independent of insertion order, worker count
+/// and thread scheduling.
 constexpr std::size_t ring_cache_max_entries = 64;
 constexpr std::size_t ring_cache_max_bytes = 128U * 1024U;
 constexpr std::size_t ring_cache_entry_overhead = 128U;
@@ -845,9 +901,10 @@ auto ring_cache_store(const ring_cache_key &key,
     if (cache.entries.contains(key)) {
         return;
     }
-    const auto [position, inserted] = cache.entries.emplace(
-        key, ring_cache_entry{.positions = positions, .bytes = entry_bytes});
-    if (!inserted) {
+    if (!cache.entries
+             .emplace(key, ring_cache_entry{.positions = positions,
+                                            .bytes = entry_bytes})
+             .second) {
         return;
     }
     std::size_t kept_entries = 0;
@@ -864,7 +921,6 @@ auto ring_cache_store(const ring_cache_key &key,
         }
         entry = cache.entries.erase(entry);
     }
-    (void)position;
 }
 
 } // namespace
@@ -876,6 +932,7 @@ auto concentric_ring_positions(jlong seed,
     ring_cache_key key{
         .seed = seed,
         .data_identity = ring_data_identity(context, placement),
+        .biome_identity = ring_biome_identity(context),
         .distance = placement.distance,
         .spread = placement.spread,
         .count = placement.count,
