@@ -62,6 +62,17 @@ auto composition_scope::mount_external_mods(
     return status_ok();
 }
 
+auto composition_scope::mount_submods(
+    std::span<const kernel::submod_descriptor> descriptors) -> status {
+    for (const auto &descriptor : descriptors) {
+        auto registered{activations_.register_submod(descriptor)};
+        if (!registered) {
+            return std::unexpected{std::move(registered.error())};
+        }
+    }
+    return status_ok();
+}
+
 auto composition_scope::activate() -> status { return activations_.activate(); }
 
 auto composition_scope::commit_epoch(std::uint64_t epoch)

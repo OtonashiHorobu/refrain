@@ -97,8 +97,9 @@ class activation {
         -> const std::optional<error> & {
         return last_error_;
     }
-    [[nodiscard]] auto effect_watermark() const noexcept -> std::size_t {
-        return effect_watermark_;
+    [[nodiscard]] auto effect_ids() const noexcept
+        -> std::span<const std::uint64_t> {
+        return effect_ids_;
     }
 
     /// Resolve every required service and cache the handles. Missing required
@@ -125,7 +126,7 @@ class activation {
     std::vector<service_binding> bindings_{};
     activation_state state_{activation_state::pending};
     std::uint64_t generation_{0};
-    std::size_t effect_watermark_{0};
+    std::vector<std::uint64_t> effect_ids_{};
     std::optional<error> last_error_{};
 };
 

@@ -87,7 +87,7 @@ class registration {
           released_{std::exchange(other.released_, false)},
           error_{std::move(other.error_)} {}
 
-    auto operator=(registration &&other) noexcept -> registration & {
+    auto operator=(registration &&other) -> registration & {
         if (this != &other) {
             (void)release();
             owner_ = std::exchange(other.owner_, nullptr);
@@ -98,7 +98,7 @@ class registration {
         return *this;
     }
 
-    ~registration() { (void)release(); }
+    ~registration() noexcept { release_noexcept(); }
 
     [[nodiscard]] auto valid() const noexcept -> bool {
         return owner_ != nullptr && id_ != 0;
@@ -135,6 +135,7 @@ class registration {
         : owner_{owner}, id_{id} {}
 
     static auto failed_registration(error failure) noexcept -> registration;
+    void release_noexcept() noexcept;
 
     scope *owner_{nullptr};
     std::uint64_t id_{0};

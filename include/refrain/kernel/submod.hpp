@@ -65,8 +65,9 @@ default_submod_descriptor(std::string_view mod_id,
 [[nodiscard]] auto
 validate_submod_descriptor(const submod_descriptor &descriptor) -> status;
 
-/// Parse a manifest service requirement of the form
-/// `<service>[@<semver-range>][#<instance>][:<exclusive|instanced|chain|registry>]`.
+/// Parse a service requirement of the form
+/// `<service>[@<semver-range>][#<instance>][|<composition-mode>]`, where the
+/// mode is one of `exclusive`, `instanced`, `chain`, `registry` or `sealed`.
 [[nodiscard]] auto parse_service_requirement(std::string_view text)
     -> result<service_requirement>;
 

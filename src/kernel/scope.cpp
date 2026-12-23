@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -124,6 +125,17 @@ auto registration::release() -> status {
     return owner->release_effect(id);
 }
 
+void registration::release_noexcept() noexcept {
+    try {
+        (void)release();
+    } catch (...) {
+        if (owner_ != nullptr) {
+            owner_->record_callback_failure(
+                error_code::unknown, "disposer threw during destruction");
+        }
+    }
+}
+
 auto registration::failed_registration(error failure) noexcept -> registration {
     registration result{};
     result.error_ = std::move(failure);
@@ -133,9 +145,14 @@ auto registration::failed_registration(error failure) noexcept -> registration {
 effect_frame::effect_frame(scope &owner) noexcept
     : owner_{owner}, watermark_{owner.effect_watermark()} {}
 
-effect_frame::~effect_frame() {
+effect_frame::~effect_frame() noexcept {
     if (!dismissed_) {
-        (void)unwind();
+        try {
+            (void)unwind();
+        } catch (...) {
+            owner_.record_callback_failure(error_code::unknown,
+                                           "effect frame unwind threw");
+        }
     }
 }
 
@@ -161,8 +178,13 @@ scope::scope(const service_registry &registry, kernel::affinity aff)
 scope::~scope() {
     // Children are destroyed before this scope's own effects, so nested
     // registrations unwind from the innermost scope outwards.
-    children_.clear();
-    (void)unwind_all();
+    try {
+        children_.clear();
+        (void)unwind_all();
+    } catch (...) {
+        record_callback_failure(error_code::unknown,
+                                "scope destruction unwind threw");
+    }
 }
 
 auto scope::root() const noexcept -> const scope & {
@@ -173,15 +195,22 @@ auto scope::root() const noexcept -> const scope & {
     return *current;
 }
 
-auto scope::check_affinity() const noexcept -> status {
+auto scope::check_affinity() const -> status {
     if (std::this_thread::get_id() != affinity_.thread) {
         return std::unexpected{
             make_error(error_code::permission_denied,
-                       fmt::format("scope '{}': operation is bound to its "
-                                   "affinity thread",
-                                   name_.empty() ? "<root>" : name_))};
+                       "scope: operation is bound to its affinity thread")};
     }
     return status_ok();
+}
+
+void scope::record_callback_failure(error_code code,
+                                    std::string_view message) noexcept {
+    try {
+        disposal_report_.errors.push_back(error{code, std::string{message}});
+    } catch (...) {
+        // A destructor cannot propagate a failure to record a failure.
+    }
 }
 
 auto scope::child(std::string_view name,
@@ -415,6 +444,10 @@ auto scope::release_effect(std::uint64_t id) -> status {
     if (auto checked{check_affinity()}; !checked) {
         return checked;
     }
+    return release_effect_if_active(id);
+}
+
+auto scope::release_effect_if_active(std::uint64_t id) -> status {
     const auto it{std::find_if(
         effects_.begin(), effects_.end(),
         [id](const effect_entry &entry) { return entry.id == id; })};
@@ -423,12 +456,28 @@ auto scope::release_effect(std::uint64_t id) -> status {
             make_error(error_code::stale, "scope: effect is already released")};
     }
     it->active = false;
-    disposal_trace_.push_back(
-        fmt::format("{}:{}:{}", to_string(it->kind), it->owner, it->key));
+    try {
+        disposal_trace_.push_back(
+            fmt::format("{}:{}:{}", to_string(it->kind), it->owner, it->key));
+    } catch (...) {
+        // The disposer still has to run even when tracing cannot grow.
+    }
     if (it->disposer) {
-        if (auto disposed{it->disposer()}; !disposed) {
-            disposal_report_.errors.push_back(std::move(disposed.error()));
-            return std::unexpected{disposal_report_.errors.back()};
+        status disposed{status_ok()};
+        try {
+            disposed = it->disposer();
+        } catch (...) {
+            disposed = std::unexpected{
+                make_error(error_code::unknown, "disposer threw")};
+        }
+        if (!disposed) {
+            try {
+                disposal_report_.errors.push_back(std::move(disposed.error()));
+                return std::unexpected{disposal_report_.errors.back()};
+            } catch (...) {
+                return std::unexpected{
+                    make_error(error_code::unknown, "disposer threw")};
+            }
         }
     }
     ++disposal_report_.executed;
@@ -461,9 +510,9 @@ auto scope::install_effect(registration_kind kind, std::string key,
             .command = std::move(command),
         });
         return registration{this, id};
-    } catch (const std::bad_alloc &) {
-        return registration::failed_registration(make_error(
-            error_code::out_of_memory, "scope: failed to record effect"));
+    } catch (...) {
+        return registration::failed_registration(
+            make_error(error_code::unknown, "scope: failed to record effect"));
     }
 }
 
@@ -484,10 +533,9 @@ auto scope::effect(std::function<auto(scope &)->status> setup,
     status prepared{status_ok()};
     try {
         prepared = setup(*this);
-    } catch (const std::bad_alloc &) {
-        prepared = std::unexpected{make_error(error_code::out_of_memory,
-                                              "scope: effect setup ran out of "
-                                              "memory")};
+    } catch (...) {
+        prepared = std::unexpected{make_error(
+            error_code::unknown, "scope: effect setup threw an exception")};
     }
     if (!prepared) {
         (void)frame.unwind();
@@ -500,7 +548,11 @@ auto scope::effect(std::function<auto(scope &)->status> setup,
         [this, owned = std::vector<std::uint64_t>{ids.begin(), ids.end()}]() {
             disposal_report report{};
             for (auto it{owned.rbegin()}; it != owned.rend(); ++it) {
-                auto disposed{release_effect(*it)};
+                auto disposed{release_effect_if_active(*it)};
+                // A child explicitly released during setup is not a failure.
+                if (!disposed && disposed.error().code == error_code::stale) {
+                    continue;
+                }
                 if (!disposed) {
                     report.errors.push_back(std::move(disposed.error()));
                 } else {
@@ -569,13 +621,45 @@ auto scope::register_provider_slot(std::string_view service,
                                    std::string_view instance,
                                    service_binding binding,
                                    std::string_view owner) -> registration {
+    const auto wanted{normalize_instance(binding.instance)};
+    std::optional<service_binding> previous{};
+    for (const auto &existing : bindings_) {
+        if (existing.service == binding.service &&
+            normalize_instance(existing.instance) == wanted) {
+            previous = existing;
+            break;
+        }
+    }
     if (auto checked{bind(binding)}; !checked) {
         return registration::failed_registration(std::move(checked.error()));
     }
     const auto slot{binding.key()};
+    auto disposer{[this, previous, service = binding.service,
+                   wanted = std::string{wanted}]() -> status {
+        if (previous) {
+            for (auto &existing : bindings_) {
+                if (existing.service == service &&
+                    normalize_instance(existing.instance) == wanted) {
+                    existing = *previous;
+                    return status_ok();
+                }
+            }
+            return status_ok();
+        }
+        bindings_.erase(std::remove_if(bindings_.begin(), bindings_.end(),
+                                       [&](const service_binding &existing) {
+                                           return existing.service == service &&
+                                                  normalize_instance(
+                                                      existing.instance) ==
+                                                      wanted;
+                                       }),
+                        bindings_.end());
+        return status_ok();
+    }};
     return install_effect(registration_kind::provider_slot,
                           std::string{service}, std::string{instance}, {},
-                          dispatch_mode::emit, 0, std::string{owner}, {});
+                          dispatch_mode::emit, 0, std::string{owner},
+                          std::move(disposer));
 }
 
 auto scope::register_registry_entry(std::string_view registry_key,
@@ -784,7 +868,9 @@ auto scope::retain(registration &&handle) -> status {
     return status_ok();
 }
 
-auto scope::unwind_from(std::size_t watermark) -> disposal_report {
+auto scope::unwind_matching(
+    const std::function<auto(const effect_entry &)->bool> &match)
+    -> disposal_report {
     if (auto checked{check_affinity()}; !checked) {
         disposal_report report{};
         report.errors.push_back(std::move(checked.error()));
@@ -792,19 +878,27 @@ auto scope::unwind_from(std::size_t watermark) -> disposal_report {
     }
     disposal_report report{};
     std::vector<std::string> report_trace{};
-    if (watermark > effects_.size()) {
-        watermark = effects_.size();
-    }
-    for (std::size_t index{effects_.size()}; index > watermark; --index) {
+    for (std::size_t index{effects_.size()}; index > 0; --index) {
         auto &entry{effects_[index - 1]};
-        if (!entry.active) {
+        if (!entry.active || !match(entry)) {
             continue;
         }
         entry.active = false;
-        report_trace.push_back(fmt::format("{}:{}:{}", to_string(entry.kind),
-                                           entry.owner, entry.key));
+        try {
+            report_trace.push_back(fmt::format(
+                "{}:{}:{}", to_string(entry.kind), entry.owner, entry.key));
+        } catch (...) {
+            // Dispose even when the deterministic trace cannot grow.
+        }
         if (entry.disposer) {
-            if (auto disposed{entry.disposer()}; !disposed) {
+            status disposed{status_ok()};
+            try {
+                disposed = entry.disposer();
+            } catch (...) {
+                disposed = std::unexpected{
+                    make_error(error_code::unknown, "disposer threw")};
+            }
+            if (!disposed) {
                 report.errors.push_back(std::move(disposed.error()));
                 continue;
             }
@@ -819,36 +913,22 @@ auto scope::unwind_from(std::size_t watermark) -> disposal_report {
     return report;
 }
 
+auto scope::unwind_from(std::size_t watermark) -> disposal_report {
+    return unwind_matching([watermark](const effect_entry &entry) {
+        return entry.declaration_index >= watermark;
+    });
+}
+
 auto scope::unwind_owned(std::string_view owner) -> disposal_report {
-    if (auto checked{check_affinity()}; !checked) {
-        disposal_report report{};
-        report.errors.push_back(std::move(checked.error()));
-        return report;
-    }
-    disposal_report report{};
-    std::vector<std::string> report_trace{};
-    for (std::size_t index{effects_.size()}; index > 0; --index) {
-        auto &entry{effects_[index - 1]};
-        if (!entry.active || entry.owner != owner) {
-            continue;
-        }
-        entry.active = false;
-        report_trace.push_back(fmt::format("{}:{}:{}", to_string(entry.kind),
-                                           entry.owner, entry.key));
-        if (entry.disposer) {
-            if (auto disposed{entry.disposer()}; !disposed) {
-                report.errors.push_back(std::move(disposed.error()));
-                continue;
-            }
-        }
-        ++report.executed;
-    }
-    disposal_trace_.insert(disposal_trace_.end(), report_trace.begin(),
-                           report_trace.end());
-    disposal_report_.errors.insert(disposal_report_.errors.end(),
-                                   report.errors.begin(), report.errors.end());
-    disposal_report_.executed += report.executed;
-    return report;
+    return unwind_matching(
+        [owner](const effect_entry &entry) { return entry.owner == owner; });
+}
+
+auto scope::unwind_ids(std::span<const std::uint64_t> ids) -> disposal_report {
+    const std::set<std::uint64_t> wanted{ids.begin(), ids.end()};
+    return unwind_matching([&wanted](const effect_entry &entry) {
+        return wanted.contains(entry.id);
+    });
 }
 
 auto scope::unwind_all() -> disposal_report { return unwind_from(0); }

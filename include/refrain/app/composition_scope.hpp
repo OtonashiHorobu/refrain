@@ -41,6 +41,12 @@ class composition_scope {
     [[nodiscard]] auto
     mount_external_mods(std::span<const mod::loaded_mod> mods) -> status;
 
+    /// Mount parsed submod descriptors directly (for example those read from
+    /// an external mod's `[submods]` manifest table).
+    [[nodiscard]] auto
+    mount_submods(std::span<const kernel::submod_descriptor> descriptors)
+        -> status;
+
     [[nodiscard]] auto activate() -> status;
     [[nodiscard]] auto commit_epoch(std::uint64_t epoch)
         -> kernel::epoch_report;

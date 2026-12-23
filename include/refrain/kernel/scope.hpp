@@ -26,9 +26,10 @@
 namespace refrain::kernel {
 
 /// Thread and determinism domain a scope is bound to. Registration, activation,
-/// epoch commit and dispatch happen on the owner thread inside the owner
-/// domain; a violation is reported as `permission_denied` (and asserted in
-/// debug builds). Cross-thread work crosses only through the host task queues.
+/// epoch commit and dispatch happen on the owner thread; the affinity thread is
+/// checked at runtime with `permission_denied`, while the determinism domain is
+/// inherited by children and checked when a child is created. Cross-thread work
+/// crosses only through the host task queues.
 struct affinity {
     std::thread::id thread{};
     std::uint64_t determinism_domain{0};
@@ -111,7 +112,7 @@ class effect_frame {
     auto operator=(const effect_frame &) -> effect_frame & = delete;
     effect_frame(effect_frame &&) = delete;
     auto operator=(effect_frame &&) -> effect_frame & = delete;
-    ~effect_frame();
+    ~effect_frame() noexcept;
 
     [[nodiscard]] auto watermark() const noexcept -> std::size_t {
         return watermark_;
@@ -175,7 +176,7 @@ class scope {
 
     /// Check that the caller is on the scope's affinity thread and in its
     /// determinism domain.
-    [[nodiscard]] auto check_affinity() const noexcept -> status;
+    [[nodiscard]] auto check_affinity() const -> status;
 
     /// Derive a child scope. By default the child inherits bindings and
     /// affinity; `override_affinity` must match the determinism domain.
@@ -319,6 +320,9 @@ class scope {
     [[nodiscard]] auto unwind_from(std::size_t watermark) -> disposal_report;
     /// Unwind only the active effects attributed to `owner`, in LIFO order.
     [[nodiscard]] auto unwind_owned(std::string_view owner) -> disposal_report;
+    /// Unwind exactly the listed effect ids in reverse registration order.
+    [[nodiscard]] auto unwind_ids(std::span<const std::uint64_t> ids)
+        -> disposal_report;
     [[nodiscard]] auto unwind_all() -> disposal_report;
 
     [[nodiscard]] auto unwind_report() const noexcept
@@ -343,6 +347,12 @@ class scope {
     friend class effect_frame;
 
     [[nodiscard]] auto release_effect(std::uint64_t id) -> status;
+    [[nodiscard]] auto release_effect_if_active(std::uint64_t id) -> status;
+    [[nodiscard]] auto unwind_matching(
+        const std::function<auto(const effect_entry &)->bool> &match)
+        -> disposal_report;
+    void record_callback_failure(error_code code,
+                                 std::string_view message) noexcept;
     [[nodiscard]] auto
     install_effect(registration_kind kind, std::string key,
                    std::string secondary, std::string payload,

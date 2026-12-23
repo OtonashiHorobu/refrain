@@ -1675,6 +1675,18 @@ auto run_server(const server_run_options &options,
                 "failed to commit a staged mod composition change: {}",
                 committed.error().message);
         }
+        // Rebuild scope activations whose injected provider slots changed in
+        // the committed epoch at the same tick boundary, before this tick calls
+        // any provider.
+        if (options.mod_host != nullptr) {
+            const auto report{
+                composed.commit_epoch(options.mod_host->services().epoch())};
+            for (const auto &failure : report.errors) {
+                log_server.error(
+                    "failed to rebuild a composition activation: {}",
+                    failure.message);
+            }
+        }
         // The world/sim/storage providers are restart-required: the lifecycle
         // refuses to replace them while the loop holds their live state, so a
         // changed generation means the cached tables no longer belong to the

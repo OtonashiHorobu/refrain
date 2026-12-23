@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -681,6 +682,158 @@ suite<"kernel/composition-scope"> composition_scope_tests = [] {
             expect(composed.snapshot().find(
                        "refrain.server.vanilla:console:active") !=
                    std::string::npos);
+
+            auto parsed{
+                mod::parse_mod_manifest(*core::config::document::parse_text(
+                    "[mod]\nid = \"com.example.parsed\"\nversion = "
+                    "\"1.0.0\"\nabi = 1\n\n[submods.commands]\nprovides = "
+                    "[\"com.example:parsed.commands\"]\n"))};
+            expect(parsed.has_value());
+            if (parsed) {
+                expect(parsed->submods.size() == 1U);
+                parsed->submods.front().apply = [](scope &, std::string_view) {
+                    return status_ok();
+                };
+                expect(composed.mount_submods(parsed->submods).has_value());
+            }
+        };
+
+    "throwing callbacks are captured as error values without terminating"_test =
+        [] {
+            service_registry registry;
+            scope root{registry};
+            std::vector<std::string> order{};
+            auto throwing{root.effect(
+                [&]() -> status {
+                    order.push_back("throwing");
+                    throw std::runtime_error("disposer failure");
+                },
+                registration_kind::command, "bad", "owner")};
+            auto trailing{root.effect(
+                [&] {
+                    order.push_back("trailing");
+                    return status_ok();
+                },
+                registration_kind::command, "good", "owner")};
+            expect(code_of(trailing.release()) == error_code::success);
+            expect(code_of(throwing.release()) == error_code::unknown);
+            expect(order == std::vector<std::string>{"trailing", "throwing"});
+            expect(root.unwind_report().errors.size() == 1U);
+
+            {
+                auto destructor_throw{root.effect(
+                    []() -> status {
+                        throw std::runtime_error("destructor disposer failure");
+                    },
+                    registration_kind::command, "dtor", "owner")};
+                (void)destructor_throw;
+            }
+            expect(root.unwind_report().errors.size() == 2U);
+
+            auto failed_setup{root.effect(
+                [](scope &) -> status {
+                    throw std::runtime_error("setup failure");
+                },
+                registration_kind::listener, "setup", "owner")};
+            expect(failed_setup.failed());
+            expect(code_of(failed_setup.release()) == error_code::unknown);
+
+            // A child released during setup is not a spurious stale error on
+            // composite disposal.
+            auto composite{root.effect([&](scope &s) -> status {
+                auto child{s.effect(
+                    [&] {
+                        order.push_back("child");
+                        return status_ok();
+                    },
+                    registration_kind::tick_hook, "child", "owner")};
+                if (!child) {
+                    return std::unexpected{*child.failure()};
+                }
+                return child.release();
+            })};
+            expect(static_cast<bool>(composite));
+            expect(composite.release().has_value());
+        };
+
+    "provider slot registration restores or removes its binding on disposal"_test =
+        [] {
+            service_registry registry;
+            expect(install_provider(registry, "refrain:alpha", "alpha@1",
+                                    "1.0.0") == 1U);
+            expect(install_provider(registry, "refrain:beta", "beta@1",
+                                    "1.0.0") == 1U);
+            scope root{registry};
+            auto alpha{root.bind_current("refrain:alpha")};
+            auto beta{root.bind_current("refrain:beta")};
+            expect(alpha.has_value() && beta.has_value());
+
+            service_binding override{*alpha};
+            override.service = "refrain:beta";
+            auto slot{root.register_provider_slot("refrain:beta", {}, override,
+                                                  "owner")};
+            expect(static_cast<bool>(slot));
+            auto during{root.resolve("refrain:beta", "^1.0.0")};
+            expect(during.has_value());
+            if (during) {
+                expect(during->handle.provider.id == "alpha@1");
+            }
+            expect(slot.release().has_value());
+            auto restored{root.resolve("refrain:beta", "^1.0.0")};
+            expect(restored.has_value());
+            if (restored) {
+                expect(restored->handle.provider.id == "beta@1");
+            }
+
+            service_binding gamma{*alpha};
+            gamma.service = "refrain:gamma";
+            auto fresh{root.register_provider_slot("refrain:gamma", {}, gamma,
+                                                   "owner")};
+            expect(static_cast<bool>(fresh));
+            expect(root.resolve("refrain:gamma").has_value());
+            expect(fresh.release().has_value());
+            expect(code_of(root.resolve("refrain:gamma")) ==
+                   error_code::not_found);
+        };
+
+    "duplicate submod ids are rejected and activations dispose only their own effects"_test =
+        [] {
+            service_registry registry;
+            scope root{registry};
+            std::vector<std::string> log{};
+            activation_manager manager{root};
+            auto first{manager.register_submod(submod_descriptor{
+                .id = "com.example.shared:a",
+                .mod_id = "com.example.shared",
+                .declaration_index = 0,
+                .apply = make_apply(&log, "first", "common")})};
+            expect(first.has_value());
+            auto duplicate{manager.register_submod(submod_descriptor{
+                .id = "com.example.shared:a",
+                .mod_id = "com.example.shared",
+                .declaration_index = 1,
+                .apply = make_apply(&log, "duplicate", "common")})};
+            expect(!duplicate.has_value());
+            expect(duplicate.error().code == error_code::already_exists);
+            auto second{manager.register_submod(submod_descriptor{
+                .id = "com.example.shared:b",
+                .mod_id = "com.example.shared",
+                .declaration_index = 2,
+                .apply = make_apply(&log, "second", "common")})};
+            expect(second.has_value());
+            expect(manager.activate().has_value());
+            expect(log ==
+                   std::vector<std::string>{"apply:first", "apply:second"});
+            expect(first.value()->effect_ids().size() == 1U);
+            expect(second.value()->effect_ids().size() == 1U);
+            expect(first.value()->effect_ids()[0] !=
+                   second.value()->effect_ids()[0]);
+
+            (void)first.value()->stop();
+            expect(log == std::vector<std::string>{
+                              "apply:first", "apply:second", "dispose:first"});
+            expect(root.effect_snapshot().size() == 1U);
+            expect(root.effect_snapshot()[0] == "command:common:second");
         };
 };
 

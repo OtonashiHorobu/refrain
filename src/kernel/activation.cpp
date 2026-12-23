@@ -94,23 +94,25 @@ auto activation::apply_impl(std::string_view config) -> status {
     status applied{status_ok()};
     try {
         applied = descriptor_.apply(owner_, config_);
-    } catch (const std::bad_alloc &) {
+    } catch (...) {
         applied = std::unexpected{
-            make_error(error_code::out_of_memory,
-                       fmt::format("submod '{}': apply ran out of memory",
+            make_error(error_code::unknown,
+                       fmt::format("submod '{}': apply threw an exception",
                                    descriptor_.id))};
     }
     owner_.clear_cached_bindings();
     if (!applied) {
         (void)frame.unwind();
+        effect_ids_.clear();
         last_error_ = applied.error();
         return std::unexpected{
             make_error(applied.error().code,
                        fmt::format("submod '{}': apply failed: {}",
                                    descriptor_.id, applied.error().message))};
     }
-    effect_watermark_ = owner_.effect_watermark();
+    frame.capture_ids();
     frame.dismiss();
+    effect_ids_.assign(frame.ids().begin(), frame.ids().end());
     last_error_.reset();
     // A new generation is published only after apply succeeded.
     ++generation_;
@@ -120,8 +122,8 @@ auto activation::apply_impl(std::string_view config) -> status {
 
 auto activation::stop() -> disposal_report {
     set_state(activation_state::stopping);
-    auto report{owner_.unwind_owned(descriptor_.id)};
-    effect_watermark_ = owner_.effect_watermark();
+    auto report{owner_.unwind_ids(effect_ids_)};
+    effect_ids_.clear();
     set_state(activation_state::stopped);
     return report;
 }
@@ -146,18 +148,17 @@ auto activation_manager::register_submod(submod_descriptor descriptor,
     const auto duplicate{
         std::find_if(activations_.begin(), activations_.end(),
                      [&](const std::unique_ptr<activation> &existing) {
-                         return existing->id() == descriptor.id &&
-                                existing->declaration_index() ==
-                                    descriptor.declaration_index;
+                         return existing->id() == descriptor.id;
                      })};
     if (duplicate != activations_.end()) {
-        return std::unexpected{make_error(
-            error_code::already_exists,
-            fmt::format("activation: submod '{}' declared twice at index {}",
-                        descriptor.id, descriptor.declaration_index))};
+        return std::unexpected{
+            make_error(error_code::already_exists,
+                       fmt::format("activation: submod '{}' declared twice",
+                                   descriptor.id))};
     }
+    const auto declaration_index{descriptor.declaration_index};
     auto created{std::make_unique<activation>(std::move(descriptor), root_,
-                                              activations_.size())};
+                                              declaration_index)};
     auto &reference{*created};
     reference.set_config(config);
     activations_.push_back(std::move(created));
