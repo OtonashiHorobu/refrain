@@ -852,6 +852,59 @@ const suite mod_install_atomicity_tests = [] {
 // ---------------------------------------------------------------------------
 
 const suite mod_uninstall_tests = [] {
+    "gc roots/an unreadable receipt fails the whole root set"_test = [] {
+        temp_workspace work{"gc-roots"};
+        expect(materialise(work, "mod1", "refrain.test.roots.one", "1.0.0"));
+        expect(materialise(work, "mod2", "refrain.test.roots.two", "1.0.0"));
+        auto first{pack(
+            work, "mod1", "out/one.rfmod",
+            rfmod_write_options{.signing = signing_with(key_a, keypair_a())})};
+        auto second{pack(
+            work, "mod2", "out/two.rfmod",
+            rfmod_write_options{.signing = signing_with(key_a, keypair_a())})};
+        expect(first.has_value() && second.has_value());
+        auto store{make_store(work)};
+        expect(store.has_value());
+        if (!first || !second || !store) {
+            return;
+        }
+        const auto store_root{work.path("store").string()};
+        const auto empty{mod::collect_receipt_roots(store_root)};
+        expect(empty.has_value() && empty->empty());
+
+        auto one{install_archive(*store, *first)};
+        auto two{install_archive(*store, *second)};
+        expect(one.has_value() && two.has_value());
+        if (!one || !two) {
+            return;
+        }
+        std::size_t files{0};
+        for (const auto &path : {one->receipt_path, two->receipt_path}) {
+            const auto receipt{mod::read_receipt(path)};
+            expect(receipt.has_value());
+            if (receipt) {
+                files += receipt->files.size();
+            }
+        }
+        const auto roots{mod::collect_receipt_roots(store_root)};
+        expect(roots.has_value());
+        if (roots) {
+            expect(files > 0U);
+            expect(roots->size() == files);
+        }
+
+        // The readable receipt alone would leave the content of the other
+        // package without a root, so there must be no partial result.
+        expect(io::write_text(two->receipt_path, "{ not json").has_value());
+        const auto broken{mod::collect_receipt_roots(store_root)};
+        expect(!broken.has_value());
+        if (!broken) {
+            expect(broken.error().message.find(two->receipt_path) !=
+                   std::string::npos)
+                << broken.error().message;
+        }
+    };
+
     "uninstall/removes receipts, clears the pin and lets GC reclaim the blobs"_test =
         [] {
             temp_workspace work{"uninstall"};

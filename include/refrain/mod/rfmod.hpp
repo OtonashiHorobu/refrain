@@ -612,6 +612,13 @@ struct mod_receipt {
 [[nodiscard]] auto list_receipt_paths(std::string_view store_root)
     -> result<std::vector<std::string>>;
 
+/// Content-GC roots of a store: the `files[].blake3` digest of every install
+/// receipt, one element per file with duplicates included. A receipt that
+/// cannot be read fails the whole call, because a partial root set would let
+/// the collector delete installed content.
+[[nodiscard]] auto collect_receipt_roots(std::string_view store_root)
+    -> result<std::vector<data::digest32>>;
+
 /// `list_receipt_paths` restricted to one mod id, sorted by receipt path.
 [[nodiscard]] auto list_receipt_paths_for(std::string_view store_root,
                                           std::string_view id)

@@ -3431,6 +3431,26 @@ auto list_receipt_paths(std::string_view store_root)
     return paths;
 }
 
+auto collect_receipt_roots(std::string_view store_root)
+    -> result<std::vector<data::digest32>> {
+    auto paths{list_receipt_paths(store_root)};
+    if (!paths) {
+        return std::unexpected{std::move(paths.error())};
+    }
+    std::vector<data::digest32> roots;
+    for (const auto &path : *paths) {
+        auto receipt{read_receipt(path)};
+        if (!receipt) {
+            return std::unexpected{
+                annotate(std::move(receipt.error()), "mod receipts: " + path)};
+        }
+        for (const auto &file : receipt->files) {
+            roots.push_back(file.blake3);
+        }
+    }
+    return roots;
+}
+
 auto list_receipt_paths_for(std::string_view store_root, std::string_view id)
     -> result<std::vector<std::string>> {
     if (!is_safe_receipt_segment(id)) {
