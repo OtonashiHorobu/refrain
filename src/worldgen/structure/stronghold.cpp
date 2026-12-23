@@ -9,6 +9,7 @@
 
 #include <refrain/worldgen/structure/generation.hpp>
 
+#include <refrain/data/checksum.hpp>
 #include <refrain/worldgen/core/rng.hpp>
 #include <refrain/worldgen/structure/stage.hpp>
 #include <refrain/worldgen/structure/start.hpp>
@@ -17,9 +18,12 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -699,11 +703,130 @@ auto sampled_ring_position(const structure_start_context &context,
     return chunk_pos{.x = origin_x >> 4, .z = origin_z >> 4};
 }
 
-} // namespace
+auto append_u64(std::vector<std::byte> &bytes, std::uint64_t value) -> void {
+    for (int shift = 56; shift >= 0; shift -= 8) {
+        bytes.push_back(
+            static_cast<std::byte>((value >> shift) & std::uint64_t{0xFFU}));
+    }
+}
+
+auto append_text(std::vector<std::byte> &bytes, std::string_view text) -> void {
+    append_u64(bytes, text.size());
+    for (const char character : text) {
+        bytes.push_back(
+            static_cast<std::byte>(static_cast<unsigned char>(character)));
+    }
+}
+
+/// Canonical content digest of the structure data the ring search can read.
+/// `biome_matches_tag` depends only on the tag closure reachable from the
+/// placement's preferred-biome tag, so unrelated structure data changes do
+/// not invalidate a cached ring result. The closure is serialized in sorted
+/// key and entry order, making the digest independent of the data set's hash
+/// table layout and tag entry order.
+auto ring_data_identity(const structure_start_context &context,
+                        const concentric_rings_placement &placement)
+    -> data::digest32 {
+    std::vector<std::byte> canonical;
+    canonical.push_back(context.data == nullptr ? std::byte{0} : std::byte{1});
+    if (context.data != nullptr && !placement.preferred_biomes_tag.empty()) {
+        std::set<std::string> reachable;
+        std::vector<std::string> pending{placement.preferred_biomes_tag};
+        while (!pending.empty()) {
+            auto current = std::move(pending.back());
+            pending.pop_back();
+            if (!reachable.insert(current).second) {
+                continue;
+            }
+            const auto found = context.data->biome_tags.find(current);
+            if (found == context.data->biome_tags.end()) {
+                continue;
+            }
+            for (const auto &entry : found->second) {
+                if (!entry.empty() && entry.front() == '#') {
+                    pending.push_back(entry.substr(1));
+                }
+            }
+        }
+        for (const auto &name : reachable) {
+            append_text(canonical, name);
+            const auto found = context.data->biome_tags.find(name);
+            if (found == context.data->biome_tags.end()) {
+                canonical.push_back(std::byte{0});
+                continue;
+            }
+            canonical.push_back(std::byte{1});
+            auto entries = found->second;
+            std::ranges::sort(entries);
+            append_u64(canonical, entries.size());
+            for (const auto &entry : entries) {
+                append_text(canonical, entry);
+            }
+        }
+    }
+    return data::blake3(canonical);
+}
+
+/// Stable identity of the biome source the ring search reads. On the
+/// fixed-biome path the search reads only the biome id and name at the origin,
+/// so this identity is exact. On the sampled path it also binds the dimension
+/// configuration, the biome-filtered structure set ids and a fixed set of
+/// biome probes; no address or callback target pointer is used.
+auto ring_biome_identity(const structure_start_context &context)
+    -> data::digest32 {
+    std::vector<std::byte> canonical;
+    canonical.push_back(context.fixed_biome ? std::byte{1} : std::byte{0});
+    canonical.push_back(context.biome_at ? std::byte{1} : std::byte{0});
+    canonical.push_back(context.biome_name ? std::byte{1} : std::byte{0});
+    append_u64(canonical, static_cast<std::uint64_t>(context.min_y));
+    append_u64(canonical, static_cast<std::uint64_t>(context.world_height));
+    append_u64(canonical, static_cast<std::uint64_t>(context.sea_level));
+    append_u64(canonical, static_cast<std::uint64_t>(context.generation_min_y));
+    append_u64(canonical,
+               static_cast<std::uint64_t>(context.generation_height));
+
+    std::vector<std::string> set_ids;
+    for (const auto *set : context.sets) {
+        if (set != nullptr) {
+            set_ids.push_back(set->id);
+        }
+    }
+    std::ranges::sort(set_ids);
+    append_u64(canonical, set_ids.size());
+    for (const auto &id : set_ids) {
+        append_text(canonical, id);
+    }
+
+    if (context.biome_at && context.biome_name) {
+        const auto append_probe = [&](jint quart_x, jint quart_z) {
+            const auto id = context.biome_at(quart_x, 0, quart_z);
+            append_u64(canonical, static_cast<std::uint64_t>(id));
+            append_text(canonical, context.biome_name(id));
+        };
+        append_probe(0, 0);
+        if (!context.fixed_biome) {
+            constexpr std::array<std::pair<jint, jint>, 8> probes{{
+                {1, 0},
+                {-1, 0},
+                {0, 1},
+                {0, -1},
+                {7, -3},
+                {-11, 5},
+                {17, 13},
+                {-23, -19},
+            }};
+            for (const auto &[quart_x, quart_z] : probes) {
+                append_probe(quart_x, quart_z);
+            }
+        }
+    }
+    return data::blake3(canonical);
+}
 
 struct ring_cache_key {
     jlong seed{0};
-    const structure_data_set *data{nullptr};
+    data::digest32 data_identity{};
+    data::digest32 biome_identity{};
     jint distance{0};
     jint spread{0};
     jint count{0};
@@ -715,13 +838,92 @@ struct ring_cache_key {
     auto operator<=>(const ring_cache_key &) const = default;
 };
 
+struct ring_cache_entry {
+    std::vector<chunk_pos> positions{};
+    std::size_t bytes{0};
+};
+
 /// Ring positions depend only on the seed, placement and biome source, not on
-/// the requested chunk. The reference computes them once per generator state;
-/// caching per thread keeps the search out of the per-chunk path.
-auto ring_cache() -> std::map<ring_cache_key, std::vector<chunk_pos>> & {
-    thread_local std::map<ring_cache_key, std::vector<chunk_pos>> cache;
+/// the requested chunk. The cache is shared by every worker and bounded in
+/// both entry count and memory. Eviction keeps the lexicographically smallest
+/// prefix of the sorted entries that fits both budgets, so the retained subset
+/// of any inserted set of keys is independent of insertion order, worker count
+/// and thread scheduling.
+constexpr std::size_t ring_cache_max_entries = 64;
+constexpr std::size_t ring_cache_max_bytes = 128U * 1024U;
+constexpr std::size_t ring_cache_entry_overhead = 128U;
+
+struct ring_cache_state {
+    std::mutex mutex{};
+    std::map<ring_cache_key, ring_cache_entry> entries{};
+};
+
+auto ring_cache() -> ring_cache_state & {
+    static ring_cache_state cache;
     return cache;
 }
+
+auto ring_cache_key_bytes(const ring_cache_key &key) -> std::size_t {
+    std::size_t bytes = sizeof(ring_cache_key) + key.tag.capacity();
+    bytes += key.ids.capacity() * sizeof(std::string);
+    for (const auto &id : key.ids) {
+        bytes += id.capacity();
+    }
+    return bytes;
+}
+
+auto ring_cache_entry_bytes(const ring_cache_key &key,
+                            const std::vector<chunk_pos> &positions)
+    -> std::size_t {
+    return ring_cache_key_bytes(key) + sizeof(ring_cache_entry) +
+           positions.capacity() * sizeof(chunk_pos) + ring_cache_entry_overhead;
+}
+
+auto ring_cache_lookup(const ring_cache_key &key)
+    -> std::optional<std::vector<chunk_pos>> {
+    auto &cache = ring_cache();
+    const std::lock_guard lock{cache.mutex};
+    const auto found = cache.entries.find(key);
+    if (found == cache.entries.end()) {
+        return std::nullopt;
+    }
+    return found->second.positions;
+}
+
+auto ring_cache_store(const ring_cache_key &key,
+                      const std::vector<chunk_pos> &positions) -> void {
+    const auto entry_bytes = ring_cache_entry_bytes(key, positions);
+    if (entry_bytes > ring_cache_max_bytes) {
+        return;
+    }
+    auto &cache = ring_cache();
+    const std::lock_guard lock{cache.mutex};
+    if (cache.entries.contains(key)) {
+        return;
+    }
+    if (!cache.entries
+             .emplace(key, ring_cache_entry{.positions = positions,
+                                            .bytes = entry_bytes})
+             .second) {
+        return;
+    }
+    std::size_t kept_entries = 0;
+    std::size_t kept_bytes = 0;
+    for (auto entry = cache.entries.begin(); entry != cache.entries.end();) {
+        const bool fits =
+            kept_entries < ring_cache_max_entries &&
+            kept_bytes + entry->second.bytes <= ring_cache_max_bytes;
+        if (fits) {
+            ++kept_entries;
+            kept_bytes += entry->second.bytes;
+            ++entry;
+            continue;
+        }
+        entry = cache.entries.erase(entry);
+    }
+}
+
+} // namespace
 
 auto concentric_ring_positions(jlong seed,
                                const concentric_rings_placement &placement,
@@ -729,7 +931,8 @@ auto concentric_ring_positions(jlong seed,
     -> std::vector<chunk_pos> {
     ring_cache_key key{
         .seed = seed,
-        .data = context.data,
+        .data_identity = ring_data_identity(context, placement),
+        .biome_identity = ring_biome_identity(context),
         .distance = placement.distance,
         .spread = placement.spread,
         .count = placement.count,
@@ -738,13 +941,12 @@ auto concentric_ring_positions(jlong seed,
         .tag = placement.preferred_biomes_tag,
         .ids = placement.preferred_biomes_ids,
     };
-    if (const auto found = ring_cache().find(key);
-        found != ring_cache().end()) {
-        return found->second;
+    if (auto cached = ring_cache_lookup(key)) {
+        return std::move(*cached);
     }
     std::vector<chunk_pos> positions;
     if (placement.count <= 0) {
-        ring_cache().emplace(std::move(key), positions);
+        ring_cache_store(key, positions);
         return positions;
     }
     positions.reserve(static_cast<std::size_t>(placement.count));
@@ -786,7 +988,7 @@ auto concentric_ring_positions(jlong seed,
             angle += random.next_double() * pi * 2.0;
         }
     }
-    ring_cache().emplace(std::move(key), positions);
+    ring_cache_store(key, positions);
     return positions;
 }
 
