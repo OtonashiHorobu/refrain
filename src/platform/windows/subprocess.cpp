@@ -78,7 +78,9 @@ auto run_process(const subprocess_options &options)
         ::CloseHandle(read_pipe);
         ::CloseHandle(write_pipe);
         return std::unexpected{
-            windows_failure("cannot create the child process", error)};
+            windows_failure(fmt::format("cannot create the child process '{}'",
+                                        options.program),
+                            error)};
     }
     ::CloseHandle(read_pipe);
     std::size_t written{0};

@@ -416,9 +416,9 @@ auto run_mods_list(const mods_list_options &options) -> int {
 }
 
 auto default_mods_lock_path(std::string_view gamepack_path) -> std::string {
-    const auto parent{data::parent_path(gamepack_path)};
-    return parent.empty() ? std::string{"mods.lock"}
-                          : data::join_path(parent, "mods.lock");
+    const auto parent{io::parent_directory(gamepack_path)};
+    return parent == "." ? std::string{"mods.lock"}
+                         : data::join_path(parent, "mods.lock");
 }
 
 /// `mods lock`: resolve the same composition the server resolves and report or

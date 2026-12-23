@@ -15,6 +15,15 @@ namespace {
     if (!std::isfinite(scaled)) {
         return std::nullopt;
     }
+    // Converting a value outside the representable integer range through
+    // llround is undefined and differs between C runtimes. Every position
+    // whose scaled delta exceeds the 16-bit packet range already becomes a
+    // teleport, so reject beyond the largest exactly representable double
+    // integer before rounding.
+    constexpr double max_exact_integer = 9007199254740992.0;
+    if (scaled < -max_exact_integer || scaled > max_exact_integer) {
+        return std::nullopt;
+    }
     return std::llround(scaled);
 }
 
