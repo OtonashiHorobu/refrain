@@ -2813,6 +2813,17 @@ auto chunk_scheduler::demand(const chunk_pos &pos) -> bool {
     if (active_.contains(pos)) {
         return false;
     }
+    // A pass already in flight can have started before this lower position was
+    // demanded. Its window will be redrawn after this one, so the two passes
+    // keep the ascending-position write order of the serial pipeline.
+    for (auto &other : chains_) {
+        if ((other.decorating || other.redrawing) && !other.failed &&
+            !other.served && chunk_precedes(pos, other.position) &&
+            chunks_interact(pos, other.position,
+                            decoration_interaction_radius)) {
+            other.redraw = true;
+        }
+    }
     demand_chain chain{};
     chain.position = pos;
     const auto index = chains_.size();
@@ -2862,7 +2873,7 @@ auto chunk_scheduler::decoration_limit() const noexcept -> std::size_t {
 auto chunk_scheduler::decoration_ready(const demand_chain &chain) const
     -> bool {
     if (chain.failed || chain.served || chain.decorated || chain.decorating ||
-        !chain.terrain_done) {
+        chain.redrawing || !chain.terrain_done) {
         return false;
     }
     for (const auto &other : chains_) {
@@ -2870,9 +2881,17 @@ auto chunk_scheduler::decoration_ready(const demand_chain &chain) const
             other.decorated) {
             continue;
         }
-        if (chunk_precedes(other.position, chain.position) &&
-            chunks_interact(other.position, chain.position,
-                            decoration_interaction_radius)) {
+        if (!chunks_interact(other.position, chain.position,
+                             decoration_interaction_radius)) {
+            continue;
+        }
+        // An earlier position takes precedence. A later position that is
+        // already decorating also blocks this chain: the late demand that
+        // follows it leaves it redrawing, and the redraw has to see this
+        // chain's writes before it can write to the shared window itself.
+        if (chunk_precedes(other.position, chain.position) ||
+            (other.decorating &&
+             chunk_precedes(chain.position, other.position))) {
             return false;
         }
     }
@@ -3071,15 +3090,69 @@ auto chunk_scheduler::refill_terrain(chunk_generator &generator,
     return {};
 }
 
+auto chunk_scheduler::redraw_decoration_window(chunk_generator &generator,
+                                               const chunk_pos &pos)
+    -> result<void> {
+    const auto box = square_box(pos, scheduler_terrain_radius);
+    std::vector<chunk_pos> discarded;
+    for (jint x = box.min_x; x <= box.max_x; ++x) {
+        for (jint z = box.min_z; z <= box.max_z; ++z) {
+            const chunk_pos position{.x = x, .z = z};
+            const auto *entry = cache_->find(position);
+            // A served entry was sealed by a pass that already returned its
+            // content; its writes cannot be replayed and must stay. Every
+            // other entry of this pass is rebuilt from its recorded owner.
+            if (entry != nullptr && !entry->sealed) {
+                discarded.push_back(position);
+            }
+        }
+    }
+    cache_->unload_if([&discarded](const chunk_pos &position) {
+        return std::ranges::find(discarded, position) != discarded.end();
+    });
+    return refill_terrain(generator, pos);
+}
+
 void chunk_scheduler::complete(const pipeline_job &job,
                                const std::string *error_message) {
-    const std::lock_guard lock{mutex_};
-    if (job.step == pipeline_step::terrain) {
-        const auto found = active_.find(job.demand);
+    bool redraw = false;
+    chunk_pos redraw_position{};
+    std::size_t redraw_worker = 0;
+    {
+        const std::lock_guard lock{mutex_};
+        if (job.step == pipeline_step::terrain) {
+            const auto found = active_.find(job.demand);
+            if (found == active_.end()) {
+                return;
+            }
+            auto &chain = chains_[found->second];
+            if (error_message != nullptr) {
+                if (!chain.failed) {
+                    chain.failed = true;
+                    failures_.push_back(pipeline_failure{
+                        .position = chain.position, .message = *error_message});
+                    ++failed_count_;
+                }
+                active_.erase(chain.position);
+                return;
+            }
+            chain.terrain_remaining = 0;
+            chain.terrain_done = true;
+            return;
+        }
+        const auto found = active_.find(job.position);
         if (found == active_.end()) {
             return;
         }
         auto &chain = chains_[found->second];
+        if (job.step == pipeline_step::decorated) {
+            chain.decorating = false;
+            if (decorating_ > 0U) {
+                --decorating_;
+            }
+        } else {
+            chain.serving = false;
+        }
         if (error_message != nullptr) {
             if (!chain.failed) {
                 chain.failed = true;
@@ -3090,40 +3163,61 @@ void chunk_scheduler::complete(const pipeline_job &job,
             active_.erase(chain.position);
             return;
         }
-        chain.terrain_remaining = 0;
-        chain.terrain_done = true;
-        return;
-    }
-    const auto found = active_.find(job.position);
-    if (found == active_.end()) {
-        return;
-    }
-    auto &chain = chains_[found->second];
-    if (job.step == pipeline_step::decorated) {
-        chain.decorating = false;
-        if (decorating_ > 0U) {
-            --decorating_;
+        if (job.step == pipeline_step::decorated && chain.redraw) {
+            // A lower interacting position arrived during the pass. Discard
+            // its writes and replay it behind that position; the chain stays
+            // unavailable until its dependency window has been rebuilt.
+            chain.redraw = false;
+            chain.redrawing = true;
+            redraw = true;
+            redraw_position = chain.position;
+            redraw_worker = job.worker;
+        } else if (job.step == pipeline_step::decorated) {
+            chain.decorated = true;
+        } else {
+            chain.served = true;
+            active_.erase(chain.position);
+            ++served_;
         }
-    } else {
-        chain.serving = false;
     }
-    if (error_message != nullptr) {
-        if (!chain.failed) {
-            chain.failed = true;
-            failures_.push_back(pipeline_failure{.position = chain.position,
-                                                 .message = *error_message});
-            ++failed_count_;
+    if (!redraw) {
+        return;
+    }
+    for (;;) {
+        std::string message;
+        auto generator = worker_generator(redraw_worker);
+        if (!generator) {
+            message = generator.error().message;
+        } else if (auto rebuilt =
+                       redraw_decoration_window(**generator, redraw_position);
+                   !rebuilt) {
+            message = rebuilt.error().message;
         }
-        active_.erase(chain.position);
-        return;
+        const std::lock_guard lock{mutex_};
+        const auto found = active_.find(redraw_position);
+        if (found == active_.end()) {
+            return;
+        }
+        auto &chain = chains_[found->second];
+        if (!message.empty()) {
+            if (!chain.failed) {
+                chain.failed = true;
+                failures_.push_back(pipeline_failure{
+                    .position = redraw_position, .message = message});
+                ++failed_count_;
+            }
+            chain.redrawing = false;
+            active_.erase(redraw_position);
+            return;
+        }
+        if (!chain.redraw) {
+            chain.redrawing = false;
+            return;
+        }
+        // Another lower demand arrived while the window was being rebuilt;
+        // rebuild once more so the redraw still follows every earlier pass.
+        chain.redraw = false;
     }
-    if (job.step == pipeline_step::decorated) {
-        chain.decorated = true;
-        return;
-    }
-    chain.served = true;
-    active_.erase(chain.position);
-    ++served_;
 }
 
 auto chunk_scheduler::take_failures() -> std::vector<pipeline_failure> {

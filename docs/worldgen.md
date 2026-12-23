@@ -427,12 +427,19 @@ the position and the column's starts window, and the demand that publishes a
 chunk is fixed the first time it is needed, so any worker may run it and a
 refill reproduces the same blocks. `decorated` places the structure
 pieces of the column's three-by-three and runs its feature step, and `served`
-copies the column out. The terrain jobs run on all workers; the decorated and
-served jobs run as one ordered lane in demand order. A column is served only
-after its whole three-by-three is decorated, and a served chunk is sealed, so a
-later feature write into it is dropped exactly as on the serial per-generator
-pipeline. The served content is therefore the serial pipeline's content, and the
-worker count only decides how the terrain fills are spread over threads.
+copies the column out. Terrain fills and serves run on any worker. Decoration
+passes are ordered by chunk position rather than demand order: a pass whose
+centre is within four chunks of another pass that is still in flight keeps the
+ascending position order, and a demand added while such a pass is running waits
+for it instead of joining the write region concurrently. Passes whose centres
+are more than four chunks apart decorate concurrently under the window budget,
+because a features step writes within one chunk of its centre and reads the
+chunks around it, so two passes farther apart cannot reach a common chunk. A
+column is served only after its whole three-by-three is decorated, and a served
+chunk is sealed, so a later feature write into it is dropped exactly as on the
+serial per-generator pipeline. The served content is therefore the serial
+pipeline's content in ascending position order, and the worker count decides
+how independent windows and terrain fills are spread over threads.
 
 Two pieces of shared state make that content independent of worker order. The
 block-state table is built from the content's block table container
@@ -456,10 +463,12 @@ window that the per-generator pipeline would have used. Its `capacity` bounds
 the pristine terrain entries, the fills that no structure or feature has written
 to yet: an insertion evicts pristine entries in ascending position order until
 the count is back at the bound. The guarantee is stated at the scheduler level.
-The scheduler pins at most one five-by-five dependency window and clamps
-`capacity` to at least 25, so its inserts cannot hide enough pristine entries to
-overshoot; a stats reader never sees the transient `capacity + 1` state inside
-an insertion because the read and the insertion share the mutex. A caller that
+The scheduler pins one five-by-five dependency window per decoration pass in
+flight and clamps `capacity` to at least 25. Concurrent passes have disjoint
+windows and their count is bounded by the capacity divided by one window's
+size, so their pins cannot hide enough pristine entries to overshoot; a stats
+reader never sees the transient `capacity + 1` state inside an insertion because
+the read and the insertion share the mutex. A caller that
 pins more entries than `capacity`, or drives the cache without pinning its
 dependency windows, must size `capacity` above its pinned set.
 
@@ -469,8 +478,8 @@ as its noise, so the refill recomputes the pieces the chunk already carried
 instead of producing a seed-only fill; the original window is a function of the
 demand sequence, so eviction cannot change a served chunk. The tests compare a
 capacity of 25 against a non-evicting capacity over a demand gap larger than one
-window and get equal digests. Pinned entries, which the ordered lane holds while
-it reads its five-by-five dependency window, are never evicted, and the
+window and get equal digests. Pinned entries, which a decoration pass holds
+while it reads its five-by-five dependency window, are never evicted, and the
 pipeline never mutates an entry through a pointer the cache could drop.
 
 A terrain entry that received a structure piece or a neighbour feature write is
@@ -489,7 +498,7 @@ memory. Without a declared window the decorated and written entries stay cached
 until `clear`.
 
 The statistics are race free: the cache maintains its entry, pristine and
-high-water counters under its own mutex, and the ordered lane publishes a stage
+high-water counters under its own mutex, and a decoration pass publishes a stage
 change, a written mark or a seal through locked cache methods instead of writing
 the entry through an unlocked `find` pointer. A reader may therefore poll
 `chunk_scheduler::stats` while the workers generate. The high-water counters are
@@ -501,20 +510,21 @@ additionally covers the written dependency ring.
 The worker loop follows the runtime contract: a worker waits on a condition
 variable whose predicate is `chunk_scheduler::has_job`, takes one job with
 `next_job`, and the completion sites notify the condition variable so another
-worker can pick up the ordered lane or a queued fill. The tests drive the
-scheduler as waiting workers rather than busy polling `next_job`.
+worker can pick up the next decoration pass or a queued fill. The tests drive
+the scheduler as waiting workers rather than busy polling `next_job`.
 
 The scheduler's tests pin its content gates on the development machine; these
 are correctness digests, not throughput numbers. A sixteen-by-sixteen fill at
-eight workers with the default capacity of 256 terms serves every column and
-peaks at 125 pristine and 125 resident terrain entries (400 cached entries in
-total, including the decorated ring), so the pristine bound holds with room to
-spare. At one, four and eight workers the same four-by-four fill at capacity 25
-serves identical digests, and an eight-by-eight fill served by the scheduler
-equals the serial per-generator pipeline at capacity 128, where that generator's
-own cache evicts sixteen entries. The residency numbers are indicative and not
-comparable with the bench host figures below; throughput on the shared path is
-measured separately before it can replace the tile path.
+eight workers with the default capacity of 256 serves every column. Five reruns
+of that case in the local `conan-release` build, with link-time optimisation off
+and the baseline architecture, peaked at 131 to 145 resident terrain entries
+against the bound of 256, so the bound holds with room to spare. At one, four
+and eight workers the same four-by-four fill at capacity 25 serves identical
+digests, and an eight-by-eight fill served by the scheduler equals the serial
+per-generator pipeline at capacity 128, where that generator's own cache evicts
+sixteen entries. The residency numbers are indicative and not comparable with
+the bench host figures below; throughput on the shared path is measured
+separately before it can replace the tile path.
 
 The scheduler is opt-in. `chunk_generation` drives it only when its
 `experimental_chunk_pipeline` config flag is set, and the flag is off by default

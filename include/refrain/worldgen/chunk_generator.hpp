@@ -765,12 +765,13 @@ struct chunk_scheduler_stats {
 /// ascending position order, which is the order the serial pipeline uses. A
 /// column is served only once its own three-by-three is decorated. A served
 /// chunk is sealed, so a later feature write into it is dropped just as on the
-/// serial path. A caller demands the positions of one window before draining
-/// it: a demand added inside the three-by-three of an already decorated column
-/// can no longer change the order those decorations saw. Terrain fills stay
-/// near the position-ordered front, including the demands that published the
-/// front's own window, so a written dependency ring cannot pile up ahead of
-/// the decorations that consume it.
+/// serial path. A demand added while an interacting pass is in flight waits
+/// for that pass, which redraws its window after the new position; the two
+/// passes therefore write in ascending position order even when the demands
+/// arrive in the opposite order. Terrain fills stay near the position-ordered
+/// front, including the demands that published the front's own window, so a
+/// written dependency ring cannot pile up ahead of the decorations that
+/// consume it.
 ///
 /// The shared cache keeps `capacity` a hard bound on pristine terrain entries:
 /// an insertion erases unpinned pristine entries in ascending position order
@@ -886,6 +887,13 @@ class chunk_scheduler {
     [[nodiscard]] auto refill_terrain(chunk_generator &generator,
                                       const chunk_pos &pos) -> result<void>;
 
+    /// Discards the writes of an in-flight pass that lost its position order
+    /// to a late demand and rebuilds its dependency window from the recorded
+    /// terrain owners. Served entries are sealed and keep their content.
+    [[nodiscard]] auto redraw_decoration_window(chunk_generator &generator,
+                                                const chunk_pos &pos)
+        -> result<void>;
+
     /// What the scheduler knows about one demanded column.
     struct demand_chain {
         chunk_pos position{};
@@ -896,6 +904,11 @@ class chunk_scheduler {
         bool decorated{false};
         /// A decoration pass is running; no second pass may start for it.
         bool decorating{false};
+        /// A lower interacting position arrived during the pass. The pass
+        /// writes have to be discarded and replayed after that position.
+        bool redraw{false};
+        /// The dependency window is being rebuilt; no pass may start for it.
+        bool redrawing{false};
         /// The served pass is running.
         bool serving{false};
         bool served{false};
@@ -908,9 +921,10 @@ class chunk_scheduler {
     /// Whether a terrain fill is queued inside the front's fill window.
     [[nodiscard]] auto terrain_ready(const chunk_pos &front) const -> bool;
 
-    /// Whether `chain` can start a decoration pass now. Every chain that
-    /// precedes it in position order and whose window can touch it has already
-    /// decorated, so the writes it sees are the serial pipeline's writes.
+    /// Whether `chain` can start a decoration pass now. Every chain whose
+    /// window can touch it has either already decorated when it precedes the
+    /// chain, or has finished its in-flight pass when it follows; a late
+    /// demand therefore sees the serial pipeline's writes in position order.
     [[nodiscard]] auto decoration_ready(const demand_chain &chain) const
         -> bool;
 

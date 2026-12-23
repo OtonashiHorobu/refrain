@@ -186,6 +186,102 @@ auto run_demands(const std::vector<chunk_pos> &demands, std::size_t workers,
     return results;
 }
 
+/// Drives a scheduler where a higher position starts decorating before a
+/// lower interacting position is demanded, then finishes the window with the
+/// requested number of workers. Returns the digest of every served chunk.
+auto run_demands_with_late_position(chunk_pos early, chunk_pos late,
+                                    std::size_t workers) -> digest_map {
+    const auto snapshot = test_support::vanilla_data();
+    if (!snapshot.available) {
+        return {};
+    }
+    auto scheduler{chunk_scheduler::create(chunk_scheduler::config{
+        .generator = scheduler_config(snapshot.path, 128),
+        .workers = workers,
+    })};
+    expect(scheduler.has_value());
+    if (!scheduler) {
+        return {};
+    }
+    expect((*scheduler)->demand(early));
+    // Fill the early column's terrain and take its decoration job, leaving it
+    // in flight while the lower position arrives.
+    std::optional<pipeline_job> in_flight{};
+    for (;;) {
+        auto job{(*scheduler)->next_job(0)};
+        if (!job) {
+            break;
+        }
+        if (job->step != pipeline_step::terrain) {
+            in_flight = std::move(*job);
+            break;
+        }
+        auto filled{(*scheduler)->run(*job)};
+        expect(filled.has_value());
+        if (!filled) {
+            return {};
+        }
+        (*scheduler)->complete(*job, nullptr);
+    }
+    expect(in_flight.has_value());
+    if (!in_flight || in_flight->step != pipeline_step::decorated ||
+        in_flight->position != early) {
+        return {};
+    }
+    expect((*scheduler)->demand(late));
+    // The late column's terrain can fill, but its decoration must wait for
+    // the pass already in flight, even though a worker is free.
+    for (;;) {
+        auto job{(*scheduler)->next_job(0)};
+        if (!job || job->step != pipeline_step::terrain) {
+            break;
+        }
+        auto filled{(*scheduler)->run(*job)};
+        expect(filled.has_value());
+        if (!filled) {
+            return {};
+        }
+        (*scheduler)->complete(*job, nullptr);
+    }
+    expect(!(*scheduler)->next_job(0).has_value())
+        << "the late interacting decoration started with a pass in flight";
+    auto early_decoration{(*scheduler)->run(*in_flight)};
+    expect(early_decoration.has_value());
+    if (!early_decoration) {
+        return {};
+    }
+    (*scheduler)->complete(*in_flight, nullptr);
+    std::mutex result_mutex;
+    digest_map results;
+    std::vector<std::jthread> threads;
+    for (std::size_t worker = 0; worker < workers; ++worker) {
+        threads.emplace_back([&, worker] {
+            for (;;) {
+                auto job{(*scheduler)->next_job(worker)};
+                if (!job.has_value()) {
+                    return;
+                }
+                auto generated{(*scheduler)->run(*job)};
+                if (!generated) {
+                    const auto message{generated.error().message};
+                    (*scheduler)->complete(*job, &message);
+                    return;
+                }
+                (*scheduler)->complete(*job, nullptr);
+                if (job->step != pipeline_step::served) {
+                    continue;
+                }
+                const auto digest{chunk_digest(**generated)};
+                const std::lock_guard lock{result_mutex};
+                results[{job->position.x, job->position.z}] = digest;
+            }
+        });
+    }
+    threads.clear();
+    expect((*scheduler)->pending() == 0U);
+    return results;
+}
+
 } // namespace
 
 suite<"worldgen/parallel"> parallel_generation_tests = [] {
@@ -398,12 +494,12 @@ suite<"worldgen/parallel"> parallel_generation_tests = [] {
     };
 
     "non-interacting decoration passes run concurrently"_test = [] {
-        if (!test_support::vanilla_data().available) {
+        const auto snapshot = test_support::vanilla_data();
+        if (!snapshot.available) {
             return;
         }
         auto scheduler{chunk_scheduler::create(chunk_scheduler::config{
-            .generator =
-                scheduler_config(test_support::vanilla_data_root(), 128),
+            .generator = scheduler_config(snapshot.path, 128),
             .workers = 2,
         })};
         expect(scheduler.has_value());
@@ -462,4 +558,62 @@ suite<"worldgen/parallel"> parallel_generation_tests = [] {
             expect(waiting->position == near);
         }
     };
+
+    "a lower interacting demand admitted during decoration keeps position order"_test =
+        [] {
+            const auto snapshot = test_support::vanilla_data();
+            if (!snapshot.available) {
+                return;
+            }
+            // The higher pass is two chunks from the lower one: their feature
+            // write rings overlap, so the order in which they decorate changes
+            // the served content.
+            const chunk_pos early{.x = 2, .z = 0};
+            const chunk_pos late{.x = 0, .z = 0};
+            digest_map upfront_reference;
+            for (const std::size_t workers : {1U, 4U, 8U}) {
+                const auto upfront{run_demands({late, early}, workers)};
+                const auto incremental{
+                    run_demands_with_late_position(early, late, workers)};
+                expect(upfront.size() == 2U);
+                expect(incremental.size() == 2U);
+                if (upfront.size() != 2U || incremental.size() != 2U) {
+                    return;
+                }
+                if (workers == 1U) {
+                    upfront_reference = upfront;
+                }
+                for (const auto &[position, digest] : upfront) {
+                    const auto found{incremental.find(position)};
+                    expect(found != incremental.end());
+                    if (found != incremental.end()) {
+                        expect(found->second == digest)
+                            << "chunk (" << position.first << ", "
+                            << position.second << ") changed at " << workers
+                            << " workers when the lower demand arrived late";
+                    }
+                }
+            }
+            auto generator{
+                chunk_generator::create(scheduler_config(snapshot.path, 128))};
+            expect(generator.has_value());
+            if (!generator) {
+                return;
+            }
+            for (const auto &position : {late, early}) {
+                auto serial{(*generator)->generate_chunk(position)};
+                expect(serial.has_value());
+                if (!serial) {
+                    return;
+                }
+                const auto expected{
+                    upfront_reference.find({position.x, position.z})};
+                expect(expected != upfront_reference.end());
+                if (expected != upfront_reference.end()) {
+                    expect(expected->second == chunk_digest(**serial))
+                        << "the late-demand order is not the serial decoration "
+                           "order";
+                }
+            }
+        };
 };
