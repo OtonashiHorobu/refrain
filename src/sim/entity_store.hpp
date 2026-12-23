@@ -398,39 +398,11 @@ class entity_store {
     }
 
     template <typename... Cs, typename F> void for_each(F &&visit) {
-        const auto &ids{select<Cs...>()};
-        const auto version{structural_version_};
-        // Walk a reused scratch copy rather than the cached vector: a visitor
-        // that changes the component layout would otherwise invalidate the
-        // vector being iterated. Structural changes abort the walk; systems
-        // defer spawn/despawn to the end of their phase.
-        iteration_scratch_.assign(ids.begin(), ids.end());
-        for (const auto id : iteration_scratch_) {
-            if (structural_version_ != version) {
-                break;
-            }
-            payload_invoker<payload_tuple<Cs...>>::invoke(registry_, find(id),
-                                                          id, visit);
-        }
-        if (version != structural_version_) {
-            query_cache_dirty_ = true;
-        }
+        walk_query<Cs...>(iteration_scratch_, visit);
     }
 
     template <typename... Cs, typename F> void for_each(F &&visit) const {
-        const auto &ids{select<Cs...>()};
-        const auto version{structural_version_};
-        iteration_scratch_.assign(ids.begin(), ids.end());
-        for (const auto id : iteration_scratch_) {
-            if (structural_version_ != version) {
-                break;
-            }
-            payload_invoker<payload_tuple<Cs...>>::invoke(registry_, find(id),
-                                                          id, visit);
-        }
-        if (version != structural_version_) {
-            query_cache_dirty_ = true;
-        }
+        walk_query<Cs...>(iteration_scratch_, visit);
     }
 
     /// True when `id` carries every required component.
@@ -449,11 +421,8 @@ class entity_store {
     [[nodiscard]] auto read_player(entity_id id) const
         -> std::optional<player_state>;
     /// Refresh an existing boundary projection from components with field-level
-    /// diffing, including session identity and inventory.
+    /// diffing; unchanged fields are not assigned.
     void read_player(player_state &state) const;
-    /// Refresh only fields that simulation systems write, skipping session
-    /// identity and inventory slots; used after each tick.
-    void refresh_player(player_state &state) const;
     /// Write a boundary projection back into its entity's components.
     void write_player(const player_state &state);
 
@@ -494,6 +463,61 @@ class entity_store {
     /// Structural listener: bookkeeping only, no gameplay side effects.
     void on_structural_change(entt::registry &, entt::entity);
 
+    /// Walk cached ids through a buffer that a nested query cannot overwrite.
+    /// Structural changes abort the walk; systems defer spawn/despawn to the
+    /// end of their phase.
+    template <typename... Cs, typename F>
+    void walk_query(std::vector<entity_id> &scratch, F &&visit) {
+        const auto &ids{select<Cs...>()};
+        const auto version{structural_version_};
+        std::vector<entity_id> nested{};
+        auto *walk{&scratch};
+        if (query_depth_ != 0) {
+            nested.assign(ids.begin(), ids.end());
+            walk = &nested;
+        } else {
+            scratch.assign(ids.begin(), ids.end());
+        }
+        ++query_depth_;
+        for (const auto id : *walk) {
+            if (structural_version_ != version) {
+                break;
+            }
+            payload_invoker<payload_tuple<Cs...>>::invoke(registry_, find(id),
+                                                          id, visit);
+        }
+        --query_depth_;
+        if (version != structural_version_) {
+            query_cache_dirty_ = true;
+        }
+    }
+
+    template <typename... Cs, typename F>
+    void walk_query(std::vector<entity_id> &scratch, F &&visit) const {
+        const auto &ids{select<Cs...>()};
+        const auto version{structural_version_};
+        std::vector<entity_id> nested{};
+        auto *walk{&scratch};
+        if (query_depth_ != 0) {
+            nested.assign(ids.begin(), ids.end());
+            walk = &nested;
+        } else {
+            scratch.assign(ids.begin(), ids.end());
+        }
+        ++query_depth_;
+        for (const auto id : *walk) {
+            if (structural_version_ != version) {
+                break;
+            }
+            payload_invoker<payload_tuple<Cs...>>::invoke(registry_, find(id),
+                                                          id, visit);
+        }
+        --query_depth_;
+        if (version != structural_version_) {
+            query_cache_dirty_ = true;
+        }
+    }
+
     [[nodiscard]] auto select_mask(const component_mask &mask) const
         -> const std::vector<entity_id> &;
 
@@ -532,6 +556,7 @@ class entity_store {
     /// Reused id buffer for `for_each`, so iteration never holds a reference
     /// into a cache that a visitor could invalidate.
     mutable std::vector<entity_id> iteration_scratch_{};
+    mutable std::size_t query_depth_{0};
     mutable bool query_cache_dirty_{true};
     mutable std::uint64_t structural_version_{0};
     mutable std::uint64_t query_rebuilds_{0};

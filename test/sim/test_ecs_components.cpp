@@ -298,6 +298,10 @@ suite<"sim/ecs-components"> ecs_components_tests = [] {
             expect(stages[0].reads.test(
                 detail::component_index_of<detail::component::survival,
                                            detail::component::tuple>::value));
+            expect(stages[0].writes ==
+                   detail::mask_of<detail::component::transform,
+                                   detail::component::movement,
+                                   detail::component::survival>());
             expect(stages[1].writes ==
                    detail::mask_of<detail::component::transform,
                                    detail::component::movement>());
@@ -627,4 +631,80 @@ suite<"sim/ecs-components"> ecs_components_tests = [] {
             expect(first->inventory[0].count == 7U);
             expect(second->inventory[0].count == 0U);
         };
+
+    "const accessors observe ticked state without any mutable lookup"_test =
+        [] {
+            const refrain::test_support::scratch_directory scratch;
+            auto level{open_empty_world(scratch.path() / "world")};
+            expect(level.has_value());
+            if (!level) {
+                return;
+            }
+            const auto id{level->add_player(
+                sim::player_table::registration{.connection = 1,
+                                                .name = "Alice",
+                                                .world = "overworld",
+                                                .x = 0.5,
+                                                .y = 30.0,
+                                                .z = 0.5,
+                                                .inventory_slots = 36})};
+            expect(id.has_value());
+            if (!id) {
+                return;
+            }
+            // No mutable find() is called before the ticks.
+            for (int step{0}; step < 3; ++step) {
+                level->tick();
+            }
+            const auto &const_table{
+                static_cast<const sim::player_table &>(level->players())};
+            const auto *nth{const_table.nth(0)};
+            const auto *first{const_table.first()};
+            const auto *by_name{const_table.find_by_name("Alice")};
+            expect(nth != nullptr && first != nullptr && by_name != nullptr);
+            if (nth == nullptr || first == nullptr || by_name == nullptr) {
+                return;
+            }
+            expect(nth->y < 30.0);
+            expect(nth->age == 3);
+            expect(first->y == nth->y && first->age == 3);
+            expect(by_name->y == nth->y && by_name->age == 3);
+            const auto &records{const_table.records()};
+            expect(records.size() == 1U);
+            expect(records.at(*id).y == nth->y);
+            expect(records.at(*id).age == 3);
+
+            // Adapter writes through a mutable lookup also reach const
+            // projections that were never handed out mutably.
+            auto *mutable_record{level->player(*id)};
+            expect(mutable_record != nullptr);
+            if (mutable_record != nullptr) {
+                expect(level->add_item(*mutable_record, "minecraft:stone", 3)
+                           .has_value());
+                expect(const_table.nth(0)->inventory[0].count == 3U);
+                expect(const_table.records().at(*id).inventory[0].count == 3U);
+            }
+        };
+
+    "nested queries keep their own iteration order"_test = [] {
+        detail::entity_store store{};
+        static_cast<void>(
+            store.create(1, "minecraft:pig", 0.0, 0.0, 0.0, 0.0F, 0.0F, false));
+        static_cast<void>(
+            store.create(2, "minecraft:cow", 0.0, 0.0, 0.0, 0.0F, 0.0F, false));
+        std::size_t visits{0};
+        std::vector<sim::entity_id> outer{};
+        store.for_each<detail::component::runtime_entity,
+                       detail::component::identity>(
+            [&](sim::entity_id id, const detail::component::identity &) {
+                outer.push_back(id);
+                store.for_each<detail::component::runtime_entity,
+                               detail::component::identity>(
+                    [&](sim::entity_id, const detail::component::identity &) {
+                        ++visits;
+                    });
+            });
+        expect(outer == std::vector<sim::entity_id>{1, 2});
+        expect(visits == 4U);
+    };
 };

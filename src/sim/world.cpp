@@ -350,9 +350,16 @@ auto world::spawn_column_entities(chunk &column,
                                 column.pos.x, column.pos.z))};
             }
         }
-        static_cast<void>(entities_->create(*id, record.id, record.x, record.y,
+        const auto handle{entities_->create(*id, record.id, record.x, record.y,
                                             record.z, record.yaw, record.pitch,
-                                            true, column.pos));
+                                            true, column.pos)};
+        if (handle == entt::null) {
+            despawn_column_entities(column);
+            return std::unexpected{make_error(
+                error_code::parse_error,
+                fmt::format("chunk ({}, {}) reuses live entity id {}",
+                            column.pos.x, column.pos.z, *id))};
+        }
         column.entity_ids.push_back(*id);
     }
     // A load hands over a whole column at once. The ids were allocated in

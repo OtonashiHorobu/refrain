@@ -29,9 +29,8 @@ constexpr std::array<system_stage, 2> stages{{
                          component::survival, component::inventory,
                          component::game_mode_state, component::session_link,
                          component::player_entity>(),
-        .writes = mask_of<component::transform, component::rotation,
-                          component::movement, component::survival,
-                          component::inventory, component::game_mode_state>(),
+        .writes = mask_of<component::transform, component::movement,
+                          component::survival>(),
         .run = &run_player,
     },
     {

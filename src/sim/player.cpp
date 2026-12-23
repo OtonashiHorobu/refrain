@@ -51,10 +51,12 @@ struct player_table_impl {
         }
     }
 
+    /// Field-diffed refresh of one projection; skips unchanged fields with no
+    /// allocation. Non-writeback projections have no adapter writes to protect.
     void refresh_one(entity_id id) const {
         const auto found{projections.find(id)};
         if (found != projections.end()) {
-            store->refresh_player(found->second);
+            store->read_player(found->second);
         }
     }
 
@@ -66,10 +68,12 @@ struct player_table_impl {
         }
     }
 
-    /// Refresh projections with live mutable pointers. Indexes are maintained
-    /// incrementally by `add()` and `remove()`, so no map rebuild is needed.
+    /// Refresh every projection from its components with field-level diffing,
+    /// including projections that were never handed out through a mutable
+    /// lookup. Indexes are maintained incrementally by `add()` and `remove()`.
     void refresh() const {
-        for (const auto id : writeback) {
+        for (const auto &[id, value] : projections) {
+            static_cast<void>(value);
             refresh_one(id);
         }
     }

@@ -27,11 +27,10 @@ template <typename T> void sync_field(T &destination, const T &source) {
     }
 }
 
-/// Copy one player entity's components into the boundary projection. When
-/// `full` is false, fields that simulation systems never write (session
-/// identity, game mode and inventory slots) are left untouched.
+/// Copy one player entity's components into the boundary projection, assigning
+/// only fields whose value changed.
 void extract_player(const entt::registry &registry, entt::entity handle,
-                    player_state &state, bool full) {
+                    player_state &state) {
     const auto &identity{registry.get<component::identity>(handle)};
     const auto &transform{registry.get<component::transform>(handle)};
     const auto &rotation{registry.get<component::rotation>(handle)};
@@ -42,13 +41,11 @@ void extract_player(const entt::registry &registry, entt::entity handle,
     const auto &session{registry.get<component::session_link>(handle)};
 
     sync_field(state.id, identity.id);
-    if (full) {
-        sync_field(state.connection, session.connection);
-        sync_field(state.client_driven, session.client_driven);
-        sync_field(state.profile_id, session.profile_id);
-        sync_field(state.name, session.name);
-        sync_field(state.world, session.world);
-    }
+    sync_field(state.connection, session.connection);
+    sync_field(state.client_driven, session.client_driven);
+    sync_field(state.profile_id, session.profile_id);
+    sync_field(state.name, session.name);
+    sync_field(state.world, session.world);
     sync_field(state.x, transform.x);
     sync_field(state.y, transform.y);
     sync_field(state.z, transform.z);
@@ -58,11 +55,9 @@ void extract_player(const entt::registry &registry, entt::entity handle,
     sync_field(state.yaw, rotation.yaw);
     sync_field(state.pitch, rotation.pitch);
     sync_field(state.on_ground, movement.on_ground);
-    if (full) {
-        sync_field(state.game_mode, mode.mode);
-        sync_field(state.view_distance, mode.view_distance);
-        sync_field(state.inventory, inventory.slots);
-    }
+    sync_field(state.game_mode, mode.mode);
+    sync_field(state.view_distance, mode.view_distance);
+    sync_field(state.inventory, inventory.slots);
     sync_field(state.selected_slot, inventory.selected_slot);
     sync_field(state.input, movement.input);
     sync_field(state.flying, movement.flying);
@@ -506,7 +501,7 @@ auto entity_store::read_player(entity_id id) const
         return std::nullopt;
     }
     player_state state{};
-    extract_player(registry_, handle, state, true);
+    extract_player(registry_, handle, state);
     return state;
 }
 
@@ -514,15 +509,7 @@ void entity_store::read_player(player_state &state) const {
     const auto handle{find(state.id)};
     if (handle != entt::null &&
         registry_.all_of<component::player_entity>(handle)) {
-        extract_player(registry_, handle, state, true);
-    }
-}
-
-void entity_store::refresh_player(player_state &state) const {
-    const auto handle{find(state.id)};
-    if (handle != entt::null &&
-        registry_.all_of<component::player_entity>(handle)) {
-        extract_player(registry_, handle, state, false);
+        extract_player(registry_, handle, state);
     }
 }
 
