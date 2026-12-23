@@ -243,9 +243,12 @@ struct region_file::impl {
         metadata.crc32c = data::crc32c(frame);
         metadata.uncompressed = static_cast<std::uint32_t>(uncompressed_size);
         metadata.generation = generation + 1;
+        // A rewrite replaces the live record of its slot.
+        if (entries[slot].empty()) {
+            ++record_count;
+        }
         entries[slot] = metadata;
         data_tail = offset + padded.size();
-        ++record_count;
         dirty = true;
         return status_ok();
     }

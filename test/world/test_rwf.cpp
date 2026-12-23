@@ -188,6 +188,30 @@ suite rwf_containers = [] {
         expect(reopened->stats()->garbage_bytes > 0U);
     };
 
+    "region_stats_count_a_rewritten_chunk_once"_test = [] {
+        const temp_directory directory;
+        const auto path{directory.file("r.0.0.rfw")};
+        auto region{region_file::create(path, {.x = 0, .z = 0})};
+        expect(static_cast<bool>(region));
+        if (!region) {
+            return;
+        }
+        for (int version{0}; version < 5; ++version) {
+            expect(static_cast<bool>(
+                region->write({.x = 0, .z = 0}, chunk_status::full,
+                              to_bytes("payload " + std::to_string(version)))));
+        }
+        expect(static_cast<bool>(region->write(
+            {.x = 1, .z = 0}, chunk_status::full, to_bytes("neighbor"))));
+        expect(region->stats()->chunks == 2U);
+        expect(static_cast<bool>(region->close()));
+        auto reopened{region_file::load(path, {.x = 0, .z = 0})};
+        expect(static_cast<bool>(reopened));
+        if (reopened) {
+            expect(reopened->stats()->chunks == 2U);
+        }
+    };
+
     "region_close_keeps_pending_records_after_a_failed_commit"_test = [] {
         if (!refrain::test::blocked_file_writes::supported) {
             return;
