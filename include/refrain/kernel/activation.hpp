@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: MIT
+//
+// SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
+
+#pragma once
+
+#include <refrain/core/error.hpp>
+#include <refrain/kernel/scope.hpp>
+#include <refrain/kernel/submod.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace refrain::kernel {
+
+/// Lifecycle state of one activation. Pending waits for required services;
+/// rebuilding and stopping are transient states during an epoch commit;
+/// stopped and quarantined are terminal until an explicit retry or re-apply.
+enum class activation_state : std::uint8_t {
+    pending,
+    active,
+    rebuilding,
+    stopping,
+    stopped,
+    quarantined,
+};
+
+[[nodiscard]] auto to_string(activation_state state) noexcept
+    -> std::string_view;
+
+struct activation_event {
+    std::string submod_id{};
+    activation_state state{activation_state::pending};
+    std::string detail{};
+};
+
+/// One committed epoch's rebuild trace, in deterministic order.
+struct epoch_report {
+    std::uint64_t epoch{0};
+    std::vector<std::string> stopped{};
+    std::vector<std::string> reapplied{};
+    std::vector<std::string> quarantined{};
+    std::vector<error> errors{};
+    /// True only when every affected activation applied and a new generation
+    /// was published. A failed apply leaves the previous generation intact.
+    bool published{false};
+};
+
+/// Runtime instance of one submod descriptor inside a scope.
+///
+/// Resolved requirements are cached at activation time in `bindings_`; an
+/// `apply(scope, config)` implementation reads them with `scope::binding(i)`
+/// rather than looking up service keys on a hot path.
+class activation {
+  public:
+    activation(submod_descriptor descriptor, scope &owner,
+               std::size_t declaration_index);
+    activation(const activation &) = delete;
+    auto operator=(const activation &) -> activation & = delete;
+    activation(activation &&) = delete;
+    auto operator=(activation &&) -> activation & = delete;
+
+    [[nodiscard]] auto id() const noexcept -> std::string_view {
+        return descriptor_.id;
+    }
+    [[nodiscard]] auto mod_id() const noexcept -> std::string_view {
+        return descriptor_.mod_id;
+    }
+    [[nodiscard]] auto declaration_index() const noexcept -> std::size_t {
+        return declaration_index_;
+    }
+    [[nodiscard]] auto descriptor() const noexcept
+        -> const submod_descriptor & {
+        return descriptor_;
+    }
+    [[nodiscard]] auto state() const noexcept -> activation_state {
+        return state_;
+    }
+    [[nodiscard]] auto generation() const noexcept -> std::uint64_t {
+        return generation_;
+    }
+    [[nodiscard]] auto config() const noexcept -> std::string_view {
+        return config_;
+    }
+    void set_config(std::string_view config) { config_ = std::string{config}; }
+    [[nodiscard]] auto bindings() const noexcept
+        -> std::span<const service_binding> {
+        return bindings_;
+    }
+    [[nodiscard]] auto last_error() const noexcept
+        -> const std::optional<error> & {
+        return last_error_;
+    }
+    [[nodiscard]] auto effect_watermark() const noexcept -> std::size_t {
+        return effect_watermark_;
+    }
+
+    /// Resolve every required service and cache the handles. Missing required
+    /// services return `not_found` and leave the activation pending; an
+    /// incompatible provider version returns `version_mismatch`.
+    [[nodiscard]] auto prepare() -> status;
+
+    /// Call the descriptor's synchronous apply with the cached bindings
+    /// visible on `owner_`. On failure any effects created by apply are
+    /// unwound LIFO and no new generation is published.
+    [[nodiscard]] auto apply_impl(std::string_view config) -> status;
+
+    /// Unwind this activation's effects LIFO and transition to stopped.
+    [[nodiscard]] auto stop() -> disposal_report;
+
+    void set_state(activation_state state) noexcept;
+    void quarantine(std::string_view reason);
+
+  private:
+    submod_descriptor descriptor_;
+    scope &owner_;
+    std::size_t declaration_index_{0};
+    std::string config_{};
+    std::vector<service_binding> bindings_{};
+    activation_state state_{activation_state::pending};
+    std::uint64_t generation_{0};
+    std::size_t effect_watermark_{0};
+    std::optional<error> last_error_{};
+};
+
+/// Owns the activation graph for one scope and commits epoch-driven rebuilds at
+/// the tick boundary. Ordering is always topological with the deterministic
+/// tie-break `(submod_id, declaration index)`; no hash-map or completion order
+/// ever decides an activation, stop or disposal order.
+class activation_manager {
+  public:
+    explicit activation_manager(scope &root) : root_{root} {}
+    ~activation_manager();
+    activation_manager(const activation_manager &) = delete;
+    auto operator=(const activation_manager &) -> activation_manager & = delete;
+    activation_manager(activation_manager &&) = delete;
+    auto operator=(activation_manager &&) -> activation_manager & = delete;
+
+    [[nodiscard]] auto root() noexcept -> scope & { return root_; }
+
+    /// Declare one submod activation. Duplicate ids (or duplicate
+    /// `(id, declaration index)`) are rejected.
+    [[nodiscard]] auto register_submod(submod_descriptor descriptor,
+                                       std::string_view config = {})
+        -> result<activation *>;
+
+    /// Initial activation in deterministic topological order. Required
+    /// services that are not active yet leave their activation `pending` and
+    /// are reported with `not_found` (or `version_mismatch`). Already-active
+    /// activations are untouched.
+    [[nodiscard]] auto activate() -> status;
+
+    /// Retry only pending activations after their providers appear.
+    [[nodiscard]] auto activate_pending() -> status;
+
+    /// Commit one epoch: detect injected provider slot changes, stop every
+    /// transitively dependent activation in reverse topological order, unwind
+    /// its effects LIFO, then re-apply with the new cached handles in
+    /// topological order. Failed re-applies quarantine the activation and
+    /// leave the previous generation unpublished.
+    [[nodiscard]] auto commit_epoch(std::uint64_t epoch) -> epoch_report;
+
+    /// Retry quarantined activations. A failed re-apply keeps the activation
+    /// quarantined and does not publish a generation.
+    [[nodiscard]] auto retry_quarantined() -> status;
+
+    /// Deterministic topological order of all registered activations.
+    [[nodiscard]] auto order() const -> std::vector<std::string>;
+
+    [[nodiscard]] auto activations() const noexcept
+        -> std::span<const std::unique_ptr<activation>> {
+        return activations_;
+    }
+
+    [[nodiscard]] auto find(std::string_view id) const noexcept
+        -> const activation *;
+
+    [[nodiscard]] auto events() const noexcept
+        -> std::span<const activation_event> {
+        return events_;
+    }
+
+    [[nodiscard]] auto last_report() const noexcept -> const epoch_report & {
+        return last_report_;
+    }
+
+    /// One deterministic text snapshot of activation order and disposal order,
+    /// suitable for golden/snapshot tests.
+    [[nodiscard]] auto order_snapshot() const -> std::string;
+
+  private:
+    [[nodiscard]] auto topological_order() const
+        -> result<std::vector<std::size_t>>;
+    [[nodiscard]] auto affected_by_epoch() const
+        -> result<std::vector<std::size_t>>;
+    void record(activation &item, activation_state state,
+                std::string_view detail);
+    [[nodiscard]] auto run_apply(activation &item, bool quarantine_on_failure)
+        -> status;
+
+    scope &root_;
+    std::vector<std::unique_ptr<activation>> activations_{};
+    std::vector<activation_event> events_{};
+    epoch_report last_report_{};
+};
+
+} // namespace refrain::kernel

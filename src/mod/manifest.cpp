@@ -6,6 +6,7 @@
 
 #include <refrain/core/config.hpp>
 #include <refrain/core/semver.hpp>
+#include <refrain/kernel/submod.hpp>
 
 #include <algorithm>
 #include <array>
@@ -800,9 +801,10 @@ parse_contract_requires(const config::document &doc,
 [[nodiscard]] auto validate_mod_root_keys(const config::document &doc,
                                           const manifest_parse_options &options)
     -> status {
-    constexpr std::array<std::string_view, 8> source_tables{
+    constexpr std::array<std::string_view, 9> source_tables{
         "mod",      "meta",  "requires",  "optional_requires",
-        "provides", "entry", "contracts", "contract_requires"};
+        "provides", "entry", "contracts", "contract_requires",
+        "submods"};
     // Package tables: only accepted when the caller (the `.rfmod`
     // container layer) opts in; their contents are that layer's business.
     constexpr std::array<std::string_view, 3> package_tables{
@@ -1054,6 +1056,144 @@ auto format_manifest_common(const manifest_common &common) -> std::string {
                        to_string(common.side), common.abi);
 }
 
+/// Parse `[submods."<local-name>"]` activation descriptors. A submod id is
+/// `<mod_id>:<local-name>`; a local name that already begins with `<mod_id>:`
+/// is accepted verbatim. Keys are visited in sorted order so declaration
+/// indices are deterministic.
+[[nodiscard]] auto parse_submods(const config::document &doc,
+                                 std::string_view mod_id,
+                                 std::vector<kernel::submod_descriptor> &out)
+    -> status {
+    constexpr std::array<std::string_view, 1> root_path{"submods"};
+    if (doc.kind_at(root_path) == config::value_kind::missing) {
+        return status_ok();
+    }
+    if (doc.kind_at(root_path) != config::value_kind::table) {
+        return std::unexpected{
+            fail(error_code::parse_error, "mod: [submods] must be a table")};
+    }
+    auto names{doc.keys_at(root_path)};
+    if (!names) {
+        return std::unexpected{std::move(names.error())};
+    }
+    const auto prefix{fmt::format("{}:", mod_id)};
+    std::size_t declaration_index{0};
+    for (const auto &name : *names) {
+        const std::array<std::string_view, 2> table_path{"submods", name};
+        if (doc.kind_at(table_path) != config::value_kind::table) {
+            return std::unexpected{
+                fail(error_code::parse_error,
+                     fmt::format("mod: [submods.'{}'] must be a table", name))};
+        }
+        kernel::submod_descriptor descriptor{};
+        descriptor.mod_id = std::string{mod_id};
+        descriptor.id = name.starts_with(prefix) ? name : prefix + name;
+        descriptor.declaration_index = declaration_index++;
+
+        const std::array<std::string_view, 3> schema_path{"submods", name,
+                                                          "config"};
+        if (doc.contains_at(schema_path)) {
+            auto schema{doc.get_string_at(schema_path)};
+            if (!schema) {
+                return std::unexpected{std::move(schema.error())};
+            }
+            descriptor.config_schema = std::move(*schema);
+        }
+        const std::array<std::string_view, 3> provides_path{"submods", name,
+                                                            "provides"};
+        if (doc.contains_at(provides_path)) {
+            auto provided{doc.get_strings_at(provides_path)};
+            if (!provided) {
+                return std::unexpected{std::move(provided.error())};
+            }
+            descriptor.provides = std::move(*provided);
+        }
+        const std::array<std::string_view, 3> requires_path{"submods", name,
+                                                            "requires"};
+        if (doc.contains_at(requires_path)) {
+            if (doc.kind_at(requires_path) != config::value_kind::table) {
+                return std::unexpected{fail(
+                    error_code::parse_error,
+                    fmt::format("mod: [submods.'{}'.requires] must be a table",
+                                name))};
+            }
+            auto services{doc.keys_at(requires_path)};
+            if (!services) {
+                return std::unexpected{std::move(services.error())};
+            }
+            for (const auto &service : *services) {
+                const std::array<std::string_view, 4> service_path{
+                    "submods", name, "requires", service};
+                if (doc.kind_at(service_path) != config::value_kind::table) {
+                    return std::unexpected{fail(
+                        error_code::parse_error,
+                        fmt::format("mod: [submods.'{}.requires.{}'] must be a "
+                                    "table",
+                                    name, service))};
+                }
+                kernel::service_requirement requirement{.service = service};
+                const std::array<std::string_view, 5> version_path{
+                    "submods", name, "requires", service, "version"};
+                if (doc.contains_at(version_path)) {
+                    auto version{doc.get_string_at(version_path)};
+                    if (!version) {
+                        return std::unexpected{std::move(version.error())};
+                    }
+                    requirement.version_range = std::move(*version);
+                }
+                const std::array<std::string_view, 5> mode_path{
+                    "submods", name, "requires", service, "mode"};
+                if (doc.contains_at(mode_path)) {
+                    auto mode_text{doc.get_string_at(mode_path)};
+                    if (!mode_text) {
+                        return std::unexpected{std::move(mode_text.error())};
+                    }
+                    auto mode{kernel::parse_composition_mode(*mode_text)};
+                    if (!mode) {
+                        return std::unexpected{std::move(mode.error())};
+                    }
+                    requirement.mode = *mode;
+                }
+                const std::array<std::string_view, 5> instance_path{
+                    "submods", name, "requires", service, "instance"};
+                if (doc.contains_at(instance_path)) {
+                    auto instance{doc.get_string_at(instance_path)};
+                    if (!instance) {
+                        return std::unexpected{std::move(instance.error())};
+                    }
+                    requirement.instance = std::move(*instance);
+                }
+                const std::array<std::string_view, 5> optional_path{
+                    "submods", name, "requires", service, "optional"};
+                if (doc.contains_at(optional_path)) {
+                    auto optional{doc.get_bool_at(optional_path)};
+                    if (!optional) {
+                        return std::unexpected{std::move(optional.error())};
+                    }
+                    requirement.optional = *optional;
+                }
+                descriptor.required.push_back(std::move(requirement));
+            }
+        }
+        if (auto checked{kernel::validate_submod_descriptor(descriptor)};
+            !checked) {
+            return std::unexpected{std::move(checked.error())};
+        }
+        const auto duplicate{
+            std::find_if(out.begin(), out.end(),
+                         [&](const kernel::submod_descriptor &other) {
+                             return other.id == descriptor.id;
+                         })};
+        if (duplicate != out.end()) {
+            return std::unexpected{fail(
+                error_code::already_exists,
+                fmt::format("mod: duplicate submod id '{}'", descriptor.id))};
+        }
+        out.push_back(std::move(descriptor));
+    }
+    return status_ok();
+}
+
 auto parse_mod_manifest(const core::config::document &doc,
                         const manifest_parse_options &options)
     -> result<mod_manifest> {
@@ -1128,6 +1268,10 @@ auto parse_mod_manifest(const core::config::document &doc,
     }
     if (auto entry{parse_entry(doc, manifest.entry)}; !entry) {
         return std::unexpected{entry.error()};
+    }
+    if (auto submods{parse_submods(doc, manifest.common.id, manifest.submods)};
+        !submods) {
+        return std::unexpected{std::move(submods.error())};
     }
 
     // Effective loader: an internal package has no entry table and is loaded

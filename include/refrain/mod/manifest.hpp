@@ -5,6 +5,7 @@
 #pragma once
 
 #include <refrain/core/error.hpp>
+#include <refrain/kernel/submod.hpp>
 #include <refrain/mod/loader.hpp>
 #include <refrain/mod/mod_ref.hpp>
 
@@ -186,6 +187,10 @@ struct mod_manifest {
     /// Effective loader id that executes this package: the declared
     /// `[entry].loader`, or `builtin` for a package without an entry section.
     std::string loader{};
+    /// Activation units declared in `[submods]`. Empty means this mod has a
+    /// single default submod whose id equals the mod id; a submod has no
+    /// package, signature or version identity of its own.
+    std::vector<kernel::submod_descriptor> submods{};
 
     [[nodiscard]] auto is_external() const noexcept -> bool {
         return entry.has_value();

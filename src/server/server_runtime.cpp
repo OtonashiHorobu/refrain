@@ -13,6 +13,7 @@
 #include <refrain/session/play_session.hpp>
 #include <refrain/session/player_store.hpp>
 
+#include <refrain/app/composition_scope.hpp>
 #include <refrain/app/content_reload.hpp>
 #include <refrain/app/mod_lifecycle.hpp>
 #include <refrain/app/mod_management.hpp>
@@ -1556,10 +1557,40 @@ auto run_server(const server_run_options &options,
                              .mods = &mods_management,
                              .permissions = &command_environment->permissions},
         metrics};
-    console_service console{[&commands](std::string_view line,
-                                        const refrain::core::tick_info &tick) {
-        commands.execute(line, tick);
-    }};
+    // Mount the built-in console subsystem through the composition scope. The
+    // command effect is the only dispatch path; unwinding the scope removes it
+    // before the command bodies it captures are destroyed.
+    refrain::core::tick_info composed_tick{};
+    refrain::app::composition_scope composed{
+        options.mod_host->services(), refrain::kernel::affinity::current(1)};
+    auto mounted_console{composed.mount_builtin(
+        "refrain.server.vanilla:console", "refrain.server.vanilla",
+        [&commands, &composed_tick](refrain::kernel::scope &s,
+                                    std::string_view) -> refrain::status {
+            auto registered{s.register_command(
+                "console",
+                [&commands,
+                 &composed_tick](std::string_view line) -> refrain::status {
+                    commands.execute(line, composed_tick);
+                    return refrain::status_ok();
+                },
+                "refrain.server.vanilla:console")};
+            if (!registered) {
+                return std::unexpected{*registered.failure()};
+            }
+            return s.retain(std::move(registered));
+        })};
+    if (!mounted_console) {
+        return report_error(mounted_console.error());
+    }
+    if (auto activated_console{composed.activate()}; !activated_console) {
+        return report_error(activated_console.error());
+    }
+    console_service console{
+        [&](std::string_view line, const refrain::core::tick_info &tick) {
+            composed_tick = tick;
+            (void)composed.root().dispatch_command("console", line);
+        }};
 
     if (!options.command_file.empty() && !options.script_file.empty()) {
         return report_error(refrain::make_error(

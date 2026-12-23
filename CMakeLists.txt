@@ -359,6 +359,9 @@ refrain_add_library(
     src/core/io.cpp
     src/core/async.cpp
     src/kernel/service_registry.cpp
+    src/kernel/scope.cpp
+    src/kernel/submod.cpp
+    src/kernel/activation.cpp
     src/kernel/crash.cpp
     "${CMAKE_BINARY_DIR}/generated/version.cpp")
 
