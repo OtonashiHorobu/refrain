@@ -1476,11 +1476,17 @@ namespace world = refrain::world;
             // The packet carries sections -4..19: y=-64 and y=319 are the last
             // blocks a client can receive and an edit there succeeds.
             expect(runtime
-                       ->set_block({x, refrain::sim::world::build_min_y(), z},
+                       ->set_block({x,
+                                    static_cast<std::int16_t>(
+                                        refrain::sim::world::build_min_y()),
+                                    z},
                                    *stone)
                        .has_value());
             expect(runtime
-                       ->set_block({x, refrain::sim::world::build_max_y(), z},
+                       ->set_block({x,
+                                    static_cast<std::int16_t>(
+                                        refrain::sim::world::build_max_y()),
+                                    z},
                                    *stone)
                        .has_value());
             // One block above or below the served range would be saved and
