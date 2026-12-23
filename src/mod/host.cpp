@@ -1655,19 +1655,19 @@ auto host::find_loader(std::string_view loader_id) const noexcept
 /// Package root handed to a loader contract call: the installed package's
 /// receipt directory, or empty for a manifest read from the built-in image.
 /// The contract documents the installed case as the directory that holds the
-/// receipt, so `<root>/<version>.json` names the install record a loader reads
-/// its guest members through.
+/// receipt in generic '/' form, so `<root>/<version>.json` names the install
+/// record a loader reads its guest members through on every platform.
 auto host::loader_package_root() const -> std::string {
     if (current_candidate_ == nullptr ||
         current_candidate_->kind == package_kind::builtin) {
         return {};
     }
-    auto parent{std::filesystem::path{current_candidate_->path}.parent_path()};
+    const auto parent{
+        std::filesystem::path{current_candidate_->path}.parent_path()};
     if (parent.empty()) {
         return {};
     }
-    parent.make_preferred();
-    const auto utf8{parent.u8string()};
+    const auto utf8{parent.generic_u8string()};
     return std::string{utf8.begin(), utf8.end()};
 }
 
