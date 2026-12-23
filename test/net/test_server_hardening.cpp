@@ -430,6 +430,13 @@ suite<"net/hardening"> server_hardening_tests = [] {
         expect(zero.error.find("max_connections") != std::string::npos);
     };
 
+    "net/server refuses an unknown teleport confirmation policy"_test = [] {
+        fixture invalid{"teleport_confirmation = \"strict\"\n"};
+        expect(!invalid.running);
+        expect(invalid.error.find("teleport_confirmation") !=
+               std::string::npos);
+    };
+
     "net/server closes a connection whose pre-play deadline passed"_test = [] {
         fixture test{"login_timeout_ms = 1000\n"};
         expect(static_cast<bool>(test.running));

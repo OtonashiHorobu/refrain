@@ -1702,17 +1702,6 @@ enum class heightmap_kind : std::uint8_t {
     return std::nullopt;
 }
 
-/// Wrap a rotation into (-180, 180], the range the movement packet reports.
-[[nodiscard]] auto wrap_degrees(float value) noexcept -> float {
-    auto wrapped{std::fmod(value, 360.0F)};
-    if (wrapped > 180.0F) {
-        wrapped -= 360.0F;
-    } else if (wrapped <= -180.0F) {
-        wrapped += 360.0F;
-    }
-    return wrapped;
-}
-
 /// Collision shape heights the runtime understands besides a full cube. The
 /// storage model has no `VoxelShape` table, so the classification is derived
 /// from the block-state key and covers the shapes step-up exists for.

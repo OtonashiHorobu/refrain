@@ -4,9 +4,13 @@
 
 // End-to-end coverage for the teleport confirmation: a client acknowledges the
 // position the server sent. Only the acknowledgement that echoes the issued id
-// completes the handshake, and the authoritative record keeps the position the
-// server chose, whatever position the client reports. A non-finite report
-// disconnects the client before the runtime sees it.
+// completes the handshake. The default vanilla policy snaps to the server pose
+// and validates the reported pose as movement, adopting a legal delta and
+// sending a corrective teleport for an unreachable one; the hardened policy
+// keeps the server position and adopts only the reported view angle. NaN
+// positions are refused at the boundary, while infinite and out-of-range
+// coordinates pass the vanilla boundary check and are corrected by movement
+// validation (hardened rejects non-finite values at the boundary).
 
 #include <refrain/core/config.hpp>
 #include <refrain/net/protocol_codec.hpp>
@@ -558,6 +562,22 @@ suite<"server/teleport-confirmation"> teleport_confirmation_tests = [] {
                     // position.
                     confirm_teleport(wire, valid, issued(valid), 0.6, 64.0, 0.5,
                                      90.0F, 0.0F);
+                    // The next rotation/status-only report must continue from
+                    // the pose the vanilla confirmation accepted, not from the
+                    // pre-confirmation server snap pose.
+                    play_sb::move_player_rot rotation{};
+                    rotation.y_rot = 90.0F;
+                    rotation.x_rot = 0.0F;
+                    rotation.flags = 0;
+                    feed(wire, valid, play_sb::move_player_rot::packet_id,
+                         encode_payload(rotation,
+                                        play_sb::encode_move_player_rot));
+                    play_sb::move_player_status_only status{};
+                    status.flags = 0;
+                    feed(wire, valid,
+                         play_sb::move_player_status_only::packet_id,
+                         encode_payload(
+                             status, play_sb::encode_move_player_status_only));
                     // An addressable place the server never sent.
                     confirm_teleport(wire, forged_position,
                                      issued(forged_position), 9.5, 80.0, 9.5,
@@ -661,4 +681,11 @@ suite<"server/teleport-confirmation"> teleport_confirmation_tests = [] {
             run_case("vanilla", false);
             run_case("hardened", true);
         };
+
+    "sim/wrap_degrees uses the reference half-turn boundary"_test = [] {
+        expect(sim::wrap_degrees(180.0F) == -180.0F);
+        expect(sim::wrap_degrees(-180.0F) == -180.0F);
+        expect(sim::wrap_degrees(540.0F) == -180.0F);
+        expect(sim::wrap_degrees(-540.0F) == -180.0F);
+    };
 };

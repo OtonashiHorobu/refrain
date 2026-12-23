@@ -6,6 +6,7 @@
 
 #include <refrain/sim/player.hpp>
 
+#include <cmath>
 #include <cstdint>
 
 namespace refrain::sim {
@@ -78,6 +79,20 @@ inline constexpr std::int32_t player_hurt_immunity = 10;
 /// Air supply value and the threshold below which drowning starts.
 inline constexpr std::int32_t player_max_air_supply = 300;
 inline constexpr std::int32_t player_drowning_air = -20;
+
+/// Wrap a rotation into `[-180, 180)` like the reference `Mth.wrapDegrees`.
+/// Movement validation and the teleport confirmation correction share this
+/// normalization, including the `-180` boundary.
+[[nodiscard]] inline auto wrap_degrees(float value) noexcept -> float {
+    auto wrapped{std::fmod(value, 360.0F)};
+    if (wrapped >= 180.0F) {
+        wrapped -= 360.0F;
+    }
+    if (wrapped < -180.0F) {
+        wrapped += 360.0F;
+    }
+    return wrapped;
+}
 
 /// Total experience points needed to reach `level` from level zero, using the
 /// vanilla level curve (7, 9, ... until 16, then 5l-38, then 9l-158). Negative

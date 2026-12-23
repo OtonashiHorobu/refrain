@@ -3050,6 +3050,18 @@ void server::impl::handle_play(std::uint64_t id,
                 data.awaiting_teleport = false;
                 data.yaw = packet.y_rot;
                 data.pitch = packet.x_rot;
+                if (!hardened) {
+                    // Vanilla mode validated the reported pose as movement
+                    // after the server-pose snap, so subsequent rotation-only
+                    // and status-only reports must start from the position
+                    // the acknowledgement accepted, not the old snap pose.
+                    // A rejected move is corrected below by `teleport_player`,
+                    // which overwrites this cache with the authoritative
+                    // position.
+                    data.x = packet.x;
+                    data.y = packet.y;
+                    data.z = packet.z;
+                }
                 event = teleport_confirm_event{
                     .connection = id,
                     .x = server_x,

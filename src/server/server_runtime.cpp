@@ -151,19 +151,6 @@ constexpr std::uint64_t max_console_file_bytes = 1ULL * 1024ULL * 1024ULL;
     return static_cast<std::int32_t>(std::floor(clamped / 16.0));
 }
 
-/// Wrap an angle to `(-180, 180]` like the reference `Mth.wrapDegrees` used
-/// when a movement report is validated.
-[[nodiscard]] auto wrap_degrees(float value) noexcept -> float {
-    auto wrapped{std::fmod(value, 360.0F)};
-    if (wrapped >= 180.0F) {
-        wrapped -= 360.0F;
-    }
-    if (wrapped < -180.0F) {
-        wrapped += 360.0F;
-    }
-    return wrapped;
-}
-
 /// Process-wide lifecycle flags shared with the console and watchdog threads.
 struct runtime_state {
     /// The stdin thread outlives the runtime, so the flag is shared.
@@ -1210,9 +1197,10 @@ auto run_server(const server_run_options &options,
                                      .on_ground = false,
                                  })};
                     if (verdict == sim::player_move_verdict::corrected) {
-                        const auto target_yaw{wrap_degrees(event.reported_yaw)};
+                        const auto target_yaw{
+                            sim::wrap_degrees(event.reported_yaw)};
                         const auto target_pitch{
-                            wrap_degrees(event.reported_pitch)};
+                            sim::wrap_degrees(event.reported_pitch)};
                         log_net.debug(
                             "rejected the teleport confirmation position of "
                             "connection {} at ({:.3f}, {:.3f}, {:.3f}) and "
