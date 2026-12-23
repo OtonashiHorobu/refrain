@@ -305,13 +305,13 @@ struct entity_type_tables {
 
 [[nodiscard]] auto entity_components(std::optional<std::int8_t> facing)
     -> std::vector<std::byte> {
-    refrain::data::nbt::compound tag{};
+    refrain::data::nbt::compound component_tag{};
     if (facing.has_value()) {
-        tag["Facing"] = refrain::data::nbt::value{*facing};
+        component_tag["Facing"] = refrain::data::nbt::value{*facing};
     }
-    auto bytes{
-        refrain::data::nbt::write(refrain::data::nbt::value{std::move(tag)}, "",
-                                  refrain::data::nbt::compression::none)};
+    auto bytes{refrain::data::nbt::write(
+        refrain::data::nbt::value{std::move(component_tag)}, "",
+        refrain::data::nbt::compression::none)};
     expect(static_cast<bool>(bytes));
     return bytes ? std::move(*bytes) : std::vector<std::byte>{};
 }
