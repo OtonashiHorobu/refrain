@@ -1,0 +1,961 @@
+// SPDX-License-Identifier: MIT
+//
+// SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
+
+#include <refrain/kernel/scope.hpp>
+
+#include <refrain/core/semver.hpp>
+
+#include <algorithm>
+#include <map>
+#include <set>
+#include <string>
+#include <utility>
+
+#include <fmt/format.h>
+
+namespace refrain::kernel {
+
+auto to_string(registration_kind kind) noexcept -> std::string_view {
+    switch (kind) {
+    case registration_kind::command:
+        return "command";
+    case registration_kind::listener:
+        return "listener";
+    case registration_kind::tick_hook:
+        return "tick-hook";
+    case registration_kind::schedule:
+        return "schedule";
+    case registration_kind::provider_slot:
+        return "provider-slot";
+    case registration_kind::registry_entry:
+        return "registry-entry";
+    case registration_kind::session_observer:
+        return "session-observer";
+    case registration_kind::script_export:
+        return "script-export";
+    }
+    return "unknown";
+}
+
+auto to_string(dispatch_mode mode) noexcept -> std::string_view {
+    switch (mode) {
+    case dispatch_mode::emit:
+        return "emit";
+    case dispatch_mode::decide:
+        return "decide";
+    case dispatch_mode::around:
+        return "around";
+    case dispatch_mode::pipeline:
+        return "pipeline";
+    case dispatch_mode::parallel:
+        return "parallel";
+    }
+    return "unknown";
+}
+
+auto to_string(contracts::composition_kind mode) noexcept -> std::string_view {
+    switch (mode) {
+    case contracts::composition_kind::exclusive:
+        return "exclusive";
+    case contracts::composition_kind::instanced:
+        return "instanced";
+    case contracts::composition_kind::chain:
+        return "chain";
+    case contracts::composition_kind::registry:
+        return "registry";
+    case contracts::composition_kind::sealed:
+        return "sealed";
+    }
+    return "unknown";
+}
+
+auto parse_composition_mode(std::string_view text)
+    -> result<contracts::composition_kind> {
+    using mode = contracts::composition_kind;
+    if (text == "exclusive") {
+        return mode::exclusive;
+    }
+    if (text == "instanced") {
+        return mode::instanced;
+    }
+    if (text == "chain") {
+        return mode::chain;
+    }
+    if (text == "registry") {
+        return mode::registry;
+    }
+    if (text == "sealed") {
+        return mode::sealed;
+    }
+    return std::unexpected{
+        make_error(error_code::invalid_argument,
+                   fmt::format("scope: unknown composition mode '{}'", text))};
+}
+
+auto service_binding::key() const -> std::string {
+    const auto effective{instance.empty() ? std::string_view{"default"}
+                                          : std::string_view{instance}};
+    return fmt::format("{}#{}", service, effective);
+}
+
+auto registration::release() -> status {
+    if (owner_ == nullptr) {
+        if (released_) {
+            return std::unexpected{
+                make_error(error_code::stale, "scope: registration is stale")};
+        }
+        if (error_) {
+            return std::unexpected{*error_};
+        }
+        return status_ok();
+    }
+    // Refuse a cross-thread disposal before disarming the handle, so the
+    // owner can retry once back on its affinity thread.
+    if (auto checked{owner_->check_affinity()}; !checked) {
+        return checked;
+    }
+    auto *owner{std::exchange(owner_, nullptr)};
+    const auto id{std::exchange(id_, 0)};
+    released_ = true;
+    if (id == 0) {
+        return std::unexpected{
+            make_error(error_code::stale, "scope: registration is stale")};
+    }
+    return owner->release_effect(id);
+}
+
+void registration::release_noexcept() noexcept {
+    try {
+        (void)release();
+    } catch (...) {
+        if (owner_ != nullptr) {
+            owner_->record_callback_failure(
+                error_code::unknown, "disposer threw during destruction");
+        }
+    }
+}
+
+auto registration::failed_registration(error failure) noexcept -> registration {
+    registration result{};
+    result.error_ = std::move(failure);
+    return result;
+}
+
+effect_frame::effect_frame(scope &owner) noexcept
+    : owner_{owner}, watermark_{owner.effect_watermark()} {}
+
+effect_frame::~effect_frame() noexcept {
+    if (!dismissed_) {
+        try {
+            (void)unwind();
+        } catch (...) {
+            owner_.record_callback_failure(error_code::unknown,
+                                           "effect frame unwind threw");
+        }
+    }
+}
+
+void effect_frame::capture_ids() {
+    ids_.clear();
+    for (std::size_t index{watermark_}; index < owner_.effects_.size();
+         ++index) {
+        ids_.push_back(owner_.effects_[index].id);
+    }
+}
+
+auto effect_frame::unwind() -> disposal_report {
+    capture_ids();
+    auto report{owner_.unwind_from(watermark_)};
+    watermark_ = owner_.effect_watermark();
+    dismissed_ = true;
+    return report;
+}
+
+scope::scope(const service_registry &registry, kernel::affinity aff)
+    : affinity_{aff}, registry_{registry} {}
+
+scope::~scope() {
+    // Children are destroyed before this scope's own effects, so nested
+    // registrations unwind from the innermost scope outwards.
+    try {
+        children_.clear();
+        (void)unwind_all();
+    } catch (...) {
+        record_callback_failure(error_code::unknown,
+                                "scope destruction unwind threw");
+    }
+}
+
+auto scope::root() const noexcept -> const scope & {
+    const scope *current{this};
+    while (current->parent_ != nullptr) {
+        current = current->parent_;
+    }
+    return *current;
+}
+
+auto scope::check_affinity() const -> status {
+    if (std::this_thread::get_id() != affinity_.thread) {
+        return std::unexpected{
+            make_error(error_code::permission_denied,
+                       "scope: operation is bound to its affinity thread")};
+    }
+    return status_ok();
+}
+
+void scope::record_callback_failure(error_code code,
+                                    std::string_view message) noexcept {
+    try {
+        disposal_report_.errors.push_back(error{code, std::string{message}});
+    } catch (...) {
+        // A destructor cannot propagate a failure to record a failure.
+    }
+}
+
+auto scope::child(std::string_view name,
+                  std::optional<kernel::affinity> override_affinity)
+    -> result<scope *> {
+    if (auto checked{check_affinity()}; !checked) {
+        return std::unexpected{std::move(checked.error())};
+    }
+    if (name.empty()) {
+        return std::unexpected{make_error(error_code::invalid_argument,
+                                          "scope: child name is empty")};
+    }
+    const auto aff{override_affinity.value_or(affinity_)};
+    if (aff.determinism_domain != affinity_.determinism_domain) {
+        return std::unexpected{
+            make_error(error_code::invalid_argument,
+                       fmt::format("scope '{}': determinism domain {} differs "
+                                   "from parent domain {}",
+                                   name, aff.determinism_domain,
+                                   affinity_.determinism_domain))};
+    }
+    auto created{std::make_unique<scope>(registry_, aff)};
+    created->name_ = std::string{name};
+    created->parent_ = this;
+    auto &reference{*created};
+    children_.push_back(std::move(created));
+    return &reference;
+}
+
+auto scope::isolate(std::string_view service,
+                    std::optional<kernel::affinity> override_affinity)
+    -> result<scope *> {
+    if (service.empty()) {
+        return std::unexpected{
+            make_error(error_code::invalid_argument,
+                       "scope: isolated service key is empty")};
+    }
+    auto created{child(fmt::format("isolate:{}", service), override_affinity)};
+    if (!created) {
+        return created;
+    }
+    (*created)->isolated_.emplace_back(service);
+    return *created;
+}
+
+auto scope::is_isolated(std::string_view service) const -> bool {
+    return std::find(isolated_.begin(), isolated_.end(), service) !=
+           isolated_.end();
+}
+
+auto scope::normalize_instance(std::string_view instance) -> std::string_view {
+    return instance.empty() ? service_registry::default_instance : instance;
+}
+
+auto scope::find_binding(std::string_view service,
+                         std::string_view instance) const
+    -> const service_binding * {
+    const auto wanted{normalize_instance(instance)};
+    for (const scope *current{this}; current != nullptr;
+         current = current->parent_) {
+        const bool isolated{current->is_isolated(service)};
+        for (const auto &binding : current->bindings_) {
+            if (binding.service == service &&
+                normalize_instance(binding.instance) == wanted) {
+                return &binding;
+            }
+        }
+        if (isolated) {
+            // An isolated key never falls back to the parent scope.
+            return nullptr;
+        }
+    }
+    return nullptr;
+}
+
+auto scope::validate_binding(const service_binding &binding,
+                             std::string_view range,
+                             contracts::composition_kind mode) const -> status {
+    if (auto checked{registry_.validate(binding.handle)}; !checked) {
+        return checked;
+    }
+    if (binding.mode != mode) {
+        return std::unexpected{make_error(
+            error_code::invalid_argument,
+            fmt::format("scope: service '{}' is bound with composition '{}', "
+                        "expected '{}'",
+                        binding.service, to_string(binding.mode),
+                        to_string(mode)))};
+    }
+    if (!range.empty()) {
+        auto parsed{core::parse_range(range)};
+        if (!parsed) {
+            return std::unexpected{std::move(parsed.error())};
+        }
+        if (!core::satisfies(binding.version, *parsed)) {
+            return std::unexpected{make_error(
+                error_code::version_mismatch,
+                fmt::format("scope: provider '{}' for '{}' is version {} which "
+                            "does not satisfy '{}'",
+                            binding.handle.provider.id, binding.service,
+                            binding.version.text(), range))};
+        }
+    }
+    return status_ok();
+}
+
+auto scope::bind(service_binding binding) -> status {
+    if (auto checked{check_affinity()}; !checked) {
+        return checked;
+    }
+    if (binding.service.empty()) {
+        return std::unexpected{
+            make_error(error_code::invalid_argument,
+                       "scope: cannot bind an empty service key")};
+    }
+    if (auto checked{registry_.validate(binding.handle)}; !checked) {
+        return std::unexpected{
+            make_error(error_code::stale,
+                       fmt::format("scope: binding for '{}' is stale: {}",
+                                   binding.key(), checked.error().message))};
+    }
+    const auto wanted{normalize_instance(binding.instance)};
+    for (auto &existing : bindings_) {
+        if (existing.service == binding.service &&
+            normalize_instance(existing.instance) == wanted) {
+            existing = std::move(binding);
+            return status_ok();
+        }
+    }
+    bindings_.push_back(std::move(binding));
+    return status_ok();
+}
+
+auto scope::refresh_bindings() -> status {
+    if (auto checked{check_affinity()}; !checked) {
+        return checked;
+    }
+    for (auto &binding : bindings_) {
+        auto queried{registry_.query(binding.service, binding.instance)};
+        if (!queried) {
+            binding.handle.generation = 0;
+            continue;
+        }
+        auto version{core::semver::parse(queried->provider.version)};
+        if (!version) {
+            binding.handle.generation = 0;
+            continue;
+        }
+        binding.handle = std::move(*queried);
+        binding.version = std::move(*version);
+    }
+    return status_ok();
+}
+
+auto scope::bind_current(std::string_view service,
+                         contracts::composition_kind mode,
+                         std::string_view instance, std::string_view range)
+    -> result<service_binding> {
+    if (auto checked{check_affinity()}; !checked) {
+        return std::unexpected{std::move(checked.error())};
+    }
+    auto queried{registry_.query(service, instance)};
+    if (!queried) {
+        return std::unexpected{make_error(
+            queried.error().code == error_code::stale ? error_code::stale
+                                                      : error_code::not_found,
+            fmt::format("scope: missing provider for '{}' instance '{}': {}",
+                        service, normalize_instance(instance),
+                        queried.error().message))};
+    }
+    auto version{core::semver::parse(queried->provider.version)};
+    if (!version) {
+        return std::unexpected{make_error(
+            error_code::version_mismatch,
+            fmt::format(
+                "scope: provider '{}' for '{}' has invalid version '{}'",
+                queried->provider.id, service, queried->provider.version))};
+    }
+    service_binding binding{.service = std::string{service},
+                            .instance =
+                                std::string{normalize_instance(instance)},
+                            .handle = std::move(*queried),
+                            .version = std::move(*version),
+                            .mode = mode};
+    if (auto checked{validate_binding(binding, range, mode)}; !checked) {
+        return std::unexpected{std::move(checked.error())};
+    }
+    if (auto stored{bind(binding)}; !stored) {
+        return std::unexpected{std::move(stored.error())};
+    }
+    return binding;
+}
+
+auto scope::resolve(std::string_view service, std::string_view range,
+                    contracts::composition_kind mode,
+                    std::string_view instance) const
+    -> result<service_binding> {
+    const auto *found{find_binding(service, instance)};
+    if (found == nullptr) {
+        return std::unexpected{make_error(
+            error_code::not_found,
+            fmt::format(
+                "scope: no active provider bound for '{}' instance '{}'",
+                service, normalize_instance(instance)))};
+    }
+    if (auto checked{validate_binding(*found, range, mode)}; !checked) {
+        return std::unexpected{std::move(checked.error())};
+    }
+    return *found;
+}
+
+void scope::set_cached_bindings(
+    std::span<const service_binding> bindings) noexcept {
+    cached_bindings_ = bindings;
+}
+
+void scope::clear_cached_bindings() noexcept { cached_bindings_ = {}; }
+
+auto scope::binding(std::size_t index) const -> result<service_binding> {
+    if (index >= cached_bindings_.size()) {
+        return std::unexpected{
+            make_error(error_code::not_found,
+                       fmt::format("scope: cached binding index {} is out of "
+                                   "range",
+                                   index))};
+    }
+    return cached_bindings_[index];
+}
+
+auto scope::release_effect(std::uint64_t id) -> status {
+    if (auto checked{check_affinity()}; !checked) {
+        return checked;
+    }
+    return release_effect_if_active(id);
+}
+
+auto scope::release_effect_if_active(std::uint64_t id) -> status {
+    const auto it{std::find_if(
+        effects_.begin(), effects_.end(),
+        [id](const effect_entry &entry) { return entry.id == id; })};
+    if (it == effects_.end() || !it->active) {
+        return std::unexpected{
+            make_error(error_code::stale, "scope: effect is already released")};
+    }
+    it->active = false;
+    try {
+        disposal_trace_.push_back(
+            fmt::format("{}:{}:{}", to_string(it->kind), it->owner, it->key));
+    } catch (...) {
+        // The disposer still has to run even when tracing cannot grow.
+    }
+    if (it->disposer) {
+        status disposed{status_ok()};
+        try {
+            disposed = it->disposer();
+        } catch (...) {
+            disposed = std::unexpected{
+                make_error(error_code::unknown, "disposer threw")};
+        }
+        if (!disposed) {
+            try {
+                disposal_report_.errors.push_back(std::move(disposed.error()));
+                return std::unexpected{disposal_report_.errors.back()};
+            } catch (...) {
+                return std::unexpected{
+                    make_error(error_code::unknown, "disposer threw")};
+            }
+        }
+    }
+    ++disposal_report_.executed;
+    return status_ok();
+}
+
+auto scope::install_effect(registration_kind kind, std::string key,
+                           std::string secondary, std::string payload,
+                           dispatch_mode mode, int priority, std::string owner,
+                           disposer_fn disposer, dispatch_handler handler,
+                           command_handler command) -> registration {
+    if (auto checked{check_affinity()}; !checked) {
+        return registration::failed_registration(std::move(checked.error()));
+    }
+    try {
+        const auto id{next_effect_id_++};
+        effects_.push_back(effect_entry{
+            .id = id,
+            .declaration_index = next_declaration_index_++,
+            .kind = kind,
+            .mode = mode,
+            .priority = priority,
+            .owner = std::move(owner),
+            .key = std::move(key),
+            .secondary = std::move(secondary),
+            .payload = std::move(payload),
+            .active = true,
+            .disposer = std::move(disposer),
+            .handler = std::move(handler),
+            .command = std::move(command),
+        });
+        return registration{this, id};
+    } catch (...) {
+        return registration::failed_registration(
+            make_error(error_code::unknown, "scope: failed to record effect"));
+    }
+}
+
+auto scope::effect(disposer_fn disposer, registration_kind kind,
+                   std::string_view key, std::string_view owner)
+    -> registration {
+    return install_effect(kind, std::string{key}, {}, {}, dispatch_mode::emit,
+                          0, std::string{owner}, std::move(disposer));
+}
+
+auto scope::effect(std::function<auto(scope &)->status> setup,
+                   registration_kind kind, std::string_view key,
+                   std::string_view owner) -> registration {
+    if (auto checked{check_affinity()}; !checked) {
+        return registration::failed_registration(std::move(checked.error()));
+    }
+    effect_frame frame{*this};
+    status prepared{status_ok()};
+    try {
+        prepared = setup(*this);
+    } catch (...) {
+        prepared = std::unexpected{make_error(
+            error_code::unknown, "scope: effect setup threw an exception")};
+    }
+    if (!prepared) {
+        (void)frame.unwind();
+        return registration::failed_registration(std::move(prepared.error()));
+    }
+    frame.capture_ids();
+    frame.dismiss();
+    const auto ids{frame.ids()};
+    auto composite{
+        [this, owned = std::vector<std::uint64_t>{ids.begin(), ids.end()}]() {
+            disposal_report report{};
+            for (auto it{owned.rbegin()}; it != owned.rend(); ++it) {
+                auto disposed{release_effect_if_active(*it)};
+                // A child explicitly released during setup is not a failure.
+                if (!disposed && disposed.error().code == error_code::stale) {
+                    continue;
+                }
+                if (!disposed) {
+                    report.errors.push_back(std::move(disposed.error()));
+                } else {
+                    ++report.executed;
+                }
+            }
+            // Each child `release_effect` already recorded its failure in the
+            // scope's report; the composite only returns the aggregate status.
+            return report.result();
+        }};
+    return install_effect(kind, std::string{key}, {}, {}, dispatch_mode::emit,
+                          0, std::string{owner}, std::move(composite));
+}
+
+auto scope::register_command(std::string_view key, command_handler handler,
+                             std::string_view owner) -> registration {
+    if (key.empty()) {
+        return registration::failed_registration(make_error(
+            error_code::invalid_argument, "scope: command key is empty"));
+    }
+    return install_effect(registration_kind::command, std::string{key}, {}, {},
+                          dispatch_mode::emit, 0, std::string{owner}, {}, {},
+                          std::move(handler));
+}
+
+auto scope::register_listener(std::string_view event, dispatch_mode mode,
+                              int priority, dispatch_handler handler,
+                              std::string_view owner) -> registration {
+    if (event.empty()) {
+        return registration::failed_registration(make_error(
+            error_code::invalid_argument, "scope: event key is empty"));
+    }
+    const auto key{std::string{event}};
+    return install_effect(registration_kind::listener, key, {}, {}, mode,
+                          priority, std::string{owner}, {}, std::move(handler));
+}
+
+auto scope::register_tick_hook(std::string_view phase, int priority,
+                               dispatch_handler handler, std::string_view owner)
+    -> registration {
+    if (phase.empty()) {
+        return registration::failed_registration(make_error(
+            error_code::invalid_argument, "scope: tick phase is empty"));
+    }
+    return install_effect(registration_kind::tick_hook, std::string{phase}, {},
+                          {}, dispatch_mode::emit, priority, std::string{owner},
+                          {}, std::move(handler));
+}
+
+auto scope::register_schedule(std::string_view key,
+                              std::chrono::milliseconds period,
+                              dispatch_handler handler, std::string_view owner)
+    -> registration {
+    if (key.empty() || period.count() <= 0) {
+        return registration::failed_registration(
+            make_error(error_code::invalid_argument,
+                       "scope: schedule needs a key and a positive period"));
+    }
+    return install_effect(registration_kind::schedule, std::string{key}, {},
+                          fmt::format("{}ms", period.count()),
+                          dispatch_mode::emit, 0, std::string{owner}, {},
+                          std::move(handler));
+}
+
+auto scope::register_provider_slot(std::string_view service,
+                                   std::string_view instance,
+                                   service_binding binding,
+                                   std::string_view owner) -> registration {
+    const auto wanted{normalize_instance(binding.instance)};
+    std::optional<service_binding> previous{};
+    for (const auto &existing : bindings_) {
+        if (existing.service == binding.service &&
+            normalize_instance(existing.instance) == wanted) {
+            previous = existing;
+            break;
+        }
+    }
+    if (auto checked{bind(binding)}; !checked) {
+        return registration::failed_registration(std::move(checked.error()));
+    }
+    const auto slot{binding.key()};
+    auto disposer{[this, previous, service = binding.service,
+                   wanted = std::string{wanted}]() -> status {
+        if (previous) {
+            for (auto &existing : bindings_) {
+                if (existing.service == service &&
+                    normalize_instance(existing.instance) == wanted) {
+                    existing = *previous;
+                    return status_ok();
+                }
+            }
+            return status_ok();
+        }
+        bindings_.erase(std::remove_if(bindings_.begin(), bindings_.end(),
+                                       [&](const service_binding &existing) {
+                                           return existing.service == service &&
+                                                  normalize_instance(
+                                                      existing.instance) ==
+                                                      wanted;
+                                       }),
+                        bindings_.end());
+        return status_ok();
+    }};
+    return install_effect(registration_kind::provider_slot,
+                          std::string{service}, std::string{instance}, {},
+                          dispatch_mode::emit, 0, std::string{owner},
+                          std::move(disposer));
+}
+
+auto scope::register_registry_entry(std::string_view registry_key,
+                                    std::string_view entry_key,
+                                    std::string_view payload,
+                                    std::string_view owner) -> registration {
+    if (registry_key.empty() || entry_key.empty()) {
+        return registration::failed_registration(make_error(
+            error_code::invalid_argument,
+            "scope: registry entry needs a registry and an entry key"));
+    }
+    return install_effect(registration_kind::registry_entry,
+                          std::string{registry_key}, std::string{entry_key},
+                          std::string{payload}, dispatch_mode::emit, 0,
+                          std::string{owner}, {});
+}
+
+auto scope::register_session_observer(std::string_view key, int priority,
+                                      dispatch_handler handler,
+                                      std::string_view owner) -> registration {
+    if (key.empty()) {
+        return registration::failed_registration(make_error(
+            error_code::invalid_argument, "scope: observer key is empty"));
+    }
+    return install_effect(registration_kind::session_observer, std::string{key},
+                          {}, {}, dispatch_mode::emit, priority,
+                          std::string{owner}, {}, std::move(handler));
+}
+
+auto scope::register_script_export(std::string_view key,
+                                   std::string_view payload,
+                                   std::string_view owner) -> registration {
+    if (key.empty()) {
+        return registration::failed_registration(make_error(
+            error_code::invalid_argument, "scope: export key is empty"));
+    }
+    return install_effect(registration_kind::script_export, std::string{key},
+                          {}, std::string{payload}, dispatch_mode::emit, 0,
+                          std::string{owner}, {});
+}
+
+auto scope::dispatch_command(std::string_view key, std::string_view line)
+    -> status {
+    if (auto checked{check_affinity()}; !checked) {
+        return checked;
+    }
+    command_handler found{};
+    for (const auto &entry : effects_) {
+        if (entry.active && entry.kind == registration_kind::command &&
+            entry.key == key && entry.command) {
+            found = entry.command;
+            break;
+        }
+    }
+    if (found) {
+        return found(line);
+    }
+    return std::unexpected{make_error(
+        error_code::not_found,
+        fmt::format("scope: no command registered under '{}'", key))};
+}
+
+auto scope::dispatch(std::string_view event, dispatch_mode mode,
+                     dispatch_payload payload) -> status {
+    if (auto checked{check_affinity()}; !checked) {
+        return checked;
+    }
+    struct listener_ref {
+        std::uint64_t id{0};
+        int priority{0};
+        std::size_t declaration_index{0};
+        dispatch_handler handler{};
+    };
+    std::vector<listener_ref> listeners{};
+    for (const auto &entry : effects_) {
+        if (entry.active && entry.kind == registration_kind::listener &&
+            entry.key == event && entry.mode == mode && entry.handler) {
+            listeners.push_back(
+                listener_ref{.id = entry.id,
+                             .priority = entry.priority,
+                             .declaration_index = entry.declaration_index,
+                             .handler = entry.handler});
+        }
+    }
+    std::sort(listeners.begin(), listeners.end(),
+              [](const listener_ref &lhs, const listener_ref &rhs) {
+                  if (lhs.priority != rhs.priority) {
+                      return lhs.priority > rhs.priority;
+                  }
+                  return lhs.declaration_index < rhs.declaration_index;
+              });
+    const auto still_active{[this](std::uint64_t id) {
+        return std::any_of(effects_.begin(), effects_.end(),
+                           [id](const effect_entry &entry) {
+                               return entry.id == id && entry.active;
+                           });
+    }};
+    auto aggregate{[](status lhs, status rhs) -> status {
+        if (!lhs) {
+            auto combined{std::move(lhs.error())};
+            if (rhs) {
+                return std::unexpected{std::move(combined)};
+            }
+            combined.message += "; " + rhs.error().message;
+            return std::unexpected{std::move(combined)};
+        }
+        return rhs;
+    }};
+    status result{status_ok()};
+    switch (mode) {
+    case dispatch_mode::emit:
+    case dispatch_mode::parallel:
+        // `parallel` handlers are pure read-only computations executed in
+        // listener order on the affinity thread and merged in that order, so
+        // no worker completion order can affect state or the result.
+        for (const auto &listener : listeners) {
+            if (!still_active(listener.id)) {
+                continue;
+            }
+            auto called{listener.handler(payload, {})};
+            result = aggregate(std::move(result), std::move(called));
+        }
+        return result;
+    case dispatch_mode::decide:
+        for (const auto &listener : listeners) {
+            if (!still_active(listener.id)) {
+                continue;
+            }
+            auto called{listener.handler(payload, {})};
+            if (!called) {
+                return called;
+            }
+            if (payload.cancelled) {
+                return status_ok();
+            }
+        }
+        return status_ok();
+    case dispatch_mode::pipeline:
+        for (const auto &listener : listeners) {
+            if (!still_active(listener.id)) {
+                continue;
+            }
+            auto called{listener.handler(payload, {})};
+            if (!called) {
+                return called;
+            }
+        }
+        return status_ok();
+    case dispatch_mode::around: {
+        if (listeners.size() > max_around_depth) {
+            return std::unexpected{make_error(
+                error_code::unsupported,
+                fmt::format("scope: around chain depth {} exceeds limit {}",
+                            listeners.size(), max_around_depth))};
+        }
+        std::function<status(std::size_t)> next =
+            [&](std::size_t index) -> status {
+            if (index >= listeners.size()) {
+                return status_ok();
+            }
+            if (!still_active(listeners[index].id)) {
+                return next(index + 1);
+            }
+            return listeners[index].handler(
+                payload, [&, index] { return next(index + 1); });
+        };
+        return next(0);
+    }
+    }
+    return result;
+}
+
+auto scope::adopt(registration &&handle) -> status {
+    if (auto checked{check_affinity()}; !checked) {
+        return checked;
+    }
+    if (handle.owner() != this) {
+        auto error{handle.release()};
+        (void)error;
+        return std::unexpected{
+            make_error(error_code::invalid_argument,
+                       "scope: registration belongs to another scope")};
+    }
+    if (handle.failed()) {
+        return std::unexpected{*handle.failure()};
+    }
+    // The handle already lives in this scope's effect table; transferring
+    // ownership to another `registration` variable does not re-run it.
+    return status_ok();
+}
+
+auto scope::retain(registration &&handle) -> status {
+    if (auto checked{check_affinity()}; !checked) {
+        (void)handle.release();
+        return checked;
+    }
+    if (handle.owner() != this || !handle.valid() || handle.failed()) {
+        return std::unexpected{
+            make_error(error_code::invalid_argument,
+                       "scope: cannot retain a registration from another "
+                       "scope or a failed registration")};
+    }
+    handle.owner_ = nullptr;
+    handle.id_ = 0;
+    handle.released_ = false;
+    return status_ok();
+}
+
+auto scope::unwind_matching(
+    const std::function<auto(const effect_entry &)->bool> &match)
+    -> disposal_report {
+    if (auto checked{check_affinity()}; !checked) {
+        disposal_report report{};
+        report.errors.push_back(std::move(checked.error()));
+        return report;
+    }
+    disposal_report report{};
+    std::vector<std::string> report_trace{};
+    for (std::size_t index{effects_.size()}; index > 0; --index) {
+        auto &entry{effects_[index - 1]};
+        if (!entry.active || !match(entry)) {
+            continue;
+        }
+        entry.active = false;
+        try {
+            report_trace.push_back(fmt::format(
+                "{}:{}:{}", to_string(entry.kind), entry.owner, entry.key));
+        } catch (...) {
+            // Dispose even when the deterministic trace cannot grow.
+        }
+        if (entry.disposer) {
+            status disposed{status_ok()};
+            try {
+                disposed = entry.disposer();
+            } catch (...) {
+                disposed = std::unexpected{
+                    make_error(error_code::unknown, "disposer threw")};
+            }
+            if (!disposed) {
+                report.errors.push_back(std::move(disposed.error()));
+                continue;
+            }
+        }
+        ++report.executed;
+    }
+    disposal_trace_.insert(disposal_trace_.end(), report_trace.begin(),
+                           report_trace.end());
+    disposal_report_.errors.insert(disposal_report_.errors.end(),
+                                   report.errors.begin(), report.errors.end());
+    disposal_report_.executed += report.executed;
+    return report;
+}
+
+auto scope::unwind_from(std::size_t watermark) -> disposal_report {
+    return unwind_matching([watermark](const effect_entry &entry) {
+        return entry.declaration_index >= watermark;
+    });
+}
+
+auto scope::unwind_owned(std::string_view owner) -> disposal_report {
+    return unwind_matching(
+        [owner](const effect_entry &entry) { return entry.owner == owner; });
+}
+
+auto scope::unwind_ids(std::span<const std::uint64_t> ids) -> disposal_report {
+    const std::set<std::uint64_t> wanted{ids.begin(), ids.end()};
+    return unwind_matching([&wanted](const effect_entry &entry) {
+        return wanted.contains(entry.id);
+    });
+}
+
+auto scope::unwind_all() -> disposal_report { return unwind_from(0); }
+
+auto scope::effect_snapshot(bool include_payload) const
+    -> std::vector<std::string> {
+    std::vector<const effect_entry *> active{};
+    for (const auto &entry : effects_) {
+        if (entry.active) {
+            active.push_back(&entry);
+        }
+    }
+    std::sort(active.begin(), active.end(),
+              [](const effect_entry *lhs, const effect_entry *rhs) {
+                  return lhs->declaration_index < rhs->declaration_index;
+              });
+    std::vector<std::string> out{};
+    out.reserve(active.size());
+    for (const auto *entry : active) {
+        auto line{fmt::format("{}:{}:{}", to_string(entry->kind), entry->owner,
+                              entry->key)};
+        if (include_payload && !entry->payload.empty()) {
+            line += fmt::format(":{}", entry->payload);
+        }
+        out.push_back(std::move(line));
+    }
+    return out;
+}
+
+} // namespace refrain::kernel

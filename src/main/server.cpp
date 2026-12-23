@@ -10,6 +10,7 @@
 // dual-provider smoke test.
 
 #include <refrain/app/composition.hpp>
+#include <refrain/app/composition_scope.hpp>
 #include <refrain/app/host_context.hpp>
 #include <refrain/app/mod_profile.hpp>
 #include <refrain/app/services.hpp>
@@ -1523,6 +1524,13 @@ int main(int argc, char **argv) {
                       mod.provides_summary.empty()
                           ? std::string{}
                           : ", provides " + mod.provides_summary);
+    }
+    refrain::app::composition_scope composed{mods.services()};
+    if (auto mounted{composed.mount_external_mods(mods.mods())}; !mounted) {
+        return report_fatal(mounted.error());
+    }
+    if (auto activated{composed.activate()}; !activated) {
+        return report_fatal(activated.error());
     }
 
     // --- runtime content mount ---------------------------------------------

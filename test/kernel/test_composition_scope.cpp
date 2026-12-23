@@ -1,0 +1,840 @@
+// SPDX-License-Identifier: MIT
+//
+// SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
+
+#include <refrain/app/composition_scope.hpp>
+#include <refrain/core/config.hpp>
+#include <refrain/kernel/activation.hpp>
+#include <refrain/kernel/scope.hpp>
+#include <refrain/kernel/submod.hpp>
+#include <refrain/mod/manifest.hpp>
+
+#include <boost/ut.hpp>
+#include <fmt/format.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using namespace boost::ut;
+using namespace refrain;
+using namespace refrain::kernel;
+
+template <typename T>
+[[nodiscard]] auto code_of(const result<T> &value) -> error_code {
+    return value.has_value() ? error_code::success : value.error().code;
+}
+
+/// Stage and commit one provider slot, returning the committed generation.
+[[nodiscard]] auto
+install_provider(service_registry &registry, std::string_view service,
+                 std::string_view provider_id, std::string_view version,
+                 std::string_view instance = {}) -> std::uint64_t {
+    auto serial{registry.add_staged_provider(
+        provider_info{.service = std::string{service},
+                      .id = std::string{provider_id},
+                      .version = std::string{version},
+                      .instance = nullptr,
+                      .source = "test"})};
+    expect(serial.has_value());
+    if (!serial) {
+        return 0;
+    }
+    expect(registry.stage_active(*serial, service, instance).has_value());
+    auto epoch{registry.commit_epoch()};
+    expect(epoch.has_value());
+    auto generation{registry.generation(service, instance)};
+    expect(generation.has_value());
+    return generation.value_or(0);
+}
+
+[[nodiscard]] auto make_apply(std::vector<std::string> *log,
+                              std::string_view label, std::string_view owner_id,
+                              bool should_fail = false,
+                              std::vector<registration> *held = nullptr,
+                              std::vector<std::string> publish = {})
+    -> submod_descriptor::apply_fn {
+    return [log, label = std::string{label}, owner_id = std::string{owner_id},
+            should_fail, held, publish = std::move(publish)](
+               scope &s, std::string_view) -> status {
+        if (log != nullptr) {
+            log->push_back("apply:" + label);
+        }
+        if (should_fail) {
+            return std::unexpected{
+                make_error(error_code::mod_error, "apply failed for " + label)};
+        }
+        for (const auto &service : publish) {
+            if (auto bound{s.bind_current(service)}; !bound) {
+                return std::unexpected{std::move(bound.error())};
+            }
+        }
+        if (held != nullptr) {
+            held->push_back(s.effect(
+                [log, label] {
+                    if (log != nullptr) {
+                        log->push_back("dispose:" + label);
+                    }
+                    return status_ok();
+                },
+                registration_kind::command, label, owner_id));
+        } else {
+            auto retained{s.retain(s.effect(
+                [log, label] {
+                    if (log != nullptr) {
+                        log->push_back("dispose:" + label);
+                    }
+                    return status_ok();
+                },
+                registration_kind::command, label, owner_id))};
+            if (!retained) {
+                return retained;
+            }
+        }
+        return status_ok();
+    };
+}
+
+[[nodiscard]] auto requirement(
+    std::string_view service, std::string_view range = "^1.0.0",
+    contracts::composition_kind mode = contracts::composition_kind::exclusive,
+    std::string_view instance = {}) -> service_requirement {
+    return service_requirement{.service = std::string{service},
+                               .version_range = std::string{range},
+                               .mode = mode,
+                               .instance = std::string{instance}};
+}
+
+suite<"kernel/composition-scope"> composition_scope_tests = [] {
+    "root and child scopes inherit bindings and allow local overrides"_test =
+        [] {
+            service_registry registry;
+            expect(install_provider(registry, "refrain:alpha", "alpha@1",
+                                    "1.2.0") == 1U);
+            expect(install_provider(registry, "refrain:beta", "beta@1",
+                                    "1.0.0") == 1U);
+            scope root{registry, affinity::current(7)};
+            expect(root.bind_current("refrain:alpha").has_value());
+            expect(root.bind_current("refrain:beta").has_value());
+
+            auto child{root.child("child")};
+            expect(child.has_value());
+            expect((*child)->affinity().determinism_domain == 7U);
+            expect((*child)->resolve("refrain:alpha", "^1.0.0").has_value());
+            expect((*child)->resolve("refrain:beta", "^1.0.0").has_value());
+
+            expect(install_provider(registry, "refrain:alpha", "alpha@2",
+                                    "2.0.0") == 2U);
+            expect((*child)->bind_current("refrain:alpha").has_value());
+            auto resolved{(*child)->resolve("refrain:alpha", "^2.0.0")};
+            expect(resolved.has_value());
+            if (resolved) {
+                expect(resolved->version.major == 2U);
+                expect(resolved->generation() == 2U);
+            }
+            // The root still holds its generation-1 binding, which the
+            // registry now reports as stale until the scope refreshes it.
+            expect(code_of(root.resolve("refrain:alpha", "^1.0.0")) ==
+                   error_code::stale);
+            expect(root.refresh_bindings().has_value());
+            auto from_root{root.resolve("refrain:alpha", "^2.0.0")};
+            expect(from_root.has_value());
+            if (from_root) {
+                expect(from_root->generation() == 2U);
+            }
+            expect(code_of(root.resolve("refrain:alpha", "^1.0.0")) ==
+                   error_code::version_mismatch);
+            expect(((root.resolve("refrain:beta", "^2.0.0")).error().code ==
+                    error_code::version_mismatch));
+        };
+
+    "isolate refuses parent fallback until a local binding exists"_test = [] {
+        service_registry registry;
+        expect(install_provider(registry, "refrain:alpha", "alpha@1",
+                                "1.0.0") == 1U);
+        scope root{registry};
+        expect(root.bind_current("refrain:alpha").has_value());
+
+        auto isolated{root.isolate("refrain:alpha")};
+        expect(isolated.has_value());
+        expect((*isolated)->is_isolated("refrain:alpha"));
+        auto missing{(*isolated)->resolve("refrain:alpha")};
+        expect(!missing.has_value());
+        expect(missing.error().code == error_code::not_found);
+        expect((*isolated)->bind_current("refrain:alpha").has_value());
+        expect((*isolated)->resolve("refrain:alpha", "^1.0.0").has_value());
+
+        auto sibling{root.child("sibling")};
+        expect(sibling.has_value());
+        expect((*sibling)->resolve("refrain:alpha", "^1.0.0").has_value());
+    };
+
+    "missing provider and out-of-domain affinity return error values"_test =
+        [] {
+            service_registry registry;
+            scope root{registry, affinity::current(3)};
+            auto missing{root.resolve("refrain:absent")};
+            expect(!missing.has_value());
+            expect(missing.error().code == error_code::not_found);
+            auto stale_bind{
+                root.bind(service_binding{.service = "refrain:absent"})};
+            expect(!stale_bind.has_value());
+            expect(stale_bind.error().code == error_code::stale);
+
+            auto wrong_domain{root.child("other", affinity::current(4))};
+            expect(!wrong_domain.has_value());
+            expect(wrong_domain.error().code == error_code::invalid_argument);
+
+            status off_thread{status_ok()};
+            std::thread worker{[&] { off_thread = root.check_affinity(); }};
+            worker.join();
+            expect(code_of(off_thread) == error_code::permission_denied);
+        };
+
+    "pending activation waits for its required provider"_test = [] {
+        service_registry registry;
+        scope root{registry};
+        activation_manager manager{root};
+        auto registered{manager.register_submod(submod_descriptor{
+            .id = "com.example.waiter",
+            .mod_id = "com.example.waiter",
+            .required = {requirement("refrain:alpha")},
+            .apply = [](scope &s, std::string_view) -> status {
+                auto cached{s.binding(0)};
+                if (!cached || cached->service != "refrain:alpha" ||
+                    cached->generation() != 1U) {
+                    return std::unexpected{make_error(
+                        error_code::stale, "apply did not see cached binding")};
+                }
+                return status_ok();
+            }})};
+        expect(registered.has_value());
+
+        auto activated{manager.activate()};
+        expect(!activated.has_value());
+        expect(activated.error().code == error_code::not_found);
+        expect(registered.value()->state() == activation_state::pending);
+        expect(registered.value()->generation() == 0U);
+
+        expect(install_provider(registry, "refrain:alpha", "alpha@1",
+                                "1.0.0") == 1U);
+        expect(root.bind_current("refrain:alpha").has_value());
+        expect(manager.activate_pending().has_value());
+        expect(registered.value()->state() == activation_state::active);
+        expect(registered.value()->generation() == 1U);
+        expect(registered.value()->bindings().size() == 1U);
+        // Cached bindings are exposed to `apply` only, never leaked to hot
+        // paths after activation returns.
+        expect(code_of(root.binding(0)) == error_code::not_found);
+    };
+
+    "epoch commit rebuilds transitive dependents in reverse and forward order"_test =
+        [] {
+            service_registry registry;
+            expect(install_provider(registry, "refrain:provider", "provider@1",
+                                    "1.0.0") == 1U);
+            expect(install_provider(registry, "com.example:api", "api@1",
+                                    "1.0.0") == 1U);
+            expect(install_provider(registry, "com.example:a.api", "a.api@1",
+                                    "1.0.0") == 1U);
+            scope root{registry};
+            expect(root.bind_current("refrain:provider").has_value());
+
+            std::vector<std::string> log{};
+            activation_manager manager{root};
+            auto p{manager.register_submod(submod_descriptor{
+                .id = "com.example.provider",
+                .mod_id = "com.example.provider",
+                .required = {requirement("refrain:provider")},
+                .provides = {"com.example:api"},
+                .apply = make_apply(&log, "provider", "com.example.provider",
+                                    false, nullptr, {"com.example:api"})})};
+            auto a{manager.register_submod(submod_descriptor{
+                .id = "com.example.a",
+                .mod_id = "com.example.a",
+                .required = {requirement("com.example:api")},
+                .provides = {"com.example:a.api"},
+                .apply = make_apply(&log, "a", "com.example.a", false, nullptr,
+                                    {"com.example:a.api"})})};
+            auto b{manager.register_submod(submod_descriptor{
+                .id = "com.example.b",
+                .mod_id = "com.example.b",
+                .required = {requirement("com.example:a.api")},
+                .apply = make_apply(&log, "b", "com.example.b")})};
+            auto c{manager.register_submod(submod_descriptor{
+                .id = "com.example.c",
+                .mod_id = "com.example.c",
+                .required = {requirement("com.example:a.api")},
+                .apply = make_apply(&log, "c", "com.example.c")})};
+            expect(p && a && b && c);
+            expect(manager.activate().has_value());
+            expect(log == std::vector<std::string>{"apply:provider", "apply:a",
+                                                   "apply:b", "apply:c"});
+
+            log.clear();
+            expect(install_provider(registry, "refrain:provider", "provider@2",
+                                    "1.1.0") == 2U);
+            const auto report{manager.commit_epoch(2)};
+            expect(report.published);
+            expect(report.stopped ==
+                   std::vector<std::string>{"com.example.c", "com.example.b",
+                                            "com.example.a",
+                                            "com.example.provider"});
+            expect(report.reapplied ==
+                   std::vector<std::string>{"com.example.provider",
+                                            "com.example.a", "com.example.b",
+                                            "com.example.c"});
+            expect(log == std::vector<std::string>{
+                              "dispose:c", "dispose:b", "dispose:a",
+                              "dispose:provider", "apply:provider", "apply:a",
+                              "apply:b", "apply:c"});
+        };
+
+    "stale handles and registrations are rejected"_test = [] {
+        service_registry registry;
+        expect(install_provider(registry, "refrain:alpha", "alpha@1",
+                                "1.0.0") == 1U);
+        scope root{registry};
+        auto bound{root.bind_current("refrain:alpha")};
+        expect(bound.has_value());
+        auto registration{root.effect([] { return status_ok(); })};
+        expect(registration.valid());
+        expect(registration.release().has_value());
+        expect(code_of(registration.release()) == error_code::stale);
+
+        expect(install_provider(registry, "refrain:alpha", "alpha@2",
+                                "1.1.0") == 2U);
+        expect(code_of(registry.validate(bound->handle)) == error_code::stale);
+        expect(code_of(root.bind(*bound)) == error_code::stale);
+        expect(root.refresh_bindings().has_value());
+        auto refreshed{root.resolve("refrain:alpha", "^1.0.0")};
+        expect(refreshed.has_value());
+        if (refreshed) {
+            expect(refreshed->generation() == 2U);
+        }
+        // Registration disposal off the affinity thread is refused.
+        auto cross_thread{root.effect([] { return status_ok(); })};
+        status refused{status_ok()};
+        std::thread worker{[&] { refused = cross_thread.release(); }};
+        worker.join();
+        expect(code_of(refused) == error_code::permission_denied);
+        expect(cross_thread.release().has_value());
+    };
+
+    "LIFO disposal records failures without skipping remaining disposers"_test =
+        [] {
+            service_registry registry;
+            scope root{registry};
+            std::vector<std::string> order{};
+            auto first{root.effect(
+                [&] {
+                    order.push_back("first");
+                    return status_ok();
+                },
+                registration_kind::command, "first", "sub")};
+            auto second{root.effect(
+                [&] {
+                    order.push_back("second");
+                    return std::unexpected{
+                        make_error(error_code::io_error, "second failed")};
+                },
+                registration_kind::listener, "second", "sub")};
+            auto third{root.effect(
+                [&] {
+                    order.push_back("third");
+                    return status_ok();
+                },
+                registration_kind::tick_hook, "third", "sub")};
+            expect(first && second && third);
+            auto report{root.unwind_all()};
+            expect(order ==
+                   std::vector<std::string>{"third", "second", "first"});
+            expect(report.executed == 2U);
+            expect(report.errors.size() == 1U);
+            expect(root.unwind_report().errors.size() == 1U);
+            expect(code_of(report.result()) == error_code::io_error);
+        };
+
+    "quarantined rebuild and failed re-apply never publish a generation"_test =
+        [] {
+            service_registry registry;
+            expect(install_provider(registry, "refrain:provider", "provider@1",
+                                    "1.0.0") == 1U);
+            expect(install_provider(registry, "com.example:api", "api@1",
+                                    "1.0.0") == 1U);
+            scope root{registry};
+            expect(root.bind_current("refrain:provider").has_value());
+
+            bool allow_dependent{true};
+            std::vector<std::string> log{};
+            activation_manager manager{root};
+            expect(bool(manager.register_submod(submod_descriptor{
+                .id = "com.example.provider",
+                .mod_id = "com.example.provider",
+                .required = {requirement("refrain:provider")},
+                .provides = {"com.example:api"},
+                .apply = make_apply(&log, "provider", "com.example.provider",
+                                    false, nullptr, {"com.example:api"})})));
+            expect(bool(manager.register_submod(submod_descriptor{
+                .id = "com.example.dependent",
+                .mod_id = "com.example.dependent",
+                .required = {requirement("com.example:api")},
+                .apply = [&](scope &, std::string_view) -> status {
+                    log.push_back("apply:dependent");
+                    if (!allow_dependent) {
+                        return std::unexpected{make_error(
+                            error_code::mod_error, "dependent rejected v2")};
+                    }
+                    return status_ok();
+                }})));
+            expect(manager.activate().has_value());
+            const auto *dependent{manager.find("com.example.dependent")};
+            expect(dependent != nullptr);
+            expect(dependent->generation() == 1U);
+
+            allow_dependent = false;
+            expect(install_provider(registry, "refrain:provider", "provider@2",
+                                    "1.1.0") == 2U);
+            auto report{manager.commit_epoch(2)};
+            expect(!report.published);
+            expect(dependent->state() == activation_state::quarantined);
+            expect(dependent->generation() == 1U);
+            expect(report.quarantined ==
+                   std::vector<std::string>{"com.example.dependent"});
+
+            auto retry{manager.retry_quarantined()};
+            expect(!retry.has_value());
+            expect(dependent->state() == activation_state::quarantined);
+            expect(dependent->generation() == 1U);
+
+            allow_dependent = true;
+            expect(manager.retry_quarantined().has_value());
+            expect(dependent->state() == activation_state::active);
+            expect(dependent->generation() == 2U);
+        };
+
+    "activation and disposal order snapshot is deterministic"_test = [] {
+        const auto run{[] {
+            service_registry registry;
+            expect(install_provider(registry, "refrain:provider", "p@1",
+                                    "1.0.0") == 1U);
+            expect(install_provider(registry, "com.example:shared", "shared@1",
+                                    "1.0.0") == 1U);
+            scope root{registry};
+            expect(root.bind_current("refrain:provider").has_value());
+            std::vector<std::string> log{};
+            activation_manager manager{root};
+            // Deliberately register in reverse topological order.
+            expect(bool(manager.register_submod(submod_descriptor{
+                .id = "com.example.z",
+                .mod_id = "com.example.z",
+                .required = {requirement("com.example:shared")},
+                .apply = make_apply(&log, "z", "com.example.z")})));
+            expect(bool(manager.register_submod(submod_descriptor{
+                .id = "com.example.b",
+                .mod_id = "com.example.b",
+                .required = {requirement("com.example:shared")},
+                .apply = make_apply(&log, "b", "com.example.b")})));
+            expect(bool(manager.register_submod(submod_descriptor{
+                .id = "com.example.shared",
+                .mod_id = "com.example.shared",
+                .required = {requirement("refrain:provider")},
+                .provides = {"com.example:shared"},
+                .apply = make_apply(&log, "shared", "com.example.shared", false,
+                                    nullptr, {"com.example:shared"})})));
+            expect(manager.activate().has_value());
+            expect(install_provider(registry, "refrain:provider", "p@2",
+                                    "1.1.0") == 2U);
+            (void)manager.commit_epoch(2);
+            return manager.order_snapshot();
+        }};
+        const auto first{run()};
+        const auto second{run()};
+        expect(first == second);
+        expect(
+            first.find("activation-order: com.example.shared, com.example.b, "
+                       "com.example.z") == 0U);
+        expect(first.find("disposals: command:com.example.z:z "
+                          "command:com.example.b:b "
+                          "command:com.example.shared:shared") !=
+               std::string::npos);
+    };
+
+    "dispatch modes preserve order and short-circuit semantics"_test = [] {
+        service_registry registry;
+        scope root{registry};
+        std::vector<std::string> order{};
+        auto low{root.register_listener(
+            "event", dispatch_mode::emit, 1,
+            [&](dispatch_payload &, std::function<status()>) {
+                order.push_back("low");
+                return status_ok();
+            },
+            "a")};
+        auto high{root.register_listener(
+            "event", dispatch_mode::emit, 10,
+            [&](dispatch_payload &, std::function<status()>) {
+                order.push_back("high");
+                return status_ok();
+            },
+            "b")};
+        expect(low && high);
+        expect(root.dispatch("event", dispatch_mode::emit).has_value());
+        expect(order == std::vector<std::string>{"high", "low"});
+
+        order.clear();
+        auto decide{root.register_listener(
+            "vote", dispatch_mode::decide, 10,
+            [&](dispatch_payload &payload, std::function<status()>) {
+                order.push_back("first");
+                payload.cancelled = true;
+                return status_ok();
+            },
+            "decider")};
+        auto later{root.register_listener(
+            "vote", dispatch_mode::decide, 1,
+            [&](dispatch_payload &, std::function<status()>) {
+                order.push_back("later");
+                return status_ok();
+            },
+            "observer")};
+        expect(decide && later);
+        expect(root.dispatch("vote", dispatch_mode::decide).has_value());
+        expect(order == std::vector<std::string>{"first"});
+
+        order.clear();
+        auto pipe{root.register_listener(
+            "chain", dispatch_mode::pipeline, 10,
+            [&](dispatch_payload &payload, std::function<status()>) {
+                payload.number += 2;
+                order.push_back("first");
+                return status_ok();
+            },
+            "p1")};
+        expect(static_cast<bool>(pipe));
+        expect(root.dispatch("chain", dispatch_mode::pipeline, {.number = 40})
+                   .has_value());
+        expect(order == std::vector<std::string>{"first"});
+    };
+
+    "manifest declares submod descriptors and defaults to one with the mod id"_test =
+        [] {
+            const auto bare{
+                mod::parse_mod_manifest(*core::config::document::parse_text(
+                    "[mod]\nid = \"com.example.demo\"\nversion = \"1.0.0\"\n"
+                    "abi = 1\n"))};
+            expect(bare.has_value());
+            if (bare) {
+                expect(bare->submods.empty());
+                expect(kernel::default_submod_descriptor(bare->common.id).id ==
+                       "com.example.demo");
+            }
+            const auto declared{
+                mod::parse_mod_manifest(*core::config::document::parse_text(
+                    "[mod]\nid = \"com.example.demo\"\nversion = \"1.0.0\"\n"
+                    "abi = 1\n\n"
+                    "[submods.commands]\n"
+                    "config = \"schema/commands.rsc\"\n"
+                    "provides = [\"com.example:commands\"]\n"
+                    "[submods.commands.requires.\"refrain:commands\"]\n"
+                    "version = \"^1.0.0\"\n"
+                    "mode = \"registry\"\n"))};
+            expect(declared.has_value());
+            if (declared) {
+                expect(declared->submods.size() == 1U);
+                const auto &submod{declared->submods.front()};
+                expect(submod.id == "com.example.demo:commands");
+                expect(submod.mod_id == "com.example.demo");
+                expect(submod.config_schema == "schema/commands.rsc");
+                expect(submod.provides ==
+                       std::vector<std::string>{"com.example:commands"});
+                expect(submod.required.size() == 1U);
+                if (!submod.required.empty()) {
+                    expect(submod.required[0].service == "refrain:commands");
+                    expect(submod.required[0].version_range == "^1.0.0");
+                    expect(submod.required[0].mode ==
+                           contracts::composition_kind::registry);
+                }
+            }
+            const auto bad{
+                mod::parse_mod_manifest(*core::config::document::parse_text(
+                    "[mod]\nid = \"com.example.demo\"\nversion = \"1.0.0\"\n"
+                    "abi = 1\n\n"
+                    "[submods.bad.requires.\"refrain:alpha\"]\n"
+                    "version = \"not-a-range\"\n"))};
+            expect(!bad.has_value());
+        };
+
+    "effect frames and all registration surfaces unwind LIFO and reject cross-scope transfer"_test =
+        [] {
+            service_registry registry;
+            scope root{registry};
+            std::vector<std::string> order{};
+            auto composite{root.effect(
+                [&](scope &s) -> status {
+                    auto a{s.effect(
+                        [&] {
+                            order.push_back("a");
+                            return status_ok();
+                        },
+                        registration_kind::tick_hook, "tick", "frame")};
+                    auto b{s.register_schedule(
+                        "autosave", std::chrono::milliseconds{50},
+                        [&](dispatch_payload &, std::function<status()>) {
+                            order.push_back("autosave");
+                            return status_ok();
+                        },
+                        "frame")};
+                    if (!a || !b) {
+                        return std::unexpected{*a.failure()};
+                    }
+                    if (auto retained{s.retain(std::move(a))}; !retained) {
+                        return retained;
+                    }
+                    return s.retain(std::move(b));
+                },
+                registration_kind::listener, "frame", "frame")};
+            expect(static_cast<bool>(composite));
+            expect(root.register_provider_slot("com.example:slot", "primary",
+                                               service_binding{}, "frame")
+                       .failed());
+            auto entry{root.register_registry_entry("commands", "say",
+                                                    "payload", "frame")};
+            auto observer{root.register_session_observer(
+                "join", 5,
+                [&](dispatch_payload &, std::function<status()>) {
+                    return status_ok();
+                },
+                "frame")};
+            auto script{root.register_script_export("api", "v1", "frame")};
+            expect(static_cast<bool>(entry));
+            expect(static_cast<bool>(observer));
+            expect(static_cast<bool>(script));
+            expect(root.adopt(std::move(entry)).has_value());
+
+            auto child{root.child("child")};
+            expect(child.has_value());
+            auto foreign{(*child)->effect([] { return status_ok(); })};
+            expect(code_of(root.adopt(std::move(foreign))) ==
+                   error_code::invalid_argument);
+
+            expect(composite.release().has_value());
+            expect(order == std::vector<std::string>{"a"});
+        };
+
+    "composition root mounts built-in console commands and external mod activations"_test =
+        [] {
+            service_registry registry;
+            expect(install_provider(registry, "refrain:provider", "p@1",
+                                    "1.0.0") == 1U);
+            app::composition_scope composed{registry};
+            std::string received{};
+            auto mounted{composed.mount_builtin(
+                "refrain.server.vanilla:console", "refrain.server.vanilla",
+                [&](scope &s, std::string_view) -> status {
+                    auto reg{s.register_command(
+                        "console",
+                        [&](std::string_view line) {
+                            received = std::string{line};
+                            return status_ok();
+                        },
+                        "refrain.server.vanilla:console")};
+                    if (!reg) {
+                        return std::unexpected{*reg.failure()};
+                    }
+                    return s.retain(std::move(reg));
+                })};
+            expect(mounted.has_value());
+            expect(composed.activate().has_value());
+            expect(composed.root()
+                       .dispatch_command("console", "help")
+                       .has_value());
+            expect(received == "help");
+
+            mod::loaded_mod external{};
+            external.id = "com.example.external";
+            external.version = "1.0.0";
+            external.external = true;
+            external.loader = "native";
+            external.provided_slots.push_back(
+                mod::provided_slot{.service = "com.example:feature"});
+            expect(composed
+                       .mount_external_mods(
+                           std::span<const mod::loaded_mod>{&external, 1})
+                       .has_value());
+            expect(composed.activate().has_value());
+            const auto *activation{
+                composed.activations().find("com.example.external")};
+            expect(activation != nullptr);
+            if (activation != nullptr) {
+                expect(activation->state() == activation_state::active);
+                expect(activation->descriptor().provides ==
+                       std::vector<std::string>{"com.example:feature"});
+            }
+            expect(composed.snapshot().find(
+                       "refrain.server.vanilla:console:active") !=
+                   std::string::npos);
+
+            auto parsed{
+                mod::parse_mod_manifest(*core::config::document::parse_text(
+                    "[mod]\nid = \"com.example.parsed\"\nversion = "
+                    "\"1.0.0\"\nabi = 1\n\n[submods.commands]\nprovides = "
+                    "[\"com.example:parsed.commands\"]\n"))};
+            expect(parsed.has_value());
+            if (parsed) {
+                expect(parsed->submods.size() == 1U);
+                parsed->submods.front().apply = [](scope &, std::string_view) {
+                    return status_ok();
+                };
+                expect(composed.mount_submods(parsed->submods).has_value());
+            }
+        };
+
+    "throwing callbacks are captured as error values without terminating"_test =
+        [] {
+            service_registry registry;
+            scope root{registry};
+            std::vector<std::string> order{};
+            auto throwing{root.effect(
+                [&]() -> status {
+                    order.push_back("throwing");
+                    throw std::runtime_error("disposer failure");
+                },
+                registration_kind::command, "bad", "owner")};
+            auto trailing{root.effect(
+                [&] {
+                    order.push_back("trailing");
+                    return status_ok();
+                },
+                registration_kind::command, "good", "owner")};
+            expect(code_of(trailing.release()) == error_code::success);
+            expect(code_of(throwing.release()) == error_code::unknown);
+            expect(order == std::vector<std::string>{"trailing", "throwing"});
+            expect(root.unwind_report().errors.size() == 1U);
+
+            {
+                auto destructor_throw{root.effect(
+                    []() -> status {
+                        throw std::runtime_error("destructor disposer failure");
+                    },
+                    registration_kind::command, "dtor", "owner")};
+                (void)destructor_throw;
+            }
+            expect(root.unwind_report().errors.size() == 2U);
+
+            auto failed_setup{root.effect(
+                [](scope &) -> status {
+                    throw std::runtime_error("setup failure");
+                },
+                registration_kind::listener, "setup", "owner")};
+            expect(failed_setup.failed());
+            expect(code_of(failed_setup.release()) == error_code::unknown);
+
+            // A child released during setup is not a spurious stale error on
+            // composite disposal.
+            auto composite{root.effect([&](scope &s) -> status {
+                auto child{s.effect(
+                    [&] {
+                        order.push_back("child");
+                        return status_ok();
+                    },
+                    registration_kind::tick_hook, "child", "owner")};
+                if (!child) {
+                    return std::unexpected{*child.failure()};
+                }
+                return child.release();
+            })};
+            expect(static_cast<bool>(composite));
+            expect(composite.release().has_value());
+        };
+
+    "provider slot registration restores or removes its binding on disposal"_test =
+        [] {
+            service_registry registry;
+            expect(install_provider(registry, "refrain:alpha", "alpha@1",
+                                    "1.0.0") == 1U);
+            expect(install_provider(registry, "refrain:beta", "beta@1",
+                                    "1.0.0") == 1U);
+            scope root{registry};
+            auto alpha{root.bind_current("refrain:alpha")};
+            auto beta{root.bind_current("refrain:beta")};
+            expect(alpha.has_value() && beta.has_value());
+
+            service_binding override{*alpha};
+            override.service = "refrain:beta";
+            auto slot{root.register_provider_slot("refrain:beta", {}, override,
+                                                  "owner")};
+            expect(static_cast<bool>(slot));
+            auto during{root.resolve("refrain:beta", "^1.0.0")};
+            expect(during.has_value());
+            if (during) {
+                expect(during->handle.provider.id == "alpha@1");
+            }
+            expect(slot.release().has_value());
+            auto restored{root.resolve("refrain:beta", "^1.0.0")};
+            expect(restored.has_value());
+            if (restored) {
+                expect(restored->handle.provider.id == "beta@1");
+            }
+
+            service_binding gamma{*alpha};
+            gamma.service = "refrain:gamma";
+            auto fresh{root.register_provider_slot("refrain:gamma", {}, gamma,
+                                                   "owner")};
+            expect(static_cast<bool>(fresh));
+            expect(root.resolve("refrain:gamma").has_value());
+            expect(fresh.release().has_value());
+            expect(code_of(root.resolve("refrain:gamma")) ==
+                   error_code::not_found);
+        };
+
+    "duplicate submod ids are rejected and activations dispose only their own effects"_test =
+        [] {
+            service_registry registry;
+            scope root{registry};
+            std::vector<std::string> log{};
+            activation_manager manager{root};
+            auto first{manager.register_submod(submod_descriptor{
+                .id = "com.example.shared:a",
+                .mod_id = "com.example.shared",
+                .declaration_index = 0,
+                .apply = make_apply(&log, "first", "common")})};
+            expect(first.has_value());
+            auto duplicate{manager.register_submod(submod_descriptor{
+                .id = "com.example.shared:a",
+                .mod_id = "com.example.shared",
+                .declaration_index = 1,
+                .apply = make_apply(&log, "duplicate", "common")})};
+            expect(!duplicate.has_value());
+            expect(duplicate.error().code == error_code::already_exists);
+            auto second{manager.register_submod(submod_descriptor{
+                .id = "com.example.shared:b",
+                .mod_id = "com.example.shared",
+                .declaration_index = 2,
+                .apply = make_apply(&log, "second", "common")})};
+            expect(second.has_value());
+            expect(manager.activate().has_value());
+            expect(log ==
+                   std::vector<std::string>{"apply:first", "apply:second"});
+            expect(first.value()->effect_ids().size() == 1U);
+            expect(second.value()->effect_ids().size() == 1U);
+            expect(first.value()->effect_ids()[0] !=
+                   second.value()->effect_ids()[0]);
+
+            (void)first.value()->stop();
+            expect(log == std::vector<std::string>{
+                              "apply:first", "apply:second", "dispose:first"});
+            expect(root.effect_snapshot().size() == 1U);
+            expect(root.effect_snapshot()[0] == "command:common:second");
+        };
+};
+
+} // namespace
