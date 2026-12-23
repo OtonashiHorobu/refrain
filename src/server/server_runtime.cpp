@@ -1561,8 +1561,12 @@ auto run_server(const server_run_options &options,
     // command effect is the only dispatch path; unwinding the scope removes it
     // before the command bodies it captures are destroyed.
     refrain::core::tick_info composed_tick{};
+    refrain::kernel::service_registry standalone_services{};
+    const auto &composition_services{options.mod_host != nullptr
+                                         ? options.mod_host->services()
+                                         : standalone_services};
     refrain::app::composition_scope composed{
-        options.mod_host->services(), refrain::kernel::affinity::current(1)};
+        composition_services, refrain::kernel::affinity::current(1)};
     auto mounted_console{composed.mount_builtin(
         "refrain.server.vanilla:console", "refrain.server.vanilla",
         [&commands, &composed_tick](refrain::kernel::scope &s,
