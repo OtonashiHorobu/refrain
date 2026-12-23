@@ -169,4 +169,154 @@ suite<"worldgen/chunk-region"> chunk_region_tests = [] {
         expect(region.first_available(heightmap_kind::world_surface, 2, 3) ==
                0);
     };
+
+    "the declared window covers corner offsets of the attached radius"_test =
+        [] {
+            const test_table table;
+            constexpr jint r = chunk_region::window_radius;
+            proto_chunk center{table, 0, 0, 0, 32};
+            proto_chunk northwest{table, -r, -r, 0, 32};
+            proto_chunk southeast{table, r, r, 0, 32};
+            chunk_region region{center, 1};
+            region.attach(northwest);
+            region.attach(southeast);
+
+            expect(region.has_chunk({.x = -r, .z = -r}));
+            expect(region.has_chunk({.x = r, .z = r}));
+            expect(region.find(-r, -r) == &northwest);
+            expect(region.find(r, r) == &southeast);
+
+            region.set_write_focus(chunk_pos{.x = -r, .z = -r}, 0);
+            expect(region.set_block_state(-r * 16 + 3, 4, -r * 16 + 5, stone));
+            expect(northwest.state_at(3, 4, 5) == stone);
+            expect(region.state_at(-r * 16 + 3, 4, -r * 16 + 5) == stone);
+
+            region.set_write_focus(chunk_pos{.x = r, .z = r}, 0);
+            expect(region.set_block_state(r * 16 + 9, 4, r * 16 + 11, stone));
+            expect(southeast.state_at(9, 4, 11) == stone);
+            expect(region.state_at(r * 16 + 9, 4, r * 16 + 11) == stone);
+            expect(region.dropped_writes() == 0U);
+        };
+
+    "attachments outside the declared window are ignored and counted as "
+    "out-of-window"_test = [] {
+        const test_table table;
+        constexpr jint outside = chunk_region::window_radius + 1;
+        proto_chunk center{table, 0, 0, 0, 32};
+        proto_chunk far{table, outside, 0, 0, 32};
+        proto_chunk near{table, 1, 0, 0, 32};
+        chunk_region region{center, 1};
+        region.attach(far);
+        region.attach(near);
+
+        expect(!region.has_chunk({.x = outside, .z = 0}));
+        expect(region.find(outside, 0) == nullptr);
+        expect(!region.read_only({.x = outside, .z = 0}));
+        expect(region.state_at(outside * 16, 1, 0) == air);
+        expect(region.height_at(heightmap_kind::world_surface_wg, outside * 16,
+                                0) == center.min_y());
+        expect(!region.mark_post_processing(outside * 16, 1, 0));
+        expect(!region.set_block_state(outside * 16, 1, 0, stone));
+        expect(!region.set_block_entity(outside * 16, 1, 0,
+                                        refrain::data::nbt::compound{}));
+        expect(region.dropped_writes() == 2U);
+        expect(far.state_at(0, 1, 0) == air);
+
+        expect(region.set_block_state(16, 1, 0, stone));
+        expect(near.state_at(0, 1, 0) == stone);
+        expect(region.dropped_writes() == 2U);
+    };
+
+    "negative and large coordinates map to the right window slot"_test = [] {
+        const test_table table;
+        constexpr jint cx = -100000;
+        constexpr jint cz = 250000;
+        proto_chunk center{table, cx, cz, -64, 32};
+        proto_chunk southwest{table, cx - 1, cz - 1, -64, 32};
+        proto_chunk northeast{table, cx + 1, cz + 1, -64, 32};
+        chunk_region region{center, 1};
+        region.attach(southwest);
+        region.attach(northeast);
+
+        expect(region.set_block_state((cx - 1) * 16 + 15, -60,
+                                      (cz - 1) * 16 + 15, stone));
+        expect(southwest.state_at(15, -60, 15) == stone);
+        expect(region.state_at((cx - 1) * 16 + 15, -60, (cz - 1) * 16 + 15) ==
+               stone);
+        expect(region.state_at(cx * 16 - 1, -60, cz * 16 - 1) == stone);
+        expect(region.state_at(cx * 16, -60, cz * 16) == air);
+
+        expect(
+            region.set_block_state((cx + 1) * 16, -60, (cz + 1) * 16, stone));
+        expect(northeast.state_at(0, -60, 0) == stone);
+        expect(region.state_at((cx + 1) * 16, -60, (cz + 1) * 16) == stone);
+        expect(region.state_at((cx + 1) * 16 + 1, -60, (cz + 1) * 16) == air);
+        expect(!region.set_block_state((cx - 2) * 16, -60, cz * 16, stone));
+        expect(region.dropped_writes() == 1U);
+    };
+
+    "read-only chunks stay readable and account for dropped writes"_test = [] {
+        const test_table table;
+        proto_chunk center{table, 0, 0, 0, 32};
+        proto_chunk east{table, 1, 0, 0, 32};
+        chunk_region region{center, 1};
+        region.attach_read_only(east);
+        (void)east.set_state(4, 6, 7, stone);
+
+        expect(region.find(1, 0) == &east);
+        expect(region.state_at(20, 6, 7) == stone);
+        expect(region.height_at(heightmap_kind::world_surface_wg, 20, 7) ==
+               east.first_available(heightmap_kind::world_surface_wg, 4, 7));
+        expect(region.read_only({.x = 1, .z = 0}));
+        expect(!region.read_only({.x = 0, .z = 0}));
+        expect(!region.set_block_state(20, 6, 7, air));
+        expect(
+            !region.set_block_entity(20, 6, 7, refrain::data::nbt::compound{}));
+        expect(!region.mark_post_processing(20, 6, 7));
+        expect(region.dropped_writes() == 2U);
+        expect(east.state_at(4, 6, 7) == stone);
+
+        region.attach(east);
+        expect(!region.read_only({.x = 1, .z = 0}));
+        expect(region.set_block_state(20, 6, 7, air));
+        expect(east.state_at(4, 6, 7) == air);
+        expect(region.dropped_writes() == 2U);
+    };
+
+    "write focus restricts writes without detaching readable chunks"_test = [] {
+        const test_table table;
+        proto_chunk center{table, 0, 0, 0, 32};
+        proto_chunk east{table, 1, 0, 0, 32};
+        chunk_region region{center, 1};
+        region.attach(east);
+        region.set_write_focus(chunk_pos{.x = 0, .z = 0}, 0);
+
+        expect(region.set_block_state(0, 2, 0, stone));
+        expect(!region.set_block_state(16, 2, 0, stone));
+        expect(
+            !region.set_block_entity(16, 2, 0, refrain::data::nbt::compound{}));
+        expect(region.mark_post_processing(16, 2, 0));
+        expect(east.post_processing()[0].size() == 1U);
+        expect(region.dropped_writes() == 2U);
+        expect(region.state_at(16, 2, 0) == air);
+
+        region.set_write_focus(chunk_pos{.x = 1, .z = 0}, 0);
+        expect(region.set_block_state(16, 2, 0, stone));
+        expect(east.state_at(0, 2, 0) == stone);
+        expect(region.dropped_writes() == 2U);
+    };
+
+    "extreme world coordinates stay in bounds"_test = [] {
+        const test_table table;
+        proto_chunk center{table, -134217728, 134217727, -64, 32};
+        chunk_region region{center, 1};
+        expect(region.state_at(-2147483647 - 1, -60, 2147483647) == air);
+        expect(region.height_at(heightmap_kind::world_surface, -2147483647 - 1,
+                                2147483647) == center.min_y());
+        expect(region.set_block_state(-2147483647 - 1, -60, 2147483647, stone));
+        expect(center.state_at(0, -60, 15) == stone);
+        expect(!region.set_block_state((-2147483647 - 1) + 48, -60, 2147483647,
+                                       stone));
+        expect(region.dropped_writes() == 1U);
+    };
 };

@@ -10,8 +10,9 @@
 
 #include <refrain/worldgen/chunk/proto_chunk.hpp>
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
-#include <map>
 #include <utility>
 
 namespace refrain::worldgen {
@@ -42,9 +43,21 @@ struct chunk_pos_hash {
 
 class chunk_region {
   public:
+    /// Half-extent of the attached window in chunks. A decoration reads its
+    /// three-by-three and one further terrain ring; the ticket-sweep and boxed
+    /// reference paths attach a rectangle around a target inside the box, which
+    /// reaches nine chunks from that target on either side.
+    static constexpr jint window_radius = 9;
+    static constexpr jint window_side = 2 * window_radius + 1;
+    static constexpr std::size_t window_size =
+        static_cast<std::size_t>(window_side) *
+        static_cast<std::size_t>(window_side);
+
     chunk_region(proto_chunk &center, jint write_radius);
 
     /// Makes `chunk` readable (and writable when inside the write radius).
+    /// Chunk positions outside the declared window are ignored: they behave
+    /// like unattached chunks for reads, writes and post-processing marks.
     void attach(proto_chunk &chunk);
 
     /// Makes `chunk` readable and read-only. Writes and block-entity writes
@@ -108,13 +121,25 @@ class chunk_region {
         -> jint;
 
   private:
+    struct window_entry {
+        proto_chunk *chunk{nullptr};
+        bool read_only{false};
+    };
+
+    /// Maps a chunk position to its linear slot in the centre-relative window,
+    /// or `window_size` when the position is outside the declared shape.
+    [[nodiscard]] auto slot(const chunk_pos &pos) const noexcept -> std::size_t;
+    [[nodiscard]] auto entry_at(const chunk_pos &pos) const noexcept
+        -> window_entry;
     [[nodiscard]] auto within_write_zone(const chunk_pos &pos) const -> bool;
 
     proto_chunk *center_{nullptr};
+    jint origin_x_{0};
+    jint origin_z_{0};
     chunk_pos write_center_{};
     jint write_radius_{0};
-    std::map<chunk_pos, proto_chunk *> chunks_{};
-    std::map<chunk_pos, bool> read_only_{};
+    std::array<proto_chunk *, window_size> chunks_{};
+    std::array<std::uint8_t, window_size> read_only_{};
     std::uint64_t dropped_writes_{0};
 };
 
