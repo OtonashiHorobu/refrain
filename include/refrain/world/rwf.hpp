@@ -55,7 +55,8 @@ inline constexpr std::size_t max_record_bytes = 4ULL * 1024ULL * 1024ULL;
 
 /// Hard upper bound for a region file (header + A/B indexes + data area).
 /// fsck/first-open reject larger files before scanning so a crafted sparse
-/// region cannot drive an unbounded linear scan.
+/// region cannot drive an unbounded linear scan, and writes reject a record
+/// whose padded frame would grow the file past this bound before modifying it.
 inline constexpr std::size_t max_region_file_bytes =
     4ULL * 1024ULL * 1024ULL * 1024ULL;
 
@@ -158,7 +159,9 @@ class region_file {
 
     /// Append one chunk record and mark the index dirty. The payload is
     /// compressed according to the region options (zstd is skipped when it does
-    /// not shrink the payload). Durable only after `commit()`.
+    /// not shrink the payload). Fails with `invalid_argument` before anything
+    /// is appended when the padded record would grow the file past
+    /// `max_region_file_bytes`. Durable only after `commit()`.
     [[nodiscard]] auto write(const chunk_pos &pos, chunk_status state,
                              std::span<const std::byte> payload) -> status;
 
