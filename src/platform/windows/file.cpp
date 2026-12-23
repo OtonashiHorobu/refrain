@@ -440,6 +440,16 @@ auto create_private_directory(std::string_view utf8_path) -> status {
             io_failure("failed to attach the private directory ACL", utf8_path,
                        ::GetLastError())};
     }
+    // A hosted Windows process often runs elevated; the default new-object
+    // owner is then Administrators rather than the user. Set the owner
+    // explicitly so the owner-private check can prove the directory belongs
+    // to the caller.
+    if (::SetSecurityDescriptorOwner(&descriptor, user_sid->data(), FALSE) ==
+        0) {
+        return std::unexpected{
+            io_failure("failed to set the private directory owner", utf8_path,
+                       ::GetLastError())};
+    }
     // Protected DACL: no inherited ACE from the parent directory is added, so a
     // parent that grants other users access cannot widen this directory.
     if (::SetSecurityDescriptorControl(&descriptor, SE_DACL_PROTECTED,
@@ -487,8 +497,9 @@ auto create_private_directory(std::string_view utf8_path) -> status {
     }
     const DWORD status = ::SetNamedSecurityInfoW(
         const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT,
-        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-        nullptr, nullptr, acl->acl(), nullptr);
+        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION |
+            PROTECTED_DACL_SECURITY_INFORMATION,
+        user_sid->data(), nullptr, acl->acl(), nullptr);
     if (status != ERROR_SUCCESS) {
         return std::unexpected{io_failure(
             "failed to restrict private directory", utf8_path, status)};
