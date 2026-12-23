@@ -1224,6 +1224,58 @@ suite<"worldgen/chunk-generator"> chunk_generator_tests = [] {
         expect(created.error().code == error_code::invalid_argument);
     };
 
+    "a wide neighbour box keeps edge targets attached"_test = [] {
+        if (!refrain::test_support::vanilla_data().available) {
+            return;
+        }
+        // A 25-by-25 reference box with the target on its corner reaches 13
+        // chunks from the target; dropping any of those attachments changes
+        // which decorated chunks run and therefore the served chunk digest.
+        constexpr chunk_pos pos{.x = 12, .z = 12};
+        constexpr chunk_rectangle box{
+            .min_x = -12, .min_z = -12, .max_x = 12, .max_z = 12};
+        const auto make = [](bool sweep) {
+            return chunk_generator::create(chunk_generator_config{
+                .data_root = source_data_root(),
+                .templates_root = "",
+                .seed = 1,
+                .kind = dimension_kind::overworld,
+                .fixed_biome = "minecraft:lush_caves",
+                .target = generation_target::features,
+                .structure_sets = {"oracle:no_structure_set"},
+                .decorate_neighbours = true,
+                .neighbours_in_generation_order = !sweep,
+                .neighbours_ticket_sweep = sweep,
+                .neighbour_box = box,
+            });
+        };
+        for (const bool sweep : {false, true}) {
+            constexpr std::uint64_t expected_flat = 0xd61816dd8f71dfa1ULL;
+            constexpr std::uint64_t expected_sweep = 0xe2d588c3b4989ee8ULL;
+            auto generator = make(sweep);
+            expect(generator.has_value())
+                << (generator ? "" : generator.error().message);
+            if (!generator) {
+                return;
+            }
+            auto generated = (*generator)->generate(pos);
+            expect(generated.has_value())
+                << (generated ? "" : generated.error().message);
+            if (!generated) {
+                return;
+            }
+            const auto digest =
+                tiled_chunk_digest(**generated, (*generator)->biome_names());
+            const auto expected = sweep ? expected_sweep : expected_flat;
+            expect(digest == expected)
+                << "wide box sweep=" << sweep << " digest " << std::hex
+                << digest << " expected " << expected << std::dec;
+            expect(generated->get()->status() == chunk_status::features);
+            auto repeat = (*generator)->generate(pos);
+            expect(repeat.has_value() && same_chunk(**generated, **repeat));
+        }
+    };
+
     "an invalid neighbour configuration is rejected"_test = [] {
         const auto create = [](chunk_rectangle box, jint radius) {
             return chunk_generator::create(chunk_generator_config{

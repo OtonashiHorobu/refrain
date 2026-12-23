@@ -337,4 +337,90 @@ suite<"worldgen/tile-decoration"> tile_decoration_tests = [] {
             }
         }
     };
+
+    "large tiles keep every far-ring attachment"_test = [] {
+        if (!refrain::test_support::vanilla_data().available) {
+            return;
+        }
+        // A tile's generation region reaches tile_size + 2 chunks from the
+        // origin, so sizes above seven outgrow the default decoration window.
+        constexpr chunk_pos origin{.x = 3, .z = 3};
+        const auto digest = [](const proto_chunk &chunk) -> std::uint64_t {
+            std::uint64_t value = 1469598103934665603ULL;
+            for (jint y = chunk.min_y(); y < chunk.min_y() + chunk.height();
+                 ++y) {
+                for (jint z = 0; z < 16; ++z) {
+                    for (jint x = 0; x < 16; ++x) {
+                        const auto name =
+                            chunk.table().name(chunk.state_at(x, y, z));
+                        for (const char c : name) {
+                            value ^= static_cast<unsigned char>(c);
+                            value *= 1099511628211ULL;
+                        }
+                    }
+                }
+            }
+            return value;
+        };
+        for (const jint size : {9, 10, 12, 16, 32}) {
+            auto tiled = create_tiled(size, fixed_biome);
+            expect(tiled.has_value()) << (tiled ? "" : tiled.error().message);
+            if (!tiled) {
+                return;
+            }
+            auto chunks = (*tiled)->generate_tile(origin);
+            expect(chunks.has_value())
+                << (chunks ? "" : chunks.error().message);
+            if (!chunks) {
+                return;
+            }
+            const auto expected_count = static_cast<std::size_t>(size) * size;
+            expect(chunks->size() == expected_count);
+            std::uint64_t tile_digest = 0;
+            for (const auto &chunk : *chunks) {
+                expect(chunk != nullptr);
+                if (chunk == nullptr) {
+                    return;
+                }
+                expect(chunk->status() == chunk_status::full);
+                tile_digest ^= digest(*chunk) + 0x9E3779B97F4A7C15ULL +
+                               (tile_digest << 6U) + (tile_digest >> 2U);
+            }
+            expect(tile_digest != 0U);
+            if (size > 16) {
+                continue;
+            }
+            auto reference =
+                create_reference(tile_decorated(origin, size), fixed_biome);
+            expect(reference.has_value())
+                << (reference ? "" : reference.error().message);
+            if (!reference) {
+                return;
+            }
+            for (const chunk_pos probe :
+                 {origin, chunk_pos{.x = origin.x + size - 1,
+                                    .z = origin.z + size - 1}}) {
+                const proto_chunk *served = nullptr;
+                for (const auto &chunk : *chunks) {
+                    if (chunk->chunk_x() == probe.x &&
+                        chunk->chunk_z() == probe.z) {
+                        served = chunk.get();
+                        break;
+                    }
+                }
+                expect(served != nullptr);
+                auto expected = (*reference)->generate(probe);
+                expect(expected.has_value())
+                    << (expected ? "" : expected.error().message);
+                if (served == nullptr || !expected) {
+                    return;
+                }
+                const auto differences =
+                    block_difference_count(*served, **expected);
+                expect(differences == 0U)
+                    << "tile size " << size << " corner (" << probe.x << ','
+                    << probe.z << ") differs in " << differences << " blocks";
+            }
+        }
+    };
 };

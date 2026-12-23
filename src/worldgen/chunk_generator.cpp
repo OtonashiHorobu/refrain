@@ -985,7 +985,20 @@ auto chunk_generator::generate_impl(const chunk_pos &pos)
         return std::move(chunks[0]);
     }
 
-    chunk_region region{*center, 1};
+    jint min_x = pos.x;
+    jint max_x = pos.x;
+    jint min_z = pos.z;
+    jint max_z = pos.z;
+    for (const auto &position : region_positions) {
+        min_x = std::min(min_x, position.x);
+        max_x = std::max(max_x, position.x);
+        min_z = std::min(min_z, position.z);
+        max_z = std::max(max_z, position.z);
+    }
+    chunk_region region{
+        *center,
+        1,
+        {.min_x = min_x, .max_x = max_x, .min_z = min_z, .max_z = max_z}};
     for (std::size_t index = 1; index < chunk_count; ++index) {
         region.attach(*chunks[index]);
     }
@@ -1527,7 +1540,12 @@ auto chunk_generator::generate_tile_impl(const chunk_pos &origin)
         }
     }
 
-    chunk_region region{*chunks[index_of(origin)], 1};
+    chunk_region region{*chunks[index_of(origin)],
+                        1,
+                        {.min_x = filled.min_x,
+                         .max_x = filled.max_x,
+                         .min_z = filled.min_z,
+                         .max_z = filled.max_z}};
     for (auto &chunk : chunks) {
         region.attach(*chunk);
     }
@@ -2210,7 +2228,12 @@ auto chunk_generator::ensure_structure_pieces(
             fail(error_code::unknown,
                  "the per-chunk pipeline lost its structure centre")};
     }
-    chunk_region region{*center->chunk, 1};
+    chunk_region region{*center->chunk,
+                        1,
+                        {.min_x = box.min_x,
+                         .max_x = box.max_x,
+                         .min_z = box.min_z,
+                         .max_z = box.max_z}};
     attach_cached(region, box);
     // Only the starts that reach one of the pending chunks can place a piece
     // in this pass, so only their feature pools are resolved. A window around
@@ -2362,7 +2385,12 @@ auto chunk_generator::ensure_decorated(std::span<const chunk_pos> positions,
             fail(error_code::unknown,
                  "the per-chunk pipeline lost its decoration centre")};
     }
-    chunk_region region{*center->chunk, 1};
+    chunk_region region{*center->chunk,
+                        1,
+                        {.min_x = box.min_x,
+                         .max_x = box.max_x,
+                         .min_z = box.min_z,
+                         .max_z = box.max_z}};
     attach_cached(region, box);
     // The candidate biomes of a decorated chunk are the palettes of its own
     // three-by-three, exactly the reference possible-biome set of the features
@@ -2522,7 +2550,12 @@ auto chunk_generator::advance_decorated(const chunk_pos &pos) -> result<void> {
     // single-chunk stage order.
     if (auto *entry = pipeline_cache_->find(pos);
         entry != nullptr && entry->shape_dirty && !entry->shapes) {
-        chunk_region region{*entry->chunk, 1};
+        chunk_region region{*entry->chunk,
+                            1,
+                            {.min_x = terrain.min_x,
+                             .max_x = terrain.max_x,
+                             .min_z = terrain.min_z,
+                             .max_z = terrain.max_z}};
         attach_cached(region, terrain);
         region.set_write_focus(pos, 0);
         const stage_timer timer{profile_, "structure.shapes"};
