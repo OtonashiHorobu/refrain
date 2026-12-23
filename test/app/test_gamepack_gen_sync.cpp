@@ -582,11 +582,13 @@ const suite gamepack_gen_sync_tests = [] {
         }
 
         // Different instance ranges that rebase onto one text stay distinct.
+        const std::vector<app::installed_mod_version> converged_installed{
+            {.id = "test.mod", .version = "1.2.0"}};
         auto converging{make_spec(mod::provider_mode::instanced,
                                   {{"first", {"test.mod", "^1.0.0"}},
                                    {"second", {"test.mod", "^1.1.0"}}},
                                   std::nullopt, {})};
-        auto second{app::plan_gamepack_sync(converging, installed)};
+        auto second{app::plan_gamepack_sync(converging, converged_installed)};
         expect(static_cast<bool>(second))
             << (second ? "" : second.error().message);
         if (second) {
