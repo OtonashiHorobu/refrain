@@ -34,11 +34,11 @@ namespace world = refrain::world;
 constexpr world::chunk_pos entity_column{.x = 0, .z = 0};
 
 [[nodiscard]] auto components(int color) -> std::vector<std::byte> {
-    refrain::data::nbt::compound tag{};
-    tag["Color"] = refrain::data::nbt::value{std::int32_t{color}};
-    auto bytes{
-        refrain::data::nbt::write(refrain::data::nbt::value{std::move(tag)}, "",
-                                  refrain::data::nbt::compression::none)};
+    refrain::data::nbt::compound component_tag{};
+    component_tag["Color"] = refrain::data::nbt::value{std::int32_t{color}};
+    auto bytes{refrain::data::nbt::write(
+        refrain::data::nbt::value{std::move(component_tag)}, "",
+        refrain::data::nbt::compression::none)};
     expect(static_cast<bool>(bytes));
     return bytes ? std::move(*bytes) : std::vector<std::byte>{};
 }

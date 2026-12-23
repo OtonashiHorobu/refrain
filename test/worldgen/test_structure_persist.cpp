@@ -116,8 +116,8 @@ auto stored_processor_sizes(const std::vector<std::byte> &payload)
         return std::nullopt;
     }
     std::map<std::string, std::vector<std::size_t>> sizes;
-    for (const auto &[id, tag] : *starts->as_compound()) {
-        const auto *start = tag.as_compound();
+    for (const auto &[id, start_tag] : *starts->as_compound()) {
+        const auto *start = start_tag.as_compound();
         const auto *children =
             start == nullptr ? nullptr : child(*start, "Children");
         if (children == nullptr || children->as_list() == nullptr) {
