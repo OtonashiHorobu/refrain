@@ -11,6 +11,7 @@
 // Inputs: REFRAIN_VANILLA_JIGSAW_REGION, REFRAIN_VANILLA_WORLDGEN and
 // REFRAIN_VANILLA_STRUCTURES.
 
+#include <refrain/core/hash.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/data/nbt.hpp>
 #include <refrain/worldgen/chunk/block_state_codec.hpp>
@@ -148,13 +149,10 @@ auto string_field(const data::nbt::compound *entries, std::string_view key,
 }
 
 struct digest {
-    std::uint64_t value{1469598103934665603ULL};
+    std::uint64_t value{refrain::core::hash::fnv_offset_basis};
 
     void mix(std::string_view text) {
-        for (const char ch : text) {
-            value ^= static_cast<std::uint64_t>(static_cast<unsigned char>(ch));
-            value *= 1099511628211ULL;
-        }
+        value = refrain::core::hash::fnv1a_64(text, value);
     }
 
     void number(jint number) { mix(std::to_string(number) + ","); }
@@ -857,8 +855,8 @@ suite<"worldgen/jigsaw"> jigsaw_tests = [] {
                        "test:child");
             }
         }
-        std::uint64_t first_digest = 1469598103934665603ULL;
-        std::uint64_t second_digest = 1469598103934665603ULL;
+        std::uint64_t first_digest = refrain::core::hash::fnv_offset_basis;
+        std::uint64_t second_digest = refrain::core::hash::fnv_offset_basis;
         const auto mix_digest = [](std::uint64_t &hash,
                                    const structure::structure_piece &piece) {
             const auto mix = [&hash](jint value) {

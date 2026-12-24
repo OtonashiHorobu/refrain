@@ -58,7 +58,7 @@ class biome_manager {
         : resolver_{&resolver}, biome_zoom_seed_{biome_zoom_seed} {}
 
     /// Obfuscates the zoom seed: SHA-256 of the little-endian seed, first
-    /// eight bytes read as a big-endian long.
+    /// eight bytes read as a little-endian long.
     [[nodiscard]] static auto obfuscate_seed(jlong seed) -> jlong;
 
     [[nodiscard]] auto get_biome(jint x, jint y, jint z) -> std::uint16_t;

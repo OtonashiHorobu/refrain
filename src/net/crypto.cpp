@@ -11,15 +11,19 @@
 //    failures;
 //  - the macro absent: the same entry points exist and fail with
 //    `error_code::unsupported`, so consumers and tests stay compilable before
-//    the dependency is wired. Only `secure_zero()` and `to_signed_hex()` keep
-//    working because neither needs a cryptographic library.
+//    the dependency is wired. `secure_zero()`, `to_signed_hex()` and `md5()`
+//    keep working because none of them needs a cryptographic library.
 //
-// No algorithm is implemented here: key generation, decryption, the stream
-// cipher and both digests are EVP calls. The few non-EVP calls are encoding
-// helpers (`EVP_PKEY_get1_encoded_public_key`, `OPENSSL_free`,
-// `OPENSSL_cleanse`, `ERR_clear_error`).
+// No OpenSSL algorithm is implemented here: key generation, decryption, the
+// stream cipher and SHA-1 are EVP calls. MD5 comes from the shared core hash
+// implementation so digests used for deterministic derivation stay available
+// even in builds without OpenSSL. The few non-EVP calls are encoding helpers
+// (`EVP_PKEY_get1_encoded_public_key`, `OPENSSL_free`, `OPENSSL_cleanse`,
+// `ERR_clear_error`).
 
 #include <refrain/net/crypto.hpp>
+
+#include <refrain/core/hash.hpp>
 
 #include <algorithm>
 #include <array>
@@ -337,16 +341,10 @@ auto sha1(std::string_view text) -> result<sha1_digest> {
 }
 
 auto md5(std::span<const std::byte> data) -> result<md5_digest> {
-#if REFRAIN_WITH_OPENSSL
-    md5_digest digest{};
-    if (auto hashed{digest_bytes(EVP_md5(), data, digest)}; !hashed) {
-        return std::unexpected{hashed.error()};
-    }
-    return digest;
-#else
-    (void)data;
-    return std::unexpected{unsupported_error()};
-#endif
+    const auto digest{core::hash::md5(data)};
+    md5_digest out{};
+    std::memcpy(out.data(), digest.data(), out.size());
+    return out;
 }
 
 auto md5(std::string_view text) -> result<md5_digest> {

@@ -4,11 +4,12 @@
 
 #include <refrain/worldgen/core/rng.hpp>
 
-#include <refrain/worldgen/core/md5.hpp>
+#include <refrain/core/hash.hpp>
 
 #include <array>
 #include <cassert>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -21,10 +22,10 @@ constexpr float float_multiplier = 5.9604645E-8F;            // 2^-24
 constexpr double double_multiplier = 1.1102230246251565E-16; // 2^-53
 constexpr jlong mask_32 = 0xFFFFFFFFLL;
 
-[[nodiscard]] auto be64(const std::uint8_t *bytes) noexcept -> jlong {
+[[nodiscard]] auto be64(const std::byte *bytes) noexcept -> jlong {
     std::uint64_t value = 0;
     for (int i = 0; i < 8; ++i) {
-        value = (value << 8U) | bytes[i];
+        value = (value << 8U) | std::to_integer<std::uint8_t>(bytes[i]);
     }
     return static_cast<jlong>(value);
 }
@@ -281,7 +282,7 @@ auto xoroshiro_random_source::fork_positional()
 namespace random_support {
 
 auto seed_from_hash_of(std::string_view name) noexcept -> seed128bit {
-    const auto digest = md5(name);
+    const auto digest = core::hash::md5(name);
     return seed128bit{
         .seed_lo = be64(digest.data()),
         .seed_hi = be64(digest.data() + 8),

@@ -166,8 +166,8 @@ class secret_buffer {
 ///
 /// MD5 is not used as a security primitive anywhere else in the engine and
 /// this helper must not be reused for authentication, signatures or integrity
-/// checks. Returns `unsupported` when the build has no OpenSSL or the provider
-/// refuses MD5.
+/// checks. It comes from the shared core hash implementation and does not
+/// depend on OpenSSL availability.
 [[nodiscard]] auto md5(std::span<const std::byte> data) -> result<md5_digest>;
 
 /// Convenience overload for text input.

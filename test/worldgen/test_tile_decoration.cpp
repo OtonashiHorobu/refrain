@@ -13,6 +13,7 @@
 // The datapack snapshot is local and not committed, so every case skips with
 // one diagnostic when the checkout has no copy.
 
+#include <refrain/core/hash.hpp>
 #include <refrain/worldgen/chunk_generator.hpp>
 
 #include "support/vanilla_data.hpp"
@@ -346,17 +347,14 @@ suite<"worldgen/tile-decoration"> tile_decoration_tests = [] {
         // origin, so sizes above seven outgrow the default decoration window.
         constexpr chunk_pos origin{.x = 3, .z = 3};
         const auto digest = [](const proto_chunk &chunk) -> std::uint64_t {
-            std::uint64_t value = 1469598103934665603ULL;
+            std::uint64_t value = refrain::core::hash::fnv_offset_basis;
             for (jint y = chunk.min_y(); y < chunk.min_y() + chunk.height();
                  ++y) {
                 for (jint z = 0; z < 16; ++z) {
                     for (jint x = 0; x < 16; ++x) {
                         const auto name =
                             chunk.table().name(chunk.state_at(x, y, z));
-                        for (const char c : name) {
-                            value ^= static_cast<unsigned char>(c);
-                            value *= 1099511628211ULL;
-                        }
+                        value = refrain::core::hash::fnv1a_64(name, value);
                     }
                 }
             }

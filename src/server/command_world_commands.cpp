@@ -18,6 +18,8 @@
 // section range instead of a dimension's height, and every region walk is
 // ascending X, then Y, then Z so a capture of the same edit is reproducible.
 
+#include <refrain/core/hash.hpp>
+
 #include "command_world_commands.hpp"
 
 #include <refrain/command/parsers.hpp>
@@ -358,22 +360,14 @@ source_position_of(const std::shared_ptr<command_environment> &environment,
 selector_random_seed(const std::shared_ptr<command_environment> &environment,
                      const command::context &context) noexcept
     -> std::uint64_t {
-    std::uint64_t seed{1469598103934665603ULL};
-    const auto mix = [&seed](std::uint64_t value) {
-        for (int shift{0}; shift < 64; shift += 8) {
-            seed ^= (value >> shift) & 0xFFULL;
-            seed *= 1099511628211ULL;
-        }
-    };
-    mix(context.source().identity().key);
-    mix(environment->world != nullptr
+    std::uint64_t seed = core::hash::fnv_offset_basis;
+    seed = core::hash::fnv1a_64_le(context.source().identity().key, seed);
+    seed = core::hash::fnv1a_64_le(
+        environment->world != nullptr
             ? static_cast<std::uint64_t>(environment->world->ticks())
-            : 0U);
-    for (const char character : context.input()) {
-        seed ^=
-            static_cast<std::uint64_t>(static_cast<unsigned char>(character));
-        seed *= 1099511628211ULL;
-    }
+            : 0U,
+        seed);
+    seed = core::hash::fnv1a_64(context.input(), seed);
     return seed;
 }
 

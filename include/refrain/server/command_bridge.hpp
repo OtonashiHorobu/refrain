@@ -6,6 +6,7 @@
 
 #include <refrain/command/dispatcher.hpp>
 #include <refrain/contracts/services/permissions_abi.h>
+#include <refrain/core/hash.hpp>
 #include <refrain/net/server.hpp>
 #include <refrain/server/permissions_admin.hpp>
 #include <refrain/server/world_port.hpp>
@@ -55,8 +56,9 @@ struct command_environment {
         [[nodiscard]] auto operator()(const tree_cache_key &key) const noexcept
             -> std::size_t {
             // Same mixing as the identity key, over the revision pair.
-            std::uint64_t mixed{key.dispatcher_revision * 1099511628211ULL};
-            mixed ^= key.permission_revision * 1469598103934665603ULL;
+            std::uint64_t mixed{key.dispatcher_revision *
+                                core::hash::fnv_prime};
+            mixed ^= key.permission_revision * core::hash::fnv_prime;
             mixed ^= key.subject;
             return static_cast<std::size_t>(mixed);
         }

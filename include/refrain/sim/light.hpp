@@ -163,7 +163,8 @@ class block_light_table {
     /// two tables with the same content produce the same value in any process.
     /// The chunk record stores the fingerprint its arrays were lit under; a
     /// mismatch on load means the stored light was computed with different
-    /// content and cannot be trusted.
+    /// content and cannot be trusted. The value carries a fingerprint version
+    /// so records written under an older hash derivation are relit on load.
     [[nodiscard]] auto fingerprint() const noexcept -> std::uint64_t;
 
     /// Append one occlusion shape and return it. The pointer stays valid for

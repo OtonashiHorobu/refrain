@@ -10,13 +10,14 @@
 // `RandomSupport` and `Mth` and prints the draws. Regenerate with
 // `tools/worldgen/vectors/run.sh` after a version bump and review the diff.
 
-#include <refrain/worldgen/core/md5.hpp>
+#include <refrain/core/hash.hpp>
 #include <refrain/worldgen/core/rng.hpp>
 
 #include <boost/ut.hpp>
 
 #include <array>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -184,10 +185,14 @@ suite<"worldgen/rng"> rng_tests = [] {
     };
 
     "md5 known answers"_test = [] {
-        const auto empty = md5(std::string_view{});
-        const auto abc = md5(std::string_view{"abc"});
-        expect(empty[0] == 0xd4U && empty[1] == 0x1dU && empty[15] == 0x7eU);
-        expect(abc[0] == 0x90U && abc[1] == 0x01U && abc[15] == 0x72U);
+        const auto empty = refrain::core::hash::md5(std::string_view{});
+        const auto abc = refrain::core::hash::md5(std::string_view{"abc"});
+        expect(std::to_integer<std::uint8_t>(empty[0]) == 0xd4U &&
+               std::to_integer<std::uint8_t>(empty[1]) == 0x1dU &&
+               std::to_integer<std::uint8_t>(empty[15]) == 0x7eU);
+        expect(std::to_integer<std::uint8_t>(abc[0]) == 0x90U &&
+               std::to_integer<std::uint8_t>(abc[1]) == 0x01U &&
+               std::to_integer<std::uint8_t>(abc[15]) == 0x72U);
     };
 
     "positional hash matches Mth.getSeed"_test = [] {

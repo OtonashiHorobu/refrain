@@ -2,6 +2,7 @@
 //
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
+#include <refrain/core/hash.hpp>
 #include <refrain/data/nbt.hpp>
 #include <refrain/worldgen/chunk/block_state_codec.hpp>
 #include <refrain/worldgen/chunk/block_state_registry.hpp>
@@ -95,10 +96,7 @@ auto read_chunk(std::string_view path, jint chunk_x, jint chunk_z)
 }
 
 auto mix(std::uint64_t &hash, std::string_view text) -> void {
-    for (const char ch : text) {
-        hash ^= static_cast<std::uint64_t>(static_cast<unsigned char>(ch));
-        hash *= 1099511628211ULL;
-    }
+    hash = refrain::core::hash::fnv1a_64(text, hash);
 }
 
 auto piece_digest(const structure::structure_piece &piece) -> std::string {
@@ -124,7 +122,7 @@ auto piece_digest(const structure::structure_piece &piece) -> std::string {
 }
 
 auto start_digest(const structure::structure_start &start) -> std::uint64_t {
-    std::uint64_t hash = 1469598103934665603ULL;
+    std::uint64_t hash = refrain::core::hash::fnv_offset_basis;
     for (const auto &piece : start.pieces) {
         mix(hash, piece_digest(piece));
     }
