@@ -1084,6 +1084,111 @@ const suite custom_contract_epoch_tests = [] {
             expect(message.find("struct_size 32") != std::string::npos);
         }
     };
+
+    "custom_contract/uninstall of the owner retires an optional trusted provider"_test =
+        [] {
+            // The provider keeps the owner only as an optional dependency and
+            // no consumer requires the contract, so uninstalling the owner
+            // must still revoke the trusted provider's orphaned slot.
+            mod::static_mod_registry registry{};
+            auto owner{make_manifest("example.shop.owner")};
+            owner += "\n[contracts.\"example:shop\"]\n"
+                     "version = \"1.0.0\"\n"
+                     "vtable_size = 24\n"
+                     "trusted_providers = [\"example.shop.provider\"]\n";
+            owner = with_contract_loader(std::move(owner));
+            auto provider{make_manifest("example.shop.provider")};
+            provider += "\n[provides]\nservices = [\"example:shop\"]\n";
+            provider +=
+                "\n[optional_requires]\n\"example.shop.owner\" = \"^1.0.0\"\n";
+            provider = with_contract_loader(std::move(provider));
+            auto initial{make_contract_fixture(
+                "\"example.shop.owner@1.0.0\", "
+                "\"example.shop.provider@1.0.0\"",
+                "\"example:shop\" = "
+                "\"example.shop.provider@^1.0.0\"\n",
+                {{"example.shop.owner", std::move(owner)},
+                 {"example.shop.provider", std::move(provider)}})};
+            expect(initial.has_value());
+            if (!initial) {
+                return;
+            }
+            mod::host host{registry};
+            contract_loader_state loader{};
+            loader.provide_mod = "example.shop.provider";
+            expect(register_contract_loader(host, loader));
+            const mod::provider_api v1_api{
+                .vtable = &g_shop_table, .self = &g_shop_self, .abi_major = 1};
+            loader.api = &v1_api;
+
+            refrain::app::host_context context{host};
+            expect(static_cast<bool>(host.register_sealed_provider(
+                "refrain:host.core",
+                mod::provider_api{.vtable = &refrain::host::core_vtable(),
+                                  .self = &context,
+                                  .abi_major = REFRAIN_HOST_CORE_ABI_MAJOR},
+                "1.0.0")));
+            auto loaded{host.load(initial->plan, initial->image)};
+            expect(static_cast<bool>(loaded))
+                << (loaded ? std::string{"load ok"} : loaded.error().message);
+            if (!loaded) {
+                return;
+            }
+
+            const auto core{refrain::host::make_core_provider(context)};
+            const auto found{core.query_service("example:shop", {})};
+            expect(static_cast<bool>(found));
+            const auto handle{core.query_service_handle("example:shop", {})};
+            expect(static_cast<bool>(handle));
+
+            auto staged{host.stage_uninstall("example.shop.owner")};
+            expect(static_cast<bool>(staged))
+                << (staged ? std::string{"staged"} : staged.error().message);
+            if (!staged) {
+                return;
+            }
+            auto committed{host.commit_epoch()};
+            expect(static_cast<bool>(committed))
+                << (committed ? std::string{"committed"}
+                              : committed.error().message);
+            if (!committed) {
+                return;
+            }
+            expect(host.find("example.shop.owner") == nullptr);
+            expect(host.find("example.shop.provider") != nullptr);
+            expect(
+                !host.services().active_provider("example:shop").has_value());
+            expect(host.active_composition().provider("example:shop") ==
+                   nullptr);
+            // First-party sealed services stay active across the custom slot
+            // retirement.
+            expect(host.services()
+                       .active_provider("refrain:host.core")
+                       .has_value());
+
+            const auto missing{core.query_service("example:shop", {})};
+            expect(!missing);
+            if (!missing) {
+                expect(missing.error() ==
+                       refrain::host::core::host_error::not_found);
+            }
+            const auto missing_handle{
+                core.query_service_handle("example:shop", {})};
+            expect(!missing_handle);
+            if (!missing_handle) {
+                expect(missing_handle.error() ==
+                       refrain::host::core::host_error::not_found);
+            }
+            if (handle) {
+                const auto stale{core.validate_handle("example:shop", {},
+                                                      handle->generation)};
+                expect(!stale);
+                if (!stale) {
+                    expect(stale.error() ==
+                           refrain::host::core::host_error::stale);
+                }
+            }
+        };
 };
 
 } // namespace

@@ -782,6 +782,14 @@ an older trusted table serving the new contract. Reserved host ids cannot be sha
 `[contracts]` entry in the `refrain` namespace is rejected when the manifest is
 parsed.
 
+Removing the declaring mod from a hot composition retires every custom service
+slot served under its declaration, even when a trusted provider keeps only an
+optional dependency on the owner and the gamepack still binds that provider.
+The host drops the orphaned provider binding from the committed gamepack plan,
+so removing an owner does not require editing `[providers]` by hand. New queries
+for a custom service without a live declaration report `not_found`, and cached
+handles report `stale`.
+
 #### Consumption
 
 `query_service` and `query_service_handle` address a custom service by id; the

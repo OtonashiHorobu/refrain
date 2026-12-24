@@ -1168,6 +1168,11 @@ auto host::load_one(const composition &plan, const package_source &package,
         return std::unexpected{
             annotate(std::move(recorded.error()), entry.path)};
     }
+    if (!staging_) {
+        // A consumer's factory may query the custom contract during `load()`,
+        // before the whole composition is published.
+        publish_declared_custom_services();
+    }
     current_contract_records_.clear();
     current_contract_records_.reserve(manifest->contracts.size());
     for (const auto &definition : manifest->contracts) {
@@ -2509,6 +2514,9 @@ auto host::load(const composition &plan, const package_resolver &resolve)
         // the check sees the mods that were just loaded. A failure clears it
         // again through `enter_failed_state()`.
         mods_ = std::move(mods);
+        // A factory may query a custom contract during `load()`, so publish the
+        // declaration snapshot as soon as the mod list is complete.
+        publish_declared_custom_services();
 
         // A composition that would publish an ambiguous or incompatible
         // custom contract set fails before the registry is frozen.
@@ -2899,10 +2907,13 @@ void host::enter_failed_state() {
     staged_mods_.clear();
     staged_retire_mods_.clear();
     staged_retire_reasons_.clear();
-    staged_retired_chain_slots_.clear();
+    staged_retired_extra_slots_.clear();
     contract_definitions_.clear();
     staged_contract_definitions_.clear();
     current_contract_records_.clear();
+    declared_custom_services_.store(
+        std::make_shared<const std::set<std::string>>(),
+        std::memory_order_release);
 
     staging_ = false;
     quarantined_mods_.clear();
@@ -3357,7 +3368,7 @@ auto host::stage_composition_locked(const composition &next,
                 abort_staged_internals();
                 return std::unexpected{std::move(staged.error())};
             }
-            staged_retired_chain_slots_.push_back(slot);
+            staged_retired_extra_slots_.push_back(slot);
         }
     }
 
@@ -3368,19 +3379,68 @@ auto host::stage_composition_locked(const composition &next,
     staged_retire_reasons_ = std::move(retire_reasons);
     staged_drain_timeout_ = options.drain_timeout;
 
+    // A custom service is reachable only under the declaration its owner
+    // published. When that owner leaves the composition, a trusted provider
+    // with only an optional dependency on it would keep serving an orphaned
+    // table that no owner can revoke. Retire every active or staged slot for
+    // such a service and drop the orphaned gamepack binding so the published
+    // plan agrees with the registry.
+    std::set<std::string> declared_custom{};
+    for (const auto *mod : effective_mods()) {
+        for (const auto &definition : mod->contracts) {
+            declared_custom.insert(definition.service);
+        }
+    }
+    composition staged_plan{next};
+    std::erase_if(staged_plan.providers,
+                  [&declared_custom](const resolved_provider &resolved) {
+                      return is_custom_service_id(resolved.service) &&
+                             !declared_custom.contains(resolved.service);
+                  });
+    std::vector<provided_slot> undeclared_slots{};
+    for (const auto &service : services_.active_services()) {
+        if (!is_custom_service_id(service) ||
+            declared_custom.contains(service)) {
+            continue;
+        }
+        for (const auto &instance : services_.active_instances(service)) {
+            if (services_.staged_decision(service, instance).has_value()) {
+                continue;
+            }
+            undeclared_slots.push_back(
+                provided_slot{.service = service, .instance = instance});
+        }
+    }
+    for (const auto &mod : staged_mods_) {
+        for (const auto &slot : mod.provided_slots) {
+            if (is_custom_service_id(slot.service) &&
+                !declared_custom.contains(slot.service)) {
+                undeclared_slots.push_back(slot);
+            }
+        }
+    }
+    for (const auto &slot : undeclared_slots) {
+        if (auto staged{services_.stage_retire(slot.service, slot.instance)};
+            !staged && staged.error().code != error_code::not_found) {
+            abort_staged_internals();
+            return std::unexpected{std::move(staged.error())};
+        }
+        staged_retired_extra_slots_.push_back(slot);
+    }
+
     if (auto contracts{verify_contract_composition()}; !contracts) {
         const auto failure{std::move(contracts.error())};
         abort_staged_internals();
         return std::unexpected{failure};
     }
 
-    if (auto verified{verify_plan_activation(next, true)}; !verified) {
+    if (auto verified{verify_plan_activation(staged_plan, true)}; !verified) {
         const auto failure{std::move(verified.error())};
         abort_staged_internals();
         return std::unexpected{failure};
     }
 
-    staged_next_composition_ = next;
+    staged_next_composition_ = std::move(staged_plan);
     staging_ = false;
 
     staged_change_ = staged_composition_change{
@@ -3470,7 +3530,7 @@ void host::abort_staged_internals() noexcept {
         staged_mods_.clear();
         staged_retire_mods_.clear();
         staged_retire_reasons_.clear();
-        staged_retired_chain_slots_.clear();
+        staged_retired_extra_slots_.clear();
         staged_contract_definitions_.clear();
         staged_drain_timeout_ = default_drain_timeout;
         staged_next_composition_.reset();
@@ -3559,12 +3619,12 @@ auto host::commit_epoch() -> result<composition_commit> {
             }
         }
     }
-    // A chain slot the staged plan stops declaring is retired at the same
-    // commitment point, so a query racing the switch starts from the base
-    // resolver instead of the table leaving the committed chain. The package
-    // stays loaded, so a timed-out drain is not a quarantine: the table and its
-    // code remain valid after the switch.
-    for (const auto &slot : staged_retired_chain_slots_) {
+    // Slots the staged plan stops declaring or authorizing are retired at the
+    // same commitment point, so a query racing the switch never receives a
+    // table leaving a chain or a custom service whose declaration is gone. The
+    // package stays loaded, so a timed-out drain is not a quarantine: the table
+    // and its code remain valid after the switch.
+    for (const auto &slot : staged_retired_extra_slots_) {
         auto quiesced_slot{services_.quiesce(slot.service, slot.instance)};
         if (!quiesced_slot &&
             quiesced_slot.error().code != error_code::not_found) {
@@ -3658,6 +3718,7 @@ auto host::commit_epoch() -> result<composition_commit> {
                 contract_record{.owner = mod.id, .definition = definition});
         }
     }
+    publish_declared_custom_services();
     committed.removed = change.removed;
     committed.quarantined.erase(
         std::unique(committed.quarantined.begin(), committed.quarantined.end()),
@@ -3670,7 +3731,7 @@ auto host::commit_epoch() -> result<composition_commit> {
     staged_mods_.clear();
     staged_retire_mods_.clear();
     staged_retire_reasons_.clear();
-    staged_retired_chain_slots_.clear();
+    staged_retired_extra_slots_.clear();
     staged_contract_definitions_.clear();
     staged_drain_timeout_ = default_drain_timeout;
     staged_change_.reset();
@@ -3862,10 +3923,17 @@ auto host::check_contract_provider(const contract_record &record,
     return status_ok();
 }
 
-auto host::verify_contract_composition() const -> status {
-    // Effective mod set of the composition that would be published: during a
-    // hot epoch the staged generations replace their committed ids, otherwise
-    // the committed list is the whole composition.
+auto host::has_live_contract_definition(std::string_view service) const
+    -> bool {
+    if (!is_custom_service_id(service)) {
+        return true;
+    }
+    const auto declared{
+        declared_custom_services_.load(std::memory_order_acquire)};
+    return declared->contains(std::string{service});
+}
+
+auto host::effective_mods() const -> std::vector<const loaded_mod *> {
     std::vector<const loaded_mod *> effective{};
     effective.reserve(mods_.size() + staged_mods_.size());
     for (const auto &mod : mods_) {
@@ -3884,6 +3952,23 @@ auto host::verify_contract_composition() const -> status {
             effective.push_back(&mod);
         }
     }
+    return effective;
+}
+
+void host::publish_declared_custom_services() {
+    std::set<std::string> custom{};
+    for (const auto &[service, record] : contract_definitions_) {
+        if (is_custom_service_id(service)) {
+            custom.insert(service);
+        }
+    }
+    declared_custom_services_.store(
+        std::make_shared<const std::set<std::string>>(std::move(custom)),
+        std::memory_order_release);
+}
+
+auto host::verify_contract_composition() const -> status {
+    const auto effective{effective_mods()};
 
     struct declared_contract {
         const loaded_mod *owner{nullptr};
