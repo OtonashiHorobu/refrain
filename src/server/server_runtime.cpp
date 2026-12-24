@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
 #include <refrain/contracts/abi.hpp>
+#include <refrain/contracts/services/hooks.hpp>
 #include <refrain/contracts/services/net_session.hpp>
 #include <refrain/contracts/services/sim.hpp>
 #include <refrain/permissions/client.hpp>
@@ -18,6 +19,7 @@
 #include <refrain/app/mod_lifecycle.hpp>
 #include <refrain/app/mod_management.hpp>
 #include <refrain/app/services.hpp>
+#include <refrain/core/event.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/core/log.hpp>
 #include <refrain/core/time.hpp>
@@ -1097,6 +1099,7 @@ void configure_network_base(
     [[maybe_unused]] world_port &world) {
     rt.network_bridge =
         refrain::server::make_command_bridge(rt.command_environment);
+    rt.network_inputs.hook_events = &rt.command_environment->hooks;
     auto &wiring{rt.wiring};
     rt.network_inputs.commands.tree =
         [&wiring](const net::player_identity &identity)
@@ -1290,8 +1293,10 @@ void install_movement_callbacks(
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) {
-    rt.network_inputs.movement =
-        [&rt, &world](const refrain::net::movement_event &event) {
+    static_cast<void>(rt.command_environment->hooks.subscribe<
+                      refrain::services::hooks::movement_transform>(
+        [&rt, &world](const refrain::services::hooks::movement_transform &event)
+            -> refrain::result<refrain::services::hooks::movement_transform> {
             const auto update_view = [&rt](std::uint64_t connection,
                                            const sim::player_state &record) {
                 static_cast<void>(rt.views.update(
@@ -1302,7 +1307,7 @@ void install_movement_callbacks(
                 auto *record{
                     sim_level->players().find_by_connection(event.connection)};
                 if (record == nullptr) {
-                    return;
+                    return event;
                 }
                 const auto verdict{sim_level->submit_player_move(
                     *record, sim::player_move_request{
@@ -1334,7 +1339,7 @@ void install_movement_callbacks(
                         record->yaw, record->pitch);
                 }
                 update_view(event.connection, *record);
-                return;
+                return event;
             }
             // A provider-owned simulation decides movement itself; the
             // runtime only applies the projection so visibility and chunk
@@ -1343,7 +1348,7 @@ void install_movement_callbacks(
             // store sees it.
             if (!finite_position(event.x, event.y, event.z, event.yaw,
                                  event.pitch)) {
-                return;
+                return event;
             }
             static_cast<void>((*rt.players)
                                   .update_position(event.connection, event.x,
@@ -1356,7 +1361,10 @@ void install_movement_callbacks(
                     view_chunk(player->z),
                     std::min(player->view_distance, rt.view_distance)));
             }
-        };
+            return event;
+        },
+        refrain::core::events::event_priority::normal, "refrain.server.runtime",
+        0));
     rt.network_inputs.input =
         [&world](const refrain::net::player_input_event &event) {
             auto *sim_level{world.sim_world()};
@@ -1400,8 +1408,10 @@ void install_teleport_confirm_callback(
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) {
-    rt.network_inputs.teleport_confirm =
-        [&rt, &world](const refrain::net::teleport_confirm_event &event) {
+    static_cast<void>(rt.command_environment->hooks.subscribe<
+                      refrain::services::hooks::teleport_transform>(
+        [&rt, &world](const refrain::services::hooks::teleport_transform &event)
+            -> refrain::result<refrain::services::hooks::teleport_transform> {
             const auto update_view = [&rt](std::uint64_t connection,
                                            const sim::player_state &record) {
                 static_cast<void>(rt.views.update(
@@ -1422,7 +1432,7 @@ void install_teleport_confirm_callback(
                     "because the server position is not finite or outside the "
                     "world",
                     event.connection);
-                return;
+                return event;
             }
             if (!std::isfinite(event.reported_yaw) ||
                 !std::isfinite(event.reported_pitch)) {
@@ -1430,14 +1440,12 @@ void install_teleport_confirm_callback(
                     "refused the teleport confirmation of connection {} "
                     "because the reported rotation is not finite",
                     event.connection);
-                return;
+                return event;
             }
             if (rt.mining) {
                 rt.mining->reset(event.connection);
             }
-            const auto hardened{
-                event.mode ==
-                refrain::net::teleport_confirmation_mode::hardened};
+            const auto hardened{event.hardened != 0};
             if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
                 if (auto *record{sim_level->players().find_by_connection(
                         event.connection)};
@@ -1461,7 +1469,7 @@ void install_teleport_confirm_callback(
                         record->yaw = event.reported_yaw;
                         record->pitch = event.reported_pitch;
                         update_view(event.connection, *record);
-                        return;
+                        return event;
                     }
                     // Vanilla mode: the acknowledgement ends the handshake
                     // at the server-sent position and then reports a movement
@@ -1499,7 +1507,7 @@ void install_teleport_confirm_callback(
                     }
                     update_view(event.connection, *record);
                 }
-                return;
+                return event;
             }
             // A provider-owned simulation keeps its own movement rules; the
             // runtime projects the pose the selected policy exposes.
@@ -1509,7 +1517,7 @@ void install_teleport_confirm_callback(
                         .update_position(event.connection, event.x, event.y,
                                          event.z, event.reported_yaw,
                                          event.reported_pitch));
-                return;
+                return event;
             }
             if (finite_position(event.reported_x, event.reported_y,
                                 event.reported_z, event.reported_yaw,
@@ -1529,7 +1537,10 @@ void install_teleport_confirm_callback(
                     "the world",
                     event.connection);
             }
-        };
+            return event;
+        },
+        refrain::core::events::event_priority::normal, "refrain.server.runtime",
+        1));
 }
 
 void install_view_and_combat_callbacks(
