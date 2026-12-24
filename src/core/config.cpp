@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <ranges>
 #include <span>
 #include <string>
@@ -939,6 +940,8 @@ auto view::get_strings(std::string_view key,
 }
 
 struct store::impl {
+    // All entry state below is guarded by `mutex`. Views keep their own
+    // immutable snapshot and stay readable after the lock is released.
     struct entry {
         std::string name;
         std::string path;
@@ -948,9 +951,10 @@ struct store::impl {
         flat_table user;
         flat_table overrides;
         bool dirty{false};
-        mutable std::shared_ptr<const view::impl> snapshot;
+        std::shared_ptr<const view::impl> snapshot;
     };
 
+    mutable std::mutex mutex{};
     std::vector<entry> entries;
 
     [[nodiscard]] auto find(std::string_view name) noexcept -> entry * {
@@ -972,8 +976,11 @@ struct store::impl {
         return nullptr;
     }
 
+    // The following helpers require `mutex` to be held by the caller.
     [[nodiscard]] auto set(std::string_view name, std::string_view key,
                            config_value value, layer target) -> status;
+    [[nodiscard]] auto reload_entry(entry &value) -> status;
+    [[nodiscard]] auto save_entry(entry &value) -> status;
 
     static void rebuild(entry &value) {
         auto merged{value.defaults};
@@ -995,6 +1002,7 @@ store::~store() = default;
 auto store::empty() -> store { return store{}; }
 
 auto store::mount(mount_options options) -> status {
+    const std::lock_guard lock{impl_->mutex};
     if (!valid_namespace(options.name)) {
         return std::unexpected{
             make_error(error_code::invalid_argument,
@@ -1018,6 +1026,7 @@ auto store::mount(mount_options options) -> status {
 }
 
 auto store::load_all() -> status {
+    const std::lock_guard lock{impl_->mutex};
     for (auto &entry : impl_->entries) {
         auto defaults{
             read_flat_file(entry.defaults_path, !entry.defaults_path.empty())};
@@ -1039,25 +1048,28 @@ auto store::load_all() -> status {
 }
 
 auto store::module(std::string_view name) const -> result<view> {
-    const auto *entry{impl_->find(name)};
+    const std::lock_guard lock{impl_->mutex};
+    auto *entry{impl_->find(name)};
     if (entry == nullptr) {
         return std::unexpected{make_error(
             error_code::not_found,
             "config: namespace '" + std::string{name} + "' is not mounted")};
     }
     if (entry->snapshot == nullptr) {
-        impl::rebuild(*const_cast<impl::entry *>(entry));
+        impl::rebuild(*entry);
     }
     return view{entry->snapshot};
 }
 
 auto store::names() const -> std::vector<std::string> {
+    const std::lock_guard lock{impl_->mutex};
     return impl_->entries |
            std::views::transform([](const auto &entry) { return entry.name; }) |
            std::ranges::to<std::vector<std::string>>();
 }
 
 auto store::path(std::string_view name) const -> result<std::string> {
+    const std::lock_guard lock{impl_->mutex};
     const auto *entry{impl_->find(name)};
     if (entry == nullptr) {
         return std::unexpected{make_error(
@@ -1092,32 +1104,38 @@ auto store::impl::set(std::string_view name, std::string_view key,
 
 auto store::set_bool(std::string_view name, std::string_view key, bool value,
                      layer target) -> status {
+    const std::lock_guard lock{impl_->mutex};
     return impl_->set(name, key, config_bool(value), target);
 }
 
 auto store::set_int64(std::string_view name, std::string_view key,
                       std::int64_t value, layer target) -> status {
+    const std::lock_guard lock{impl_->mutex};
     return impl_->set(name, key, config_int64(value), target);
 }
 
 auto store::set_double(std::string_view name, std::string_view key,
                        double value, layer target) -> status {
+    const std::lock_guard lock{impl_->mutex};
     return impl_->set(name, key, config_double(value), target);
 }
 
 auto store::set_string(std::string_view name, std::string_view key,
                        std::string_view value, layer target) -> status {
+    const std::lock_guard lock{impl_->mutex};
     return impl_->set(name, key, config_string(value), target);
 }
 
 auto store::set_strings(std::string_view name, std::string_view key,
                         std::span<const std::string_view> value, layer target)
     -> status {
+    const std::lock_guard lock{impl_->mutex};
     return impl_->set(name, key, config_strings(value), target);
 }
 
 auto store::erase(std::string_view name, std::string_view key, layer target)
     -> status {
+    const std::lock_guard lock{impl_->mutex};
     auto *entry{impl_->find(name)};
     if (entry == nullptr) {
         return std::unexpected{make_error(
@@ -1139,25 +1157,20 @@ auto store::erase(std::string_view name, std::string_view key, layer target)
 }
 
 auto store::reload(std::string_view name) -> status {
+    const std::lock_guard lock{impl_->mutex};
     auto *entry{impl_->find(name)};
     if (entry == nullptr) {
         return std::unexpected{make_error(
             error_code::not_found,
             "config: namespace '" + std::string{name} + "' is not mounted")};
     }
-    auto user{read_flat_file(entry->path, false)};
-    if (!user) {
-        return std::unexpected{std::move(user.error())};
-    }
-    entry->user = std::move(*user);
-    entry->dirty = false;
-    impl::rebuild(*entry);
-    return status_ok();
+    return impl_->reload_entry(*entry);
 }
 
 auto store::reload_all() -> status {
-    for (const auto &entry : impl_->entries) {
-        if (auto status{reload(entry.name)}; !status) {
+    const std::lock_guard lock{impl_->mutex};
+    for (auto &entry : impl_->entries) {
+        if (auto status{impl_->reload_entry(entry)}; !status) {
             return status;
         }
     }
@@ -1165,32 +1178,23 @@ auto store::reload_all() -> status {
 }
 
 auto store::save(std::string_view name) -> status {
+    const std::lock_guard lock{impl_->mutex};
     auto *entry{impl_->find(name)};
     if (entry == nullptr) {
         return std::unexpected{make_error(
             error_code::not_found,
             "config: namespace '" + std::string{name} + "' is not mounted")};
     }
-    auto text{std::string{}};
-    auto document_value{unflatten(entry->user)};
-    if (glz::write_toml(document_value, text)) {
-        return std::unexpected{make_error(
-            error_code::io_error,
-            "config: cannot serialize namespace '" + entry->name + "'")};
-    }
-    if (auto status{io::atomic_write_text(entry->path, text)}; !status) {
-        return status;
-    }
-    entry->dirty = false;
-    return status_ok();
+    return impl_->save_entry(*entry);
 }
 
 auto store::save_all() -> status {
-    for (const auto &entry : impl_->entries) {
+    const std::lock_guard lock{impl_->mutex};
+    for (auto &entry : impl_->entries) {
         if (!entry.dirty) {
             continue;
         }
-        if (auto status{save(entry.name)}; !status) {
+        if (auto status{impl_->save_entry(entry)}; !status) {
             return status;
         }
     }
@@ -1198,8 +1202,35 @@ auto store::save_all() -> status {
 }
 
 auto store::dirty(std::string_view name) const -> bool {
+    const std::lock_guard lock{impl_->mutex};
     const auto *entry{impl_->find(name)};
     return entry != nullptr && entry->dirty;
+}
+
+auto store::impl::reload_entry(entry &value) -> status {
+    auto user{read_flat_file(value.path, false)};
+    if (!user) {
+        return std::unexpected{std::move(user.error())};
+    }
+    value.user = std::move(*user);
+    value.dirty = false;
+    rebuild(value);
+    return status_ok();
+}
+
+auto store::impl::save_entry(entry &value) -> status {
+    auto text{std::string{}};
+    auto document_value{unflatten(value.user)};
+    if (glz::write_toml(document_value, text)) {
+        return std::unexpected{make_error(
+            error_code::io_error,
+            "config: cannot serialize namespace '" + value.name + "'")};
+    }
+    if (auto status{io::atomic_write_text(value.path, text)}; !status) {
+        return status;
+    }
+    value.dirty = false;
+    return status_ok();
 }
 
 } // namespace refrain::core::config
