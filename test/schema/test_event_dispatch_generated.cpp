@@ -12,7 +12,12 @@
 
 #include <boost/ut.hpp>
 
+#include <cstddef>
+#include <filesystem>
+#include <fstream>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -136,6 +141,54 @@ const suite generated_event_dispatch_tests = [] {
             expect(metadata::event_by_type(0xFFFFFFFFULL) == nullptr);
             expect(metadata::event_by_id("refrain:event/missing") == nullptr);
         };
+
+    "schema/event catalog file matches the generated metadata table"_test = [] {
+        const std::filesystem::path catalog_path{
+            std::filesystem::path{REFRAIN_SOURCE_DIR} /
+            "sdk/generated/event_catalog.txt"};
+        std::ifstream input{catalog_path};
+        expect(static_cast<bool>(input));
+        if (!input) {
+            return;
+        }
+        std::size_t lines{0};
+        std::string line{};
+        while (std::getline(input, line)) {
+            if (line.empty() || line.front() == '#') {
+                continue;
+            }
+            ++lines;
+            std::vector<std::string_view> fields{};
+            std::string_view view{line};
+            std::size_t start{0};
+            while (start <= view.size()) {
+                const auto end{view.find('|', start)};
+                if (end == std::string_view::npos) {
+                    fields.push_back(view.substr(start));
+                    break;
+                }
+                fields.push_back(view.substr(start, end - start));
+                start = end + 1;
+            }
+            expect(fields.size() == 8U);
+            if (fields.size() != 8U) {
+                continue;
+            }
+            const auto *entry{metadata::event_by_id(fields[0])};
+            expect(entry != nullptr);
+            if (entry == nullptr) {
+                continue;
+            }
+            expect(entry->module == fields[1]);
+            expect(entry->dispatch_name == fields[3]);
+            expect(entry->module_version == fields[4]);
+            expect(entry->dispatch ==
+                   static_cast<std::uint32_t>(
+                       contracts::parse_event_dispatch_mode(fields[3]).value_or(
+                           contracts::event_dispatch_mode::emit)));
+        }
+        expect(lines == metadata::events.size());
+    };
 };
 
 } // namespace
