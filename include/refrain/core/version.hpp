@@ -19,7 +19,8 @@ extern const char *branch_name;
 /// Git commit hash the binary was built from (may be empty).
 extern const char *commit_hash;
 
-/// Human-readable version string, e.g. "Refrain 0.1.0-alpha [main@abc1234]".
+/// Human-readable version string shared by `--version` and startup diagnostics,
+/// e.g. "Refrain 0.1.0-alpha [mc 26.3] [git main:abc1234] [gcc 16.2.1]".
 [[nodiscard]] auto string() noexcept -> std::string_view;
 
 // --- build-time mod profile ------------------------------------------------

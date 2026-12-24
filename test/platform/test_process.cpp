@@ -23,6 +23,7 @@
 // detection requires replacing the stderr descriptor.
 #include <fcntl.h>
 #include <stdlib.h>
+#include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -340,6 +341,94 @@ suite<"platform/process"> process_tests = [] {
         expect(terminal);
     };
 #endif
+
+    "platform/process: stdout is not a terminal when redirected"_test = [] {
+        const refrain::test_support::scratch_directory scratch;
+        const auto path{scratch.path() / "stdout.txt"};
+        const int saved{::dup(STDOUT_FILENO)};
+        expect(saved >= 0);
+        const int file{
+            ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600)};
+        expect(file >= 0);
+        if (file >= 0) {
+            expect(::dup2(file, STDOUT_FILENO) == STDOUT_FILENO);
+            (void)::close(file);
+        }
+        std::fflush(nullptr);
+        const auto terminal{refrain::platform::stdout_is_terminal()};
+        const auto width{refrain::platform::stdout_terminal_width()};
+        std::fflush(nullptr);
+        if (saved >= 0) {
+            expect(::dup2(saved, STDOUT_FILENO) == STDOUT_FILENO);
+            (void)::close(saved);
+        }
+        expect(!terminal);
+        expect(width == 0U);
+    };
+
+#if defined(__linux__)
+    "platform/process: stdout reads the pseudo-terminal width"_test = [] {
+        const int master{::posix_openpt(O_RDWR | O_NOCTTY)};
+        if (master < 0) {
+            return;
+        }
+        if (::grantpt(master) != 0 || ::unlockpt(master) != 0) {
+            (void)::close(master);
+            return;
+        }
+        const char *slave_name{::ptsname(master)};
+        if (slave_name == nullptr) {
+            (void)::close(master);
+            return;
+        }
+        const int slave{::open(slave_name, O_RDWR | O_NOCTTY)};
+        if (slave < 0) {
+            (void)::close(master);
+            return;
+        }
+        struct winsize window{
+            .ws_row = 24, .ws_col = 60, .ws_xpixel = 0, .ws_ypixel = 0};
+        if (::ioctl(slave, TIOCSWINSZ, &window) != 0) {
+            (void)::close(slave);
+            (void)::close(master);
+            return;
+        }
+        const int saved{::dup(STDOUT_FILENO)};
+        expect(saved >= 0);
+        expect(::dup2(slave, STDOUT_FILENO) == STDOUT_FILENO);
+        std::fflush(nullptr);
+        const auto terminal{refrain::platform::stdout_is_terminal()};
+        const auto width{refrain::platform::stdout_terminal_width()};
+        std::fflush(nullptr);
+        if (saved >= 0) {
+            expect(::dup2(saved, STDOUT_FILENO) == STDOUT_FILENO);
+            (void)::close(saved);
+        }
+        (void)::close(slave);
+        (void)::close(master);
+        expect(terminal);
+        expect(width == 60U);
+    };
+#endif
+
+    "platform/process: stdout UTF-8 capability follows the locale"_test = [] {
+        const char *saved{std::getenv("LC_ALL")};
+        const std::string previous{saved == nullptr ? "" : saved};
+        expect(refrain::platform::set_environment_variable("LC_ALL", "C")
+                   .has_value());
+        expect(!refrain::platform::stdout_supports_utf8());
+        expect(refrain::platform::set_environment_variable("LC_ALL", "C.UTF-8")
+                   .has_value());
+        expect(refrain::platform::stdout_supports_utf8());
+        if (previous.empty()) {
+            expect(refrain::platform::unset_environment_variable("LC_ALL")
+                       .has_value());
+        } else {
+            expect(
+                refrain::platform::set_environment_variable("LC_ALL", previous)
+                    .has_value());
+        }
+    };
 #endif
 
 #if defined(_WIN32)
@@ -365,6 +454,80 @@ suite<"platform/process"> process_tests = [] {
         }
         expect(!terminal);
     };
+
+    "platform/process: stdout is not a terminal when redirected"_test = [] {
+        const refrain::test_support::scratch_directory scratch;
+        const auto path{scratch.path() / "stdout.txt"};
+        const int saved{::_dup(::_fileno(stdout))};
+        expect(saved >= 0);
+        const int file{::_wopen(path.c_str(),
+                                _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY,
+                                _S_IREAD | _S_IWRITE)};
+        expect(file >= 0);
+        if (file >= 0) {
+            expect(::_dup2(file, ::_fileno(stdout)) == ::_fileno(stdout));
+            (void)::_close(file);
+        }
+        std::fflush(nullptr);
+        const auto terminal{refrain::platform::stdout_is_terminal()};
+        const auto width{refrain::platform::stdout_terminal_width()};
+        std::fflush(nullptr);
+        if (saved >= 0) {
+            expect(::_dup2(saved, ::_fileno(stdout)) == ::_fileno(stdout));
+            (void)::_close(saved);
+        }
+        expect(!terminal);
+        expect(width == 0U);
+    };
+
+    "platform/process: stdout UTF-8 capability follows the locale"_test = [] {
+        // On a real console the output code page decides UTF-8 support.
+        if (refrain::platform::stdout_is_terminal()) {
+            return;
+        }
+        const char *saved{std::getenv("LC_ALL")};
+        const std::string previous{saved == nullptr ? "" : saved};
+        expect(refrain::platform::set_environment_variable("LC_ALL", "C")
+                   .has_value());
+        expect(!refrain::platform::stdout_supports_utf8());
+        expect(refrain::platform::set_environment_variable("LC_ALL", "C.UTF-8")
+                   .has_value());
+        expect(refrain::platform::stdout_supports_utf8());
+        if (previous.empty()) {
+            expect(refrain::platform::unset_environment_variable("LC_ALL")
+                       .has_value());
+        } else {
+            expect(
+                refrain::platform::set_environment_variable("LC_ALL", previous)
+                    .has_value());
+        }
+    };
+
+    "platform/process: Windows console code page overrides the UTF-8 locale"_test =
+        [] {
+            if (!refrain::platform::stdout_is_terminal()) {
+                return;
+            }
+            const char *saved{std::getenv("LC_ALL")};
+            const std::string previous{saved == nullptr ? "" : saved};
+            const UINT saved_cp{::GetConsoleOutputCP()};
+            expect(
+                refrain::platform::set_environment_variable("LC_ALL", "C.UTF-8")
+                    .has_value());
+            expect(::SetConsoleOutputCP(1252) != 0);
+            expect(!refrain::platform::stdout_supports_utf8());
+            expect(::SetConsoleOutputCP(CP_UTF8) != 0);
+            expect(refrain::platform::stdout_supports_utf8());
+            (void)::SetConsoleOutputCP(saved_cp);
+            if (previous.empty()) {
+                expect(refrain::platform::unset_environment_variable("LC_ALL")
+                           .has_value());
+            } else {
+                expect(refrain::platform::set_environment_variable("LC_ALL",
+                                                                   previous)
+                           .has_value());
+            }
+        };
 #endif
 };
 

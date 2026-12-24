@@ -52,6 +52,9 @@ server-stdout-clean     | stdout | 0       | ![main/info] | refrain-server --gam
 server-help-first-run   | stdout | 0       | --accept-eula | refrain-server --help
 server-help-defaults    | stdout | 0       | world './world' | refrain-server --help
 server-help-data-dir    | stdout | 0       | Game data directory | refrain-server --help
+server-version-mc       | stdout | 0       | [mc 26.3] | refrain-server --version
+server-banner-usage     | stderr | nonzero | --banner: bogus not in {auto,always,never} | refrain-server --banner bogus
+server-check-no-banner  | stdout | 0       | !REFRAIN | refrain-server --gamepack {root}/gamepack/gamepack.toml --check --banner always
 error-path-exit         | stderr | nonzero | io_error | refrain-tools gamepack check -f {root}/test/fixtures/does-not-exist.toml
 world-info-help        | stdout | 0       | Print world metadata and storage statistics | refrain-tools world info --help
 world-fsck-missing     | stderr | nonzero | is not a directory | refrain-tools world fsck {root}/test/fixtures/does-not-exist-world
