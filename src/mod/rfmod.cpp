@@ -49,35 +49,11 @@ namespace config = core::config;
 namespace data = refrain::data;
 namespace io = core::io;
 
-// --- ustar layout constants (POSIX ustar, 512-byte header) ----------------
-// The write side emits these fields; the read side only uses the magic/version
+// --- tar framing constants -------------------------------------------------
+// libarchive writes the ustar headers; the read side uses the magic/version
 // span to reject non-tar streams before libarchive parses the members.
 constexpr std::size_t tar_header_size{512};
-constexpr std::size_t tar_name_offset{0};
-constexpr std::size_t tar_name_size{100};
-constexpr std::size_t tar_mode_offset{100};
-constexpr std::size_t tar_mode_size{8};
-constexpr std::size_t tar_uid_offset{108};
-constexpr std::size_t tar_uid_size{8};
-constexpr std::size_t tar_gid_offset{116};
-constexpr std::size_t tar_gid_size{8};
-constexpr std::size_t tar_size_offset{124};
-constexpr std::size_t tar_size_size{12};
-constexpr std::size_t tar_mtime_offset{136};
-constexpr std::size_t tar_mtime_size{12};
-constexpr std::size_t tar_checksum_offset{148};
-constexpr std::size_t tar_checksum_size{8};
-constexpr std::size_t tar_typeflag_offset{156};
 constexpr std::size_t tar_magic_offset{257};
-constexpr std::size_t tar_magic_size{6}; // "ustar\0"
-constexpr std::size_t tar_version_offset{263};
-constexpr std::size_t tar_version_size{2}; // "00"
-constexpr std::size_t tar_prefix_offset{345};
-constexpr std::size_t tar_prefix_size{155};
-
-constexpr char ustar_magic[tar_magic_size] = {'u', 's', 't', 'a', 'r', '\0'};
-constexpr char ustar_version[tar_version_size] = {'0', '0'};
-constexpr char regular_typeflag = '0';
 constexpr std::size_t tar_end_blocks{2};
 
 // Magic+version accepted on the first header: POSIX ustar ("ustar\0" + "00")
@@ -103,8 +79,7 @@ constexpr std::array<char, 8> gnu_magic_version{'u', 's', 't', 'a',
                        [](std::byte value) { return value == std::byte{0}; });
 }
 
-/// Write a zero-padded octal value into `width` bytes: `width - 1` digits then
-/// a NUL terminator (the convention used by our writer).
+/// Write an octal field in the NUL-terminated convention of `.rfmod` v1.
 void write_octal(std::byte *field, std::size_t width, std::uint64_t value) {
     for (std::size_t index{0}; index < width; ++index) {
         field[index] = std::byte{'0'};
@@ -124,94 +99,258 @@ void write_octal(std::byte *field, std::size_t width, std::uint64_t value) {
     -> std::uint64_t {
     std::uint64_t sum{0};
     for (std::size_t index{0}; index < header.size(); ++index) {
-        const bool in_checksum{index >= tar_checksum_offset &&
-                               index < tar_checksum_offset + tar_checksum_size};
+        constexpr std::size_t checksum_offset{148};
+        constexpr std::size_t checksum_size{8};
+        const bool in_checksum{index >= checksum_offset &&
+                               index < checksum_offset + checksum_size};
         sum += static_cast<std::uint64_t>(static_cast<unsigned char>(
             in_checksum ? std::byte{' '} : header[index]));
     }
     return sum;
 }
 
-/// Split a path into the ustar name/prefix pair. Returns nullopt when the path
-/// cannot be represented without PAX/GNU extensions.
-struct ustar_path {
-    std::string_view prefix{};
-    std::string_view name{};
+/// Owns one libarchive write handle. Cleanup is a scope guard because the
+/// project builds without exceptions: every error path returns through the
+/// destructor.
+class archive_writer {
+  public:
+    archive_writer() : handle_{archive_write_new()} {}
+    ~archive_writer() {
+        if (handle_ != nullptr) {
+            (void)archive_write_free(handle_);
+        }
+    }
+
+    archive_writer(const archive_writer &) = delete;
+    auto operator=(const archive_writer &) -> archive_writer & = delete;
+    archive_writer(archive_writer &&) = delete;
+    auto operator=(archive_writer &&) -> archive_writer & = delete;
+
+    [[nodiscard]] auto get() const noexcept -> archive * { return handle_; }
+
+  private:
+    archive *handle_{nullptr};
 };
 
-[[nodiscard]] auto split_ustar_path(std::string_view path)
-    -> std::optional<ustar_path> {
-    if (path.empty()) {
-        return std::nullopt;
-    }
-    if (path.size() <= tar_name_size) {
-        return ustar_path{.prefix = {}, .name = path};
-    }
-    for (std::size_t index{1}; index < path.size(); ++index) {
-        if (path[index] != '/') {
-            continue;
-        }
-        const auto prefix{path.substr(0, index)};
-        const auto name{path.substr(index + 1)};
-        if (prefix.size() <= tar_prefix_size && !name.empty() &&
-            name.size() <= tar_name_size) {
-            return ustar_path{.prefix = prefix, .name = name};
+struct tar_buffer {
+    std::vector<std::byte> bytes{};
+};
+
+/// Marks an opened libarchive writer as failed unless the caller closes it
+/// successfully, so an error return never flushes end-of-archive blocks through
+/// the write callback on its way out of scope.
+struct writer_abort_guard {
+    archive *handle{nullptr};
+    bool committed{false};
+
+    ~writer_abort_guard() {
+        if (!committed && handle != nullptr) {
+            (void)archive_write_fail(handle);
         }
     }
-    return std::nullopt;
+};
+
+[[nodiscard]] auto tar_write_callback(archive *, void *userdata,
+                                      const void *data, std::size_t size)
+    -> la_ssize_t {
+    auto &buffer{*static_cast<tar_buffer *>(userdata)};
+    const auto *begin{static_cast<const std::byte *>(data)};
+    buffer.bytes.insert(buffer.bytes.end(), begin, begin + size);
+    return static_cast<la_ssize_t>(size);
 }
 
-/// Append one regular-file entry (header + zero-padded data).
-auto append_entry(std::vector<std::byte> &tar, std::string_view path,
-                  std::span<const std::byte> data) -> status {
-    if (!data::is_safe_relative_path(path)) {
-        return std::unexpected{make_error(error_code::invalid_argument,
-                                          "rfmod: unsafe archive path '" +
-                                              std::string{path} + "'")};
+[[nodiscard]] auto tar_open_callback(archive *, void *) -> int {
+    return ARCHIVE_OK;
+}
+
+[[nodiscard]] auto tar_close_callback(archive *, void *) -> int {
+    return ARCHIVE_OK;
+}
+
+/// libarchive emits space-terminated octal numbers and zero-filled device
+/// numbers for regular files. Normalize those generated fields to the NUL-
+/// terminated octal convention and zero device numbers of the published
+/// `.rfmod` v1 layout, then recompute the checksum. Header layout, path
+/// splitting, padding and end blocks all come from libarchive.
+[[nodiscard]] auto normalize_tar_header(std::byte *header) noexcept -> bool {
+    constexpr std::array<std::pair<std::size_t, std::size_t>, 5> fields{{
+        {100, 8},  // mode
+        {108, 8},  // uid
+        {116, 8},  // gid
+        {124, 12}, // size
+        {136, 12}, // mtime
+    }};
+    for (const auto &[offset, width] : fields) {
+        std::uint64_t value{0};
+        bool digit_seen{false};
+        for (std::size_t index{0}; index + 1 < width; ++index) {
+            const auto character{static_cast<char>(header[offset + index])};
+            if (character >= '0' && character <= '7') {
+                value =
+                    value * 8U + static_cast<std::uint64_t>(character - '0');
+                digit_seen = true;
+            } else if (character == ' ' || character == '\0') {
+                break;
+            } else {
+                return false;
+            }
+        }
+        if (!digit_seen) {
+            return false;
+        }
+        write_octal(header + offset, width, value);
     }
-    if (path.size() > 1024) {
-        return std::unexpected{
-            make_error(error_code::invalid_argument,
-                       "rfmod: archive path is too long (max 1024 bytes)")};
+    constexpr std::size_t devmajor_offset{329};
+    constexpr std::size_t devminor_end{345};
+    for (std::size_t index{devmajor_offset}; index < devminor_end; ++index) {
+        header[index] = std::byte{0};
     }
-    const auto split{split_ustar_path(path)};
-    if (!split.has_value()) {
-        return std::unexpected{
-            make_error(error_code::invalid_argument,
-                       "rfmod: path '" + std::string{path} +
-                           "' does not fit the ustar name/prefix fields")};
+    constexpr std::size_t checksum_offset{148};
+    constexpr std::size_t checksum_size{8};
+    for (std::size_t index{checksum_offset};
+         index < checksum_offset + checksum_size; ++index) {
+        header[index] = std::byte{' '};
+    }
+    const auto checksum{
+        header_checksum(std::span<const std::byte>{header, tar_header_size})};
+    write_octal(header + checksum_offset, checksum_size - 2U, checksum);
+    header[checksum_offset + checksum_size - 2U] = std::byte{0};
+    header[checksum_offset + checksum_size - 1U] = std::byte{' '};
+    return true;
+}
+
+[[nodiscard]] auto tar_write_failure(archive *handle, std::string_view context,
+                                     error_code code) -> error {
+    const char *detail{archive_error_string(handle)};
+    std::string message{"rfmod: "};
+    message.append(context);
+    if (detail != nullptr && detail[0] != '\0') {
+        message.append(": ");
+        message.append(detail);
+    }
+    return make_error(code, message);
+}
+
+/// Deterministic tar stream: sorted unique paths, fixed permissions, ownership
+/// and mtime, 512-byte blocking and libarchive's two zero end blocks.
+[[nodiscard]] auto write_tar(std::span<const rfmod_input *const> ordered,
+                             const rfmod_write_options &options)
+    -> result<std::vector<std::byte>> {
+    constexpr std::uint64_t max_ustar_size{(1ULL << 33U) - 1U};
+    for (const auto *input : ordered) {
+        if (!data::is_safe_relative_path(input->path)) {
+            return std::unexpected{
+                make_error(error_code::invalid_argument,
+                           "rfmod: unsafe archive path '" + input->path + "'")};
+        }
+        if (input->path.size() > 1024) {
+            return std::unexpected{
+                make_error(error_code::invalid_argument,
+                           "rfmod: archive path is too long (max 1024 bytes)")};
+        }
+        if (input->data.size() > options.max_file_bytes) {
+            return std::unexpected{
+                make_error(error_code::invalid_argument,
+                           "rfmod: file '" + input->path +
+                               "' exceeds the configured size limit")};
+        }
+        if (input->data.size() > max_ustar_size) {
+            return std::unexpected{
+                make_error(error_code::invalid_argument,
+                           "rfmod: file '" + input->path +
+                               "' exceeds the ustar size field")};
+        }
     }
 
-    std::array<std::byte, tar_header_size> header{};
-    std::memcpy(header.data() + tar_name_offset, split->name.data(),
-                split->name.size());
-    write_octal(header.data() + tar_mode_offset, tar_mode_size, 0644U);
-    write_octal(header.data() + tar_uid_offset, tar_uid_size, 0U);
-    write_octal(header.data() + tar_gid_offset, tar_gid_size, 0U);
-    write_octal(header.data() + tar_size_offset, tar_size_size, data.size());
-    write_octal(header.data() + tar_mtime_offset, tar_mtime_size, 0U);
-    header[tar_typeflag_offset] = std::byte{regular_typeflag};
-    std::memcpy(header.data() + tar_magic_offset, ustar_magic, tar_magic_size);
-    std::memcpy(header.data() + tar_version_offset, ustar_version,
-                tar_version_size);
-    if (!split->prefix.empty()) {
-        std::memcpy(header.data() + tar_prefix_offset, split->prefix.data(),
-                    split->prefix.size());
+    // `buffer` must outlive `writer`: destroying an opened writer calls
+    // archive_write_free(), which can flush end blocks through the callback.
+    tar_buffer buffer;
+    archive_writer writer;
+    if (writer.get() == nullptr) {
+        return std::unexpected{
+            make_error(error_code::out_of_memory,
+                       "rfmod: cannot allocate the libarchive writer")};
     }
-    const auto checksum{header_checksum(header)};
-    // Checksum field: six octal digits, NUL, space.
-    write_octal(header.data() + tar_checksum_offset, tar_checksum_size - 2U,
-                checksum);
-    header[tar_checksum_offset + tar_checksum_size - 2U] = std::byte{0};
-    header[tar_checksum_offset + tar_checksum_size - 1U] = std::byte{' '};
+    if (archive_write_set_format_ustar(writer.get()) != ARCHIVE_OK ||
+        archive_write_set_bytes_per_block(writer.get(), tar_header_size) !=
+            ARCHIVE_OK ||
+        archive_write_set_bytes_in_last_block(writer.get(), tar_header_size) !=
+            ARCHIVE_OK) {
+        return std::unexpected{
+            tar_write_failure(writer.get(), "cannot configure the tar writer",
+                              error_code::io_error)};
+    }
+    if (archive_write_open2(writer.get(), &buffer, &tar_open_callback,
+                            &tar_write_callback, &tar_close_callback,
+                            nullptr) != ARCHIVE_OK) {
+        return std::unexpected{tar_write_failure(
+            writer.get(), "cannot open the tar writer", error_code::io_error)};
+    }
+    writer_abort_guard abort_guard{writer.get()};
 
-    tar.insert(tar.end(), header.begin(), header.end());
-    tar.insert(tar.end(), data.begin(), data.end());
-    const auto padding{
-        (rfmod_tar_block_size - (data.size() % rfmod_tar_block_size)) %
-        rfmod_tar_block_size};
-    tar.insert(tar.end(), padding, std::byte{0});
-    return status_ok();
+    for (const auto *input : ordered) {
+        archive_entry *entry{archive_entry_new()};
+        if (entry == nullptr) {
+            return std::unexpected{
+                make_error(error_code::out_of_memory,
+                           "rfmod: cannot allocate a tar entry")};
+        }
+        archive_entry_set_pathname(entry, std::string{input->path}.c_str());
+        archive_entry_set_filetype(entry, AE_IFREG);
+        archive_entry_set_perm(entry, 0644);
+        archive_entry_set_uid(entry, 0);
+        archive_entry_set_gid(entry, 0);
+        archive_entry_set_mtime(entry, 0, 0);
+        archive_entry_set_size(entry,
+                               static_cast<la_int64_t>(input->data.size()));
+
+        const auto header_offset{buffer.bytes.size()};
+        int result{archive_write_header(writer.get(), entry)};
+        archive_entry_free(entry);
+        if (result != ARCHIVE_OK) {
+            return std::unexpected{tar_write_failure(
+                writer.get(), "cannot write header for '" + input->path + "'",
+                error_code::invalid_argument)};
+        }
+        if (buffer.bytes.size() - header_offset != tar_header_size ||
+            !normalize_tar_header(buffer.bytes.data() + header_offset)) {
+            return std::unexpected{make_error(
+                error_code::io_error,
+                "rfmod: libarchive produced an unexpected tar header")};
+        }
+        if (!input->data.empty()) {
+            const auto written{archive_write_data(
+                writer.get(), input->data.data(), input->data.size())};
+            if (written != static_cast<la_ssize_t>(input->data.size())) {
+                return std::unexpected{tar_write_failure(
+                    writer.get(), "cannot write data for '" + input->path + "'",
+                    error_code::io_error)};
+            }
+        }
+        if (archive_write_finish_entry(writer.get()) != ARCHIVE_OK) {
+            return std::unexpected{tar_write_failure(
+                writer.get(), "cannot finish entry '" + input->path + "'",
+                error_code::io_error)};
+        }
+        if (buffer.bytes.size() % tar_header_size != 0) {
+            return std::unexpected{
+                make_error(error_code::io_error,
+                           "rfmod: tar payload is not block aligned")};
+        }
+    }
+    if (archive_write_close(writer.get()) != ARCHIVE_OK) {
+        return std::unexpected{tar_write_failure(
+            writer.get(), "cannot close the tar writer", error_code::io_error)};
+    }
+    abort_guard.committed = true;
+    if (buffer.bytes.size() < tar_end_blocks * tar_header_size ||
+        !all_zero(std::span<const std::byte>{buffer.bytes}.last(
+            tar_end_blocks * tar_header_size))) {
+        return std::unexpected{make_error(
+            error_code::io_error, "rfmod: tar writer omitted end-of-archive "
+                                  "blocks")};
+    }
+    return std::move(buffer.bytes);
 }
 
 /// Deterministic zstd compression of one tar stream.
@@ -1102,24 +1241,11 @@ auto build_rfmod(std::span<const rfmod_input> inputs,
         }
     }
 
-    std::vector<std::byte> tar;
-    tar.reserve(1024U + tar_end_blocks * tar_header_size);
-    for (const auto *input : ordered) {
-        if (input->data.size() > options.max_file_bytes) {
-            return std::unexpected{
-                make_error(error_code::invalid_argument,
-                           "rfmod: file '" + input->path +
-                               "' exceeds the configured size limit")};
-        }
-        if (auto appended = append_entry(tar, input->path, input->data);
-            !appended) {
-            return std::unexpected{std::move(appended.error())};
-        }
+    auto tar{write_tar(ordered, options)};
+    if (!tar) {
+        return std::unexpected{std::move(tar.error())};
     }
-    // Two zero blocks terminate the archive.
-    tar.insert(tar.end(), tar_end_blocks * tar_header_size, std::byte{0});
-
-    return compress_zstd(tar, options.zstd_level);
+    return compress_zstd(*tar, options.zstd_level);
 }
 
 auto write_rfmod(std::string_view path, std::span<const rfmod_input> inputs,
