@@ -7,6 +7,7 @@
 #include <refrain/core/io.hpp>
 #include <refrain/data/vanilla.hpp>
 #include <refrain/net/base.hpp>
+#include <refrain/server/chunk_service.hpp>
 #include <refrain/sim/world.hpp>
 #include <refrain/world/store.hpp>
 
@@ -178,6 +179,31 @@ void add_section(storage::chunk &chunk, std::int8_t y) {
     state.is_default = true;
     stone.states.push_back(std::move(state));
     spec.blocks.push_back(std::move(stone));
+    auto bytes{data::build_vanilla_tables(spec)};
+    expect(bytes.has_value());
+    return bytes ? std::move(*bytes) : std::vector<std::byte>{};
+}
+
+/// Two-state table with caller-chosen vanilla ids, so replacing a table or
+/// registry at the same address changes the expected wire ids.
+[[nodiscard]] auto make_two_state_tables(std::uint16_t stone_id,
+                                         std::uint16_t water_id)
+    -> std::vector<std::byte> {
+    data::vanilla_spec spec{};
+    spec.data_version = 5023;
+    for (const auto [name, id] :
+         std::array<std::pair<std::string_view, std::uint16_t>, 3>{
+             {std::pair{"minecraft:air", 0},
+              std::pair{"minecraft:stone", stone_id},
+              std::pair{"minecraft:water", water_id}}}) {
+        data::block_spec block{};
+        block.name = std::string{name};
+        data::state_spec state{};
+        state.vanilla_id = id;
+        state.is_default = true;
+        block.states.push_back(std::move(state));
+        spec.blocks.push_back(std::move(block));
+    }
     auto bytes{data::build_vanilla_tables(spec)};
     expect(bytes.has_value());
     return bytes ? std::move(*bytes) : std::vector<std::byte>{};
@@ -916,6 +942,196 @@ suite chunk_packet_tests = [] {
                         })};
             expect(oak_z_update.has_value() &&
                    parse_block_update_state(*oak_z_update) == 9U);
+        };
+
+    "server/chunk packet handles an absent registry or content table"_test =
+        [] {
+            const server::chunk_packet_source empty{};
+            expect(server::prepare_chunk_encode_tables(empty) == 0U);
+            const auto no_world{server::encode_block_update(
+                empty, sim::block_change{.pos = {0, 0, 0},
+                                         .old_state = sim::air_block,
+                                         .new_state = sim::air_block})};
+            expect(!no_world.has_value());
+
+            const auto directory{scratch_directory()};
+            {
+                auto store{world::world_store::create(directory.string())};
+                expect(store.has_value());
+                if (!store) {
+                    return;
+                }
+                expect(static_cast<bool>(store->write_chunk(
+                    world::chunk_pos{0, 0}, make_chunk(false))));
+                expect(static_cast<bool>(store->commit()));
+            }
+            auto runtime{sim::world::open(directory.string())};
+            expect(runtime.has_value());
+            if (!runtime) {
+                return;
+            }
+            const auto stone{runtime->registry().intern("minecraft:stone")};
+            auto port{server::make_borrowed_world_port(*runtime)};
+            server::chunk_packet_source source{.world = port.get(),
+                                               .tables = nullptr};
+            expect(server::prepare_chunk_encode_tables(source) == 0U);
+            const auto packet{server::encode_full_chunk(source, {0, 0})};
+            expect(packet.has_value());
+            if (packet) {
+                net::reader in{*packet};
+                expect(in.read_varint() == 46U);
+                expect(in.read_i32() == 0);
+                expect(in.read_i32() == 0);
+                const auto maps{in.read_varint()};
+                expect(maps == 3U);
+                for (std::uint32_t index{0}; index < maps.value_or(0);
+                     ++index) {
+                    expect(in.read_varint().has_value());
+                    const auto words{in.read_varint()};
+                    expect(words == 37U);
+                    for (std::uint32_t word{0}; word < words.value_or(0);
+                         ++word) {
+                        expect(in.read_i64().has_value());
+                    }
+                }
+                const auto section_size{in.read_varint()};
+                const auto section_bytes{
+                    in.read_bytes(section_size.value_or(0))};
+                expect(section_bytes.has_value());
+                if (section_bytes) {
+                    const auto sections{parse_section_encodings(
+                        *section_bytes,
+                        static_cast<std::size_t>(source.max_section_y -
+                                                 source.min_section_y + 1))};
+                    expect(sections.has_value());
+                    if (sections) {
+                        for (const auto &section : *sections) {
+                            expect(section.non_empty == 0U);
+                            expect(section.fluids == 0U);
+                            expect(section.bits == 0U);
+                            expect(section.palette ==
+                                   std::vector<std::uint32_t>{0U});
+                        }
+                    }
+                }
+            }
+            const auto update{server::encode_block_update(
+                source, sim::block_change{.pos = {0, 0, 0},
+                                          .old_state = sim::air_block,
+                                          .new_state = stone})};
+            expect(update.has_value() &&
+                   parse_block_update_state(*update) == 0U);
+
+            // Closing the port makes registry() null while source.world is set.
+            port->close();
+            expect(port->registry() == nullptr);
+            expect(server::prepare_chunk_encode_tables(source) == 0U);
+            const auto closed{server::encode_block_update(
+                source, sim::block_change{.pos = {0, 0, 0},
+                                          .old_state = sim::air_block,
+                                          .new_state = stone})};
+            expect(closed.has_value() &&
+                   parse_block_update_state(*closed) == 0U);
+        };
+
+    "server/chunk service attach precomputes the dense state table"_test = [] {
+        auto table_bytes{make_tables()};
+        auto tables{data::vanilla_tables::open(table_bytes, false)};
+        expect(tables.has_value());
+        const auto directory{scratch_directory()};
+        auto store{world::world_store::create(directory.string())};
+        expect(store.has_value());
+        if (!tables || !store) {
+            return;
+        }
+        auto runtime{sim::world::attach(*store)};
+        const auto stone{runtime.registry().intern("minecraft:stone")};
+        auto port{server::make_borrowed_world_port(runtime)};
+        server::chunk_packet_source source{.world = port.get(),
+                                           .tables = &*tables};
+        expect(source.encode_table == nullptr);
+
+        server::server_gateway gateway{};
+        server::chunk_service service{};
+        service.attach(gateway, source);
+        expect(source.encode_table != nullptr);
+        expect(server::prepare_chunk_encode_tables(source) ==
+               runtime.registry().size());
+        expect(server::prepared_chunk_encode_states(source) ==
+               runtime.registry().size());
+        const auto update{server::encode_block_update(
+            source, sim::block_change{.pos = {0, 0, 0},
+                                      .old_state = sim::air_block,
+                                      .new_state = stone})};
+        expect(update.has_value() && parse_block_update_state(*update) == 1U);
+    };
+
+    "server/chunk packet detects same-address registry and table replacement"_test =
+        [] {
+            const auto tables_a_bytes{make_two_state_tables(1, 2)};
+            const auto tables_b_bytes{make_two_state_tables(7, 8)};
+            auto tables{data::vanilla_tables::open(tables_a_bytes, false)};
+            expect(tables.has_value());
+            const auto dir_a{scratch_directory()};
+            const auto dir_b{scratch_directory()};
+            auto store_a{world::world_store::create(dir_a.string())};
+            auto store_b{world::world_store::create(dir_b.string())};
+            expect(store_a.has_value() && store_b.has_value());
+            if (!tables || !store_a || !store_b) {
+                return;
+            }
+            auto world_a{sim::world::attach(*store_a)};
+            auto world_b{sim::world::attach(*store_b)};
+            const auto air_a{world_a.registry().intern("minecraft:air")};
+            const auto stone_a{world_a.registry().intern("minecraft:stone")};
+            const auto air_b{world_b.registry().intern("minecraft:air")};
+            const auto water_b{world_b.registry().intern("minecraft:water")};
+            expect(stone_a == water_b);
+            auto port{server::make_borrowed_world_port(world_a)};
+            server::chunk_packet_source source{.world = port.get(),
+                                               .tables = &*tables};
+            expect(server::prepare_chunk_encode_tables(source) ==
+                   world_a.registry().size());
+            const auto before{server::encode_block_update(
+                source, sim::block_change{.pos = {0, 0, 0},
+                                          .old_state = air_a,
+                                          .new_state = stone_a})};
+            expect(before.has_value() &&
+                   parse_block_update_state(*before) == 1U);
+
+            // Move a different world into the same `world_a` address: its
+            // registry_ is replaced in place with the same size and generation
+            // bumped, so the cached table must be invalidated.
+            const auto generation_before{world_a.registry().generation()};
+            world_a = std::move(world_b);
+            expect(world_a.registry().generation() != generation_before);
+            expect(world_a.registry().size() == 2U);
+            const auto after_registry{server::encode_block_update(
+                source, sim::block_change{.pos = {0, 0, 0},
+                                          .old_state = air_b,
+                                          .new_state = water_b})};
+            expect(after_registry.has_value() &&
+                   parse_block_update_state(*after_registry) == 2U);
+
+            // Replace the tables object at the same address with different
+            // vanilla ids; identity changes even though pointer and counters do
+            // not.
+            auto replaced{data::vanilla_tables::open(tables_b_bytes, false)};
+            expect(replaced.has_value());
+            if (!replaced) {
+                return;
+            }
+            const auto identity_before{tables->identity()};
+            *tables = std::move(*replaced);
+            expect(tables->identity() != identity_before);
+            expect(server::prepare_chunk_encode_tables(source) ==
+                   world_a.registry().size());
+            const auto after_tables{server::encode_block_update(
+                source, sim::block_change{.pos = {0, 0, 0},
+                                          .old_state = air_b,
+                                          .new_state = water_b})};
+            expect(after_tables.has_value() &&
+                   parse_block_update_state(*after_tables) == 8U);
         };
 };
 

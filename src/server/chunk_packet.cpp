@@ -27,6 +27,31 @@
 #include <fmt/format.h>
 
 namespace refrain::server {
+
+chunk_packet_source::~chunk_packet_source() = default;
+
+/// Wire encoding of one runtime block state, resolved once when the state id
+/// is entered into the dense encode table.
+struct chunk_state_encoding {
+    std::uint32_t vanilla_id{0};
+    bool fluid{false};
+};
+
+/// Dense cache indexed by runtime `sim::block_state_id`. Readers load one
+/// immutable snapshot; a growing registry publishes a replacement snapshot
+/// instead of mutating the one readers hold.
+struct chunk_encode_table {
+    const sim::block_registry *registry{nullptr};
+    const data::vanilla_tables *tables{nullptr};
+    std::uint64_t registry_generation{0};
+    std::uint64_t tables_identity{0};
+    std::size_t built_states{0};
+    std::uint32_t max_vanilla_id{0};
+    std::mutex mutex{};
+    std::atomic<std::shared_ptr<const std::vector<chunk_state_encoding>>>
+        states{std::make_shared<const std::vector<chunk_state_encoding>>()};
+};
+
 namespace {
 
 namespace play_cb = ::refrain::protocol::current::play::clientbound;
@@ -323,14 +348,17 @@ void write_light_data(std::vector<std::byte> &packet, const light_data &light) {
 /// Resolve the dense encoding table for the source's registry and content
 /// tables. The registry assigns state ids in append-only order, so an existing
 /// snapshot stays valid while new ids are appended; a different registry or
-/// table container rebuilds the snapshot from scratch.
+/// table container rebuilds the snapshot from scratch. Generations and content
+/// identities catch replacements at the same address as well.
 [[nodiscard]] auto acquire_encode_tables(const chunk_packet_source &source)
     -> encode_tables_view {
     const auto *registry{source.world == nullptr ? nullptr
                                                  : source.world->registry()};
     const auto *tables{source.tables};
     if (registry == nullptr || tables == nullptr) {
-        return {};
+        static const auto empty{
+            std::make_shared<const std::vector<chunk_state_encoding>>()};
+        return encode_tables_view{.states = empty, .max_vanilla_id = 0};
     }
     static std::mutex init_mutex{};
     std::shared_ptr<chunk_encode_table> table{};
@@ -343,8 +371,12 @@ void write_light_data(std::vector<std::byte> &packet, const light_data &light) {
         }
     }
     const auto current_size{registry->size()};
+    const auto generation{registry->generation()};
+    const auto identity{tables->identity()};
     const std::unique_lock lock{table->mutex};
-    const bool rebuild{table->registry != registry || table->tables != tables};
+    const bool rebuild{table->registry != registry || table->tables != tables ||
+                       table->registry_generation != generation ||
+                       table->tables_identity != identity};
     if (rebuild || table->built_states < current_size) {
         auto next{std::make_shared<std::vector<chunk_state_encoding>>()};
         if (!rebuild) {
@@ -367,6 +399,8 @@ void write_light_data(std::vector<std::byte> &packet, const light_data &light) {
         }
         table->registry = registry;
         table->tables = tables;
+        table->registry_generation = generation;
+        table->tables_identity = identity;
         table->built_states = current_size;
         table->max_vanilla_id = max_id;
         std::shared_ptr<const std::vector<chunk_state_encoding>> published{
@@ -589,6 +623,16 @@ encoding_for(const std::vector<chunk_state_encoding> &encodings,
 auto prepare_chunk_encode_tables(const chunk_packet_source &source)
     -> std::size_t {
     return acquire_encode_tables(source).states->size();
+}
+
+auto prepared_chunk_encode_states(const chunk_packet_source &source)
+    -> std::size_t {
+    const auto table{source.encode_table};
+    if (table == nullptr) {
+        return 0;
+    }
+    const std::lock_guard lock{table->mutex};
+    return table->built_states;
 }
 
 auto encode_full_chunk(const chunk_packet_source &source, sim::chunk_pos pos)

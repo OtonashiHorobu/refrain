@@ -75,6 +75,11 @@ constexpr core::exception_diagnostic g_timer_exceptions{log_sim,
 
 } // namespace
 
+auto block_registry::next_generation() noexcept -> std::uint64_t {
+    static std::atomic<std::uint64_t> counter{1};
+    return counter.fetch_add(1, std::memory_order_relaxed);
+}
+
 block_registry::block_registry() {
     // Air is id 0 by contract; every unloaded/absent block returns it.
     (void)intern("minecraft:air");
@@ -84,6 +89,8 @@ block_registry::block_registry(block_registry &&other) noexcept {
     const std::unique_lock lock{other.mutex_};
     ids_ = std::move(other.ids_);
     keys_ = std::move(other.keys_);
+    generation_.store(next_generation(), std::memory_order_release);
+    other.generation_.store(next_generation(), std::memory_order_release);
 }
 
 auto block_registry::operator=(block_registry &&other) noexcept
@@ -94,6 +101,8 @@ auto block_registry::operator=(block_registry &&other) noexcept
     const std::scoped_lock lock{mutex_, other.mutex_};
     ids_ = std::move(other.ids_);
     keys_ = std::move(other.keys_);
+    generation_.store(next_generation(), std::memory_order_release);
+    other.generation_.store(next_generation(), std::memory_order_release);
     return *this;
 }
 
@@ -111,6 +120,7 @@ auto block_registry::intern(std::string key) -> block_state_id {
         keys_.pop_back();
         throw;
     }
+    generation_.store(next_generation(), std::memory_order_release);
     return id;
 }
 

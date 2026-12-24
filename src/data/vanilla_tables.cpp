@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -1073,6 +1074,8 @@ auto vanilla_tables::open(std::span<const std::byte> bytes, bool verify)
 
     vanilla_tables table;
     table.bytes_ = bytes;
+    static std::atomic<std::uint64_t> identity_counter{1};
+    table.identity_ = identity_counter.fetch_add(1, std::memory_order_relaxed);
     table.info_.version = version;
     table.info_.kind = vanilla_table_kind;
     table.info_.data_version = load_le<std::int32_t>(bytes, 12);

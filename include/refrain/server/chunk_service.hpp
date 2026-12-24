@@ -68,13 +68,13 @@ class chunk_service {
     /// drain budget's time source: production leaves it empty so the streamer
     /// reads the steady clock, and a test injects one so a forced expiry is a
     /// function of its inputs instead of the host's scheduling.
-    void attach(play_gateway &gateway, chunk_packet_source source,
+    void attach(play_gateway &gateway, const chunk_packet_source &source,
                 chunk_streamer::backlog_limits backlog,
                 chunk_streamer::budget_clock budget_clock = {});
 
     /// Same, with the default limits; delegating keeps the nested type out of a
     /// default argument.
-    void attach(play_gateway &gateway, chunk_packet_source source) {
+    void attach(play_gateway &gateway, const chunk_packet_source &source) {
         attach(gateway, source, chunk_streamer::backlog_limits{});
     }
 

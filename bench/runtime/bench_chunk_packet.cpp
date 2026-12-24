@@ -19,6 +19,11 @@
 //
 // Numbers measured on a machine that is also compiling or serving are
 // indicative only; compare runs from the same idle benchmark host.
+//
+// To compare an encoder change, run the same command on the base tree with
+// only this benchmark source and its CMake target registration applied, then
+// on the changed tree. Both legs hash the encoded packet bodies outside the
+// timed region, so equal `chunk_digest` values prove byte-identical output.
 
 #include <refrain/core/io.hpp>
 #include <refrain/data/vanilla.hpp>
@@ -212,11 +217,17 @@ struct pass_result {
     std::uint64_t digest{14695981039346656037ULL};
     std::size_t bytes{0};
     double wall_ms{0.0};
+    double digest_ms{0.0};
 };
 
+/// Time only `encode_full_chunk` (plus moving each result into a reusable
+/// buffer); digest the encoded bytes afterwards so hashing does not dilute the
+/// reported encode cost.
 [[nodiscard]] auto encode_pass(const server::chunk_packet_source &source,
-                               std::span<const world::chunk_pos> positions)
+                               std::span<const world::chunk_pos> positions,
+                               std::vector<std::vector<std::byte>> &packets)
     -> pass_result {
+    packets.clear();
     const auto begin{clock_type::now()};
     pass_result result{};
     for (const auto position : positions) {
@@ -227,10 +238,15 @@ struct pass_result {
                        position.x, position.z, packet.error().message);
             std::abort();
         }
-        result.digest = hash_bytes(result.digest, *packet);
         result.bytes += packet->size();
+        packets.push_back(std::move(*packet));
     }
     result.wall_ms = milliseconds(clock_type::now() - begin);
+    const auto digest_begin{clock_type::now()};
+    for (const auto &packet : packets) {
+        result.digest = hash_bytes(result.digest, packet);
+    }
+    result.digest_ms = milliseconds(clock_type::now() - digest_begin);
     return result;
 }
 
@@ -299,10 +315,10 @@ void emit_pass(const emit_fn &emit, std::string_view scenario,
         "RESULT scenario={} repeat={} seed={} chunks={} tile={} "
         "tables_states={} registry_states={} chunk_digest={:016x} "
         "packet_bytes={} encode_ms={:.3f} encode_ms_per_column={:.4f} "
-        "encode_us_per_section={:.2f}",
+        "encode_us_per_section={:.2f} digest_ms={:.3f}",
         scenario, repeat_index, config.seed, column_count, config.tile_size,
         tables.state_count(), registry.size(), pass.digest, pass.bytes,
-        pass.wall_ms, per_column_ms, per_section_us));
+        pass.wall_ms, per_column_ms, per_section_us, pass.digest_ms));
 }
 
 } // namespace
@@ -419,11 +435,13 @@ auto main(int argc, char **argv) -> int {
 
     // One un-timed pass primes the encode tables and establishes the digest
     // that every timed pass must reproduce.
-    const auto warm{encode_pass(source, positions)};
+    std::vector<std::vector<std::byte>> packets{};
+    packets.reserve(positions.size());
+    const auto warm{encode_pass(source, positions, packets)};
     emit_pass(emit, "chunk_packet_warm", 0, config, *tables, owner.registry(),
               sections_per_column, positions.size(), warm);
     for (std::int32_t repeat{0}; repeat < config.repeat; ++repeat) {
-        const auto pass{encode_pass(source, positions)};
+        const auto pass{encode_pass(source, positions, packets)};
         if (pass.digest != warm.digest) {
             fmt::print(stderr,
                        "bench-chunk-packet: digest mismatch on repeat "
