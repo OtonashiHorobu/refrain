@@ -89,7 +89,16 @@ class block_registry {
 
     [[nodiscard]] auto size() const -> std::size_t;
 
+    /// Identity bumped whenever the registry is rebuilt or moves into a new
+    /// owner. Caches keyed on the registry address use it to detect replacement
+    /// at the same address without walking every key.
+    [[nodiscard]] auto generation() const noexcept -> std::uint64_t {
+        return generation_.load(std::memory_order_acquire);
+    }
+
   private:
+    [[nodiscard]] static auto next_generation() noexcept -> std::uint64_t;
+
     struct transparent_hash {
         using is_transparent = void;
         [[nodiscard]] auto operator()(std::string_view value) const noexcept
@@ -107,6 +116,7 @@ class block_registry {
         ids_{};
     std::deque<std::string> keys_{};
     mutable std::shared_mutex mutex_{};
+    std::atomic<std::uint64_t> generation_{0};
 };
 
 /// One entity a loaded column carries, with the runtime id it was spawned

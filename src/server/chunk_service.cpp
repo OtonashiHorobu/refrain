@@ -7,6 +7,7 @@
 #include <refrain/core/io.hpp>
 #include <refrain/core/log.hpp>
 #include <refrain/core/time.hpp>
+#include <refrain/server/chunk_packet.hpp>
 
 #include <algorithm>
 #include <array>
@@ -93,9 +94,13 @@ void chunk_service::set_entity_source(
     }
 }
 
-void chunk_service::attach(play_gateway &gateway, chunk_packet_source source,
+void chunk_service::attach(play_gateway &gateway,
+                           const chunk_packet_source &source,
                            chunk_streamer::backlog_limits backlog,
                            chunk_streamer::budget_clock budget_clock) {
+    // Build the dense state-id encoding table on the caller's source before
+    // copying it, so block updates and chunk sends share one cache.
+    (void)prepare_chunk_encode_tables(source);
     gateway_ = &gateway;
     source_ = source;
     backlog_ = backlog.clamped();

@@ -263,6 +263,10 @@ struct runtime_context {
     std::optional<refrain::data::item_tool_table> item_tools{};
     std::optional<refrain::world::level_projection> boot_projection{};
     refrain::server::chunk_service chunks{};
+    /// Shared packet encoding inputs for this run, including the dense
+    /// state-id table precomputed at content load and shared by chunk sends,
+    /// block updates and the chunk streamer.
+    refrain::server::chunk_packet_source packet_source{};
     std::optional<refrain::world::level_projection> projection{};
     refrain::net::game_mode initial_mode{};
     double spawn_x{};
@@ -466,6 +470,11 @@ open_world_and_tables([[maybe_unused]] runtime_context &rt,
             sim_level->set_block_light_table(std::move(light_table));
         }
     }
+    rt.packet_source = refrain::server::chunk_packet_source{
+        .world = &world,
+        .tables = rt.tables ? &*rt.tables : nullptr,
+    };
+    (void)refrain::server::prepare_chunk_encode_tables(rt.packet_source);
     // Block breaking reads the mining and tool records of the same content
     // container: the destroy time and tool rules of every block, and the
     // family, harvest level and durability of every tool item.
@@ -658,7 +667,9 @@ void load_registries([[maybe_unused]] runtime_context &rt,
                      loaded_registries.error().message);
     } else {
         rt.registries = std::move(*loaded_registries);
+        rt.packet_source.registries = &*rt.registries;
     }
+    (void)refrain::server::prepare_chunk_encode_tables(rt.packet_source);
 }
 
 void initialize_mod_lifecycle(
@@ -1057,14 +1068,10 @@ void configure_mining_service(
                                 return;
                             }
                             auto body{refrain::server::encode_block_update(
-                                refrain::server::chunk_packet_source{
-                                    .world = &world,
-                                    .tables = &*rt.tables,
-                                    .registries = &*rt.registries},
-                                refrain::sim::block_change{.pos = pos,
-                                                           .old_state = state,
-                                                           .new_state =
-                                                               state})};
+                                rt.packet_source, refrain::sim::block_change{
+                                                      .pos = pos,
+                                                      .old_state = state,
+                                                      .new_state = state})};
                             if (!body) {
                                 log_net.warn(
                                     "failed to encode the block update for "
@@ -1815,13 +1822,9 @@ void configure_chunk_streaming_wiring(
                             "{} bytes in total",
                             chunk_limits.max_connection_bytes,
                             chunk_limits.max_total_bytes);
-            rt.chunks.attach(rt.gateway,
-                             refrain::server::chunk_packet_source{
-                                 .world = &world,
-                                 .tables = &*rt.tables,
-                                 .registries = &*rt.registries,
-                             },
-                             chunk_limits);
+            (void)refrain::server::prepare_chunk_encode_tables(
+                rt.packet_source);
+            rt.chunks.attach(rt.gateway, rt.packet_source, chunk_limits);
         }
 
         // Generated entities follow the column that carries them: the streamer
