@@ -500,6 +500,10 @@ class curl_transport final : public http_transport {
             return std::unexpected{make_auth_error(
                 auth_error::unsupported, "libcurl could not initialize")};
         }
+        if (auto valid{detail::validate_curl_timeout(request.timeout, 60'000L)};
+            !valid) {
+            return std::unexpected{setup_error(valid.error())};
+        }
 
         detail::curl_header_list headers;
         for (const auto &header : request.headers) {

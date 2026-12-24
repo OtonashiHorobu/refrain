@@ -59,11 +59,14 @@ suite curl_client_tests = [] {
 
     "curl/client shared validation rejects insecure URLs and deadlines"_test =
         [] {
-            const std::array<std::string_view, 7> insecure_urls{
+            const std::array<std::string_view, 10> insecure_urls{
                 "",
                 "http://example.test",
                 "ftp://example.test",
                 "https://",
+                "https:///path",
+                "https://?x=1",
+                "https://#frag",
                 "https://example.test/a\r\nHeader: value",
                 "https://exa mple.test",
                 std::string_view{"https://example.test/a\0b",
@@ -76,13 +79,20 @@ suite curl_client_tests = [] {
                 }
                 expect(valid.error().code ==
                        refrain::error_code::invalid_argument);
+                expect(valid.error().message.find("example.test") ==
+                       std::string::npos);
+                expect(valid.error().message.find('\r') == std::string::npos);
+                expect(valid.error().message.find('\n') == std::string::npos);
+                expect(valid.error().message.find('\0') == std::string::npos);
             }
             expect(static_cast<bool>(
                 net::detail::validate_https_url("https://example.test/a?b=1")));
 
             for (const auto timeout :
                  {std::chrono::milliseconds{0}, std::chrono::milliseconds{-1},
-                  std::chrono::milliseconds{3'600'001}}) {
+                  std::chrono::milliseconds{3'600'001},
+                  std::chrono::milliseconds{1LL << 31},
+                  std::chrono::milliseconds{1LL << 32}}) {
                 expect(
                     !net::detail::validate_curl_timeout(timeout, 3'600'000L));
             }
@@ -110,8 +120,8 @@ suite curl_client_tests = [] {
             net::detail::configure_curl_handle(*handle, setup)));
 
         for (const std::string_view insecure :
-             {"http://example.test", "https://",
-              "https://example.test/a\r\nX: y"}) {
+             {"http://example.test", "https://", "https:///path",
+              "https://?x=1", "https://example.test/a\r\nX: y"}) {
             setup.url = insecure;
             const auto configured{
                 net::detail::configure_curl_handle(*handle, setup)};
@@ -120,8 +130,12 @@ suite curl_client_tests = [] {
                    refrain::error_code::invalid_argument);
         }
         setup.url = "https://example.test/file";
-        setup.timeout = std::chrono::milliseconds{0};
-        expect(!net::detail::configure_curl_handle(*handle, setup));
+        for (const auto timeout : {std::chrono::milliseconds{0},
+                                   std::chrono::milliseconds{1LL << 31},
+                                   std::chrono::milliseconds{1LL << 32}}) {
+            setup.timeout = timeout;
+            expect(!net::detail::configure_curl_handle(*handle, setup));
+        }
         setup.timeout = std::chrono::milliseconds{1000};
         setup.write = nullptr;
         expect(!net::detail::configure_curl_handle(*handle, setup));
@@ -143,9 +157,12 @@ suite curl_client_tests = [] {
                 return;
             }
             discard_sink sink;
-            const std::array<std::string_view, 4> insecure_urls{
+            const std::array<std::string_view, 6> insecure_urls{
                 "http://example.test/session/minecraft/hasJoined",
-                "ftp://example.test/version.json", "https://",
+                "ftp://example.test/version.json",
+                "https://",
+                "https:///path",
+                "https://?x=1",
                 "https://example.test/a\r\nHeader: value"};
             for (const auto url : insecure_urls) {
                 auto auth_request{valid_auth_request()};
@@ -154,6 +171,10 @@ suite curl_client_tests = [] {
                 expect(!auth_result) << "auth accepted '" << url << "'";
                 expect(auth_result.error().code ==
                        refrain::error_code::invalid_argument);
+                expect(auth_result.error().message.find("example.test") ==
+                       std::string::npos);
+                expect(auth_result.error().message.find('\r') ==
+                       std::string::npos);
 
                 expect(!(*download)->fetch_text(
                     url, 1024, std::chrono::milliseconds{1000}));
@@ -164,7 +185,10 @@ suite curl_client_tests = [] {
 
             for (const auto timeout :
                  {std::chrono::milliseconds{0}, std::chrono::milliseconds{-5},
-                  std::chrono::milliseconds{3'600'001}}) {
+                  std::chrono::milliseconds{60'001},
+                  std::chrono::milliseconds{3'600'001},
+                  std::chrono::milliseconds{1LL << 31},
+                  std::chrono::milliseconds{1LL << 32}}) {
                 auto auth_request{valid_auth_request()};
                 auth_request.timeout = timeout;
                 const auto auth_result{(*auth)->send(auth_request)};

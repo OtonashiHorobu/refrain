@@ -10,7 +10,6 @@
 #include <curl/curl.h>
 #endif
 
-#include <cctype>
 #include <chrono>
 #include <cstddef>
 #include <memory>
@@ -23,8 +22,16 @@ namespace refrain::net::detail {
 
 namespace {
 
-#if REFRAIN_WITH_CURL
+[[nodiscard]] auto invalid(std::string_view detail) -> error {
+    return make_error(error_code::invalid_argument, detail);
+}
 
+[[nodiscard]] auto is_control_or_space(char character) noexcept -> bool {
+    const auto value{static_cast<unsigned char>(character)};
+    return value <= 0x20U || value == 0x7FU;
+}
+
+#if REFRAIN_WITH_CURL
 struct slist_deleter {
     void operator()(curl_slist *list) const noexcept {
         if (list != nullptr) {
@@ -34,15 +41,6 @@ struct slist_deleter {
 };
 
 using owned_slist = std::unique_ptr<curl_slist, slist_deleter>;
-
-[[nodiscard]] auto invalid(std::string_view detail) -> error {
-    return make_error(error_code::invalid_argument, detail);
-}
-
-[[nodiscard]] auto is_control_or_space(char character) noexcept -> bool {
-    const auto value{static_cast<unsigned char>(character)};
-    return value <= 0x20U || value == 0x7FU;
-}
 
 #endif // REFRAIN_WITH_CURL
 
@@ -124,7 +122,8 @@ auto curl_header_list::append(std::string_view line) -> status {
     return status_ok();
 #else
     (void)line;
-    return std::unexpected{unavailable("libcurl support is not compiled in")};
+    return std::unexpected{make_error(error_code::unsupported,
+                                      "libcurl support is not compiled in")};
 #endif
 }
 
@@ -168,13 +167,21 @@ auto make_curl_handle() -> result<curl_handle> {
 auto validate_https_url(std::string_view url) -> status {
     constexpr std::string_view scheme{"https://"};
     if (!url.starts_with(scheme) || url.size() == scheme.size()) {
-        return std::unexpected{
-            invalid(fmt::format("url '{}' must use https", url))};
+        return std::unexpected{invalid("url must use https")};
+    }
+    // Error messages stay generic: request URLs can identify a player and may
+    // contain control bytes supplied by an untrusted caller.
+    const auto authority_end{url.find_first_of("/?#", scheme.size())};
+    const auto authority_size{
+        (authority_end == std::string_view::npos ? url.size() : authority_end) -
+        scheme.size()};
+    if (authority_size == 0) {
+        return std::unexpected{invalid("url has no host")};
     }
     for (const char character : url) {
         if (is_control_or_space(character)) {
-            return std::unexpected{invalid(
-                fmt::format("url '{}' contains an invalid character", url))};
+            return std::unexpected{
+                invalid("url contains an invalid character")};
         }
     }
     return status_ok();
@@ -182,7 +189,10 @@ auto validate_https_url(std::string_view url) -> status {
 
 auto validate_curl_timeout(std::chrono::milliseconds timeout, long max_ms)
     -> status {
-    if (timeout.count() < 1 || static_cast<long>(timeout.count()) > max_ms) {
+    // Compare in the wider duration representation so a 32-bit `long` on
+    // Windows cannot wrap a large timeout into a valid small value.
+    if (timeout.count() < 1 ||
+        timeout.count() > static_cast<std::chrono::milliseconds::rep>(max_ms)) {
         return std::unexpected{
             invalid(fmt::format("request timeout must be 1..{} ms", max_ms))};
     }
@@ -222,6 +232,7 @@ auto configure_curl_handle(curl_handle &handle, const curl_request_setup &setup)
     };
     const auto &policy{curl_policy()};
     const std::string url_text{setup.url};
+    // Validation above bounds the value before narrowing to `long`.
     const auto timeout_ms{static_cast<long>(setup.timeout.count())};
     const bool configured{
         set(CURLOPT_URL, url_text.c_str()) &&

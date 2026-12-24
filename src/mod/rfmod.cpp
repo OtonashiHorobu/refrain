@@ -136,6 +136,20 @@ struct tar_buffer {
     std::vector<std::byte> bytes{};
 };
 
+/// Marks an opened libarchive writer as failed unless the caller closes it
+/// successfully, so an error return never flushes end-of-archive blocks through
+/// the write callback on its way out of scope.
+struct writer_abort_guard {
+    archive *handle{nullptr};
+    bool committed{false};
+
+    ~writer_abort_guard() {
+        if (!committed && handle != nullptr) {
+            (void)archive_write_fail(handle);
+        }
+    }
+};
+
 [[nodiscard]] auto tar_write_callback(archive *, void *userdata,
                                       const void *data, std::size_t size)
     -> la_ssize_t {
@@ -248,6 +262,9 @@ struct tar_buffer {
         }
     }
 
+    // `buffer` must outlive `writer`: destroying an opened writer calls
+    // archive_write_free(), which can flush end blocks through the callback.
+    tar_buffer buffer;
     archive_writer writer;
     if (writer.get() == nullptr) {
         return std::unexpected{
@@ -263,13 +280,13 @@ struct tar_buffer {
             tar_write_failure(writer.get(), "cannot configure the tar writer",
                               error_code::io_error)};
     }
-    tar_buffer buffer;
     if (archive_write_open2(writer.get(), &buffer, &tar_open_callback,
                             &tar_write_callback, &tar_close_callback,
                             nullptr) != ARCHIVE_OK) {
         return std::unexpected{tar_write_failure(
             writer.get(), "cannot open the tar writer", error_code::io_error)};
     }
+    writer_abort_guard abort_guard{writer.get()};
 
     for (const auto *input : ordered) {
         archive_entry *entry{archive_entry_new()};
@@ -325,6 +342,7 @@ struct tar_buffer {
         return std::unexpected{tar_write_failure(
             writer.get(), "cannot close the tar writer", error_code::io_error)};
     }
+    abort_guard.committed = true;
     if (buffer.bytes.size() < tar_end_blocks * tar_header_size ||
         !all_zero(std::span<const std::byte>{buffer.bytes}.last(
             tar_end_blocks * tar_header_size))) {

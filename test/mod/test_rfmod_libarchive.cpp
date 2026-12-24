@@ -129,6 +129,23 @@ suite rfmod_libarchive_tests = [] {
         expect(!mod::build_rfmod(too_long_total.view()));
     };
 
+    "rfmod/writer aborts cleanly when a later member exceeds ustar fields"_test =
+        [] {
+            // A valid entry is written before the overlong path fails, so the
+            // libarchive writer is in data state when the error return runs.
+            inputs_owner inputs;
+            inputs.add("assets/a.json", bytes_of("ok"))
+                .add("data/" + std::string(156, 'a') + "/x.json",
+                     bytes_of("x"));
+            const auto result{mod::build_rfmod(inputs.view())};
+            expect(!result);
+            if (result) {
+                return;
+            }
+            expect(result.error().code ==
+                   refrain::error_code::invalid_argument);
+        };
+
     "rfmod/writer roundtrips unicode and long-prefix paths"_test = [] {
         inputs_owner inputs;
         inputs.add("data/refrain_test/lang/espa\u00b1ol.json", bytes_of("u"))
