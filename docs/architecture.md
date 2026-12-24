@@ -88,6 +88,23 @@ The composition epoch and a digest over its mod/provider generations are part
 of the audit record, so a run with hot changes can be distinguished from a
 static composition with the same mods.
 
+### Built-in server submods
+
+The headless server is a first-party static mod whose internal wiring is
+mounted as submods on the composition scope: console commands, session
+lifecycle observers, server-list and tab providers, world and entity broadcast
+wiring, chunk streaming and the command bridge. Each submod registers through
+reversible effects; its registrations return handles that the activation
+unwinds in reverse order when it stops, so a stopped or reloaded submod leaves
+no live listener, tick hook, schedule, provider slot, command or session
+observer behind.
+
+A provider replacement at an epoch commit stops the affected submods and their
+dependents in reverse activation order, unwinds their effects, then re-applies
+them in activation order with the refreshed service handles. A disposer that
+fails still lets the remaining effects unwind; the activation whose teardown
+failed becomes quarantined while unrelated activations keep running.
+
 ## Network
 
 The network stack is split along three contracts:

@@ -109,6 +109,14 @@ void chunk_service::attach(play_gateway &gateway, chunk_packet_source source,
     }
 }
 
+void chunk_service::detach() {
+    streamer_.reset();
+    gateway_ = nullptr;
+    source_ = {};
+    viewports_.clear();
+    prefetch_columns_.clear();
+}
+
 void chunk_service::tick(world_port &world,
                          const refrain::session::play_session &players,
                          refrain::session::chunk_tracker &views,

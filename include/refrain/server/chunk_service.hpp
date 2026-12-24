@@ -78,6 +78,12 @@ class chunk_service {
         attach(gateway, source, chunk_streamer::backlog_limits{});
     }
 
+    /// Detach the streamer and forget the gateway and encoder inputs. A
+    /// stopped streaming activation calls this from its disposer; the next
+    /// `attach()` installs a fresh streamer and the following tick rebuilds the
+    /// viewport pins from the current trackers.
+    void detach();
+
     /// Columns one tick may adopt from the generator. A finished tile of the
     /// production edge delivers 64 columns at once, and one adoption spends
     /// the column decode, its entity spawn and its initial light; the budget

@@ -122,10 +122,20 @@ auto activation::apply_impl(std::string_view config) -> refrain::status {
 }
 
 auto activation::stop() -> disposal_report {
+    if (state_ == activation_state::stopped ||
+        state_ == activation_state::quarantined) {
+        return {};
+    }
     set_state(activation_state::stopping);
     auto report{owner_.unwind_ids(effect_ids_)};
     effect_ids_.clear();
-    set_state(activation_state::stopped);
+    if (!report.ok()) {
+        // The remaining effects already unwound; leaving the failed one
+        // attributed to this activation lets a retry rebuild it from scratch.
+        quarantine(report.errors.front().message);
+    } else {
+        set_state(activation_state::stopped);
+    }
     return report;
 }
 
@@ -439,17 +449,31 @@ auto activation_manager::commit_epoch(std::uint64_t epoch) -> epoch_report {
     }
     // Stop transitive dependents in reverse topological order, unwinding their
     // effects LIFO before the providers they observe are replaced.
+    std::set<std::size_t> failed_stop{};
     for (auto it{affected->rbegin()}; it != affected->rend(); ++it) {
         auto &item{*activations_[*it]};
         auto disposal{item.stop()};
-        record(item, activation_state::stopped, "epoch rebuild");
-        report.stopped.emplace_back(item.id());
-        for (auto &failure : disposal.errors) {
-            report.errors.push_back(std::move(failure));
+        if (disposal.ok()) {
+            record(item, activation_state::stopped, "epoch rebuild");
+            report.stopped.emplace_back(item.id());
+        } else {
+            // A failed teardown quarantines the activation whose disposer
+            // failed; its dependents still rebuild with the new handles.
+            failed_stop.insert(*it);
+            record(item, activation_state::quarantined,
+                   disposal.errors.front().message);
+            report.quarantined.emplace_back(item.id());
+            report.published = false;
+            for (auto &failure : disposal.errors) {
+                report.errors.push_back(std::move(failure));
+            }
         }
     }
     // Re-apply in topological order with the new cached handles.
     for (const auto index : *affected) {
+        if (failed_stop.contains(index)) {
+            continue;
+        }
         auto &item{*activations_[index]};
         if (auto applied{run_apply(item, true)}; !applied) {
             report.errors.push_back(std::move(applied.error()));
@@ -483,6 +507,38 @@ auto activation_manager::retry_quarantined() -> refrain::status {
         }
     }
     return first;
+}
+
+auto activation_manager::stop(std::string_view id) -> disposal_report {
+    disposal_report report{};
+    if (auto checked{root_.check_affinity()}; !checked) {
+        report.errors.push_back(std::move(checked.error()));
+        return report;
+    }
+    const auto it{std::find_if(activations_.begin(), activations_.end(),
+                               [id](const std::unique_ptr<activation> &item) {
+                                   return item->id() == id;
+                               })};
+    if (it == activations_.end()) {
+        report.errors.push_back(refrain::make_error(
+            refrain::error_code::not_found,
+            fmt::format("activation: no submod '{}' declared", id)));
+        return report;
+    }
+    auto &item{**it};
+    const auto previous{item.state()};
+    if (previous == activation_state::stopped ||
+        previous == activation_state::quarantined) {
+        return report;
+    }
+    report = item.stop();
+    if (report.ok()) {
+        record(item, activation_state::stopped, "unloaded");
+    } else {
+        record(item, activation_state::quarantined,
+               report.errors.front().message);
+    }
+    return report;
 }
 
 auto activation_manager::order_snapshot() const -> std::string {
