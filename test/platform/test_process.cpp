@@ -465,7 +465,7 @@ suite<"platform/process"> process_tests = [] {
                                 _S_IREAD | _S_IWRITE)};
         expect(file >= 0);
         if (file >= 0) {
-            expect(::_dup2(file, ::_fileno(stdout)) == ::_fileno(stdout));
+            expect(::_dup2(file, ::_fileno(stdout)) == 0);
             (void)::_close(file);
         }
         std::fflush(nullptr);
@@ -473,7 +473,7 @@ suite<"platform/process"> process_tests = [] {
         const auto width{refrain::platform::stdout_terminal_width()};
         std::fflush(nullptr);
         if (saved >= 0) {
-            expect(::_dup2(saved, ::_fileno(stdout)) == ::_fileno(stdout));
+            expect(::_dup2(saved, ::_fileno(stdout)) == 0);
             (void)::_close(saved);
         }
         expect(!terminal);
