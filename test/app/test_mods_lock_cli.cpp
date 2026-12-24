@@ -177,6 +177,82 @@ const suite mods_lock_cli_tests = [] {
         expect(!fs::exists(scratch.path() / "opt-out.lock"));
     };
 
+    "tools CLI: disabled gamepack rejects explicit mod inputs"_test = [] {
+        test_support::scratch_directory scratch{};
+        const auto store{scratch.path() / "store"};
+        std::error_code error;
+        expect(fs::create_directories(store / "mods", error));
+        expect(!error);
+        auto text{io::read_text(source_path("gamepack/gamepack.toml"))};
+        expect(text.has_value());
+        if (!text) {
+            return;
+        }
+        constexpr std::string_view scan_on{"auto_scan = true"};
+        const auto at{text->find(scan_on)};
+        expect(at != std::string::npos);
+        if (at == std::string::npos) {
+            return;
+        }
+        text->replace(at, scan_on.size(), "auto_scan = false");
+        const auto gamepack{scratch.path() / "pinned-gamepack.toml"};
+        expect(io::write_text(gamepack.string(), *text).has_value());
+
+        // Without --no-auto-scan the gamepack policy itself disables
+        // discovery, so explicit mod inputs remain usage errors.
+        auto tools{run_cli(
+            "refrain-tools",
+            {"mods", "lock", "-g", gamepack.string(), "--mods", store.string()},
+            scratch.path())};
+        expect(tools.has_value() && tools->exit_code == 2);
+        if (tools) {
+            expect(tools->err.find("require auto_scan") != std::string::npos);
+        }
+        auto server{run_cli("refrain-server",
+                            {"--gamepack", gamepack.string(), "--mods",
+                             store.string(), "--check"},
+                            scratch.path())};
+        expect(server.has_value() && server->exit_code == 2);
+        if (server) {
+            expect(server->err.find("require auto_scan") != std::string::npos);
+        }
+        auto combined{run_cli("refrain-tools",
+                              {"mods", "lock", "-g", gamepack.string(),
+                               "--no-auto-scan", "--mods", store.string()},
+                              scratch.path())};
+        expect(combined.has_value() && combined->exit_code == 2);
+        if (combined) {
+            expect(combined->err.find("require auto_scan") !=
+                   std::string::npos);
+        }
+    };
+
+    "tools CLI: an unreadable gamepack reports its error before the opt-out "
+    "check"_test = [] {
+        test_support::scratch_directory scratch{};
+        const auto store{scratch.path() / "store"};
+        const auto gamepack{scratch.path() / "absent-gamepack.toml"};
+        std::error_code error;
+        expect(fs::create_directories(store / "mods", error));
+        expect(!error);
+
+        auto server{run_cli("refrain-server",
+                            {"--gamepack", gamepack.string(), "--mods",
+                             store.string(), "--check"},
+                            scratch.path())};
+        auto tools{run_cli(
+            "refrain-tools",
+            {"mods", "lock", "-g", gamepack.string(), "--mods", store.string()},
+            scratch.path())};
+        expect(server.has_value() && server->exit_code == 1);
+        expect(tools.has_value() && tools->exit_code == 1);
+        if (server && tools) {
+            expect(server->err.find("io_error") != std::string::npos);
+            expect(tools->err.find("io_error") != std::string::npos);
+            expect(tools->err.find("require auto_scan") == std::string::npos);
+        }
+    };
+
     "tools CLI: an explicit --mods root without mods/ exits 2"_test = [] {
         test_support::scratch_directory scratch{};
         std::error_code error;

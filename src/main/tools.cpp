@@ -891,7 +891,9 @@ int main(int argc, char **argv) {
             const bool effective_auto_scan{
                 mods_lock.force_auto_scan ||
                 (spec && (*spec).auto_scan && !mods_lock.no_auto_scan)};
-            if (!effective_auto_scan && explicit_mod_inputs) {
+            // An invalid gamepack is reported by `run_mods_lock` first, as on
+            // the server, instead of being masked by a usage error.
+            if (spec && !effective_auto_scan && explicit_mod_inputs) {
                 fmt::println(stderr,
                              "refrain-tools: --mods/--lock/--write require "
                              "auto_scan (enable with --auto-scan or gamepack "
