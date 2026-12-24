@@ -16,6 +16,7 @@
 #include <refrain/mod/static_mod.hpp>
 #include <refrain/platform/dynamic_library.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -548,6 +549,13 @@ class host {
         return services_;
     }
 
+    /// True when `service` is a first-party service or has a live custom
+    /// contract declaration in the committed composition. Custom service
+    /// queries fail closed once the declaring mod leaves the composition, even
+    /// if a trusted provider's slot were still reachable.
+    [[nodiscard]] auto
+    has_live_contract_definition(std::string_view service) const -> bool;
+
     /// Mod currently being loaded (empty outside `load()`).
     [[nodiscard]] auto current_mod() const noexcept -> std::string_view {
         return current_mod_;
@@ -651,6 +659,16 @@ class host {
     /// required range inside the owner's compatible range. Errors name both
     /// mods and both versions.
     [[nodiscard]] auto verify_contract_composition() const -> status;
+
+    /// Effective mod set of the composition being published: during a hot
+    /// epoch the staged generations replace their committed ids, otherwise the
+    /// committed list is the whole composition.
+    [[nodiscard]] auto effective_mods() const
+        -> std::vector<const loaded_mod *>;
+
+    /// Publish the custom contract service ids of `contract_definitions_` to
+    /// the atomic snapshot read by query paths.
+    void publish_declared_custom_services();
 
     /// Project a composition's provider selection onto the per-mod slot map
     /// the factory permission checks and the plan verification use. Fails with
@@ -973,11 +991,18 @@ class host {
     /// with the reason to report to the loader after the commit.
     std::vector<loaded_mod> staged_retire_mods_{};
     std::vector<std::pair<std::string, unload_reason>> staged_retire_reasons_{};
-    /// Chain wrapper slots the staged composition stops declaring while their
-    /// package stays loaded. They are retired at the commit like the slots of a
-    /// retiring generation, so the composed chain never keeps calling a
-    /// provider the plan no longer declares.
-    std::vector<provided_slot> staged_retired_chain_slots_{};
+    /// Chain wrapper slots the staged composition stops declaring and custom
+    /// service slots whose declaration is gone, while their package stays
+    /// loaded. They are retired at the commit like the slots of a retiring
+    /// generation, so no query can reach a provider the committed composition
+    /// no longer declares and authorizes.
+    std::vector<provided_slot> staged_retired_extra_slots_{};
+    /// Custom contract service ids declared by the committed mod set, published
+    /// atomically so queries on other threads can fail closed without taking
+    /// the lifecycle mutex.
+    std::atomic<std::shared_ptr<const std::set<std::string>>>
+        declared_custom_services_{
+            std::make_shared<const std::set<std::string>>()};
     /// Bounded drain wait the staged change requested.
     std::chrono::milliseconds staged_drain_timeout_{default_drain_timeout};
     /// Registry slots the current mod factory activated.

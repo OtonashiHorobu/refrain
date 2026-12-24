@@ -193,6 +193,12 @@ auto host_context::query_service(std::string_view service,
         return std::unexpected{refrain::make_error(
             refrain::error_code::invalid_argument, "service name is empty")};
     }
+    if (!owner_.has_live_contract_definition(service)) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::not_found,
+            "custom service '" + std::string{service} +
+                "' has no live declaration in the committed composition")};
+    }
     auto active{owner_.services().query(service, instance)};
     if (!active) {
         return std::unexpected{std::move(active.error())};
@@ -206,6 +212,12 @@ auto host_context::query_service_handle(std::string_view service,
     if (service.empty()) {
         return std::unexpected{refrain::make_error(
             refrain::error_code::invalid_argument, "service name is empty")};
+    }
+    if (!owner_.has_live_contract_definition(service)) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::not_found,
+            "custom service '" + std::string{service} +
+                "' has no live declaration in the committed composition")};
     }
     const auto &registry{owner_.services()};
     refrain::host::core::provider_handle handle{};
@@ -250,6 +262,12 @@ auto host_context::validate_handle(std::string_view service,
     if (service.empty()) {
         return std::unexpected{refrain::make_error(
             refrain::error_code::invalid_argument, "service name is empty")};
+    }
+    if (!owner_.has_live_contract_definition(service)) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::stale,
+            "custom service '" + std::string{service} +
+                "' has no live declaration in the committed composition")};
     }
     const auto &registry{owner_.services()};
     if (registry.is_sealed(service)) {
