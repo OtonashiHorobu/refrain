@@ -12,11 +12,14 @@
 #include <asio/ip/tcp.hpp>
 #include <asio/post.hpp>
 #include <asio/read.hpp>
+#include <asio/steady_timer.hpp>
 #include <asio/strand.hpp>
 #include <asio/write.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -35,9 +38,54 @@ namespace {
 
 using tcp = asio::ip::tcp;
 
+constexpr auto initial_accept_backoff{std::chrono::milliseconds{10}};
+constexpr auto max_accept_backoff{std::chrono::milliseconds{1000}};
+constexpr auto accept_error_report_interval{std::chrono::seconds{5}};
+
 [[nodiscard]] auto transport_failure(std::string_view message) -> error {
     return make_error(error_code::io_error, message);
 }
+
+} // namespace
+
+namespace detail {
+
+/// Accept-path fault counters used by deterministic backoff tests. Production
+/// leaves `pending_failures` at zero so accept errors come only from Asio.
+struct accept_fault_control {
+    std::atomic<int> pending_failures{0};
+    std::atomic<int> error_value{0};
+    std::atomic<bool> armed{false};
+    std::atomic<std::uint64_t> attempts{0};
+    std::atomic<std::uint64_t> backoff_waits{0};
+};
+
+[[nodiscard]] auto accept_fault_control_state() noexcept
+    -> accept_fault_control & {
+    static accept_fault_control state{};
+    return state;
+}
+
+void set_accept_failures(int count, int error_value) noexcept {
+    auto &state{accept_fault_control_state()};
+    state.error_value.store(error_value, std::memory_order_relaxed);
+    state.pending_failures.store(count, std::memory_order_relaxed);
+    state.armed.store(count > 0, std::memory_order_release);
+}
+
+[[nodiscard]] auto accept_attempt_count() noexcept -> std::uint64_t {
+    return accept_fault_control_state().attempts.load(
+        std::memory_order_relaxed);
+}
+
+[[nodiscard]] auto accept_backoff_count() noexcept -> std::uint64_t {
+    return accept_fault_control_state().backoff_waits.load(
+        std::memory_order_acquire);
+}
+
+} // namespace detail
+
+namespace {
 
 class transport_impl final : public transport {
   public:
@@ -97,6 +145,8 @@ class transport_impl final : public transport {
     };
 
     void accept_next();
+    void handle_accept_error(const std::error_code &error);
+    void schedule_accept_backoff();
     void remove(std::uint64_t connection);
     [[nodiscard]] auto session_for(std::uint64_t connection) const
         -> std::shared_ptr<session>;
@@ -106,6 +156,11 @@ class transport_impl final : public transport {
 
     transport_handler handler_{};
     asio::io_context context_{};
+    /// Listener operations and accept backoff stay on this strand so a second
+    /// I/O thread cannot race session setup or close the acceptor mid-accept.
+    asio::strand<asio::io_context::executor_type> control_strand_{
+        asio::make_strand(context_)};
+    asio::steady_timer backoff_timer_{control_strand_};
     using work_guard =
         asio::executor_work_guard<asio::io_context::executor_type>;
     std::optional<work_guard> work_{};
@@ -129,11 +184,22 @@ class transport_impl final : public transport {
     std::atomic<std::size_t> write_queued_total_{0};
     std::vector<std::thread> threads_{};
     std::atomic<bool> stopping_{false};
+    /// Only the transport that claims an armed fault injection records its
+    /// accept attempts and injects errors, so unrelated transports cannot
+    /// disturb a backoff test.
+    bool fault_target_{false};
+    /// Current accept-error delay, growing exponentially up to
+    /// `max_accept_backoff` and reset after a successful accept.
+    std::chrono::milliseconds accept_backoff_{initial_accept_backoff};
+    std::optional<std::error_code> last_accept_error_{};
+    std::chrono::steady_clock::time_point last_accept_error_at_{};
 };
 
 transport_impl::transport_impl(transport_handler handler,
                                std::size_t io_threads)
     : handler_{std::move(handler)}, work_{asio::make_work_guard(context_)} {
+    auto &fault{detail::accept_fault_control_state()};
+    fault_target_ = fault.armed.exchange(false, std::memory_order_acq_rel);
     threads_.reserve(io_threads);
     try {
         for (std::size_t index{0}; index < io_threads; ++index) {
@@ -164,7 +230,7 @@ auto transport_impl::listen(const endpoint &bind) -> status {
             fmt::format("listener address '{}' is invalid: {}", bind.host,
                         error.message()))};
     }
-    auto acceptor{std::make_unique<tcp::acceptor>(context_)};
+    auto acceptor{std::make_unique<tcp::acceptor>(control_strand_)};
     const tcp::endpoint target{address, bind.port};
     acceptor->open(target.protocol(), error);
     if (error) {
@@ -193,29 +259,46 @@ auto transport_impl::listen(const endpoint &bind) -> status {
             fmt::format("listener endpoint failed: {}", error.message()))};
     }
     acceptor_ = std::move(acceptor);
-    accept_next();
+    asio::post(control_strand_, [this] { accept_next(); });
     return status_ok();
 }
 
 void transport_impl::accept_next() {
-    if (!acceptor_ || stopping_) {
+    if (!acceptor_ || stopping_.load(std::memory_order_acquire)) {
         return;
     }
-    acceptor_->async_accept(
-        [this](const std::error_code &error, tcp::socket socket) {
-            if (error) {
-                if (!stopping_ && handler_.on_error) {
-                    handler_.on_error(error.message());
-                }
-                if (!stopping_) {
-                    accept_next();
-                }
+    if (fault_target_) {
+        auto &fault{detail::accept_fault_control_state()};
+        fault.attempts.fetch_add(1, std::memory_order_relaxed);
+        const int injected_error{
+            fault.error_value.load(std::memory_order_relaxed)};
+        if (injected_error != 0) {
+            int remaining{
+                fault.pending_failures.load(std::memory_order_relaxed)};
+            while (remaining > 0 &&
+                   !fault.pending_failures.compare_exchange_weak(
+                       remaining, remaining - 1, std::memory_order_relaxed)) {
+            }
+            if (remaining > 0) {
+                handle_accept_error(
+                    std::error_code{injected_error, std::generic_category()});
                 return;
             }
-            // The connection ceiling is enforced here, before a session owns
-            // the socket: an unauthenticated peer cannot make the process
-            // accumulate file descriptors or per-session read buffers past
-            // the configured bound.
+        }
+    }
+    acceptor_->async_accept(asio::bind_executor(
+        control_strand_,
+        [this](const std::error_code &error, tcp::socket socket) {
+            if (error) {
+                handle_accept_error(error);
+                return;
+            }
+            accept_backoff_ = initial_accept_backoff;
+            last_accept_error_.reset();
+            // The connection ceiling is enforced here, before a session
+            // owns the socket: an unauthenticated peer cannot make the
+            // process accumulate file descriptors or per-session read
+            // buffers past the configured bound.
             const auto limit{connection_limit_.load(std::memory_order_relaxed)};
             bool at_limit{false};
             if (limit != 0) {
@@ -225,24 +308,65 @@ void transport_impl::accept_next() {
             if (at_limit) {
                 std::error_code close_error{};
                 socket.close(close_error);
-                if (!stopping_) {
-                    accept_next();
+            } else {
+                const auto id{next_id_.fetch_add(1, std::memory_order_relaxed)};
+                auto connection{
+                    std::make_shared<session>(*this, id, std::move(socket))};
+                {
+                    const std::lock_guard lock{mutex_};
+                    sessions_.emplace(id, connection);
                 }
-                return;
+                // Session setup and all socket callbacks share the session
+                // strand, so `on_open` cannot race a reader created by
+                // another I/O thread.
+                asio::post(connection->strand, [this, connection] {
+                    if (stopping_.load(std::memory_order_acquire)) {
+                        return;
+                    }
+                    if (handler_.on_open) {
+                        handler_.on_open(connection->id);
+                    }
+                    connection->start();
+                });
             }
-            const auto id{next_id_.fetch_add(1, std::memory_order_relaxed)};
-            auto connection{
-                std::make_shared<session>(*this, id, std::move(socket))};
-            {
-                const std::lock_guard lock{mutex_};
-                sessions_.emplace(id, connection);
-            }
-            if (handler_.on_open) {
-                handler_.on_open(id);
-            }
-            connection->start();
             accept_next();
-        });
+        }));
+}
+
+void transport_impl::handle_accept_error(const std::error_code &error) {
+    if (stopping_.load(std::memory_order_acquire) ||
+        error == asio::error::operation_aborted) {
+        return;
+    }
+    // A persistent accept failure such as EMFILE must not flood the error
+    // hook: report a new code promptly, then at most once per interval.
+    const auto now{std::chrono::steady_clock::now()};
+    const bool should_report{
+        !last_accept_error_ || *last_accept_error_ != error ||
+        now - last_accept_error_at_ >= accept_error_report_interval};
+    if (should_report) {
+        last_accept_error_ = error;
+        last_accept_error_at_ = now;
+        if (handler_.on_error) {
+            handler_.on_error(error.message());
+        }
+    }
+    schedule_accept_backoff();
+}
+
+void transport_impl::schedule_accept_backoff() {
+    if (fault_target_) {
+        detail::accept_fault_control_state().backoff_waits.fetch_add(
+            1, std::memory_order_release);
+    }
+    backoff_timer_.expires_after(accept_backoff_);
+    accept_backoff_ = std::min(accept_backoff_ * 2, max_accept_backoff);
+    backoff_timer_.async_wait(asio::bind_executor(
+        control_strand_, [this](const std::error_code &error) {
+            if (!error && !stopping_.load(std::memory_order_acquire)) {
+                accept_next();
+            }
+        }));
 }
 
 auto transport_impl::connect(const endpoint &target) -> result<std::uint64_t> {
@@ -256,31 +380,34 @@ auto transport_impl::connect(const endpoint &target) -> result<std::uint64_t> {
     auto resolver{std::make_shared<tcp::resolver>(context_)};
     resolver->async_resolve(
         target.host, std::to_string(target.port),
-        [this, connection,
-         resolver](const std::error_code &error,
-                   const tcp::resolver::results_type &results) {
-            if (error) {
-                connection->finish(
-                    fmt::format("resolve failed: {}", error.message()));
-                return;
-            }
-            asio::async_connect(
-                connection->socket, results,
-                asio::bind_executor(
-                    connection->strand,
-                    [this, connection](const std::error_code &connect_error,
-                                       const tcp::endpoint & /*endpoint*/) {
-                        if (connect_error) {
-                            connection->finish(fmt::format(
-                                "connect failed: {}", connect_error.message()));
-                            return;
-                        }
-                        if (handler_.on_open) {
-                            handler_.on_open(connection->id);
-                        }
-                        connection->start();
-                    }));
-        });
+        asio::bind_executor(
+            connection->strand,
+            [this, connection,
+             resolver](const std::error_code &error,
+                       const tcp::resolver::results_type &results) {
+                if (error) {
+                    connection->finish(
+                        fmt::format("resolve failed: {}", error.message()));
+                    return;
+                }
+                asio::async_connect(
+                    connection->socket, results,
+                    asio::bind_executor(
+                        connection->strand,
+                        [this, connection](const std::error_code &connect_error,
+                                           const tcp::endpoint & /*endpoint*/) {
+                            if (connect_error) {
+                                connection->finish(
+                                    fmt::format("connect failed: {}",
+                                                connect_error.message()));
+                                return;
+                            }
+                            if (handler_.on_open) {
+                                handler_.on_open(connection->id);
+                            }
+                            connection->start();
+                        }));
+            }));
     return id;
 }
 
@@ -310,28 +437,33 @@ void transport_impl::close(std::uint64_t connection) {
 }
 
 void transport_impl::stop() noexcept {
-    if (stopping_) {
+    if (stopping_.exchange(true, std::memory_order_acq_rel)) {
         return;
     }
-    stopping_ = true;
-    asio::post(context_, [this] {
+    std::vector<std::shared_ptr<session>> connections{};
+    {
+        const std::lock_guard lock{mutex_};
+        connections.reserve(sessions_.size());
+        for (auto &[id, connection] : sessions_) {
+            connections.push_back(connection);
+            static_cast<void>(id);
+        }
+    }
+    asio::post(control_strand_, [this] {
         std::error_code error{};
+        static_cast<void>(backoff_timer_.cancel());
         if (acceptor_) {
             acceptor_->close(error);
             acceptor_.reset();
         }
-        std::vector<std::shared_ptr<session>> connections{};
-        {
-            const std::lock_guard lock{mutex_};
-            for (auto &[id, connection] : sessions_) {
-                connections.push_back(connection);
-                static_cast<void>(id);
-            }
-        }
-        for (auto &connection : connections) {
-            connection->finish("transport stopped");
-        }
     });
+    for (auto &connection : connections) {
+        auto strand{connection->strand};
+        asio::post(context_, asio::bind_executor(
+                                 strand, [target = std::move(connection)] {
+                                     target->finish("transport stopped");
+                                 }));
+    }
     work_.reset();
     context_.stop();
     for (auto &thread : threads_) {
