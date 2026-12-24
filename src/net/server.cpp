@@ -478,9 +478,10 @@ struct server::impl {
     };
     std::mutex login_attempt_mutex{};
     std::map<std::string, login_attempt_window> login_attempts{};
-    /// Serialises the duplicate-login decision together with the login
-    /// completion it guards, so two connections that complete one identity at
-    /// the same time cannot both survive.
+    /// Serialises a login completion from its duplicate decision through the
+    /// transition past the kick point. Held outside every shard and connection
+    /// mutex so two completions of one identity cannot each close the other and
+    /// leave neither in play.
     std::mutex duplicate_login_mutex{};
 
     [[nodiscard]] auto start() -> status;
@@ -527,12 +528,17 @@ struct server::impl {
     void send_login_disconnect(std::uint64_t id, std::string_view text);
     /// Disconnect one play connection with a clientbound play `disconnect`.
     void send_play_disconnect(std::uint64_t id, std::string_view text);
-    /// Close every other connection that owns `profile` or `name`. A login
-    /// that completes wins the identity; the older session receives a
+    /// Close every other connection that owns `profile` or `name`. The caller
+    /// must hold `duplicate_login_mutex`. A login that completes wins the
+    /// identity; the displaced session receives a state-appropriate
     /// duplicate-login disconnect first.
     void kick_duplicate_sessions(std::uint64_t id, uuid profile,
                                  std::string_view name);
     void send_login_hello(std::uint64_t id);
+    /// Complete one login and publish its identity. `duplicate_login_mutex`
+    /// stays held across the duplicate kick and the `login_finished` send, so
+    /// another completion cannot pass its closed check and then close this
+    /// connection.
     void complete_login(std::uint64_t id);
     void handle_login_key(std::uint64_t id, reader &in);
     void send_configuration(std::uint64_t id);
@@ -1426,7 +1432,6 @@ void server::impl::send_play_disconnect(std::uint64_t id,
 
 void server::impl::kick_duplicate_sessions(std::uint64_t id, uuid profile,
                                            std::string_view name) {
-    const std::lock_guard serial{duplicate_login_mutex};
     std::vector<std::uint64_t> duplicates;
     for (const auto &entry : connection_snapshot()) {
         if (entry.id == id ||
@@ -1434,6 +1439,12 @@ void server::impl::kick_duplicate_sessions(std::uint64_t id, uuid profile,
             continue;
         }
         const std::lock_guard lock{entry.handle->mutex};
+        // `closed` is published before the close path takes this mutex, so
+        // rechecking it here excludes a connection that began closing between
+        // the snapshot and the state read.
+        if (entry.handle->closed.load(std::memory_order_relaxed)) {
+            continue;
+        }
         const auto &data{entry.handle->data};
         if (data.name.empty()) {
             continue;
@@ -1448,14 +1459,52 @@ void server::impl::kick_duplicate_sessions(std::uint64_t id, uuid profile,
         }
     }
     for (const auto duplicate : duplicates) {
-        connection_state state{connection_state::handshake};
-        static_cast<void>(
-            with_connection(duplicate, [&state](connection_state_data &data) {
-                state = data.state;
-            }));
-        if (state == connection_state::play) {
-            send_play_disconnect(duplicate,
-                                 "You logged in from another location");
+        // The duplicate can be in login, configuration or play when it loses
+        // the identity. Send the disconnect that matches the state its codec
+        // currently expects, under the connection mutex so the state cannot
+        // change before the packet is queued.
+        if (const auto live{find_connection(duplicate)}) {
+            if (!live->closed.load(std::memory_order_acquire)) {
+                const std::lock_guard lock{live->mutex};
+                if (!live->closed.load(std::memory_order_relaxed)) {
+                    constexpr std::string_view reason{
+                        "You logged in from another location"};
+                    const auto send_body =
+                        [&](auto packet_id, const auto &packet, auto encoder) {
+                            if (auto body{encode_packet(packet_id, packet,
+                                                        encoder)}) {
+                                send_locked(*live, duplicate, *body);
+                            }
+                        };
+                    switch (live->data.state) {
+                    case connection_state::login:
+                        send_body(login_cb::login_disconnect::packet_id,
+                                  login_cb::login_disconnect{
+                                      .reason = fmt::format(
+                                          R"({{"text":"{}"}})", reason)},
+                                  login_cb::encode_login_disconnect);
+                        break;
+                    case connection_state::configuration:
+                        send_body(config_cb::disconnect::packet_id,
+                                  config_cb::disconnect{
+                                      .payload =
+                                          text_component{
+                                              .text = std::string{reason}}},
+                                  config_cb::encode_disconnect);
+                        break;
+                    case connection_state::play:
+                        send_body(play_cb::disconnect::packet_id,
+                                  play_cb::disconnect{
+                                      .payload =
+                                          text_component{
+                                              .text = std::string{reason}}},
+                                  play_cb::encode_disconnect);
+                        break;
+                    default:
+                        break;
+                    }
+                }
+            }
         }
         log_net.info("connection {} replaced by a new login of player {}",
                      duplicate, name);
@@ -1496,6 +1545,7 @@ void server::impl::send_login_hello(std::uint64_t id) {
 }
 
 void server::impl::complete_login(std::uint64_t id) {
+    const std::lock_guard serial{duplicate_login_mutex};
     const auto live{find_connection(id)};
     if (!live || live->closed.load(std::memory_order_acquire)) {
         return;

@@ -21,12 +21,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <barrier>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -107,17 +109,26 @@ class scripted_codec final : public net::protocol_codec {
                                    std::uint32_t &packet_id,
                                    std::span<const std::byte> &payload)
         -> refrain::result<bool> override {
-        const std::lock_guard lock{mutex_};
-        const auto found{queues_.find(connection)};
-        if (found == queues_.end() || found->second.empty()) {
-            return false;
+        std::function<void(std::uint64_t)> hook{};
+        {
+            const std::lock_guard lock{mutex_};
+            const auto found{queues_.find(connection)};
+            if (found == queues_.end() || found->second.empty()) {
+                return false;
+            }
+            auto &next{found->second.front()};
+            packet_id = next.first;
+            auto &buffer{current_[connection]};
+            buffer = std::move(next.second);
+            found->second.pop_front();
+            payload = buffer;
+            if (packet_id == login_sb::hello::packet_id && on_hello) {
+                hook = on_hello;
+            }
         }
-        auto &next{found->second.front()};
-        packet_id = next.first;
-        auto &buffer{current_[connection]};
-        buffer = std::move(next.second);
-        found->second.pop_front();
-        payload = buffer;
+        if (hook) {
+            hook(connection);
+        }
         return true;
     }
     [[nodiscard]] auto send_packet(std::uint64_t connection,
@@ -155,6 +166,10 @@ class scripted_codec final : public net::protocol_codec {
         const std::lock_guard lock{mutex_};
         queues_[connection].emplace_back(packet_id, std::move(payload));
     }
+
+    /// Called after a login hello body is dequeued and before the server acts
+    /// on it, outside the codec lock so two I/O threads can rendezvous there.
+    std::function<void(std::uint64_t)> on_hello{};
 
     [[nodiscard]] auto live(std::uint64_t connection) -> bool {
         const std::lock_guard lock{mutex_};
@@ -784,6 +799,19 @@ suite<"net/hardening"> server_hardening_tests = [] {
         expect(!test.codec->live(first));
         expect(test.codec->released(first) == 1);
         expect(test.codec->has_sent(first, play_cb::disconnect::packet_id));
+        const auto first_packets{test.codec->sent(first)};
+        const auto disconnect{
+            std::ranges::find_if(first_packets, [](const auto &packet) {
+                return packet.first == play_cb::disconnect::packet_id;
+            })};
+        expect(disconnect != first_packets.end());
+        if (disconnect != first_packets.end()) {
+            net::reader in{disconnect->second};
+            play_cb::disconnect payload{};
+            expect(static_cast<bool>(play_cb::decode_disconnect(in, payload)));
+            expect(payload.payload.text ==
+                   "You logged in from another location");
+        }
 
         // A different name is a different identity and both sessions stay.
         constexpr std::uint64_t third{92};
@@ -792,6 +820,131 @@ suite<"net/hardening"> server_hardening_tests = [] {
         expect(test.codec->live(second));
         expect(test.codec->live(third));
     };
+
+    "net/server serializes concurrent duplicate logins so one session survives"_test =
+        [] {
+            // Two I/O threads deliver a login hello for the same name together.
+            // The codec barrier holds both threads until each has decoded its
+            // hello, so the duplicate decision of one completion can race the
+            // other's transition past its closed check.
+            const auto disconnect_reason =
+                [](const std::vector<scripted_codec::packet> &packets)
+                -> std::string {
+                for (const auto &packet : packets) {
+                    if (packet.first == login_cb::login_disconnect::packet_id) {
+                        net::reader in{packet.second};
+                        login_cb::login_disconnect decoded{};
+                        if (static_cast<bool>(login_cb::decode_login_disconnect(
+                                in, decoded))) {
+                            return decoded.reason;
+                        }
+                    }
+                    if (packet.first == config_cb::disconnect::packet_id) {
+                        net::reader in{packet.second};
+                        config_cb::disconnect decoded{};
+                        if (static_cast<bool>(
+                                config_cb::decode_disconnect(in, decoded))) {
+                            return decoded.payload.text;
+                        }
+                    }
+                    if (packet.first == play_cb::disconnect::packet_id) {
+                        net::reader in{packet.second};
+                        play_cb::disconnect decoded{};
+                        if (static_cast<bool>(
+                                play_cb::decode_disconnect(in, decoded))) {
+                            return decoded.payload.text;
+                        }
+                    }
+                }
+                return {};
+            };
+            constexpr std::size_t rounds{16};
+            for (std::size_t round{0}; round < rounds; ++round) {
+                fixture test{};
+                expect(static_cast<bool>(test.running));
+                if (!test.running) {
+                    return;
+                }
+                constexpr std::uint64_t first{100};
+                constexpr std::uint64_t second{101};
+                std::barrier arrive{2};
+                for (const auto connection : {first, second}) {
+                    test.open(connection);
+                    handshake_sb::intention intention{};
+                    intention.protocol = 777;
+                    intention.host = "localhost";
+                    intention.port = 25565;
+                    intention.next = 2;
+                    test.feed(connection, handshake_sb::intention::packet_id,
+                              encode_payload(intention,
+                                             handshake_sb::encode_intention));
+                    login_sb::hello hello{};
+                    hello.name = "ConcurrentPlayer";
+                    test.codec->enqueue(
+                        connection, login_sb::hello::packet_id,
+                        encode_payload(hello, login_sb::encode_hello));
+                }
+                test.codec->on_hello = [&arrive](std::uint64_t) {
+                    arrive.arrive_and_wait();
+                };
+                std::thread first_thread{
+                    [&] { test.wire->handler.on_data(first, {}); }};
+                std::thread second_thread{
+                    [&] { test.wire->handler.on_data(second, {}); }};
+                first_thread.join();
+                second_thread.join();
+
+                const bool first_live{test.codec->live(first)};
+                const bool second_live{test.codec->live(second)};
+                expect(first_live != second_live);
+                if (first_live == second_live) {
+                    return;
+                }
+                const auto winner{first_live ? first : second};
+                const auto loser{first_live ? second : first};
+                expect(test.codec->released(winner) == 0);
+                expect(test.codec->released(loser) == 1);
+                expect(test.wire->close_calls() == 1);
+                expect(test.codec->has_sent(
+                    winner, login_cb::login_finished::packet_id));
+                expect(disconnect_reason(test.codec->sent(loser))
+                           .find("You logged in from another location") !=
+                       std::string::npos);
+
+                const auto expected_profile{
+                    net::offline_profile("ConcurrentPlayer")};
+                expect(static_cast<bool>(expected_profile));
+                if (!expected_profile) {
+                    return;
+                }
+                const auto winner_packets{test.codec->sent(winner)};
+                const auto finished{std::ranges::find_if(
+                    winner_packets, [](const auto &packet) {
+                        return packet.first ==
+                               login_cb::login_finished::packet_id;
+                    })};
+                expect(finished != winner_packets.end());
+                if (finished != winner_packets.end()) {
+                    net::reader in{finished->second};
+                    login_cb::login_finished decoded{};
+                    expect(static_cast<bool>(
+                        login_cb::decode_login_finished(in, decoded)));
+                    expect(decoded.name == "ConcurrentPlayer");
+                    expect(net::uuid::from_halves(decoded.profile_high,
+                                                  decoded.profile_low) ==
+                           expected_profile->id);
+                }
+
+                test.feed(winner, login_sb::login_acknowledged::packet_id, {});
+                test.feed(winner, config_sb::finish_configuration::packet_id,
+                          {});
+                expect(test.running->active_connections() ==
+                       std::vector<std::uint64_t>{winner});
+                expect(!test.codec->live(loser));
+                expect(test.codec->released(loser) == 1);
+                expect(test.codec->released(winner) == 0);
+            }
+        };
 
     "net/server answers a status request only when status replies are enabled"_test =
         [] {
