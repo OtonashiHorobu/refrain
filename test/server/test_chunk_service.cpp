@@ -539,6 +539,69 @@ suite<"server/chunk-service"> chunk_service_tests = [] {
             expect(requested.empty());
         };
 
+    "server/chunk detach releases viewport tickets and allows unload"_test =
+        [] {
+            test_support::scratch_directory scratch;
+            const auto path{(scratch.path() / "world").string()};
+            expect(static_cast<bool>(world::create_world(path, 7, "probe")));
+            auto opened{sim::world::open(path)};
+            expect(static_cast<bool>(opened));
+            if (!opened) {
+                return;
+            }
+            auto &runtime{*opened};
+            auto inserted{
+                runtime.insert_chunk(sim::chunk_pos{0, 0}, make_column())};
+            expect(static_cast<bool>(inserted))
+                << (inserted ? std::string{} : inserted.error().message);
+            const auto port{server::make_borrowed_world_port(runtime)};
+            recording_gateway gateway;
+            gateway.active = {1};
+            server::chunk_service service;
+            service.attach(
+                gateway, server::chunk_packet_source{.world = port.get()},
+                server::chunk_streamer::backlog_limits{}, frozen_time());
+            auto *streamer{service.streamer()};
+            expect(streamer != nullptr);
+            if (streamer == nullptr) {
+                return;
+            }
+            streamer->set_encoder(
+                [](const server::chunk_packet_source &, sim::chunk_pos pos)
+                    -> refrain::result<std::vector<std::byte>> {
+                    const coordinate value{pos.x, pos.z};
+                    std::vector<std::byte> body(sizeof(value));
+                    std::memcpy(body.data(), &value, sizeof(value));
+                    return body;
+                });
+            streamer->set_chunk_requester(
+                [](std::int32_t, std::int32_t) { return false; });
+            session::play_session players{};
+            session::chunk_tracker views;
+            static_cast<void>(views.update(1, 0, 0, 0));
+            const auto tick_start{refrain::core::now_ns()};
+            service.tick(*port, players, views, tick_start);
+            expect(port->ticket_count(sim::chunk_pos{0, 0}) == 1U);
+            expect(runtime.loaded_chunks() == 1U);
+
+            service.detach(*port);
+            expect(port->ticket_count(sim::chunk_pos{0, 0}) == 0U);
+            expect(service.streamer() == nullptr);
+
+            // Reattaching with no players leaves the pin set empty; the same
+            // tick's residency sweep must unload the column the old viewport
+            // ticket kept resident.
+            recording_gateway idle_gateway;
+            service.attach(
+                idle_gateway, server::chunk_packet_source{.world = port.get()},
+                server::chunk_streamer::backlog_limits{}, frozen_time());
+            session::play_session no_players{};
+            session::chunk_tracker no_views;
+            service.tick(*port, no_players, no_views, tick_start);
+            expect(port->ticket_count(sim::chunk_pos{0, 0}) == 0U);
+            expect(runtime.loaded_chunks() == 0U);
+        };
+
     "server/chunk stream retries a failed column a bounded number of times"_test =
         [] {
             recording_gateway gateway;

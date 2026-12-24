@@ -77,6 +77,13 @@ struct dispatch_payload {
     std::string text{};
     std::int64_t number{0};
     bool cancelled{false};
+    /// Secondary scalar for events that carry two numbers. The dispatcher
+    /// treats it as opaque data.
+    std::int64_t detail{0};
+    /// Borrowed pointer to the caller's event context, valid only for the
+    /// duration of the dispatch. The scope never copies or interprets it;
+    /// a handler casts it to the event type its subsystem documents.
+    const void *context{nullptr};
 };
 
 using dispatch_handler =
@@ -307,6 +314,26 @@ class scope {
                                 dispatch_payload payload = {})
         -> refrain::status;
 
+    /// Dispatch one tick phase to the active tick hooks in deterministic
+    /// order: priority descending, then declaration order ascending. Like
+    /// `emit`, every hook runs and failures aggregate in hook order.
+    [[nodiscard]] auto dispatch_tick_hook(std::string_view phase,
+                                          dispatch_payload payload = {})
+        -> refrain::status;
+
+    /// Dispatch one session lifecycle key to its active observers in the same
+    /// deterministic order as tick hooks.
+    [[nodiscard]] auto dispatch_session_observer(std::string_view key,
+                                                 dispatch_payload payload = {})
+        -> refrain::status;
+
+    /// Invoke the handler registered under a schedule key. The host owns the
+    /// clock and calls this when the schedule is due; the scope guarantees
+    /// the same ordering and tombstone rules as every other dispatch.
+    [[nodiscard]] auto dispatch_schedule(std::string_view key,
+                                         dispatch_payload payload = {})
+        -> refrain::status;
+
     /// Accept a registration created by this scope only; refuse cross-scope
     /// transfer with `invalid_argument` and release the transferred handle.
     [[nodiscard]] auto adopt(registration &&handle) -> refrain::status;
@@ -358,6 +385,10 @@ class scope {
     [[nodiscard]] auto unwind_matching(
         const std::function<auto(const effect_entry &)->bool> &match)
         -> disposal_report;
+    [[nodiscard]] auto dispatch_matching(registration_kind kind,
+                                         std::string_view key,
+                                         dispatch_payload payload)
+        -> refrain::status;
     void record_callback_failure(refrain::error_code code,
                                  std::string_view message) noexcept;
     [[nodiscard]] auto

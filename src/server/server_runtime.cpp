@@ -44,11 +44,14 @@
 #include <refrain/server/mod_management_settings.hpp>
 #include <refrain/server/play_gateway.hpp>
 #include <refrain/server/player_store.hpp>
+#include <refrain/server/server_wiring.hpp>
 #include <refrain/server/world_bootstrap.hpp>
 #include <refrain/server/world_preflight.hpp>
 #include <refrain/sim/replay.hpp>
 #include <refrain/sim/world.hpp>
 #include <refrain/world/store.hpp>
+
+#include <montage/scope.hpp>
 
 #include <algorithm>
 #include <array>
@@ -282,17 +285,17 @@ struct runtime_context {
     refrain::server::server_gateway gateway{};
     std::optional<refrain::server::entity_broadcaster> broadcaster{};
     std::map<std::uint64_t, survival_sent_record> survival_sent{};
+    bool join_accepted{};
+    std::optional<refrain::session::player> last_left{};
     refrain::net::server *active_listener{};
-    refrain::net::player_event external_join{};
-    refrain::net::player_event external_leave{};
     std::unique_ptr<refrain::server::mining_service> mining{};
     refrain::net::server_inputs network_inputs{};
+    refrain::net::command_bridge network_bridge{};
+    refrain::server::server_wiring wiring{};
     std::int32_t spawn_chunk_x{};
     std::int32_t spawn_chunk_z{};
-    std::unique_ptr<refrain::net::server> listener{};
     net::world_state_snapshot published_world_state{};
     bool have_published_weather{};
-    std::function<void()> publish_world_state{};
     std::optional<refrain::server::inventory_sync> inventory{};
     maintenance_service maintenance{};
     std::shared_ptr<runtime_state> state{};
@@ -307,6 +310,10 @@ struct runtime_context {
     std::int64_t ticks_run{};
     bool player_projection_failed{};
     bool provider_validation_failed{};
+    // Declared last so a destruction path that skipped the explicit shutdown
+    // still stops the network listener and drains its lifecycle events before
+    // the composition scope that owns the session observers goes away.
+    std::unique_ptr<refrain::net::server> listener{};
 };
 
 [[nodiscard]] auto resolve_startup_configuration(
@@ -1020,8 +1027,6 @@ void configure_mining_service(
                 *record, sim::damage_source::player_attack, damage, attacker);
         });
 
-    rt.external_join = options.player_join;
-    rt.external_leave = options.player_leave;
     // Server-authoritative block breaking. The service owns one break record
     // per connection and reads the destroy time, the correct-tool rule and the
     // held tool from the content tables; the listener carries its stage
@@ -1083,8 +1088,41 @@ void configure_network_base(
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) {
-    rt.network_inputs.commands =
+    rt.network_bridge =
         refrain::server::make_command_bridge(rt.command_environment);
+    auto &wiring{rt.wiring};
+    rt.network_inputs.commands.tree =
+        [&wiring](const net::player_identity &identity)
+        -> std::shared_ptr<const net::command_tree> {
+        const auto bridge{wiring.commands.load()};
+        if (bridge == nullptr || !bridge->tree) {
+            return nullptr;
+        }
+        return bridge->tree(identity);
+    };
+    rt.network_inputs.commands.execute =
+        [&wiring](const net::player_identity &identity,
+                  std::string_view input) -> net::command_feedback {
+        const auto bridge{wiring.commands.load()};
+        if (bridge == nullptr || !bridge->execute) {
+            return {};
+        }
+        return bridge->execute(identity, input);
+    };
+    rt.network_inputs.commands.suggest =
+        [&wiring](const net::player_identity &identity, std::string_view input,
+                  std::int32_t cursor) -> net::suggestion_result {
+        const auto bridge{wiring.commands.load()};
+        if (bridge == nullptr || !bridge->suggest) {
+            return {};
+        }
+        return bridge->suggest(identity, input, cursor);
+    };
+    rt.network_inputs.commands.revision = [&wiring]() -> std::uint64_t {
+        const auto bridge{wiring.commands.load()};
+        return bridge != nullptr && bridge->revision ? bridge->revision()
+                                                     : std::uint64_t{0};
+    };
     rt.network_inputs.policy.hardcore = rt.projection->level.hardcore;
     rt.network_inputs.policy.difficulty =
         rt.projection->level.difficulty >= 0 &&
@@ -1117,9 +1155,50 @@ void configure_network_base(
         options.network.get_string("status.motd", "A Refrain Server");
     rt.network_inputs.make_transport = options.make_transport;
     rt.network_inputs.protocol = options.protocol;
-    rt.network_inputs.status = options.status;
-    rt.network_inputs.tab = options.tab;
-    rt.network_inputs.encode_tab = options.encode_tab;
+    // The status and tab providers are installed by their submods; the
+    // network callbacks stay installed and read the reversible wiring slots so
+    // a stopped activation leaves no provider reachable. The status fallback
+    // reproduces the network server's static config status when no dynamic
+    // provider is active.
+    const auto network_view{options.network};
+    rt.network_inputs.status =
+        [&wiring, network_view](
+            const net::status_request_context &context) -> net::status_info {
+        if (const auto provider{wiring.status.load()}; provider != nullptr) {
+            return (*provider)(context);
+        }
+        net::status_info info{};
+        info.description =
+            network_view.get_string("status.motd", "A Refrain Server");
+        info.max_players = static_cast<std::int32_t>(
+            network_view.get_int64("status.max_players", 20));
+        info.enforces_secure_chat =
+            network_view.get_bool("enforce_secure_profile", true);
+        return info;
+    };
+    if (options.tab) {
+        rt.network_inputs.tab =
+            [&wiring](const net::player_identity &identity) -> net::tab_view {
+            const auto provider{wiring.tab.load()};
+            if (provider == nullptr) {
+                return {};
+            }
+            return (*provider)(identity);
+        };
+    }
+    if (options.encode_tab) {
+        rt.network_inputs.encode_tab = [&wiring](std::string_view header,
+                                                 std::string_view footer)
+            -> refrain::result<std::vector<std::byte>> {
+            const auto encoder{wiring.encode_tab.load()};
+            if (encoder == nullptr) {
+                return std::unexpected{
+                    refrain::make_error(refrain::error_code::not_initialized,
+                                        "tab encoder is not mounted")};
+            }
+            return (*encoder)(header, footer);
+        };
+    }
     rt.spawn_chunk_x =
         static_cast<std::int32_t>(rt.projection->level.spawn_x / 16);
     rt.spawn_chunk_z =
@@ -1133,45 +1212,69 @@ void install_join_leave_callbacks(
     [[maybe_unused]] world_port &world) {
     // The network shell queues this event from its I/O thread and delivers it
     // from `listener->tick()`, so the session table stays simulation-owned.
+    rt.wiring.session_join = [&rt](const net::player_identity &identity) {
+        const auto mode{
+            rt.command_environment->join_state(identity.connection).mode};
+        const auto added{(*rt.players)
+                             .add_player(identity.connection, identity.id,
+                                         std::string{identity.name},
+                                         std::string{identity.world},
+                                         rt.spawn_x, rt.spawn_y, rt.spawn_z,
+                                         static_cast<std::uint32_t>(mode))};
+        if (added) {
+            static_cast<void>(
+                rt.views.update(identity.connection, rt.spawn_chunk_x,
+                                rt.spawn_chunk_z, rt.view_distance));
+            rt.join_accepted = true;
+        }
+    };
+    rt.wiring.broadcast_join = [&rt](const net::player_identity &identity) {
+        if (rt.join_accepted) {
+            (*rt.broadcaster).joined(identity.connection);
+        }
+    };
+    rt.wiring.external_join = options.player_join;
+    rt.wiring.session_leave = [&rt](const net::player_identity &identity) {
+        if (rt.mining) {
+            rt.mining->reset(identity.connection);
+        }
+        const auto leaving{(*rt.players).player_of(identity.connection)};
+        rt.last_left = leaving == nullptr
+                           ? std::nullopt
+                           : std::optional<refrain::session::player>{*leaving};
+        static_cast<void>((*rt.players).remove_player(identity.connection));
+        static_cast<void>(rt.views.remove(identity.connection));
+        rt.survival_sent.erase(identity.connection);
+    };
+    rt.wiring.broadcast_leave = [&rt](const net::player_identity &) {
+        if (rt.last_left) {
+            (*rt.broadcaster).left(*rt.last_left);
+        }
+    };
+    rt.wiring.external_leave = options.player_leave;
     rt.network_inputs.player_join =
         [&rt](const refrain::net::player_identity &identity) {
-            const auto mode{
-                rt.command_environment->join_state(identity.connection).mode};
-            const auto added{(*rt.players)
-                                 .add_player(identity.connection, identity.id,
-                                             std::string{identity.name},
-                                             std::string{identity.world},
-                                             rt.spawn_x, rt.spawn_y, rt.spawn_z,
-                                             static_cast<std::uint32_t>(mode))};
-            if (added) {
-                static_cast<void>(
-                    rt.views.update(identity.connection, rt.spawn_chunk_x,
-                                    rt.spawn_chunk_z, rt.view_distance));
-                (*rt.broadcaster).joined(identity.connection);
-            }
-            if (rt.external_join) {
-                rt.external_join(identity);
-            }
+            rt.join_accepted = false;
+            montage::dispatch_payload payload{
+                .number = static_cast<std::int64_t>(identity.connection),
+                .context = &identity,
+            };
+            (void)(*rt.composed)
+                .root()
+                .dispatch_session_observer(server_wiring_events::session_join,
+                                           payload);
         };
     rt.network_inputs.player_leave =
         [&rt](const refrain::net::player_identity &identity) {
-            if (rt.mining) {
-                rt.mining->reset(identity.connection);
-            }
-            const auto leaving{(*rt.players).player_of(identity.connection)};
-            const auto copy{
-                leaving == nullptr
-                    ? std::nullopt
-                    : std::optional<refrain::session::player>{*leaving}};
-            static_cast<void>((*rt.players).remove_player(identity.connection));
-            static_cast<void>(rt.views.remove(identity.connection));
-            rt.survival_sent.erase(identity.connection);
-            if (copy) {
-                (*rt.broadcaster).left(*copy);
-            }
-            if (rt.external_leave) {
-                rt.external_leave(identity);
-            }
+            rt.last_left.reset();
+            montage::dispatch_payload payload{
+                .number = static_cast<std::int64_t>(identity.connection),
+                .context = &identity,
+            };
+            (void)(*rt.composed)
+                .root()
+                .dispatch_session_observer(server_wiring_events::session_leave,
+                                           payload);
         };
 }
 
@@ -1427,6 +1530,21 @@ void install_view_and_combat_callbacks(
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) {
+    rt.wiring.broadcast_attack =
+        [&rt](const refrain::net::attack_event &event) {
+            (*rt.broadcaster).attack((*rt.players), event);
+        };
+    rt.wiring.broadcast_animation = [&rt](std::uint64_t connection,
+                                          std::int8_t action) {
+        (*rt.broadcaster).animation((*rt.players), connection, action);
+    };
+    rt.wiring.broadcast_play_ready =
+        [&rt](const refrain::net::player_identity &identity) {
+            (*rt.broadcaster).play_ready((*rt.players), identity.connection);
+        };
+    rt.wiring.broadcast_respawn = [&rt](std::uint64_t connection) {
+        (*rt.broadcaster).respawn((*rt.players), connection);
+    };
     rt.network_inputs.view_distance =
         [&rt](const refrain::net::view_distance_event &event) {
             // The server owns the viewport: a client asking for more than the
@@ -1469,20 +1587,41 @@ void install_view_and_combat_callbacks(
                     return;
                 }
             }
-            (*rt.broadcaster).attack((*rt.players), event);
+            montage::dispatch_payload payload{
+                .number = static_cast<std::int64_t>(event.connection),
+                .context = &event,
+            };
+            (void)(*rt.composed)
+                .root()
+                .dispatch(server_wiring_events::broadcast_attack,
+                          montage::dispatch_mode::emit, payload);
         };
     rt.network_inputs.animation = [&rt](std::uint64_t connection,
                                         std::int8_t action) {
         if (rt.active_listener != nullptr) {
-            (*rt.broadcaster).animation((*rt.players), connection, action);
+            montage::dispatch_payload payload{
+                .number = static_cast<std::int64_t>(connection),
+                .detail = static_cast<std::int64_t>(action),
+            };
+            (void)(*rt.composed)
+                .root()
+                .dispatch(server_wiring_events::broadcast_animation,
+                          montage::dispatch_mode::emit, payload);
         }
     };
-    rt.network_inputs
-        .play_ready = [&rt](const refrain::net::player_identity &identity) {
-        if (rt.active_listener != nullptr) {
-            (*rt.broadcaster).play_ready((*rt.players), identity.connection);
-        }
-    };
+    rt.network_inputs.play_ready =
+        [&rt](const refrain::net::player_identity &identity) {
+            if (rt.active_listener != nullptr) {
+                montage::dispatch_payload payload{
+                    .number = static_cast<std::int64_t>(identity.connection),
+                    .context = &identity,
+                };
+                (void)(*rt.composed)
+                    .root()
+                    .dispatch(server_wiring_events::broadcast_play_ready,
+                              montage::dispatch_mode::emit, payload);
+            }
+        };
     rt.network_inputs.respawn_request = [&world](std::uint64_t connection) {
         auto *sim_level{world.sim_world()};
         if (sim_level == nullptr) {
@@ -1505,7 +1644,13 @@ void install_view_and_combat_callbacks(
                                           rt.spawn_z, 0.0F, 0.0F);
             }
         }
-        (*rt.broadcaster).respawn((*rt.players), connection);
+        montage::dispatch_payload payload{
+            .number = static_cast<std::int64_t>(connection),
+        };
+        (void)(*rt.composed)
+            .root()
+            .dispatch(server_wiring_events::broadcast_respawn,
+                      montage::dispatch_mode::emit, payload);
     };
 }
 
@@ -1641,49 +1786,62 @@ void start_listener([[maybe_unused]] runtime_context &rt,
     }
 }
 
-void attach_chunk_streaming(
+void configure_chunk_streaming_wiring(
     [[maybe_unused]] runtime_context &rt,
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) {
-    // Chunk streaming owns its state (per-connection viewports and the shared
-    // encoded chunk cache) and is attached once the listener and the tables
-    // exist.
-    if (rt.listener && rt.tables && rt.registries) {
-        using chunk_backlog = refrain::server::chunk_streamer::backlog_limits;
-        constexpr chunk_backlog default_chunk_backlog{};
-        const auto chunk_limits{chunk_backlog::from_config(
-            options.network.get_int64(
-                "chunk_stream.max_connection_backlog",
-                static_cast<std::int64_t>(
-                    default_chunk_backlog.max_connection_bytes)),
-            options.network.get_int64(
-                "chunk_stream.max_total_backlog",
-                static_cast<std::int64_t>(
-                    default_chunk_backlog.max_total_bytes)))};
-        log_config.info(
-            "chunk stream backlog is limited to {} bytes per connection and {} "
-            "bytes in total",
-            chunk_limits.max_connection_bytes, chunk_limits.max_total_bytes);
-        rt.chunks.attach(rt.gateway,
-                         refrain::server::chunk_packet_source{
-                             .world = &world,
-                             .tables = &*rt.tables,
-                             .registries = &*rt.registries,
-                         },
-                         chunk_limits);
-    }
+    // The chunk streaming submod applies once the listener and the protocol
+    // tables exist; these callbacks are its attach, detach and tick bodies.
+    rt.wiring.attach_chunks = [&rt, &options, &world]() -> status {
+        // Chunk streaming owns its state (per-connection viewports and the
+        // shared encoded chunk cache) and is attached once the listener and
+        // the tables exist.
+        if (rt.listener && rt.tables && rt.registries) {
+            using chunk_backlog =
+                refrain::server::chunk_streamer::backlog_limits;
+            constexpr chunk_backlog default_chunk_backlog{};
+            const auto chunk_limits{chunk_backlog::from_config(
+                options.network.get_int64(
+                    "chunk_stream.max_connection_backlog",
+                    static_cast<std::int64_t>(
+                        default_chunk_backlog.max_connection_bytes)),
+                options.network.get_int64(
+                    "chunk_stream.max_total_backlog",
+                    static_cast<std::int64_t>(
+                        default_chunk_backlog.max_total_bytes)))};
+            log_config.info("chunk stream backlog is limited to {} bytes per "
+                            "connection and "
+                            "{} bytes in total",
+                            chunk_limits.max_connection_bytes,
+                            chunk_limits.max_total_bytes);
+            rt.chunks.attach(rt.gateway,
+                             refrain::server::chunk_packet_source{
+                                 .world = &world,
+                                 .tables = &*rt.tables,
+                                 .registries = &*rt.registries,
+                             },
+                             chunk_limits);
+        }
 
-    // Generated entities follow the column that carries them: the streamer
-    // announces them with the normal entity packets when the column is sent and
-    // removes them when it leaves the viewport. A port whose provider keeps its
-    // columns in another process has no in-process world and therefore no
-    // entity records to announce.
-    if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
-        rt.chunks.set_entity_source([sim_level](refrain::sim::chunk_pos pos) {
-            return sim_level->chunk_entities(pos);
-        });
-    }
+        // Generated entities follow the column that carries them: the streamer
+        // announces them with the normal entity packets when the column is
+        // sent and removes them when it leaves the viewport. A port whose
+        // provider keeps its columns in another process has no in-process world
+        // and therefore no entity records to announce.
+        if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
+            rt.chunks.set_entity_source(
+                [sim_level](refrain::sim::chunk_pos pos) {
+                    return sim_level->chunk_entities(pos);
+                });
+        }
+        return status_ok();
+    };
+    rt.wiring.detach_chunks = [&rt, &world]() { rt.chunks.detach(world); };
+    rt.wiring.tick_chunks = [&rt, &world](std::uint64_t tick_start_ns) {
+        rt.chunks.tick(world, *rt.players, rt.views, tick_start_ns);
+        rt.chunks.broadcast_updates(world);
+    };
 }
 
 void define_world_state_publisher(
@@ -1695,7 +1853,15 @@ void define_world_state_publisher(
     // lives in the simulation thread; the listener copies the values under its
     // own lock.
     rt.have_published_weather = false;
-    rt.publish_world_state = [&rt, &world]() {
+    rt.wiring.broadcast_tick = [&rt]() {
+        (*rt.broadcaster).tick((*rt.players));
+    };
+    rt.wiring.broadcast_world_time = [&rt]() {
+        if (rt.listener) {
+            rt.listener->broadcast_world_time();
+        }
+    };
+    rt.wiring.publish_world_state = [&rt, &world]() {
         if (!rt.listener) {
             return;
         }
@@ -1732,7 +1898,9 @@ void define_world_state_publisher(
         rt.published_world_state.thunder_level = weather.thunder_level;
         rt.have_published_weather = true;
     };
-    rt.publish_world_state();
+    (void)(*rt.composed)
+        .root()
+        .dispatch_tick_hook(server_wiring_events::world_publish);
 }
 
 [[nodiscard]] auto initialize_inventory_and_maintenance(
@@ -1751,6 +1919,58 @@ void define_world_state_publisher(
     // column cannot land on disk after the newer unload flush.
     rt.chunks.set_unload_barrier([&rt] { rt.maintenance.drain(); });
     return 0;
+}
+
+[[nodiscard]] auto create_server_composition(runtime_context &rt,
+                                             const server_run_options &options)
+    -> status {
+    const auto &composition_services{options.mod_host != nullptr
+                                         ? options.mod_host->services()
+                                         : rt.standalone_services};
+    rt.composed.emplace(composition_services, montage::affinity::current(1));
+    std::string status_instance{};
+    std::string tab_instance{};
+    std::string lifecycle_instance{};
+    if (options.mod_host != nullptr) {
+        // Bind the optional session extension services so replacing one of
+        // their providers rebuilds the built-in submod that exposes it.
+        const auto bind_first_active =
+            [&rt, &options](std::string_view service) -> std::string {
+            for (const auto &instance :
+                 options.mod_host->services().active_instances(service)) {
+                if (rt.composed->root()
+                        .bind_current(
+                            service,
+                            refrain::contracts::composition_kind::instanced,
+                            instance, "^1.0.0")
+                        .has_value()) {
+                    return instance;
+                }
+            }
+            return {};
+        };
+        status_instance =
+            bind_first_active(builtin_server_submod::session_status_service);
+        tab_instance =
+            bind_first_active(builtin_server_submod::session_tab_service);
+        lifecycle_instance =
+            bind_first_active(builtin_server_submod::session_lifecycle_service);
+    }
+    if (auto mounted{mount_builtin_server_submods(
+            *rt.composed, rt.wiring,
+            builtin_server_providers{
+                .status = options.status,
+                .tab = options.tab,
+                .encode_tab = options.encode_tab,
+                .commands = rt.network_bridge,
+                .status_instance = std::move(status_instance),
+                .tab_instance = std::move(tab_instance),
+                .lifecycle_instance = std::move(lifecycle_instance),
+            })};
+        !mounted) {
+        return mounted;
+    }
+    return rt.composed->activate();
 }
 
 [[nodiscard]] auto
@@ -1772,36 +1992,12 @@ start_console([[maybe_unused]] runtime_context &rt,
                              .permissions =
                                  &rt.command_environment->permissions},
         rt.metrics);
-    // Mount the built-in console subsystem through the composition scope. The
-    // command effect is the only dispatch path; unwinding the scope removes it
-    // before the command bodies it captures are destroyed.
-    const auto &composition_services{options.mod_host != nullptr
-                                         ? options.mod_host->services()
-                                         : rt.standalone_services};
-    rt.composed.emplace(composition_services, montage::affinity::current(1));
-    auto mounted_console{
-        (*rt.composed)
-            .mount_builtin(
-                "refrain.server.vanilla:console", "refrain.server.vanilla",
-                [&rt](montage::scope &s, std::string_view) -> refrain::status {
-                    auto registered{s.register_command(
-                        "console",
-                        [&rt](std::string_view line) -> refrain::status {
-                            (*rt.commands).execute(line, rt.composed_tick);
-                            return refrain::status_ok();
-                        },
-                        "refrain.server.vanilla:console")};
-                    if (!registered) {
-                        return std::unexpected{*registered.failure()};
-                    }
-                    return s.retain(std::move(registered));
-                })};
-    if (!mounted_console) {
-        return report_error(mounted_console.error());
-    }
-    if (auto activated_console{(*rt.composed).activate()}; !activated_console) {
-        return report_error(activated_console.error());
-    }
+    // The console submod registered its command on the composition scope when
+    // the composition was mounted; its handler reads this callback at dispatch
+    // time.
+    rt.wiring.console = [&rt](std::string_view line) {
+        (*rt.commands).execute(line, rt.composed_tick);
+    };
     rt.console.emplace(
         [&](std::string_view line, const refrain::core::tick_info &tick) {
             rt.composed_tick = tick;
@@ -1960,7 +2156,9 @@ void run_tick_systems([[maybe_unused]] runtime_context &rt,
     rt.maintenance.pre_tick(rt.ticks_run);
     if (rt.listener) {
         rt.listener->tick();
-        (*rt.broadcaster).tick((*rt.players));
+        (void)(*rt.composed)
+            .root()
+            .dispatch_tick_hook(server_wiring_events::broadcast_tick);
     }
     // Break progress advances after this tick's play packets were applied
     // and before the block updates are broadcast, so a break that finishes
@@ -1968,8 +2166,12 @@ void run_tick_systems([[maybe_unused]] runtime_context &rt,
     if (rt.mining) {
         rt.mining->tick();
     }
-    rt.chunks.tick(world, (*rt.players), rt.views, tick_start_ns);
-    rt.chunks.broadcast_updates(world);
+    montage::dispatch_payload chunk_payload{
+        .number = static_cast<std::int64_t>(tick_start_ns),
+    };
+    (void)(*rt.composed)
+        .root()
+        .dispatch_tick_hook(server_wiring_events::chunk_tick, chunk_payload);
     (*rt.inventory).tick((*rt.players));
     world.tick();
 }
@@ -2062,13 +2264,18 @@ finish_tick([[maybe_unused]] runtime_context &rt,
             [[maybe_unused]] world_port &world,
             [[maybe_unused]] const refrain::core::tick_info &tick,
             [[maybe_unused]] std::int64_t tick_start_ns) -> bool {
-    rt.publish_world_state();
+    (void)(*rt.composed)
+        .root()
+        .dispatch_tick_hook(server_wiring_events::world_publish);
     // The reference re-synchronises the world clock once per second; the
     // client interpolates the clock in between from the game time it
     // receives with every sync.
-    if (rt.ticks_run % 20 == 0 && rt.listener) {
-        rt.listener->broadcast_world_time();
-    }
+    montage::dispatch_payload time_payload{
+        .number = rt.ticks_run,
+    };
+    (void)(*rt.composed)
+        .root()
+        .dispatch_tick_hook(server_wiring_events::world_time, time_payload);
     ++rt.ticks_run;
     rt.maintenance.post_tick(rt.ticks_run);
     const auto work_ns{
@@ -2109,6 +2316,15 @@ finish_tick([[maybe_unused]] runtime_context &rt,
     return false;
 }
 
+void stop_listener_and_composition(runtime_context &rt) {
+    if (rt.listener) {
+        rt.listener->stop();
+        rt.listener.reset();
+    }
+    rt.active_listener = nullptr;
+    rt.composed.reset();
+}
+
 auto shutdown_runtime([[maybe_unused]] runtime_context &rt,
                       [[maybe_unused]] const server_run_options &options,
                       [[maybe_unused]] const server_service_handles &services,
@@ -2124,10 +2340,11 @@ auto shutdown_runtime([[maybe_unused]] runtime_context &rt,
     if (rt.mining) {
         rt.mining->clear();
     }
-    if (rt.listener) {
-        rt.listener->stop();
-        rt.listener.reset();
-    }
+    // Stop the listener first so its lifecycle drain can dispatch through the
+    // still-active composition, then unwind every built-in submod in reverse
+    // activation order before the world and maintenance services are torn
+    // down.
+    stop_listener_and_composition(rt);
     // Shutdown order: the world writer first, then the content queue worker
     // (so no unlink overlaps store teardown), and only then the final flush.
     rt.maintenance.stop();
@@ -2213,15 +2430,30 @@ auto run_server(const server_run_options &options,
     install_teleport_confirm_callback(rt, options, services, world);
     install_view_and_combat_callbacks(rt, options, services, world);
     install_block_callbacks(rt, options, services, world);
+    configure_chunk_streaming_wiring(rt, options, services, world);
+    if (auto composed{create_server_composition(rt, options)}; !composed) {
+        return report_error(composed.error());
+    }
     start_listener(rt, options, services, world);
-    attach_chunk_streaming(rt, options, services, world);
+    if (auto mounted{
+            mount_builtin_chunk_streaming_submod(*rt.composed, rt.wiring)};
+        !mounted) {
+        stop_listener_and_composition(rt);
+        return report_error(mounted.error());
+    }
+    if (auto activated{rt.composed->activate()}; !activated) {
+        stop_listener_and_composition(rt);
+        return report_error(activated.error());
+    }
     define_world_state_publisher(rt, options, services, world);
     if (auto code{
             initialize_inventory_and_maintenance(rt, options, services, world)};
         code != 0) {
+        stop_listener_and_composition(rt);
         return code;
     }
     if (auto code{start_console(rt, options, services, world)}; code != 0) {
+        stop_listener_and_composition(rt);
         return code;
     }
     start_watchdog(rt, options, services, world);

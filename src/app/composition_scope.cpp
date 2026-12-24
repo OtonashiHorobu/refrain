@@ -26,6 +26,11 @@ auto composition_scope::mount_builtin(
         .mod_id = std::string{mod_id},
         .apply = std::move(apply),
     };
+    return mount_builtin(std::move(descriptor));
+}
+
+auto composition_scope::mount_builtin(montage::submod_descriptor descriptor)
+    -> status {
     auto registered{activations_.register_submod(std::move(descriptor))};
     if (!registered) {
         return std::unexpected{std::move(registered.error())};

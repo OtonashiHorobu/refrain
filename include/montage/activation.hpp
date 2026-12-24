@@ -113,6 +113,10 @@ class activation {
     [[nodiscard]] auto apply_impl(std::string_view config) -> refrain::status;
 
     /// Unwind this activation's effects LIFO and transition to stopped.
+    /// A failing disposer still unwinds the remaining effects and leaves the
+    /// activation quarantined. A quarantined activation that still holds live
+    /// effects is unwound as well; an already stopped activation returns an
+    /// empty report.
     [[nodiscard]] auto stop() -> disposal_report;
 
     void set_state(activation_state state) noexcept;
@@ -170,6 +174,13 @@ class activation_manager {
     /// Retry quarantined activations. A failed re-apply keeps the activation
     /// quarantined and does not publish a generation.
     [[nodiscard]] auto retry_quarantined() -> refrain::status;
+
+    /// Stop one activation by id, unwinding its effects LIFO. A failed
+    /// disposer quarantines only that activation; other activations stay
+    /// untouched. Stopping a stopped activation succeeds, stopping a
+    /// quarantined activation still unwinds any live effects, and an unknown
+    /// id returns a `not_found` report.
+    [[nodiscard]] auto stop(std::string_view id) -> disposal_report;
 
     /// Deterministic topological order of all registered activations.
     [[nodiscard]] auto order() const -> std::vector<std::string>;
