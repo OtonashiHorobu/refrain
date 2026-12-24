@@ -183,9 +183,10 @@ suite curl_client_tests = [] {
                 expect(!(*download)->download(download_request, sink));
             }
 
+            // Every timeout in this loop is rejected before either transport
+            // reaches libcurl, so the test performs no network I/O.
             for (const auto timeout :
                  {std::chrono::milliseconds{0}, std::chrono::milliseconds{-5},
-                  std::chrono::milliseconds{60'001},
                   std::chrono::milliseconds{3'600'001},
                   std::chrono::milliseconds{1LL << 31},
                   std::chrono::milliseconds{1LL << 32}}) {
@@ -202,6 +203,18 @@ suite curl_client_tests = [] {
                 download_request.timeout = timeout;
                 expect(!(*download)->download(download_request, sink));
             }
+
+            // Auth has a tighter deadline ceiling than download; 60001 ms is
+            // rejected by auth while still within the download validator's
+            // range, so check it on auth alone without calling download.
+            auto auth_ceiling{valid_auth_request()};
+            auth_ceiling.timeout = std::chrono::milliseconds{60'001};
+            const auto ceiling_result{(*auth)->send(auth_ceiling)};
+            expect(!ceiling_result);
+            expect(ceiling_result.error().code ==
+                   refrain::error_code::invalid_argument);
+            expect(static_cast<bool>(net::detail::validate_curl_timeout(
+                std::chrono::milliseconds{60'001}, 3'600'000L)));
 
             auto bad_header{valid_auth_request()};
             bad_header.headers = {"Accept: application/json\r\nX: injected"};
