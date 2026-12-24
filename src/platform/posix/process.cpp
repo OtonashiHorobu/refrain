@@ -137,7 +137,10 @@ void build_marker_lines(handler_state &current) noexcept {
             std::copy_n(text.begin(), static_cast<std::ptrdiff_t>(line.size),
                         line.bytes.begin());
         } catch (...) {
-            line.size = 0; // marker disabled, crash handling continues
+            // cleanup-only: disable the crash marker and keep signal handling
+            // running; formatting a diagnostic inside the signal path is
+            // unsafe.
+            line.size = 0;
         }
     }
 }

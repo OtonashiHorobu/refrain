@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <exception>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 
@@ -64,6 +65,40 @@ boost::ut::suite async_tests = [] {
         expect(completed.load(std::memory_order_acquire) == total);
         expect(!runtime.valid());
     };
+
+    "async/contains a throwing posted task and keeps serving later tasks"_test =
+        [] {
+            auto opened = async_runtime::open(0);
+            expect(opened.has_value());
+            if (!opened) {
+                return;
+            }
+            auto runtime = std::move(*opened);
+            expect(runtime.failed_tasks() == 0);
+
+            std::atomic<bool> follow_up_ran{false};
+            std::mutex mutex;
+            std::condition_variable cv;
+
+            std::thread driver{[&runtime] { runtime.run(); }};
+            runtime.post(
+                [] { throw std::runtime_error{"posted task failure"}; });
+            runtime.post([&] {
+                follow_up_ran.store(true, std::memory_order_release);
+                std::lock_guard lock{mutex};
+                cv.notify_one();
+            });
+            {
+                std::unique_lock lock{mutex};
+                expect(cv.wait_for(lock, kWaitTimeout, [&] {
+                    return follow_up_ran.load(std::memory_order_acquire);
+                }));
+            }
+            runtime.stop();
+            driver.join();
+            expect(runtime.failed_tasks() == 1);
+            expect(follow_up_ran.load(std::memory_order_acquire));
+        };
 
     "async/run drives a zero-worker runtime until stop"_test = [] {
         auto opened = async_runtime::open(0);

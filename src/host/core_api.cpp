@@ -9,6 +9,7 @@
 #include <refrain/host/core_api.hpp>
 
 #include <refrain/contracts/abi.hpp>
+#include <refrain/core/exception_diagnostic.hpp>
 #include <refrain/core/log.hpp>
 #include <refrain/host/abi_bridge.hpp>
 
@@ -24,13 +25,19 @@ namespace {
 namespace abi = refrain::host::abi;
 
 thread_local std::string last_error;
+constexpr refrain::log::logger log_host{"host"};
+constexpr refrain::core::exception_diagnostic g_clock_exceptions{
+    log_host, "host clock callback"};
 
 void clear_error() noexcept {
-    // A failed host call is a cold path; an allocation failure while clearing
-    // the message only loses diagnostics.
+    // cleanup-only: a failed host call is a cold path; an allocation failure
+    // while clearing the message only loses diagnostics and cannot be logged
+    // from the error state itself.
     try {
         last_error.clear();
     } catch (...) {
+        // cleanup-only: clearing the error slot itself failed on allocation;
+        // keep an empty message rather than propagating across the C ABI.
         last_error = {};
     }
 }
@@ -41,6 +48,8 @@ void set_error(const error &failure) noexcept {
                          ? std::string{to_string(failure.code)}
                          : failure.message;
     } catch (...) {
+        // cleanup-only: reporting a failed error assignment inside the error
+        // channel itself would recurse; keep the thread-local slot empty.
         last_error.clear();
     }
 }
@@ -49,6 +58,8 @@ void set_error(std::string_view message) noexcept {
     try {
         last_error = message;
     } catch (...) {
+        // cleanup-only: reporting a failed error assignment inside the error
+        // channel itself would recurse; keep the thread-local slot empty.
         last_error.clear();
     }
 }
@@ -111,7 +122,8 @@ void host_version(void *self, refrain_host_core_host_version *out) {
     try {
         context_of(self)->version(*out);
     } catch (...) {
-        // The version table is informational; keep the struct_size field.
+        // cleanup-only: the version table is informational; keep the
+        // struct_size field so the C caller still reads a valid struct.
     }
 }
 
@@ -123,7 +135,8 @@ void host_log(void *self, std::uint32_t level, refrain_str message) {
         context_of(self)->log(static_cast<std::uint32_t>(log_level(level)),
                               abi::to_view(message));
     } catch (...) {
-        // A log sink must never terminate the caller.
+        // cleanup-only: a log sink must never terminate the C caller; logging
+        // its own failure would recurse into the failing sink.
     }
 }
 
@@ -134,6 +147,9 @@ auto host_now_ns(void *self) -> std::int64_t {
     try {
         return context_of(self)->now_ns();
     } catch (...) {
+        // A throwing host clock still produces the zero sentinel; count and
+        // emit a bounded diagnostic so the fault is not invisible.
+        g_clock_exceptions.record();
         return 0;
     }
 }
@@ -145,6 +161,9 @@ auto host_tick_now(void *self) -> std::int64_t {
     try {
         return context_of(self)->tick_now();
     } catch (...) {
+        // A throwing host tick clock still produces the minus-one sentinel;
+        // count and emit a bounded diagnostic so the fault is not invisible.
+        g_clock_exceptions.record();
         return -1;
     }
 }
@@ -359,7 +378,8 @@ void host_free(void *self, refrain_mut_bytes block) {
         context_of(self)->free(std::span<std::uint8_t>{
             block.data, static_cast<std::size_t>(block.len)});
     } catch (...) {
-        // Freeing must not throw across the ABI.
+        // cleanup-only: freeing must not throw across the ABI, and the host
+        // allocator owns the error reporting for this entry point.
     }
 }
 

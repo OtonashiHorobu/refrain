@@ -20,6 +20,7 @@
 #include <refrain/world/model.hpp>
 #include <refrain/world/store.hpp>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -486,6 +487,10 @@ class world {
     }
     [[nodiscard]] auto ticks() const noexcept -> std::int64_t { return tick_; }
 
+    /// Number of unexpected exceptions contained in event listeners and timer
+    /// callbacks. Diagnostic only; never affects simulation state.
+    [[nodiscard]] auto contained_exceptions() const noexcept -> std::uint64_t;
+
     void seed(std::uint64_t value) noexcept;
     [[nodiscard]] auto random() noexcept -> rng &;
     [[nodiscard]] auto random() const noexcept -> const rng &;
@@ -939,6 +944,7 @@ class world {
     std::size_t pending_edits_head_{0};
     light_engine light_;
     world_clock clock_{};
+    std::atomic<std::uint64_t> contained_exceptions_{0};
 };
 
 } // namespace refrain::sim

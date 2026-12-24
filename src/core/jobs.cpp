@@ -4,6 +4,7 @@
 
 #include <refrain/core/jobs.hpp>
 
+#include <refrain/core/exception_diagnostic.hpp>
 #include <refrain/core/log.hpp>
 
 #include <algorithm>
@@ -25,6 +26,9 @@ namespace {
 /// `parallel_for` re-entrancy from a worker (submitting chunks and then waiting
 /// for them would deadlock when every worker is blocked in the same wait).
 thread_local const void *g_worker_pool{nullptr};
+
+constexpr log::logger log_jobs{"jobs"};
+constexpr exception_diagnostic g_task_exceptions{log_jobs, "job pool task"};
 
 /// Number of chunks for `count` items with the given (non-zero) grain without
 /// `count + grain - 1` size_t wraparound.
@@ -103,6 +107,7 @@ struct executor::impl {
                     // A task exception is contained at the worker boundary:
                     // record it and keep the worker (and counters) healthy.
                     failed.fetch_add(1, std::memory_order_relaxed);
+                    g_task_exceptions.record();
                 }
             }
 

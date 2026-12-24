@@ -213,7 +213,8 @@ class arena : public std::pmr::memory_resource {
                     try {
                         upstream->deallocate(data, capacity, block_alignment);
                     } catch (...) {
-                        // Deallocation must never escape a noexcept path.
+                        // cleanup-only: deallocation must never escape a
+                        // noexcept path while releasing a local arena block.
                     }
                 }
                 data = nullptr;

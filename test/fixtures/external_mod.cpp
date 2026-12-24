@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <stdexcept>
 
 namespace {
 
@@ -71,6 +72,11 @@ auto on_unload_ex(void *user, std::uint32_t reason) -> refrain_status {
     if (const char *fail{std::getenv("REFRAIN_TEST_EXTERNAL_MOD_FAIL_UNLOAD")};
         fail != nullptr && fail[0] == '1') {
         return 1;
+    }
+    if (const char *throwing{
+            std::getenv("REFRAIN_TEST_EXTERNAL_MOD_THROW_UNLOAD")};
+        throwing != nullptr && throwing[0] == '1') {
+        throw std::runtime_error{"shutdown hook failure"};
     }
     return REFRAIN_STATUS_OK;
 }

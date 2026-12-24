@@ -13,6 +13,7 @@
 #include <refrain/contracts/host/platform.hpp>
 #include <refrain/contracts/services/mod_loader.hpp>
 #include <refrain/core/config.hpp>
+#include <refrain/core/exception_diagnostic.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/core/log.hpp>
 #include <refrain/core/semver.hpp>
@@ -50,6 +51,8 @@ namespace {
 
 constexpr refrain::log::logger log_mod{"mod"};
 constexpr refrain::log::logger log_loader{"mod-loader"};
+constexpr refrain::core::exception_diagnostic g_unload_exceptions{
+    log_mod, "mod shutdown hook"};
 
 } // namespace
 
@@ -1330,7 +1333,9 @@ void host::unload_external_mods() noexcept {
                 entry->on_unload(entry->user);
             }
         } catch (...) {
-            // A mod must not terminate the host during shutdown.
+            // A mod must not terminate the host during shutdown; record the
+            // failure with a bounded diagnostic and keep releasing entries.
+            g_unload_exceptions.record();
         }
         entry->released = true;
     }
@@ -3553,8 +3558,9 @@ void host::abort_staged_internals() noexcept {
         current_mod_registered_slots_.clear();
         services_.abort_staging();
     } catch (...) {
-        // A rollback path must not throw out of a noexcept function; the
-        // registry staging is dropped below even if a log/alloc failed.
+        // cleanup-only: a rollback path must not throw out of a noexcept
+        // function; the registry staging is dropped below even if a log or
+        // allocation failed.
         services_.abort_staging();
     }
 }
@@ -3567,7 +3573,8 @@ void host::abort_staged() noexcept {
         }
         abort_staged_internals();
     } catch (...) {
-        // Aborting must not throw out of the lifecycle layer.
+        // cleanup-only: aborting must not throw out of the lifecycle layer;
+        // the staging registry has already been cleared by the inner barrier.
     }
 }
 

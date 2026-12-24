@@ -87,7 +87,8 @@ struct default_resource_destruction_probe {
             void *pointer = resource->allocate(16, 8);
             resource->deallocate(pointer, 16, 8);
         } catch (...) {
-            // The probe checks object lifetime, not allocation success.
+            // cleanup-only: the probe checks object lifetime, not allocation
+            // success; its destructor must not throw during process teardown.
         }
     }
 };

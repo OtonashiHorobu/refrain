@@ -7,6 +7,8 @@
 #include "entity_store.hpp"
 #include "systems.hpp"
 
+#include <refrain/core/exception_diagnostic.hpp>
+#include <refrain/core/log.hpp>
 #include <refrain/data/checksum.hpp>
 #include <refrain/world/model.hpp>
 #include <refrain/world/saved_data.hpp>
@@ -34,6 +36,10 @@ namespace refrain::sim {
 namespace {
 
 namespace world_ns = ::refrain::world;
+
+constexpr log::logger log_sim{"sim"};
+constexpr core::exception_diagnostic g_timer_exceptions{log_sim,
+                                                        "world timer callback"};
 
 [[nodiscard]] auto chunk_coord(std::int32_t value) noexcept -> std::int32_t {
     return value >= 0 ? value / world_ns::section_edge
@@ -153,7 +159,9 @@ world::world(world &&other) noexcept
       rng_{other.rng_}, tick_{other.tick_},
       pending_edits_{std::move(other.pending_edits_)},
       pending_edits_head_{other.pending_edits_head_}, light_{*this},
-      clock_{other.clock_} {
+      clock_{other.clock_},
+      contained_exceptions_{
+          other.contained_exceptions_.exchange(0, std::memory_order_relaxed)} {
     other.borrowed_ = nullptr;
     light_.attach(*this);
 }
@@ -184,6 +192,9 @@ auto world::operator=(world &&other) noexcept -> world & {
         pending_edits_ = std::move(other.pending_edits_);
         pending_edits_head_ = other.pending_edits_head_;
         clock_ = other.clock_;
+        contained_exceptions_.store(
+            other.contained_exceptions_.exchange(0, std::memory_order_relaxed),
+            std::memory_order_relaxed);
         light_ = std::move(other.light_);
         light_.attach(*this);
     }
@@ -191,6 +202,10 @@ auto world::operator=(world &&other) noexcept -> world & {
 }
 
 world::~world() = default;
+
+auto world::contained_exceptions() const noexcept -> std::uint64_t {
+    return contained_exceptions_.load(std::memory_order_relaxed);
+}
 
 auto world::open(std::string_view path) -> result<world> {
     auto store{store_type::open(path)};
@@ -601,7 +616,9 @@ auto world::set_blocks(std::span<const block_change> changes)
             block_batch_event event{.changes = applied};
             events_->publish(event);
         } catch (...) {
-            // A listener failure must not roll back applied block changes.
+            // The event bus already logged the failing listener and rethrew;
+            // count the contained failure without logging it a second time.
+            ++contained_exceptions_;
         }
     }
     return applied.size();
@@ -1326,7 +1343,9 @@ void world::tick() {
         tick_event event{.tick = tick_};
         events_->publish(event);
     } catch (...) {
-        // The listener failed; the tick itself completed.
+        // The event bus already logged the failing listener and rethrew; count
+        // the contained failure and let the tick complete without double logs.
+        ++contained_exceptions_;
     }
     // Timers due at or before this tick run in (due, id) order. A timer that
     // schedules another zero-delay timer is picked up by the same loop; the
@@ -1354,7 +1373,10 @@ void world::tick() {
                 task.fn();
             }
         } catch (...) {
-            // A timer failure must not stop the tick loop.
+            // A timer failure must not stop the tick loop; record it with a
+            // bounded diagnostic so the fault stays visible.
+            ++contained_exceptions_;
+            g_timer_exceptions.record();
         }
     }
 }

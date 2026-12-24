@@ -44,8 +44,8 @@ void console_service::start_stdin(std::shared_ptr<std::atomic<bool>> stop) {
                 }
             }
         } catch (...) {
-            // The console is diagnostics: a failed read must not terminate the
-            // server; the tick loop can still be stopped by `--ticks`/signal.
+            // cleanup-only: the console is diagnostics: a failed read must not
+            // terminate the server; `--ticks` and signals still stop the loop.
         }
     }};
     // A blocking stdin read cannot be woken portably. The console thread only

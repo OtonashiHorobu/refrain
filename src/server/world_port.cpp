@@ -444,7 +444,8 @@ class direct_world_port final : public world_port {
                         .new_state = change.new_state,
                     });
                 } catch (...) {
-                    // A listener failure must not roll back applied changes.
+                    // cleanup-only: the event bus already logged the failing
+                    // listener; applied changes must not be rolled back.
                 }
             }
         }

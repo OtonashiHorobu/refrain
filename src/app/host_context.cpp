@@ -4,6 +4,7 @@
 
 #include <refrain/app/host_context.hpp>
 
+#include <refrain/core/exception_diagnostic.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/core/log.hpp>
 #include <refrain/core/memory.hpp>
@@ -34,6 +35,9 @@ namespace host_kernel = refrain::host::kernel;
 namespace file_api = refrain::platform::file;
 
 constexpr std::uint64_t max_alignment{4096};
+constexpr refrain::log::logger log_host{"host"};
+constexpr refrain::core::exception_diagnostic g_callback_exceptions{
+    log_host, "native host callback"};
 
 struct allocation_header {
     void *base;
@@ -55,6 +59,10 @@ host_context::host_context(refrain::mod::host &owner,
                            std::function<std::int64_t()> tick,
                            const refrain::core::config::store *config)
     : owner_{owner}, tick_{std::move(tick)}, config_{config} {}
+
+auto host_context::contained_exceptions() const noexcept -> std::uint64_t {
+    return contained_exceptions_.load(std::memory_order_relaxed);
+}
 
 namespace {
 thread_local std::string config_string_buffer;
@@ -540,18 +548,47 @@ auto host_context::job_submit(std::uint32_t priority,
     auto state{std::make_shared<job_state>()};
     const auto handle{next_job_++};
     job_states_.emplace(handle, state);
+    auto *exceptions{&contained_exceptions_};
     try {
         static_cast<void>(jobs_->submit(
             static_cast<refrain::core::jobs::priority>(priority),
-            [state, callback, userdata] {
+            [state, callback, userdata, exceptions] {
+                // The promise is the only channel back to job_wait and through
+                // it to the C ABI, so the outer barrier always fulfils it even
+                // if constructing the error value hits hard OOM.
                 try {
-                    if (!state->cancelled.load(std::memory_order_acquire)) {
-                        callback(userdata);
+                    refrain::status outcome{refrain::status_ok()};
+                    try {
+                        if (!state->cancelled.load(std::memory_order_acquire)) {
+                            callback(userdata);
+                        }
+                    } catch (...) {
+                        // A native callback must not take down the worker;
+                        // convert its failure into a typed job status.
+                        exceptions->fetch_add(1, std::memory_order_relaxed);
+                        g_callback_exceptions.record();
+                        try {
+                            // SSO-sized literal: no allocation on this path.
+                            outcome = std::unexpected{refrain::make_error(
+                                refrain::error_code::unknown, "job threw")};
+                        } catch (...) {
+                            // cleanup-only: hard OOM while storing the error;
+                            // keep the inner barrier from unwinding into jobs.
+                        }
                     }
+                    state->promise.set_value(std::move(outcome));
                 } catch (...) {
-                    // A native callback must not take down the worker.
+                    // cleanup-only: the final barrier must never unwind into
+                    // the job worker; try once with an SSO-sized fallback.
+                    try {
+                        state->promise.set_value(
+                            std::unexpected{refrain::make_error(
+                                refrain::error_code::unknown, "job lost")});
+                    } catch (...) {
+                        // cleanup-only: the promise was already satisfied or
+                        // its shared state could not be created.
+                    }
                 }
-                state->promise.set_value();
             }));
     } catch (...) {
         job_states_.erase(handle);
@@ -583,10 +620,20 @@ auto host_context::job_wait(host_kernel::job handle) -> refrain::status {
         }
         state = found->second;
     }
-    state->future.wait();
-    std::scoped_lock lock{kernel_mutex_};
-    job_states_.erase(handle.raw());
-    return refrain::status_ok();
+    try {
+        state->future.wait();
+        const auto outcome{state->future.get()};
+        std::scoped_lock lock{kernel_mutex_};
+        job_states_.erase(handle.raw());
+        return outcome;
+    } catch (...) {
+        // cleanup-only: job_wait is reachable through the C ABI; convert a
+        // broken promise into an SSO-sized typed error value.
+        std::scoped_lock lock{kernel_mutex_};
+        job_states_.erase(handle.raw());
+        return std::unexpected{
+            refrain::make_error(refrain::error_code::unknown, "job lost")};
+    }
 }
 
 auto host_context::event_subscribe(std::uint64_t event_type,
@@ -633,7 +680,10 @@ void host_context::event_publish(std::uint64_t event_type, void *payload,
         try {
             state.callback(state.userdata, payload, size);
         } catch (...) {
-            // A native callback must not take down the publisher.
+            // A native callback must not take down the publisher; record the
+            // failure and keep delivering to the remaining subscribers.
+            ++contained_exceptions_;
+            g_callback_exceptions.record();
         }
     }
 }

@@ -42,6 +42,12 @@ class host_context final : public refrain::host::context,
                           std::function<std::int64_t()> tick = {},
                           const refrain::core::config::store *config = nullptr);
 
+    /// Number of unexpected exceptions thrown by native callbacks and
+    /// contained at this context's job and event boundaries. Clock callbacks
+    /// go through the core ABI adapter, which accounts them separately.
+    /// Declared before `jobs_` so worker threads join before it is destroyed.
+    [[nodiscard]] auto contained_exceptions() const noexcept -> std::uint64_t;
+
     host_context(const host_context &) = delete;
     auto operator=(const host_context &) -> host_context & = delete;
     host_context(host_context &&) = delete;
@@ -147,8 +153,8 @@ class host_context final : public refrain::host::context,
     std::uint64_t next_handle_{1};
 
     struct job_state {
-        std::promise<void> promise;
-        std::shared_future<void> future;
+        std::promise<refrain::status> promise;
+        std::shared_future<refrain::status> future;
         std::atomic<bool> cancelled{false};
         job_state() : future{promise.get_future().share()} {}
     };
@@ -157,6 +163,7 @@ class host_context final : public refrain::host::context,
         refrain::host::kernel::event_callback callback{nullptr};
         void *userdata{nullptr};
     };
+    std::atomic<std::uint64_t> contained_exceptions_{0};
     std::unique_ptr<refrain::core::jobs::executor> jobs_{};
     std::mutex kernel_mutex_{};
     std::map<std::uint64_t, std::shared_ptr<job_state>> job_states_{};

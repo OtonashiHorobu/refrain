@@ -64,6 +64,10 @@ python3 tools/check_literal_tables.py --self-test
 say "[2/12] platform abstraction guard (tools/platform_check.py)"
 python3 tools/platform_check.py
 
+say "[2b/12] catch-all exception guard (tools/check_catch_all.py)"
+python3 tools/check_catch_all.py --self-test
+python3 tools/check_catch_all.py
+
 if [[ -n "$POLICY_ONLY" ]]; then
     say "policy gates OK (--policy-only: no configure, build or smoke step ran)"
     exit 0

@@ -214,7 +214,8 @@ void scope::record_callback_failure(refrain::error_code code,
         disposal_report_.errors.push_back(
             refrain::error{code, std::string{message}});
     } catch (...) {
-        // A destructor cannot propagate a failure to record a failure.
+        // cleanup-only: a destructor cannot propagate a failure to record a
+        // failure, so the disposal report keeps the failures it already holds.
     }
 }
 
@@ -471,7 +472,8 @@ auto scope::release_effect_if_active(std::uint64_t id) -> refrain::status {
         disposal_trace_.push_back(
             fmt::format("{}:{}:{}", to_string(it->kind), it->owner, it->key));
     } catch (...) {
-        // The disposer still has to run even when tracing cannot grow.
+        // cleanup-only: tracing is diagnostic only; the disposer still has to
+        // run even when the deterministic trace cannot grow.
     }
     if (it->disposer) {
         refrain::status disposed{refrain::status_ok()};
@@ -907,7 +909,8 @@ auto scope::unwind_matching(
             report_trace.push_back(fmt::format(
                 "{}:{}:{}", to_string(entry.kind), entry.owner, entry.key));
         } catch (...) {
-            // Dispose even when the deterministic trace cannot grow.
+            // cleanup-only: tracing is diagnostic only; dispose even when the
+            // deterministic trace cannot grow.
         }
         if (entry.disposer) {
             refrain::status disposed{refrain::status_ok()};
