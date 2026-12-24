@@ -149,7 +149,9 @@ set -euo pipefail
 # before the exclusive benchmark lock is taken, and prevents new ones.
 if systemctl --user list-unit-files refrain-distccd.service >/dev/null 2>&1; then
     systemctl --user stop refrain-distccd.service >/dev/null 2>&1 || true
-    trap 'systemctl --user start refrain-distccd.service >/dev/null 2>&1 || true' EXIT
+    # Release the exclusive benchmark lock before restarting the worker, so it
+    # does not sit blocked on the lock the next benchmark must acquire.
+    trap 'exec 9>&-; systemctl --user start refrain-distccd.service >/dev/null 2>&1 || true' EXIT
 fi
 # One benchmark at a time on this host: two concurrent builds both skew the
 # numbers and fight for the cores. The lock is on the host, so it covers
@@ -169,9 +171,35 @@ echo "remote load \$load on \$cores cores (\$busy%)"
 if [ "\$busy" -gt 25 ]; then
     echo "warning: the host is busy; treat these numbers as indicative only" >&2
 fi
-if pgrep -x 'cc1plus|cc1|ninja|distccd|refrain-tests' >/dev/null 2>&1; then
-    echo "error: compile or test processes survived the exclusive benchmark lock" >&2
-    if [ "${REQUIRE_REMOTE}" = "1" ]; then
+# Linux truncates comm to 15 characters, so parallel test group binaries show
+# up as "refrain-tests-<prefix>" instead of their full executable names. The
+# distccd unit wraps its daemon in flock -s on the benchmark lock; ignore only
+# that wrapper while it is waiting on this lock, never a distccd serving work.
+lock_file="\$HOME/.refrain-bench.lock"
+lock_inode="\$(stat -c '%i' "\$lock_file" 2>/dev/null || true)"
+distccd_waiting_on_lock() {
+    local pid="\$1" cgroup
+    [[ -n "\$lock_inode" && -r "/proc/\$pid/cgroup" ]] || return 1
+    cgroup="\$(cat "/proc/\$pid/cgroup")"
+    [[ "\$cgroup" == *refrain-distccd.service* ]] || return 1
+    awk -v p="\$pid" -v i="\$lock_inode" \
+        '\$2 == "->" && \$6 == p && \$7 ~ (":" i "\$") { found = 1 } END { exit !found }' \
+        /proc/locks
+}
+survivors=()
+for pid in \$(pgrep -x 'cc1plus|cc1|ninja|distccd|refrain-tests|refrain-tests-.*|flock|\\(flock\\)' 2>/dev/null || true); do
+    if distccd_waiting_on_lock "\$pid"; then
+        continue
+    fi
+    comm="\$(cat "/proc/\$pid/comm" 2>/dev/null || true)"
+    case "\$comm" in
+        flock|'(flock)') continue ;;
+    esac
+    survivors+=("\$pid")
+done
+if (( \${#survivors[@]} > 0 )); then
+    echo "error: compile or test processes survived the exclusive benchmark lock: \${survivors[*]}" >&2
+    if [ "\${REQUIRE_REMOTE}" = "1" ]; then
         exit 1
     fi
 fi
