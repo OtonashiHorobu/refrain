@@ -10,10 +10,14 @@
 #include <refrain/server/world_port.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
 namespace refrain::server {
+
+/// Dense runtime-state-id encoding cache owned by `chunk_packet_source`.
+struct chunk_encode_table;
 
 /// Inputs shared by every chunk packet encoded for one world. The source is
 /// used only on the thread that owns the simulation; the server builds the
@@ -29,7 +33,26 @@ struct chunk_packet_source {
     /// world refuses edits there instead of saving one no client can receive.
     std::int32_t min_section_y{sim::world::runtime_min_section_y};
     std::int32_t max_section_y{sim::world::runtime_max_section_y};
+    /// Dense state-id encoding cache derived from `world->registry()` and
+    /// `tables`. It belongs to the source, so it cannot outlive the registry
+    /// it describes across server runs or tests.
+    mutable std::shared_ptr<chunk_encode_table> encode_table{};
+
+    ~chunk_packet_source();
 };
+
+/// Precompute the dense runtime-state-id to wire-encoding table for the
+/// source's registry and content tables. Returns the number of states in the
+/// published snapshot. Encoding calls this automatically; calling it before
+/// the first packet moves the one-time lookup out of that packet's latency.
+[[nodiscard]] auto
+prepare_chunk_encode_tables(const chunk_packet_source &source) -> std::size_t;
+
+/// Number of state ids already present in the source's published encoding
+/// table, or zero when it has not been built (for example when the registry or
+/// content tables are absent).
+[[nodiscard]] auto
+prepared_chunk_encode_states(const chunk_packet_source &source) -> std::size_t;
 
 /// Encode one `level_chunk_with_light` packet body (packet id included).
 [[nodiscard]] auto encode_full_chunk(const chunk_packet_source &source,

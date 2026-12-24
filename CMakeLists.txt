@@ -1096,6 +1096,17 @@ if(REFRAIN_BUILD_BENCH)
                           fmt::fmt)
     refrain_apply_warnings(refrain-bench-light)
 
+    # Chunk packet encoding benchmark: generates deterministic columns once,
+    # then times `encode_full_chunk` and reports a digest of the encoded bytes
+    # so a before/after comparison can prove byte-identical output.
+    add_executable(refrain-bench-chunk-packet
+                   "${PROJECT_SOURCE_DIR}/bench/runtime/bench_chunk_packet.cpp")
+    target_link_libraries(refrain-bench-chunk-packet PRIVATE
+                          refrain-server-runtime refrain-sim refrain-world
+                          refrain-worldgen refrain-data refrain-kernel
+                          fmt::fmt)
+    refrain_apply_warnings(refrain-bench-chunk-packet)
+
     # Library-comparison benchmarks: the sources are optional and live outside
     # this tree, so the target exists only when the option is enabled and
     # REFRAIN_BENCH_VARIANTS_DIR actually contains sources.

@@ -426,6 +426,12 @@ class vanilla_tables {
         return info_.registries;
     }
 
+    /// Identity assigned when the container is opened. Caches holding a view
+    /// of this container use it to notice a replacement at the same address.
+    [[nodiscard]] auto identity() const noexcept -> std::uint64_t {
+        return identity_;
+    }
+
     [[nodiscard]] auto block_at(std::uint16_t id) const -> block_view;
     [[nodiscard]] auto find_block(std::string_view name) const
         -> std::optional<std::uint16_t>;
@@ -550,6 +556,7 @@ class vanilla_tables {
     std::vector<std::uint32_t> block_index_{};
     std::vector<std::uint32_t> state_index_{};
     std::vector<std::pair<std::uint16_t, std::uint32_t>> vanilla_index_{};
+    std::uint64_t identity_{0};
 };
 
 /// In-memory inputs of an import. Tests construct these from synthetic JSON;
