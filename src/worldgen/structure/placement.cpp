@@ -4,6 +4,7 @@
 
 #include <refrain/worldgen/structure/placement.hpp>
 
+#include <refrain/core/math.hpp>
 #include <refrain/data/json.hpp>
 #include <refrain/worldgen/core/rng.hpp>
 
@@ -11,21 +12,10 @@
 
 namespace refrain::worldgen::structure {
 
-namespace {
-
-auto floor_div(jint value, jint divisor) -> jint {
-    const jint quotient = value / divisor;
-    const jint remainder = value % divisor;
-    return remainder != 0 && ((remainder < 0) != (divisor < 0)) ? quotient - 1
-                                                                : quotient;
-}
-
-} // namespace
-
 auto random_spread_placement::potential_chunk(jlong seed, jint chunk_x,
                                               jint chunk_z) const -> chunk_pos {
-    const jint grid_x = floor_div(chunk_x, spacing);
-    const jint grid_z = floor_div(chunk_z, spacing);
+    const jint grid_x = refrain::core::floor_div(chunk_x, spacing);
+    const jint grid_z = refrain::core::floor_div(chunk_z, spacing);
     worldgen_random random{std::make_unique<legacy_random_source>(0)};
     random.set_large_feature_with_salt(seed, grid_x, grid_z, salt);
     const jint limit = spacing - separation;

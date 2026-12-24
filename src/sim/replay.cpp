@@ -4,6 +4,8 @@
 
 #include <refrain/sim/replay.hpp>
 
+#include <refrain/core/text.hpp>
+
 #include <fmt/format.h>
 
 #include <charconv>
@@ -15,21 +17,6 @@
 #include <vector>
 
 namespace refrain::sim {
-namespace {
-
-[[nodiscard]] auto trim(std::string_view text) noexcept -> std::string_view {
-    while (!text.empty() && (text.front() == ' ' || text.front() == '\t' ||
-                             text.front() == '\r')) {
-        text.remove_prefix(1);
-    }
-    while (!text.empty() &&
-           (text.back() == ' ' || text.back() == '\t' || text.back() == '\r')) {
-        text.remove_suffix(1);
-    }
-    return text;
-}
-
-} // namespace
 
 auto parse_replay_script(std::string_view text)
     -> result<std::vector<replay_step>> {
@@ -51,7 +38,7 @@ auto parse_replay_script(std::string_view text)
                            fmt::format("replay line {} is longer than {} bytes",
                                        line_number, max_replay_line_bytes))};
         }
-        const auto line{trim(raw)};
+        const auto line{core::trim_ascii(raw, " \t\r")};
         if (line.empty() || line.front() == '#') {
             continue;
         }
@@ -69,7 +56,8 @@ auto parse_replay_script(std::string_view text)
                             line_number))};
         }
         const auto tick_text{line.substr(0, separator)};
-        const auto command{trim(line.substr(separator + 1))};
+        const auto command{
+            core::trim_ascii(line.substr(separator + 1), " \t\r")};
         if (command.empty()) {
             return std::unexpected{make_error(
                 error_code::parse_error,

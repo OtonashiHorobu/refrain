@@ -4,19 +4,13 @@
 
 #include <refrain/worldgen/chunk/chunk_region.hpp>
 
+#include <refrain/core/math.hpp>
+
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 
 namespace refrain::worldgen {
-
-namespace {
-
-constexpr auto floor_div16(jint value) -> jint {
-    return value >= 0 ? value / 16 : -1 - ((-1 - value) / 16);
-}
-
-} // namespace
 
 chunk_region::chunk_region(proto_chunk &center, jint write_radius)
     : chunk_region{center,
@@ -139,7 +133,8 @@ auto chunk_region::within_write_zone(const chunk_pos &pos) const -> bool {
 }
 
 auto chunk_region::state_at(jint x, jint y, jint z) const -> block_state_id {
-    const chunk_pos pos{.x = floor_div16(x), .z = floor_div16(z)};
+    const chunk_pos pos{.x = refrain::core::floor_div(x, 16),
+                        .z = refrain::core::floor_div(z, 16)};
     const auto entry = entry_at(pos);
     if (entry.chunk == nullptr) {
         return center_->table().air();
@@ -149,7 +144,8 @@ auto chunk_region::state_at(jint x, jint y, jint z) const -> block_state_id {
 
 auto chunk_region::set_block_state(jint x, jint y, jint z, block_state_id state)
     -> bool {
-    const chunk_pos pos{.x = floor_div16(x), .z = floor_div16(z)};
+    const chunk_pos pos{.x = core::floor_div(x, 16),
+                        .z = core::floor_div(z, 16)};
     const auto entry = entry_at(pos);
     if (entry.chunk == nullptr || entry.read_only || !within_write_zone(pos)) {
         ++dropped_writes_;
@@ -159,7 +155,8 @@ auto chunk_region::set_block_state(jint x, jint y, jint z, block_state_id state)
 }
 
 auto chunk_region::mark_post_processing(jint x, jint y, jint z) -> bool {
-    const chunk_pos pos{.x = floor_div16(x), .z = floor_div16(z)};
+    const chunk_pos pos{.x = core::floor_div(x, 16),
+                        .z = core::floor_div(z, 16)};
     const auto entry = entry_at(pos);
     if (entry.chunk == nullptr || entry.read_only) {
         return false;
@@ -170,7 +167,8 @@ auto chunk_region::mark_post_processing(jint x, jint y, jint z) -> bool {
 
 auto chunk_region::set_block_entity(jint x, jint y, jint z,
                                     data::nbt::compound entity) -> bool {
-    const chunk_pos pos{.x = floor_div16(x), .z = floor_div16(z)};
+    const chunk_pos pos{.x = core::floor_div(x, 16),
+                        .z = core::floor_div(z, 16)};
     const auto entry = entry_at(pos);
     if (entry.chunk == nullptr || entry.read_only || !within_write_zone(pos)) {
         ++dropped_writes_;
@@ -188,7 +186,8 @@ auto chunk_region::first_available(heightmap_kind kind, jint x, jint z) const
 
 auto chunk_region::height_at(heightmap_kind kind, jint x, jint z) const
     -> jint {
-    const chunk_pos pos{.x = floor_div16(x), .z = floor_div16(z)};
+    const chunk_pos pos{.x = core::floor_div(x, 16),
+                        .z = core::floor_div(z, 16)};
     const auto *chunk = entry_at(pos).chunk;
     if (chunk == nullptr) {
         return center_->min_y();

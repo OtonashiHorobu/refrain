@@ -6,6 +6,7 @@
 
 #include <refrain/data/nbt.hpp>
 #include <refrain/net/base.hpp>
+#include <refrain/net/primitives.hpp>
 #include <refrain/protocol/current.hpp>
 
 #include <algorithm>
@@ -27,6 +28,8 @@ namespace {
 
 namespace play_cb = ::refrain::protocol::current::play::clientbound;
 
+using net::encode_packet;
+using net::pack_block_position;
 using net::writer;
 
 constexpr std::size_t section_entries{4096};
@@ -92,19 +95,6 @@ void write_bitset(std::vector<std::byte> &out,
 
 void set_bit(std::vector<std::uint64_t> &words, std::size_t index) {
     words[index / 64] |= std::uint64_t{1} << (index % 64);
-}
-
-template <typename Packet>
-[[nodiscard]] auto encode_packet(std::uint16_t packet_id, const Packet &packet,
-                                 auto (*encode)(writer &, const Packet &))
-    -> result<std::vector<std::byte>> {
-    std::vector<std::byte> body;
-    writer out{body};
-    out.write_varint(packet_id);
-    if (auto written = encode(out, packet); !written) {
-        return std::unexpected{std::move(written.error())};
-    }
-    return body;
 }
 
 [[nodiscard]] auto registry_id(const net::registry_catalog *catalog,
@@ -516,18 +506,6 @@ void write_light_data(std::vector<std::byte> &packet, const light_data &light) {
     target.write_varint(*type);
     target.write_bool(false); // no update tag in the first implementation
     return true;
-}
-
-} // namespace
-
-namespace {
-
-/// Wire form of a block position: vanilla `BlockPos.asLong`.
-[[nodiscard]] auto pack_block_position(std::int32_t x, std::int32_t y,
-                                       std::int32_t z) -> std::int64_t {
-    return (static_cast<std::int64_t>(x & 0x3FFFFFF) << 38) |
-           (static_cast<std::int64_t>(z & 0x3FFFFFF) << 12) |
-           static_cast<std::int64_t>(y & 0xFFF);
 }
 
 } // namespace

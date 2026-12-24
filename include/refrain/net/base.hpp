@@ -174,4 +174,25 @@ class writer {
 /// code points above U+10FFFF).
 [[nodiscard]] auto is_valid_utf8(std::string_view text) noexcept -> bool;
 
+/// Generate a version 4 UUID from the system CSPRNG. The variant and version
+/// bits are set so the value is a valid session identifier for clients; an
+/// entropy failure is returned as a value rather than silently producing a
+/// predictable identifier.
+[[nodiscard]] auto random_uuid() -> result<uuid>;
+
+/// Encode one generated packet with its VarInt wire id in front into a body
+/// buffer ready for the frame encoder. The codec error is propagated unchanged.
+template <typename Packet>
+[[nodiscard]] auto encode_packet(std::uint16_t packet_id, const Packet &packet,
+                                 auto (*encode)(writer &, const Packet &))
+    -> result<std::vector<std::byte>> {
+    std::vector<std::byte> body;
+    writer out{body};
+    out.write_varint(packet_id);
+    if (auto written = encode(out, packet); !written) {
+        return std::unexpected{std::move(written.error())};
+    }
+    return body;
+}
+
 } // namespace refrain::net

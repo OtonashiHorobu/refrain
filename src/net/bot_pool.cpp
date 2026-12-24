@@ -21,7 +21,6 @@
 #include <memory>
 #include <mutex>
 #include <numbers>
-#include <random>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -59,19 +58,6 @@ constexpr std::size_t walk_grid_width = 32;
 constexpr double walk_grid_spacing = 16.0;
 constexpr double walk_angle_step = 0.08;
 constexpr auto max_timer_tick = std::chrono::milliseconds{50};
-
-[[nodiscard]] auto random_uuid() -> uuid {
-    std::random_device device{};
-    uuid value{};
-    for (auto &byte : value.bytes) {
-        byte = static_cast<std::uint8_t>(device() & 0xFFU);
-    }
-    value.bytes[6] =
-        static_cast<std::uint8_t>((value.bytes[6] & 0x0FU) | 0x40U);
-    value.bytes[8] =
-        static_cast<std::uint8_t>((value.bytes[8] & 0x3FU) | 0x80U);
-    return value;
-}
 
 enum class bot_phase : std::uint8_t { login, configuration, play };
 
@@ -122,7 +108,7 @@ class bot_slot {
 
     bot_pool *owner_;
     std::string username_{};
-    uuid profile_{};
+    result<uuid> profile_{};
     endpoint target_{};
     std::uint8_t view_distance_{8};
     std::chrono::milliseconds join_timeout_{0};
@@ -369,7 +355,11 @@ void bot_slot::send_intention() {
 }
 
 void bot_slot::send_hello() {
-    const auto [high, low]{profile_.halves()};
+    if (!profile_) {
+        finish(profile_.error().message, true);
+        return;
+    }
+    const auto [high, low]{profile_->halves()};
     login_sb::hello packet{};
     packet.name = username_;
     packet.profile_high = high;

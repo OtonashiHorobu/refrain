@@ -5,6 +5,8 @@
 #include <refrain/net/base.hpp>
 
 #include <refrain/core/byte_order.hpp>
+#include <refrain/core/utf8.hpp>
+#include <refrain/net/crypto.hpp>
 
 #include <array>
 #include <bit>
@@ -73,47 +75,23 @@ auto to_string(packet_flow flow) noexcept -> std::string_view {
 }
 
 auto is_valid_utf8(std::string_view text) noexcept -> bool {
-    std::size_t index{0};
-    while (index < text.size()) {
-        const auto first{static_cast<unsigned char>(text[index])};
-        std::size_t length{0};
-        std::uint32_t code_point{0};
-        if (first < 0x80) {
-            index += 1;
-            continue;
-        }
-        if ((first & 0xE0) == 0xC0) {
-            length = 2;
-            code_point = first & 0x1FU;
-        } else if ((first & 0xF0) == 0xE0) {
-            length = 3;
-            code_point = first & 0x0FU;
-        } else if ((first & 0xF8) == 0xF0) {
-            length = 4;
-            code_point = first & 0x07U;
-        } else {
-            return false;
-        }
-        if (index + length > text.size()) {
-            return false;
-        }
-        for (std::size_t offset{1}; offset < length; ++offset) {
-            const auto next{static_cast<unsigned char>(text[index + offset])};
-            if ((next & 0xC0) != 0x80) {
-                return false;
-            }
-            code_point = (code_point << 6U) | (next & 0x3FU);
-        }
-        const bool overlong{(length == 2 && code_point < 0x80) ||
-                            (length == 3 && code_point < 0x800) ||
-                            (length == 4 && code_point < 0x10000)};
-        const bool surrogate{code_point >= 0xD800 && code_point <= 0xDFFF};
-        if (overlong || surrogate || code_point > 0x10FFFF) {
-            return false;
-        }
-        index += length;
+    return core::is_valid_utf8(text);
+}
+
+auto random_uuid() -> result<uuid> {
+    uuid value{};
+    if (auto filled{
+            random_bytes(std::as_writable_bytes(std::span{value.bytes}))};
+        !filled) {
+        return std::unexpected{std::move(filled.error())};
     }
-    return true;
+    // Version 4 (random) and RFC 4122 variant, so the value is a valid UUID
+    // that client libraries accept as a session identifier.
+    value.bytes[6] =
+        static_cast<std::uint8_t>((value.bytes[6] & 0x0FU) | 0x40U);
+    value.bytes[8] =
+        static_cast<std::uint8_t>((value.bytes[8] & 0x3FU) | 0x80U);
+    return value;
 }
 
 auto uuid::to_string() const -> std::string {

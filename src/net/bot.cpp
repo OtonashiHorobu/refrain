@@ -46,19 +46,6 @@ namespace play_cb = ::refrain::protocol::v777::play::clientbound;
 namespace play_sb = ::refrain::protocol::v777::play::serverbound;
 namespace common = ::refrain::protocol::v777::common;
 
-[[nodiscard]] auto random_uuid() -> uuid {
-    std::random_device device{};
-    uuid value{};
-    for (auto &byte : value.bytes) {
-        byte = static_cast<std::uint8_t>(device() & 0xFFU);
-    }
-    value.bytes[6] =
-        static_cast<std::uint8_t>((value.bytes[6] & 0x0FU) | 0x40U);
-    value.bytes[8] =
-        static_cast<std::uint8_t>((value.bytes[8] & 0x3FU) | 0x80U);
-    return value;
-}
-
 enum class bot_state : std::uint8_t { login, configuration, play };
 
 /// Owns every helper thread a bot starts.
@@ -111,6 +98,9 @@ class bot_session {
     }
 
     [[nodiscard]] auto run() -> result<bot_report> {
+        if (!profile_) {
+            return std::unexpected{profile_.error()};
+        }
         auto transport{transport::open(
             {.on_open =
                  [this](std::uint64_t id) {
@@ -198,7 +188,7 @@ class bot_session {
     }
 
     void send_hello() {
-        const auto [high, low]{profile_.halves()};
+        const auto [high, low]{profile_->halves()};
         login_sb::hello packet{};
         packet.name = options_.username;
         packet.profile_high = high;
@@ -652,7 +642,7 @@ class bot_session {
     }
 
     bot_options options_{};
-    uuid profile_{};
+    result<uuid> profile_{};
     std::unique_ptr<transport> transport_{};
     // The transport thread assigns this from `on_open` while `run` assigns it
     // from the caller's thread; the load harness reads it from both.

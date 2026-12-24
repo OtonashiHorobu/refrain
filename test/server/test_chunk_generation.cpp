@@ -14,6 +14,7 @@
 // The datapack snapshot is local and not committed, so every case skips with
 // one diagnostic when the checkout has no copy.
 
+#include <refrain/core/math.hpp>
 #include <refrain/core/time.hpp>
 #include <refrain/server/chunk_generation.hpp>
 #include <refrain/sim/world.hpp>
@@ -119,11 +120,9 @@ compare_across_edges(worldgen::chunk_generator &left,
                      worldgen::jint left_edge, worldgen::jint right_edge)
     -> std::size_t {
     const auto origin_of = [](worldgen::chunk_pos at, int edge) {
-        const auto floor_div = [edge](int value) {
-            return value >= 0 ? value / edge : (value - edge + 1) / edge;
-        };
-        return worldgen::chunk_pos{.x = floor_div(at.x) * edge,
-                                   .z = floor_div(at.z) * edge};
+        return worldgen::chunk_pos{
+            .x = refrain::core::floor_div(at.x, edge) * edge,
+            .z = refrain::core::floor_div(at.z, edge) * edge};
     };
     auto left_tile{left.generate_tile(
         origin_of(worldgen::chunk_pos{.x = static_cast<int>(pos.x),

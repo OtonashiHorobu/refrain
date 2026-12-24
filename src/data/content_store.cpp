@@ -7,6 +7,7 @@
 #include <refrain/core/bytes.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/data/content_segment.hpp>
+#include <refrain/data/path.hpp>
 #include <refrain/platform/mmap.hpp>
 
 #include <fmt/format.h>
@@ -162,17 +163,6 @@ constexpr std::size_t table_block_blake3_offset{16};
 // ---------------------------------------------------------------------------
 // Helpers.
 // ---------------------------------------------------------------------------
-
-/// Keep exactly one '/' between a directory and a child name.
-[[nodiscard]] auto join_path(std::string_view base, std::string_view child)
-    -> std::string {
-    std::string joined{base};
-    if (joined.empty() || joined.back() != '/') {
-        joined.push_back('/');
-    }
-    joined.append(child);
-    return joined;
-}
 
 /// Strip trailing separators from a store root (keeping a bare "/").
 [[nodiscard]] auto normalize_root(std::string_view root) -> std::string {

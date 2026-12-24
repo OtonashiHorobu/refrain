@@ -4,6 +4,8 @@
 
 #include <refrain/server/server_properties.hpp>
 
+#include <refrain/core/text.hpp>
+
 #include <fmt/format.h>
 
 #include <charconv>
@@ -20,18 +22,6 @@ namespace {
 constexpr std::size_t max_lines = 4096;
 constexpr std::size_t max_key_bytes = 128;
 constexpr std::size_t max_value_bytes = 4096;
-
-[[nodiscard]] auto trim(std::string_view text) noexcept -> std::string_view {
-    while (!text.empty() && (text.front() == ' ' || text.front() == '\t' ||
-                             text.front() == '\r')) {
-        text.remove_prefix(1);
-    }
-    while (!text.empty() &&
-           (text.back() == ' ' || text.back() == '\t' || text.back() == '\r')) {
-        text.remove_suffix(1);
-    }
-    return text;
-}
 
 /// Java-properties unescape for the characters that appear in real
 /// server.properties files. Unknown escapes are preserved without the
@@ -109,7 +99,7 @@ auto parse_server_properties(std::string_view text,
                            fmt::format("server.properties: more than {} lines",
                                        max_lines))};
         }
-        const auto line{trim(raw)};
+        const auto line{core::trim_ascii(raw, " \t\r")};
         if (line.empty() || line.front() == '#' || line.front() == '!') {
             continue;
         }
@@ -120,8 +110,9 @@ auto parse_server_properties(std::string_view text,
                 fmt::format("server.properties line {}: expected key=value",
                             line_number))};
         }
-        const auto key{trim(line.substr(0, separator))};
-        const auto raw_value{trim(line.substr(separator + 1))};
+        const auto key{core::trim_ascii(line.substr(0, separator), " \t\r")};
+        const auto raw_value{
+            core::trim_ascii(line.substr(separator + 1), " \t\r")};
         if (key.empty() || key.size() > max_key_bytes ||
             raw_value.size() > max_value_bytes) {
             return std::unexpected{make_error(
