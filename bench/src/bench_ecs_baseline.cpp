@@ -184,6 +184,46 @@ void bench_ecs_baseline_state_hash(benchmark::State &state) {
                             static_cast<std::int64_t>(entities));
 }
 
+/// Cost of one deterministic query walk over the point-physics component set.
+/// This is the inner loop shared by the player and point-physics systems.
+#if defined(REFRAIN_ECS_COUNTERS)
+void bench_ecs_baseline_query(benchmark::State &state) {
+    const auto entities{static_cast<std::size_t>(state.range(0))};
+    baseline_world fixture{entities, 0};
+    if (!fixture.opened.has_value()) {
+        state.SkipWithError("the baseline world did not open");
+        return;
+    }
+    auto &store{fixture.opened->entity_store()};
+    static_cast<void>(store.select<sim::detail::component::point_physics,
+                                   sim::detail::component::transform,
+                                   sim::detail::component::movement>());
+    const auto alloc_before{ecs_allocations(fixture)};
+    const auto rebuilds_before{query_rebuilds(fixture)};
+    for (auto _ : state) {
+        store.for_each<sim::detail::component::point_physics,
+                       sim::detail::component::transform,
+                       sim::detail::component::movement>(
+            [](sim::entity_id, sim::detail::component::transform &position,
+               sim::detail::component::movement &motion) {
+                motion.vy = (motion.vy - 0.08) * 0.98;
+                motion.vx *= 0.91;
+                motion.vz *= 0.91;
+                position.x += motion.vx;
+                auto sink{position.x};
+                benchmark::DoNotOptimize(sink);
+            });
+    }
+    state.counters["ecs_allocs"] =
+        static_cast<double>(ecs_allocations(fixture) - alloc_before);
+    state.counters["query_rebuilds"] =
+        static_cast<double>(query_rebuilds(fixture) - rebuilds_before);
+    state.counters["entities"] = static_cast<double>(entities);
+    state.SetItemsProcessed(state.iterations() *
+                            static_cast<std::int64_t>(entities));
+}
+#endif
+
 BENCHMARK(bench_ecs_baseline_tick)
     ->Args({1000, 0})
     ->Args({10000, 0})
@@ -203,5 +243,13 @@ BENCHMARK(bench_ecs_baseline_state_hash)
     ->Arg(10000)
     ->MinTime(1.0)
     ->Unit(benchmark::kMicrosecond);
+
+#if defined(REFRAIN_ECS_COUNTERS)
+BENCHMARK(bench_ecs_baseline_query)
+    ->Arg(1000)
+    ->Arg(10000)
+    ->MinTime(1.0)
+    ->Unit(benchmark::kMicrosecond);
+#endif
 
 } // namespace
