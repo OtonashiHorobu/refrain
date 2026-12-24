@@ -23,7 +23,6 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
-#include <cstdio>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -38,6 +37,7 @@ namespace {
 
 using boost::ut::eq;
 using boost::ut::expect;
+using boost::ut::operators::operator/;
 using boost::ut::suite;
 using namespace boost::ut::literals;
 
@@ -1877,5 +1877,318 @@ suite<"sim/light"> light_tests = [] {
         expect(reopened->ensure_chunk(pos).has_value());
         expect(eq(reopened->light().stats().columns_trusted, std::uint64_t{1}));
         expect(eq(static_cast<int>(block_light(*reopened, 9, 64, 8)), 6));
+    };
+
+    boost::ut::tag("slow") /
+        "batched block edits reproduce sequential light nibbles and change reports"_test =
+        [] {
+            // Nine columns around the origin, including negative positions,
+            // with stone ceilings, glass, water, leaves and torches spanning
+            // several sections and crossing chunk borders.
+            const auto build_columns = [] {
+                std::vector<std::pair<world::chunk_pos, storage::chunk>>
+                    columns{};
+                for (std::int32_t cx{-1}; cx <= 1; ++cx) {
+                    for (std::int32_t cz{-1}; cz <= 1; ++cz) {
+                        const world::chunk_pos pos{.x = cx, .z = cz};
+                        const auto base_x{cx * world::section_edge};
+                        const auto base_z{cz * world::section_edge};
+                        std::vector<block_override> overrides{};
+                        for (auto lx{12}; lx < 20; ++lx) {
+                            for (auto lz{12}; lz < 20; ++lz) {
+                                overrides.push_back(
+                                    stone_at(base_x + lx, 78, base_z + lz));
+                                overrides.push_back(
+                                    stone_at(base_x + lx, 79, base_z + lz));
+                            }
+                        }
+                        for (auto lz{4}; lz < 13; ++lz) {
+                            overrides.push_back(
+                                block_override{.x = base_x + 4,
+                                               .y = 70,
+                                               .z = base_z + lz,
+                                               .key = "minecraft:glass"});
+                        }
+                        for (auto lx{8}; lx < 13; ++lx) {
+                            for (auto lz{2}; lz < 7; ++lz) {
+                                overrides.push_back(
+                                    block_override{.x = base_x + lx,
+                                                   .y = 66,
+                                                   .z = base_z + lz,
+                                                   .key = "minecraft:water"});
+                            }
+                        }
+                        for (auto lx{2}; lx < 9; ++lx) {
+                            overrides.push_back(
+                                block_override{.x = base_x + lx,
+                                               .y = 69,
+                                               .z = base_z + 9,
+                                               .key = "minecraft:oak_leaves"});
+                        }
+                        for (auto y{64}; y <= 74; ++y) {
+                            overrides.push_back(
+                                stone_at(base_x + 14, y, base_z + 14));
+                        }
+                        overrides.push_back(
+                            torch_at(base_x + 3, 64, base_z + 3));
+                        columns.emplace_back(pos,
+                                             make_column(std::span{overrides}));
+                    }
+                }
+                return columns;
+            };
+
+            world_fixture sequential_fixture{};
+            auto created{world::world_store::create(
+                sequential_fixture.directory.string())};
+            expect(created.has_value());
+            if (!created) {
+                return;
+            }
+            sequential_fixture.store.emplace(std::move(*created));
+            auto sequential{open_world(sequential_fixture)};
+            expect(sequential.has_value());
+            if (!sequential) {
+                return;
+            }
+            const auto initial{build_columns()};
+            for (const auto &[pos, column] : initial) {
+                expect(sequential->insert_chunk(pos, column).has_value());
+            }
+            static_cast<void>(sequential->take_light_changes());
+
+            const auto torch{sequential->registry().intern("minecraft:torch")};
+            const auto glass{sequential->registry().intern("minecraft:glass")};
+            const auto leaves{
+                sequential->registry().intern("minecraft:oak_leaves")};
+            const auto water{sequential->registry().intern("minecraft:water")};
+            const auto air{sim::air_block};
+            const auto stone{sequential->registry().intern("minecraft:stone")};
+
+            std::vector<sim::block_change> edits{};
+            std::set<sim::light_section_change> sequential_changes{};
+            const auto edit = [&](std::int32_t x, std::int16_t y,
+                                  std::int32_t z, sim::block_state_id value) {
+                const sim::block_pos pos{.x = x, .y = y, .z = z};
+                const auto before{sequential->block_at(pos)};
+                const auto st{sequential->set_block(pos, value)};
+                expect(st.has_value()) << (st ? "" : st.error().message);
+                edits.push_back(sim::block_change{
+                    .pos = pos, .old_state = before, .new_state = value});
+                for (const auto &change : sequential->take_light_changes()) {
+                    sequential_changes.insert(change);
+                }
+            };
+
+            for (std::int32_t cx{-1}; cx <= 1; ++cx) {
+                for (std::int32_t cz{-1}; cz <= 1; ++cz) {
+                    const auto base_x{cx * world::section_edge};
+                    const auto base_z{cz * world::section_edge};
+                    // Repeated edits to the same cell: place, break, place,
+                    // replace with glass, clear again.
+                    edit(base_x + 8, 64, base_z + 8, torch);
+                    edit(base_x + 8, 64, base_z + 8, air);
+                    edit(base_x + 8, 64, base_z + 8, torch);
+                    edit(base_x + 8, 64, base_z + 8, glass);
+                    edit(base_x + 8, 64, base_z + 8, air);
+                    // Cross-section and cross-column ceiling changes.
+                    edit(base_x + 15, 78, base_z + 15, air);
+                    edit(base_x + 15, 78, base_z + 15, glass);
+                    edit(base_x + 15, 78, base_z + 15, stone);
+                    // Ground section, transparent and dampening states.
+                    edit(base_x + 5, 63, base_z + 5, glass);
+                    edit(base_x + 5, 63, base_z + 5, air);
+                    edit(base_x + 10, 66, base_z + 4, leaves);
+                    edit(base_x + 10, 66, base_z + 4, water);
+                    edit(base_x + 3, 64, base_z + 3, air);
+                    edit(base_x + 14, 74, base_z + 14, torch);
+                }
+            }
+            // Zero and negative block coordinates across the origin border.
+            edit(-1, 64, -1, torch);
+            edit(0, 65, -1, glass);
+            edit(-16, 65, 0, torch);
+            edit(-16, 65, 0, water);
+            expect(!sequential->light().pending());
+
+            world_fixture batch_fixture{};
+            auto batch_created{
+                world::world_store::create(batch_fixture.directory.string())};
+            expect(batch_created.has_value());
+            if (!batch_created) {
+                return;
+            }
+            batch_fixture.store.emplace(std::move(*batch_created));
+            auto batched{open_world(batch_fixture)};
+            expect(batched.has_value());
+            if (!batched) {
+                return;
+            }
+            for (const auto &[pos, column] : initial) {
+                expect(batched->insert_chunk(pos, column).has_value());
+            }
+            static_cast<void>(batched->take_light_changes());
+            batched->light().reset_stats();
+            const auto applied{batched->set_blocks(edits)};
+            expect(applied.has_value());
+            expect(eq(applied.value_or(0), edits.size()));
+            const auto batch_stats{batched->light().stats()};
+            expect(eq(batch_stats.block_edits,
+                      static_cast<std::uint64_t>(edits.size())));
+            expect(eq(batch_stats.drain_calls, std::uint64_t{1}));
+            expect(!batched->light().pending());
+
+            const auto batch_changes{batched->take_light_changes()};
+            const std::vector<sim::light_section_change> expected_changes{
+                sequential_changes.begin(), sequential_changes.end()};
+            expect(batch_changes == expected_changes);
+            for (const auto &[pos, column] : initial) {
+                static_cast<void>(column);
+                expect(light_bytes_of(*sequential, pos) ==
+                       light_bytes_of(*batched, pos));
+            }
+            const auto seq_edits{sequential->take_block_edits()};
+            const auto batch_edits{batched->take_block_edits()};
+            expect(eq(seq_edits.size(), batch_edits.size()));
+            for (std::size_t index{0};
+                 index < seq_edits.size() && index < batch_edits.size();
+                 ++index) {
+                expect(eq(seq_edits[index].pos.x, batch_edits[index].pos.x));
+                expect(eq(seq_edits[index].pos.y, batch_edits[index].pos.y));
+                expect(eq(seq_edits[index].pos.z, batch_edits[index].pos.z));
+                expect(eq(seq_edits[index].old_state,
+                          batch_edits[index].old_state));
+                expect(eq(seq_edits[index].new_state,
+                          batch_edits[index].new_state));
+            }
+        };
+
+    "batched light notifications arrive in section order"_test = [] {
+        world_fixture fixture{};
+        auto created{world::world_store::create(fixture.directory.string())};
+        expect(created.has_value());
+        if (!created) {
+            return;
+        }
+        fixture.store.emplace(std::move(*created));
+        auto world{open_world(fixture)};
+        expect(world.has_value());
+        if (!world) {
+            return;
+        }
+        const std::array<block_override, 0> overrides{};
+        const std::array<world::chunk_pos, 3> positions{{
+            {.x = -1, .z = 0},
+            {.x = 0, .z = 0},
+            {.x = 1, .z = 0},
+        }};
+        for (const auto &pos : positions) {
+            expect(
+                world->insert_chunk(pos, make_column(overrides)).has_value());
+        }
+        static_cast<void>(world->take_light_changes());
+        const auto torch{world->registry().intern("minecraft:torch")};
+        const std::array<sim::block_change, 6> edits{{
+            {.pos = {8, 80, 8},
+             .old_state = sim::air_block,
+             .new_state = torch},
+            {.pos = {-8, 64, 8},
+             .old_state = sim::air_block,
+             .new_state = torch},
+            {.pos = {24, 80, 8},
+             .old_state = sim::air_block,
+             .new_state = torch},
+            {.pos = {-8, 80, 8},
+             .old_state = sim::air_block,
+             .new_state = torch},
+            {.pos = {8, 64, 8},
+             .old_state = sim::air_block,
+             .new_state = torch},
+            {.pos = {24, 64, 8},
+             .old_state = sim::air_block,
+             .new_state = torch},
+        }};
+        const auto applied{world->set_blocks(edits)};
+        expect(applied.has_value());
+        expect(eq(applied.value_or(0), edits.size()));
+        const auto changes{world->take_light_changes()};
+        expect(!changes.empty());
+        for (std::size_t index{1}; index < changes.size(); ++index) {
+            expect(changes[index - 1] < changes[index]);
+        }
+        const auto reported = [&](std::int32_t x, std::int8_t section_y) {
+            return std::find(changes.begin(), changes.end(),
+                             sim::light_section_change{
+                                 .pos = {.x = x, .z = 0},
+                                 .section_y = section_y}) != changes.end();
+        };
+        for (const auto x : {-1, 0, 1}) {
+            expect(reported(x, 4));
+            expect(reported(x, 5));
+        }
+        expect(world->take_light_changes().empty());
+    };
+
+    "a partial drain of a batched edit keeps columns conservative"_test = [] {
+        world_fixture fixture{};
+        auto created{world::world_store::create(fixture.directory.string())};
+        expect(created.has_value());
+        if (!created) {
+            return;
+        }
+        fixture.store.emplace(std::move(*created));
+        auto world{open_world(fixture)};
+        expect(world.has_value());
+        if (!world) {
+            return;
+        }
+        const std::array<block_override, 0> empty{};
+        const std::array<block_override, 1> source{{torch_at(16, 64, 8)}};
+        const auto edited{world::chunk_pos{0, 0}};
+        const auto neighbour{world::chunk_pos{1, 0}};
+        expect(world->insert_chunk(edited, make_column(empty)).has_value());
+        expect(world->insert_chunk(neighbour, make_column(source)).has_value());
+        expect(world->flush().has_value());
+        const auto complete{light_bytes_of(*world, edited)};
+
+        const std::array<sim::block_pos, 4> positions{{
+            {.x = 16, .y = 64, .z = 8},
+            {.x = 15, .y = 64, .z = 8},
+            {.x = 16, .y = 65, .z = 8},
+            {.x = 14, .y = 64, .z = 8},
+        }};
+        auto &engine{world->light()};
+        engine.reset_stats();
+        engine.blocks_changed(positions);
+        expect(engine.pending());
+        expect(eq(engine.run(3), std::size_t{3}));
+        expect(engine.pending());
+        expect(!world->find_chunk(edited)->storage.light_correct);
+        expect(light_bytes_of(*world, edited) != complete);
+        expect(world->flush().has_value());
+        auto partial{read_stored_column(fixture, edited)};
+        expect(partial.has_value());
+        if (partial) {
+            expect(!partial->light_correct);
+        }
+
+        for (auto attempts{0}; attempts < 64 && engine.pending(); ++attempts) {
+            expect(engine.run() > std::size_t{0});
+        }
+        expect(!engine.pending());
+        expect(world->find_chunk(edited)->storage.light_correct);
+        expect(light_bytes_of(*world, edited) == complete);
+        expect(world->flush().has_value());
+        auto corrected{read_stored_column(fixture, edited)};
+        expect(corrected.has_value());
+        if (corrected) {
+            expect(corrected->light_correct);
+            expect(light_bytes_of_record(*corrected) == complete);
+        }
+        const auto changes{world->take_light_changes()};
+        expect(!changes.empty());
+        for (std::size_t index{1}; index < changes.size(); ++index) {
+            expect(changes[index - 1] < changes[index]);
+        }
     };
 };

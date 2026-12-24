@@ -326,8 +326,11 @@ class world {
     [[nodiscard]] auto set_block(const block_pos &pos, block_state_id value)
         -> status;
 
-    /// Apply a batch, publish one `block_batch_event` with the changes that
-    /// actually modified the world, and return their count.
+    /// Apply a batch, enqueue all of its light updates and settle them with one
+    /// bounded light drain, publish one `block_batch_event` with the changes
+    /// that actually modified the world, and return their count. Any light work
+    /// left past the drain budget stays queued for the tick backstop while the
+    /// affected columns conservatively keep their light-correct mark cleared.
     [[nodiscard]] auto set_blocks(std::span<const block_change> changes)
         -> result<std::size_t>;
 
@@ -793,6 +796,10 @@ class world {
 
     [[nodiscard]] auto decode_chunk(storage_chunk storage, const chunk_pos &pos)
         -> result<chunk>;
+    /// Validate, allocate and write one block without queueing or draining a
+    /// light update. Callers are responsible for notifying the light engine.
+    [[nodiscard]] auto apply_block(const block_pos &pos, block_state_id value)
+        -> status;
     /// Restore game time and weather from the world store. Missing saved data
     /// is not an error: the level age seeds the clock and the weather starts
     /// clear.

@@ -20,6 +20,12 @@
 // the same deterministic workload on every machine, independent of the terrain
 // the seed happens to produce.
 //
+// The storm runs in two modes on identical freshly generated worlds:
+// `individual` applies each edit with `set_block` and drains its light update
+// inline; `batch` applies all edits in one `set_blocks` call and drains the
+// combined update once. The `edit_storm` result carries `mode=` so a single
+// invocation records the improvement directly.
+//
 // Example:
 //   REFRAIN_VANILLA_WORLDGEN=content/vanilla/26.3/data
 //   ./build/Release/bin/refrain-bench-light --chunks 64 --edits 8 --repeat 3
@@ -85,6 +91,12 @@ struct options {
     /// representative chunk-ready numbers.
     std::int32_t tile_size{8};
     worldgen::generation_target target{worldgen::generation_target::full};
+    std::string mode{"both"};
+};
+
+enum class storm_mode {
+    individual,
+    batch,
 };
 
 [[nodiscard]] auto skip_message(std::string_view reason) -> int {
@@ -110,6 +122,17 @@ struct options {
     }
     if (text == "full") {
         return worldgen::generation_target::full;
+    }
+    return std::nullopt;
+}
+
+[[nodiscard]] auto parse_mode(std::string_view text)
+    -> std::optional<storm_mode> {
+    if (text == "individual") {
+        return storm_mode::individual;
+    }
+    if (text == "batch") {
+        return storm_mode::batch;
     }
     return std::nullopt;
 }
@@ -211,7 +234,7 @@ struct emit_fn {
                               worldgen::chunk_generator &generator,
                               const data::vanilla_tables &tables,
                               std::span<const world::chunk_pos> positions,
-                              std::int32_t repeat_index,
+                              std::int32_t repeat_index, storm_mode mode,
                               const std::filesystem::path &root,
                               const emit_fn &emit) -> bool {
     auto created{world::world_store::create(root.string())};
@@ -287,14 +310,16 @@ struct emit_fn {
     const auto initial{owner.light().stats()};
     const auto column_count{static_cast<double>(positions.size())};
     emit(fmt::format(
-        "RESULT scenario=initial_light repeat={} seed={} chunks={} tile={} "
+        "RESULT scenario=initial_light mode={} repeat={} seed={} chunks={} "
+        "tile={} "
         "target={} columns_lit={} initial_drain_calls={} initial_nodes={} "
         "initial_nodes_per_column={:.1f} initial_ns={} "
         "initial_ns_per_column={:.0f} initial_peak_pending={} "
         "generate_ms={:.1f} convert_ms={:.1f} adopt_ms={:.1f} "
         "chunk_ready_ns={} chunk_ready_ms={:.1f} "
         "chunk_ready_ms_per_column={:.2f}",
-        repeat_index, config.seed, positions.size(), config.tile_size,
+        mode == storm_mode::individual ? "individual" : "batch", repeat_index,
+        config.seed, positions.size(), config.tile_size,
         config.target == worldgen::generation_target::terrain ? "terrain"
                                                               : "full",
         initial.columns_lit, initial.initial_drain_calls, initial.initial_nodes,
@@ -315,38 +340,68 @@ struct emit_fn {
     owner.light().reset_stats();
     const auto edit_begin{clock_type::now()};
     std::uint64_t applied{0};
-    for (std::size_t index{0}; index < positions.size(); ++index) {
-        const auto &position = positions[index];
-        const world::block_pos cell{.x = position.x * world::section_edge + 8,
-                                    .y = edit_ys[index],
-                                    .z = position.z * world::section_edge + 8};
-        for (std::int32_t edit{0}; edit < config.edits; ++edit) {
-            // Place on even edits and break on odd ones, so every edit changes
-            // the cell and the storm covers both the increase and the decrease
-            // path.
-            const auto value{edit % 2 == 0 ? torch : air};
-            auto status{owner.set_block(cell, value)};
-            if (!status) {
-                fmt::print(stderr,
-                           "bench-light: block edit failed at ({}, {}, {}): "
-                           "{}\n",
-                           cell.x, cell.y, cell.z, status.error().message);
-                return false;
+    if (mode == storm_mode::individual) {
+        for (std::size_t index{0}; index < positions.size(); ++index) {
+            const auto &position = positions[index];
+            const world::block_pos cell{
+                .x = position.x * world::section_edge + 8,
+                .y = edit_ys[index],
+                .z = position.z * world::section_edge + 8};
+            for (std::int32_t edit{0}; edit < config.edits; ++edit) {
+                // Place on even edits and break on odd ones, so every edit
+                // changes the cell and the storm covers both the increase and
+                // the decrease path.
+                const auto value{edit % 2 == 0 ? torch : air};
+                auto status{owner.set_block(cell, value)};
+                if (!status) {
+                    fmt::print(
+                        stderr,
+                        "bench-light: block edit failed at ({}, {}, {}): "
+                        "{}\n",
+                        cell.x, cell.y, cell.z, status.error().message);
+                    return false;
+                }
+                ++applied;
             }
-            ++applied;
         }
+    } else {
+        std::vector<sim::block_change> changes{};
+        changes.reserve(positions.size() *
+                        static_cast<std::size_t>(config.edits));
+        for (std::size_t index{0}; index < positions.size(); ++index) {
+            const auto &position = positions[index];
+            const world::block_pos cell{
+                .x = position.x * world::section_edge + 8,
+                .y = edit_ys[index],
+                .z = position.z * world::section_edge + 8};
+            for (std::int32_t edit{0}; edit < config.edits; ++edit) {
+                const auto value{edit % 2 == 0 ? torch : air};
+                changes.push_back(
+                    sim::block_change{.pos = cell,
+                                      .old_state = owner.block_at(cell),
+                                      .new_state = value});
+            }
+        }
+        const auto result{owner.set_blocks(changes)};
+        if (!result) {
+            fmt::print(stderr, "bench-light: batch block edit failed: {}\n",
+                       result.error().message);
+            return false;
+        }
+        applied = *result;
     }
     const auto edit_wall{clock_type::now() - edit_begin};
     const auto edits{owner.light().stats()};
     const auto edit_count{static_cast<double>(applied)};
     emit(fmt::format(
-        "RESULT scenario=edit_storm repeat={} seed={} chunks={} "
+        "RESULT scenario=edit_storm mode={} repeat={} seed={} chunks={} "
         "edits_per_column="
         "{} edits={} block_edits={} drain_calls={} drain_nodes={} "
         "drain_nodes_per_edit={:.1f} drain_ns={} drain_ns_per_edit={:.0f} "
         "pending_peak={} edit_wall_ms={:.1f}",
-        repeat_index, config.seed, positions.size(), config.edits, applied,
-        edits.block_edits, edits.drain_calls, edits.drain_nodes,
+        mode == storm_mode::individual ? "individual" : "batch", repeat_index,
+        config.seed, positions.size(), config.edits, applied, edits.block_edits,
+        edits.drain_calls, edits.drain_nodes,
         static_cast<double>(edits.drain_nodes) / edit_count, edits.drain_ns,
         static_cast<double>(edits.drain_ns) / edit_count, edits.pending_peak,
         milliseconds(edit_wall)));
@@ -358,9 +413,10 @@ struct emit_fn {
     owner.tick();
     const auto after_tick{owner.light().stats()};
     emit(fmt::format(
-        "RESULT scenario=tick_backstop repeat={} seed={} chunks={} "
+        "RESULT scenario=tick_backstop mode={} repeat={} seed={} chunks={} "
         "tick_drain_calls={} tick_drain_nodes={} pending={}",
-        repeat_index, config.seed, positions.size(),
+        mode == storm_mode::individual ? "individual" : "batch", repeat_index,
+        config.seed, positions.size(),
         after_tick.drain_calls - before_tick.drain_calls,
         after_tick.drain_nodes - before_tick.drain_nodes, after_tick.pending));
     return true;
@@ -409,6 +465,8 @@ struct emit_fn {
                 "(default 8, the production unit)\n"
                 "  --edits <n>              torch place/break edits per column "
                 "(default 8)\n"
+                "  --mode <name>            individual, batch or both (default "
+                "both)\n"
                 "  --repeat <n>             workload repeats, each on a fresh "
                 "world (default 1)\n"
                 "  --origin-x/--origin-z    area origin in chunks (default 0)\n"
@@ -463,6 +521,17 @@ struct emit_fn {
                 return std::nullopt;
             }
             config.edits = static_cast<std::int32_t>(parsed);
+        } else if (argument == "--mode") {
+            const auto value = next(argument);
+            if (value == "both") {
+                config.mode = "both";
+            } else if (value && parse_mode(*value)) {
+                config.mode = *value;
+            } else {
+                fmt::print(stderr, "bench-light: unknown mode {}\n",
+                           value ? *value : std::string_view{});
+                return std::nullopt;
+            }
         } else if (argument == "--tile-size") {
             const auto value = next(argument);
             std::int64_t parsed{0};
@@ -588,10 +657,11 @@ auto main(int argc, char **argv) -> int {
     }
     const emit_fn emit{.stream = stream};
     fmt::print("bench-light: seed={} biome={} chunks={} tile={} edits={} "
-               "repeat={} target={} tables={}\n",
+               "mode={} repeat={} target={} tables={}\n",
                config.seed,
                config.biome.empty() ? "(dimension source)" : config.biome,
-               config.chunks, config.tile_size, config.edits, config.repeat,
+               config.chunks, config.tile_size, config.edits, config.mode,
+               config.repeat,
                config.target == worldgen::generation_target::terrain ? "terrain"
                                                                      : "full",
                config.tables_path);
@@ -600,10 +670,23 @@ auto main(int argc, char **argv) -> int {
     const auto root{scratch_root()};
     bool ok{true};
     for (std::int32_t repeat{0}; repeat < config.repeat; ++repeat) {
-        const auto repeat_root{root / fmt::format("repeat-{}", repeat)};
-        if (!run_repeat(config, *generator, *tables, positions, repeat,
-                        repeat_root, emit)) {
-            ok = false;
+        const auto single_mode{config.mode == "batch" ? storm_mode::batch
+                                                      : storm_mode::individual};
+        const auto mode_count{config.mode == "both" ? 2U : 1U};
+        for (std::size_t index{0}; index < mode_count; ++index) {
+            const auto mode{
+                mode_count == 2U
+                    ? (index == 0U ? storm_mode::individual : storm_mode::batch)
+                    : single_mode};
+            const auto repeat_root{root /
+                                   fmt::format("repeat-{}-{}", repeat, index)};
+            if (!run_repeat(config, *generator, *tables, positions, repeat,
+                            mode, repeat_root, emit)) {
+                ok = false;
+                break;
+            }
+        }
+        if (!ok) {
             break;
         }
     }
