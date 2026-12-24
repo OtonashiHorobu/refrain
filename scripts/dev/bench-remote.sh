@@ -172,29 +172,34 @@ if [ "\$busy" -gt 25 ]; then
     echo "warning: the host is busy; treat these numbers as indicative only" >&2
 fi
 # Linux truncates comm to 15 characters, so parallel test group binaries show
-# up as "refrain-tests-<prefix>" instead of their full executable names. The
-# distccd unit wraps its daemon in flock -s on the benchmark lock; ignore only
-# that wrapper while it is waiting on this lock, never a distccd serving work.
+# up as "refrain-tests-<prefix>" instead of their full executable names. A
+# distccd restarted while the lock is held can be blocked on this lock; ignore
+# only that unit's distccd while it waits on the lock, never one serving work.
+# /proc/locks prints hex MAJ:MIN:inode, so derive the key from the mount's
+# major:minor and the lock file's inode.
 lock_file="\$HOME/.refrain-bench.lock"
-lock_inode="\$(stat -c '%i' "\$lock_file" 2>/dev/null || true)"
+dev="\$(findmnt -n -o MAJ:MIN -T "\$lock_file" 2>/dev/null | tr -d '[:space:]')"
+lock_key=""
+if [[ "\$dev" =~ ^[0-9]+:[0-9]+\$ ]]; then
+    lock_key="\$(printf '%02x:%02x' "\${dev%:*}" "\${dev#*:}"):\$(stat -c '%i' "\$lock_file" 2>/dev/null || true)"
+fi
 distccd_waiting_on_lock() {
     local pid="\$1" cgroup
-    [[ -n "\$lock_inode" && -r "/proc/\$pid/cgroup" ]] || return 1
-    cgroup="\$(cat "/proc/\$pid/cgroup")"
+    [[ -n "\$lock_key" && -r "/proc/\$pid/cgroup" ]] || return 1
+    cgroup="\$(cat "/proc/\$pid/cgroup" 2>/dev/null || true)"
     [[ "\$cgroup" == *refrain-distccd.service* ]] || return 1
-    awk -v p="\$pid" -v i="\$lock_inode" \
-        '\$2 == "->" && \$6 == p && \$7 ~ (":" i "\$") { found = 1 } END { exit !found }' \
+    awk -v p="\$pid" -v k="\$lock_key" \
+        '\$2 == "->" && \$3 == "FLOCK" && \$5 == "READ" && \$6 == p && \$7 == k { found = 1 } END { exit !found }' \
         /proc/locks
 }
 survivors=()
-for pid in \$(pgrep -x 'cc1plus|cc1|ninja|distccd|refrain-tests|refrain-tests-.*|flock|\\(flock\\)' 2>/dev/null || true); do
-    if distccd_waiting_on_lock "\$pid"; then
+for pid in \$(pgrep -x 'cc1plus|cc1|ninja|distccd|refrain-tests|refrain-tests-.*' 2>/dev/null || true); do
+    comm="\$(cat "/proc/\$pid/comm" 2>/dev/null || true)"
+    # The process may have exited between pgrep and reading /proc.
+    [[ -n "\$comm" ]] || continue
+    if [[ "\$comm" == distccd ]] && distccd_waiting_on_lock "\$pid"; then
         continue
     fi
-    comm="\$(cat "/proc/\$pid/comm" 2>/dev/null || true)"
-    case "\$comm" in
-        flock|'(flock)') continue ;;
-    esac
     survivors+=("\$pid")
 done
 if (( \${#survivors[@]} > 0 )); then
