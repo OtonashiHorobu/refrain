@@ -44,6 +44,9 @@ mods-load-host          | stdout | 0       | mod host: 13 mod(s) loaded | refrai
 # usage error, and the lock refresh command reports without writing by default.
 server-auto-scan-opt-out | stderr | nonzero | require auto_scan | refrain-server --gamepack {root}/gamepack/gamepack.toml --no-auto-scan --mods {root}/test/fixtures/instance --check
 mods-lock-dry-run       | stdout | nonzero | is missing; re-run with --write | refrain-tools mods lock -g {root}/gamepack/gamepack.toml --image {build}/generated/builtin.image --lock {build}/generated/cli-contract-mods.lock
+tools-auto-scan-conflict | stderr | nonzero | mutually exclusive | refrain-tools mods lock -g {root}/gamepack/gamepack.toml --auto-scan --no-auto-scan
+tools-auto-scan-opt-out | stderr | nonzero | require auto_scan | refrain-tools mods lock -g {root}/gamepack/gamepack.toml --no-auto-scan --mods {root}/test/fixtures/instance
+tools-mods-root-no-mods-dir | stderr | nonzero | has no 'mods' directory | refrain-tools mods lock -g {root}/gamepack/gamepack.toml --mods {root}/test/fixtures/install-policy
 data-check-validate     | stdout | 0       | validate: OK | refrain-tools data check --pack {root}/test/fixtures/datapack
 data-registry-recipe    | stdout | 0       | registry recipe: 1 entry(s) fingerprint= | refrain-tools data registry --pack {root}/test/fixtures/datapack
 server-plan-stdout      | stdout | 0       | refrain.worldgen.vanilla@1.0.0 | refrain-server --gamepack {root}/gamepack/gamepack.toml --dump-gamepack

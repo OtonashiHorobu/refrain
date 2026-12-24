@@ -589,8 +589,11 @@ refrain-tools mods lock -g gamepack/gamepack.toml \
 `refrain-tools mods lock` accepts the server's resolution options: `--auto-scan`
 and `--no-auto-scan` override the gamepack policy and `--require` names services
 the host cannot start without, so a lock is resolved with the same options as
-the start it describes. A store root without a `mods/` directory is an empty
-catalog, matching what a server started with `--content-store` accepts.
+the start it describes. Like the server, the CLI rejects `--mods`, `--lock` and
+`--write` with exit 2 when discovery is off, because those inputs would
+otherwise be ignored. Explicit `--mods` roots must contain a `mods/`
+directory, matching the server's check, while a fresh `--content-store` root
+without `mods/` is accepted by the resolver as an empty catalog.
 
 A missing lock is written once on the first start that resolves a composition;
 after that startup never rewrites it. A lock written by a different build

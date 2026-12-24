@@ -456,11 +456,12 @@ auto run_mods_lock(const mods_lock_options &options) -> int {
         image_span = std::span<const std::byte>{image_bytes};
     }
 
-    // Explicit roots must be content stores, so a typo cannot resolve to an
-    // empty catalog and silently drop installed mods. The resolver itself uses
-    // the server's catalog options (`require_mods_dir = false`): a fresh store
-    // root without a `mods/` directory is an empty catalog, exactly as it is
-    // for a server started with `--content-store`.
+    // Explicit roots must at least be directories; the shared resolver keeps
+    // `require_mods_dir = false` because a server's `--content-store` root is
+    // accepted as an empty catalog before its `mods/` directory exists. The
+    // `mods lock` CLI enforces the server's stricter `--mods` check (a `mods/`
+    // subdirectory must exist), so a mistyped store cannot silently become an
+    // empty catalog through the command line.
     for (const auto &root : options.roots) {
         if (!io::is_directory(root)) {
             return report_error(refrain::make_error(
