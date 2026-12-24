@@ -1,5 +1,9 @@
 # Refrain
 
+<p align="center">
+  <img src="docs/assets/refrain-banner.png" alt="リフレイン — Refrain" width="800">
+</p>
+
 Refrain is a server implementation of Minecraft Java Edition 26.3 (protocol 777,
 DataVersion 5023), written in C++26. It is a headless dedicated server: it loads,
 generates and stores worlds, runs a deterministic 20 Hz simulation, and speaks
