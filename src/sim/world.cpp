@@ -1788,8 +1788,14 @@ constexpr double carpet_height = 0.0625;
     return world::fluid_kind::none;
 }
 
-/// Binary-searched single-axis sweep. `collides` answers whether an AABB at a
-/// position overlaps a collision box. Returns true when the axis was blocked.
+/// Maximum distance between collision probes along a swept axis. Keeping the
+/// probes closer than one block prevents a move from jumping over a thin solid
+/// wall and ending in air on the far side of it.
+constexpr double sweep_probe_step = 0.25;
+
+/// Sub-stepped single-axis sweep. `collides` answers whether an AABB at a
+/// position overlaps a collision box. Returns true when the axis was blocked,
+/// leaving the coordinate at the furthest collision-free position.
 template <typename Collides>
 [[nodiscard]] auto sweep_coordinate(double &x, double &y, double &z,
                                     double delta, int axis, Collides &&collides)
@@ -1799,25 +1805,34 @@ template <typename Collides>
     }
     auto &coordinate{axis == 0 ? x : (axis == 1 ? y : z)};
     const auto original{coordinate};
-    coordinate += delta;
-    if (!collides(x, y, z)) {
-        return false;
-    }
-    // The residual gap is deterministic and far below a block; 40 iterations
-    // reach double resolution on the 1-block scale the sweep works on.
-    double low{0.0};
-    double high{1.0};
-    for (int iteration{0}; iteration < 40; ++iteration) {
-        const auto middle{(low + high) * 0.5};
-        coordinate = original + delta * middle;
-        if (collides(x, y, z)) {
-            high = middle;
-        } else {
-            low = middle;
+    // Clamp the probe count so an extreme finite delta cannot overflow the
+    // loop counter; the per-tick movement envelopes need at most 32 probes.
+    const auto requested_steps{std::ceil(std::abs(delta) / sweep_probe_step)};
+    const auto steps{static_cast<int>(std::clamp(requested_steps, 1.0, 256.0))};
+    const auto increment{delta / static_cast<double>(steps)};
+    for (int step{1}; step <= steps; ++step) {
+        const auto previous{coordinate};
+        coordinate = original + increment * static_cast<double>(step);
+        if (!collides(x, y, z)) {
+            continue;
         }
+        // The preceding probe was free and this one collides. Bisect that
+        // interval so the stop position is deterministic and free.
+        double low{0.0};
+        double high{1.0};
+        for (int iteration{0}; iteration < 40; ++iteration) {
+            const auto middle{(low + high) * 0.5};
+            coordinate = previous + increment * middle;
+            if (collides(x, y, z)) {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+        coordinate = previous + increment * low;
+        return true;
     }
-    coordinate = original + delta * low;
-    return true;
+    return false;
 }
 } // namespace
 
@@ -2077,9 +2092,18 @@ auto world::resolve_movement(double x, double y, double z, double dx, double dy,
     const auto collides = [this](double box_x, double box_y, double box_z) {
         return player_box_collides(player_box(box_x, box_y, box_z));
     };
+    // The reference sweep resolves Y first, then the larger horizontal
+    // component and finally the smaller one. Keep the same order for step-up
+    // retries so diagonal approaches against block corners agree with it.
+    const auto horizontal_x_first{std::abs(dx) >= std::abs(dz)};
     out.blocked_y = sweep_coordinate(out.x, out.y, out.z, dy, 1, collides);
-    out.blocked_x = sweep_coordinate(out.x, out.y, out.z, dx, 0, collides);
-    out.blocked_z = sweep_coordinate(out.x, out.y, out.z, dz, 2, collides);
+    if (horizontal_x_first) {
+        out.blocked_x = sweep_coordinate(out.x, out.y, out.z, dx, 0, collides);
+        out.blocked_z = sweep_coordinate(out.x, out.y, out.z, dz, 2, collides);
+    } else {
+        out.blocked_z = sweep_coordinate(out.x, out.y, out.z, dz, 2, collides);
+        out.blocked_x = sweep_coordinate(out.x, out.y, out.z, dx, 0, collides);
+    }
 
     // Step-up: a blocked horizontal move retries from a raised position when
     // the player stands on the ground (or just landed). The candidate heights
@@ -2097,12 +2121,17 @@ auto world::resolve_movement(double x, double y, double z, double dx, double dy,
             if (collides(lifted_x, lifted_y, lifted_z)) {
                 continue;
             }
-            const auto lifted_blocked_x{sweep_coordinate(
-                lifted_x, lifted_y, lifted_z, remaining_x, 0, collides)};
-            const auto lifted_blocked_z{sweep_coordinate(
-                lifted_x, lifted_y, lifted_z, remaining_z, 2, collides)};
-            static_cast<void>(lifted_blocked_x);
-            static_cast<void>(lifted_blocked_z);
+            if (horizontal_x_first) {
+                static_cast<void>(sweep_coordinate(lifted_x, lifted_y, lifted_z,
+                                                   remaining_x, 0, collides));
+                static_cast<void>(sweep_coordinate(lifted_x, lifted_y, lifted_z,
+                                                   remaining_z, 2, collides));
+            } else {
+                static_cast<void>(sweep_coordinate(lifted_x, lifted_y, lifted_z,
+                                                   remaining_z, 2, collides));
+                static_cast<void>(sweep_coordinate(lifted_x, lifted_y, lifted_z,
+                                                   remaining_x, 0, collides));
+            }
             const auto progress{std::hypot(lifted_x - out.x, lifted_z - out.z)};
             if (progress <= base_progress + 1.0e-4) {
                 continue;
@@ -2206,7 +2235,23 @@ auto world::submit_player_move(player_state &player,
     if (distance > player_max_move_distance) {
         return player_move_verdict::corrected;
     }
+    // The authoritative record only advances once per tick, while several
+    // reports may be validated before that happens. Bounding the request
+    // against the record as well as the last accepted anchor prevents a burst
+    // of small accepted reports from compounding past one tick's movement.
+    const auto tick_dx{request.x - player.x};
+    const auto tick_dy{request.y - player.y};
+    const auto tick_dz{request.z - player.z};
+    const auto tick_distance{
+        std::sqrt(tick_dx * tick_dx + tick_dy * tick_dy + tick_dz * tick_dz)};
     const auto spectator{player.game_mode == game_mode_spectator};
+    // Batched flight, swimming and spectator reports can cover a whole tick of
+    // faster motion; allow a generous multiple of the single-report gate while
+    // still bounding the total a tick can accept.
+    const auto fast_tick_limit{2.0 * player_max_move_distance};
+    if (spectator && tick_distance > fast_tick_limit) {
+        return player_move_verdict::corrected;
+    }
     if (!spectator) {
         // The reported body itself must be collision-free. The sweep
         // comparison below only bounds how far the report may end from the
@@ -2229,6 +2274,15 @@ auto world::submit_player_move(player_state &player,
         const auto in_fluid{block_fluid(feet) != fluid_kind::none ||
                             block_fluid(body) != fluid_kind::none};
         const auto climbing{block_climbable(feet) || block_climbable(body)};
+        if (player.flying || in_fluid) {
+            if (tick_distance > fast_tick_limit) {
+                return player_move_verdict::corrected;
+            }
+        } else if (tick_distance > player_max_move_distance ||
+                   std::hypot(tick_dx, tick_dz) >
+                       player_max_horizontal_per_tick) {
+            return player_move_verdict::corrected;
+        }
         if (!player.flying && !in_fluid) {
             if (std::hypot(dx, dz) > player_max_horizontal_per_tick) {
                 return player_move_verdict::corrected;
