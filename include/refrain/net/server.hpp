@@ -20,6 +20,10 @@
 #include <string_view>
 #include <vector>
 
+namespace refrain::core::events {
+class typed_bus;
+} // namespace refrain::core::events
+
 namespace refrain::net {
 
 /// Profile returned by an injected session verifier (online mode tests).
@@ -336,6 +340,13 @@ struct server_inputs {
     /// Optional protocol codec provider. Empty keeps the built-in 777 codec
     /// for net-only tests.
     std::shared_ptr<protocol_codec> protocol{};
+    /// Optional typed event bus for the server extension hooks. When set, the
+    /// network layer dispatches `hooks::packet_filter` as a `decide` gate
+    /// before packet state handlers and runs the player movement/teleport pose
+    /// transforms as `pipeline` events whose final value is passed to the
+    /// movement/teleport callbacks; command interception is dispatched by the
+    /// command bridge.
+    refrain::core::events::typed_bus *hook_events{nullptr};
     /// Generated registry/tag catalog (JSON). Empty disables registry sync.
     std::string registry_catalog_path{};
     /// Pre-encoded `level_chunk_with_light` bodies around the spawn point.

@@ -6,12 +6,13 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 609b48b50eecda7f
+// Schema hash: 3deb6f0cc8737609
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_SIM_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_SIM_ABI_H
 
 #include <refrain/contracts/abi.h>
+#include <refrain/contracts/event_dispatch.h>
 #include <refrain/contracts/core_abi.h>
 #include <refrain/contracts/services/storage_abi.h>
 
@@ -43,6 +44,8 @@ typedef struct refrain_services_sim_tick_event {
 #define REFRAIN_SERVICES_SIM_EVENT_TICK_EVENT_SIZE ((uint32_t)sizeof(refrain_services_sim_tick_event))
 #define REFRAIN_SERVICES_SIM_EVENT_TICK_EVENT_ID "refrain:event/refrain/services/sim/tick_event"
 #define REFRAIN_SERVICES_SIM_EVENT_TICK_EVENT_TYPE ((uint64_t)0x66bfb309ee05273aULL)
+#define REFRAIN_SERVICES_SIM_EVENT_TICK_EVENT_DISPATCH REFRAIN_EVENT_DISPATCH_EMIT
+#define REFRAIN_SERVICES_SIM_EVENT_TICK_EVENT_DISPATCH_NAME "emit"
 
 // One block mutation that changed the world, published once per applied
 // position in ascending position order.
@@ -56,6 +59,8 @@ typedef struct refrain_services_sim_block_changed {
 #define REFRAIN_SERVICES_SIM_EVENT_BLOCK_CHANGED_SIZE ((uint32_t)sizeof(refrain_services_sim_block_changed))
 #define REFRAIN_SERVICES_SIM_EVENT_BLOCK_CHANGED_ID "refrain:event/refrain/services/sim/block_changed"
 #define REFRAIN_SERVICES_SIM_EVENT_BLOCK_CHANGED_TYPE ((uint64_t)0xd6414cf41965c306ULL)
+#define REFRAIN_SERVICES_SIM_EVENT_BLOCK_CHANGED_DISPATCH REFRAIN_EVENT_DISPATCH_EMIT
+#define REFRAIN_SERVICES_SIM_EVENT_BLOCK_CHANGED_DISPATCH_NAME "emit"
 
 // An entity was added to the world.
 typedef struct refrain_services_sim_entity_spawned {
@@ -70,6 +75,8 @@ typedef struct refrain_services_sim_entity_spawned {
 #define REFRAIN_SERVICES_SIM_EVENT_ENTITY_SPAWNED_SIZE ((uint32_t)sizeof(refrain_services_sim_entity_spawned))
 #define REFRAIN_SERVICES_SIM_EVENT_ENTITY_SPAWNED_ID "refrain:event/refrain/services/sim/entity_spawned"
 #define REFRAIN_SERVICES_SIM_EVENT_ENTITY_SPAWNED_TYPE ((uint64_t)0x001789c64fa4b85aULL)
+#define REFRAIN_SERVICES_SIM_EVENT_ENTITY_SPAWNED_DISPATCH REFRAIN_EVENT_DISPATCH_EMIT
+#define REFRAIN_SERVICES_SIM_EVENT_ENTITY_SPAWNED_DISPATCH_NAME "emit"
 
 // An entity was removed from the world.
 typedef struct refrain_services_sim_entity_removed {
@@ -79,6 +86,8 @@ typedef struct refrain_services_sim_entity_removed {
 #define REFRAIN_SERVICES_SIM_EVENT_ENTITY_REMOVED_SIZE ((uint32_t)sizeof(refrain_services_sim_entity_removed))
 #define REFRAIN_SERVICES_SIM_EVENT_ENTITY_REMOVED_ID "refrain:event/refrain/services/sim/entity_removed"
 #define REFRAIN_SERVICES_SIM_EVENT_ENTITY_REMOVED_TYPE ((uint64_t)0xa8d216d1efdcebd0ULL)
+#define REFRAIN_SERVICES_SIM_EVENT_ENTITY_REMOVED_DISPATCH REFRAIN_EVENT_DISPATCH_EMIT
+#define REFRAIN_SERVICES_SIM_EVENT_ENTITY_REMOVED_DISPATCH_NAME "emit"
 
 struct refrain_services_sim_sim_config {
     uint32_t struct_size;

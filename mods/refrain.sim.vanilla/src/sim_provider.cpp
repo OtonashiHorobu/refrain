@@ -644,7 +644,7 @@ auto make_sim_vanilla(refrain::mod::host &host) -> refrain::status {
         if (api->vtable != nullptr) {
             const auto *vtable{
                 static_cast<const refrain_host_kernel_vtable *>(api->vtable)};
-            if (vtable->struct_size == REFRAIN_HOST_KERNEL_VTABLE_SIZE) {
+            if (vtable->struct_size >= REFRAIN_HOST_KERNEL_VTABLE_SIZE) {
                 provider->kernel_vtable = vtable;
                 provider->kernel_self = api->self;
             }

@@ -539,6 +539,57 @@ event bad { mode value; }
         }
     };
 
+    "schema/sema records and validates event dispatch modes"_test = [] {
+        constexpr std::array modes{"emit", "decide", "around", "pipeline",
+                                   "parallel"};
+        for (const auto *mode : modes) {
+            const auto result{compile_ridl(
+                ridl_module(std::string{"event probe {\n    dispatch = "} +
+                            mode + ";\n    u32 value;\n}\n"))};
+            expect(result.program.has_value());
+            if (!result.program) {
+                continue;
+            }
+            const auto &decl{result.program->modules.front().declarations[0]};
+            expect(decl.kind == refrain::schema::declaration_kind::event);
+            expect(refrain::schema::event_dispatch_name(decl.event_dispatch) ==
+                   std::string_view{mode});
+        }
+
+        const auto defaulted{
+            compile_ridl(ridl_module("event probe { u32 value; }\n"))};
+        expect(defaulted.program.has_value());
+        if (defaulted.program) {
+            expect(defaulted.program->modules.front()
+                       .declarations[0]
+                       .event_dispatch ==
+                   refrain::schema::event_dispatch_kind::emit);
+        }
+
+        const auto invalid{
+            compile_ridl(ridl_module("event probe {\n    dispatch = reject;\n"
+                                     "    u32 value;\n}\n"))};
+        expect_rejected(invalid, "invalid event dispatch mode 'reject'");
+
+        // Dispatch metadata is orthogonal to the two event attributes.
+        const auto batch_decide{compile_ridl(
+            ridl_module("#[batch]\nevent probe {\n    dispatch = decide;\n"
+                        "    slice<u32> states;\n}\n"))};
+        expect(batch_decide.program.has_value());
+        expect(batch_decide.diagnostics.empty());
+        const auto cancellable_around{compile_ridl(ridl_module(
+            "#[cancellable]\nevent probe {\n    dispatch = around;\n"
+            "    u32 value;\n}\n"))};
+        expect(cancellable_around.program.has_value());
+        expect(cancellable_around.diagnostics.empty());
+        // A batch event with a non-emit mode is not rejected by sema either.
+        const auto batch_pipeline{compile_ridl(
+            ridl_module("#[batch]\nevent probe {\n    dispatch = pipeline;\n"
+                        "    slice<u32> states;\n}\n"))};
+        expect(batch_pipeline.program.has_value());
+        expect(batch_pipeline.diagnostics.empty());
+    };
+
     // Events are not value types (a struct field cannot name one); naming one
     // would otherwise be a silent ABI-layout dead end.
     "schema/sema rejects events used as field types"_test = [] {

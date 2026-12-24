@@ -1,0 +1,15 @@
+# Refrain event catalog v1
+# Format: id|module|type|dispatch|module_version|batch|cancellable|payload_size
+refrain:event/refrain/services/hooks/permission_check|refrain::services::hooks|0xfc1e44f64051b615|decide|1.0.0|0|0|48
+refrain:event/refrain/services/hooks/packet_filter|refrain::services::hooks|0x9a3b19e30d72a7b0|decide|1.0.0|0|0|24
+refrain:event/refrain/services/hooks/command_intercept|refrain::services::hooks|0xd35603b2f653e8b3|around|1.0.0|0|0|48
+refrain:event/refrain/services/hooks/movement_transform|refrain::services::hooks|0xcdf3062e81cb5987|pipeline|1.0.0|0|0|48
+refrain:event/refrain/services/hooks/teleport_transform|refrain::services::hooks|0x6d0cdfbe536a5d91|pipeline|1.0.0|0|0|80
+refrain:event/refrain/services/net_session/menu_opened|refrain::services::net_session|0xa91d4a6475644df2|emit|1.0.0|0|0|24
+refrain:event/refrain/services/net_session/menu_closed|refrain::services::net_session|0x4c199e0f991d9763|emit|1.0.0|0|0|16
+refrain:event/refrain/services/net_session/menu_slot_changed|refrain::services::net_session|0x7821eb4a3cf00260|emit|1.0.0|0|0|32
+refrain:event/refrain/services/net_session/menu_clicked|refrain::services::net_session|0x2e6c36a831df39a8|emit|1.0.0|0|0|64
+refrain:event/refrain/services/sim/tick_event|refrain::services::sim|0x66bfb309ee05273a|emit|1.0.0|0|0|8
+refrain:event/refrain/services/sim/block_changed|refrain::services::sim|0xd6414cf41965c306|emit|1.0.0|0|0|20
+refrain:event/refrain/services/sim/entity_spawned|refrain::services::sim|0x001789c64fa4b85a|emit|1.0.0|0|0|48
+refrain:event/refrain/services/sim/entity_removed|refrain::services::sim|0xa8d216d1efdcebd0|emit|1.0.0|0|0|8

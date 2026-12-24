@@ -38,9 +38,17 @@ class kernel_context {
                     void *userdata)
         -> result<refrain::host::kernel::subscription> = 0;
     [[nodiscard]] virtual auto
+    event_subscribe_mode(std::uint64_t event_type, std::uint32_t mode,
+                         refrain::host::kernel::event_callback callback,
+                         void *userdata)
+        -> result<refrain::host::kernel::subscription> = 0;
+    [[nodiscard]] virtual auto
     event_unsubscribe(refrain::host::kernel::subscription handle) -> status = 0;
     virtual void event_publish(std::uint64_t event_type, void *payload,
                                std::uint64_t size) = 0;
+    [[nodiscard]] virtual auto
+    event_publish_mode(std::uint64_t event_type, std::uint32_t mode,
+                       void *payload, std::uint64_t size) -> status = 0;
 };
 
 } // namespace refrain::host

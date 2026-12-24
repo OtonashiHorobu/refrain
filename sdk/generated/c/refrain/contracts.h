@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 609b48b50eecda7f
+// Schema hash: 3deb6f0cc8737609
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_H
@@ -17,6 +17,7 @@
 #include <refrain/contracts/host/metadata_abi.h>
 #include <refrain/contracts/host/platform_abi.h>
 #include <refrain/contracts/services/data_packs_abi.h>
+#include <refrain/contracts/services/hooks_abi.h>
 #include <refrain/contracts/services/mod_loader_abi.h>
 #include <refrain/contracts/services/net_protocol_abi.h>
 #include <refrain/contracts/services/net_session_abi.h>

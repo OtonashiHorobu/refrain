@@ -4,19 +4,141 @@
 
 #include <refrain/core/event.hpp>
 
+#include <refrain/core/jobs.hpp>
 #include <refrain/core/log.hpp>
 #include <refrain/platform/process.hpp>
 
 #include <boost/ut.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <type_traits>
 #include <vector>
+
+namespace dispatch_test {
+
+struct emit_event {
+    int value{0};
+};
+
+struct decide_event {
+    int value{0};
+};
+
+struct around_event {
+    int value{0};
+};
+
+struct pipeline_event {
+    int value{0};
+};
+
+struct parallel_event {
+    int value{0};
+};
+
+} // namespace dispatch_test
+
+namespace refrain::contracts {
+
+template <> struct event_traits<dispatch_test::emit_event> {
+    static constexpr bool is_event = true;
+    static constexpr std::string_view id = "test:emit";
+    static constexpr bool batch = false;
+    static constexpr bool cancellable = false;
+    static constexpr event_dispatch_mode dispatch = event_dispatch_mode::emit;
+    static constexpr std::uint32_t dispatch_code = 0;
+    static constexpr std::string_view dispatch_name = "emit";
+};
+
+template <> struct event_traits<dispatch_test::decide_event> {
+    static constexpr bool is_event = true;
+    static constexpr std::string_view id = "test:decide";
+    static constexpr bool batch = false;
+    static constexpr bool cancellable = false;
+    static constexpr event_dispatch_mode dispatch = event_dispatch_mode::decide;
+    static constexpr std::uint32_t dispatch_code = 1;
+    static constexpr std::string_view dispatch_name = "decide";
+};
+
+template <> struct event_traits<dispatch_test::around_event> {
+    static constexpr bool is_event = true;
+    static constexpr std::string_view id = "test:around";
+    static constexpr bool batch = false;
+    static constexpr bool cancellable = false;
+    static constexpr event_dispatch_mode dispatch = event_dispatch_mode::around;
+    static constexpr std::uint32_t dispatch_code = 2;
+    static constexpr std::string_view dispatch_name = "around";
+};
+
+template <> struct event_traits<dispatch_test::pipeline_event> {
+    static constexpr bool is_event = true;
+    static constexpr std::string_view id = "test:pipeline";
+    static constexpr bool batch = false;
+    static constexpr bool cancellable = false;
+    static constexpr event_dispatch_mode dispatch =
+        event_dispatch_mode::pipeline;
+    static constexpr std::uint32_t dispatch_code = 3;
+    static constexpr std::string_view dispatch_name = "pipeline";
+};
+
+template <> struct event_traits<dispatch_test::parallel_event> {
+    static constexpr bool is_event = true;
+    static constexpr std::string_view id = "test:parallel";
+    static constexpr bool batch = false;
+    static constexpr bool cancellable = false;
+    static constexpr event_dispatch_mode dispatch =
+        event_dispatch_mode::parallel;
+    static constexpr std::uint32_t dispatch_code = 4;
+    static constexpr std::string_view dispatch_name = "parallel";
+};
+
+} // namespace refrain::contracts
+
+template <typename Event>
+concept can_dispatch_emit =
+    requires(const Event &event, refrain::core::events::typed_bus &bus) {
+        bus.dispatch_emit(event);
+    };
+template <typename Event>
+concept can_dispatch_decide =
+    requires(const Event &event, refrain::core::events::typed_bus &bus) {
+        bus.dispatch_decide(event);
+    };
+template <typename Event>
+concept can_dispatch_around =
+    requires(Event &event, refrain::core::events::typed_bus &bus) {
+        bus.dispatch_around(event);
+    };
+template <typename Event>
+concept can_dispatch_pipeline =
+    requires(const Event &event, refrain::core::events::typed_bus &bus) {
+        bus.dispatch_pipeline(event);
+    };
+template <typename Event>
+concept can_dispatch_parallel =
+    requires(const Event &event, refrain::core::events::typed_bus &bus) {
+        bus.dispatch_parallel(event);
+    };
+
+static_assert(can_dispatch_emit<dispatch_test::emit_event>);
+static_assert(!can_dispatch_decide<dispatch_test::emit_event>);
+static_assert(!can_dispatch_parallel<dispatch_test::emit_event>);
+static_assert(can_dispatch_decide<dispatch_test::decide_event>);
+static_assert(!can_dispatch_emit<dispatch_test::decide_event>);
+static_assert(can_dispatch_around<dispatch_test::around_event>);
+static_assert(can_dispatch_pipeline<dispatch_test::pipeline_event>);
+static_assert(can_dispatch_parallel<dispatch_test::parallel_event>);
 
 namespace {
 
@@ -546,5 +668,499 @@ boost::ut::suite event_suite = [] {
 
         bus.publish(ping{.value = 7});
         expect(seen == std::vector<int>{2, 4, 3, 1});
+    };
+
+    // Typed dispatch: the compile-time trait selects one dispatcher, and the
+    // other mode methods are removed from overload resolution.
+    "event/typed dispatch mode is enforced at compile time"_test = [] {
+        // The namespace-scope concept assertions above prove that only the
+        // declared mode's dispatcher participates in overload resolution.
+        ev::typed_bus bus{};
+        expect(bus.subscribers() == std::size_t{0});
+        expect(true);
+    };
+
+    "event/typed emit orders by priority and registration key and aggregates failures"_test =
+        [] {
+            ev::typed_bus bus{};
+            std::vector<std::string> order{};
+            const auto add = [&](std::string label, ev::event_priority priority,
+                                 std::string submod, std::size_t index) {
+                (void)bus.subscribe<dispatch_test::emit_event>(
+                    [&order, label = std::move(label)](
+                        const dispatch_test::emit_event &) {
+                        order.push_back(label);
+                        return refrain::status_ok();
+                    },
+                    priority, submod, index);
+            };
+            // Deliberately scrambled registration order.
+            add("b1", ev::event_priority::normal, "b", 1);
+            add("a2", ev::event_priority::normal, "a", 2);
+            add("high", ev::event_priority::high, "z", 0);
+            add("a1", ev::event_priority::normal, "a", 1);
+            add("b0", ev::event_priority::low, "a", 0);
+            const auto outcome{
+                bus.dispatch_emit(dispatch_test::emit_event{.value = 1})};
+            expect(outcome.has_value());
+            expect(order ==
+                   (std::vector<std::string>{"high", "a1", "a2", "b1", "b0"}));
+
+            bus.clear();
+            order.clear();
+            (void)bus.subscribe<dispatch_test::emit_event>(
+                [&order](const dispatch_test::emit_event &) {
+                    order.push_back("first");
+                    return std::unexpected{refrain::make_error(
+                        refrain::error_code::permission_denied, "first")};
+                },
+                ev::event_priority::normal, "a", 0);
+            (void)bus.subscribe<dispatch_test::emit_event>(
+                [&order](const dispatch_test::emit_event &) {
+                    order.push_back("second");
+                    return std::unexpected{refrain::make_error(
+                        refrain::error_code::io_error, "second")};
+                },
+                ev::event_priority::normal, "a", 1);
+            (void)bus.subscribe<dispatch_test::emit_event>(
+                [&order](const dispatch_test::emit_event &) {
+                    order.push_back("third");
+                    return refrain::status_ok();
+                },
+                ev::event_priority::normal, "a", 2);
+            const auto failed{
+                bus.dispatch_emit(dispatch_test::emit_event{.value = 2})};
+            expect(!failed.has_value());
+            expect(failed.error().code ==
+                   refrain::error_code::permission_denied);
+            expect(failed.error().message == "first; second");
+            expect(order ==
+                   (std::vector<std::string>{"first", "second", "third"}));
+        };
+
+    "event/typed emit contains listener exceptions and keeps later listeners"_test =
+        [] {
+            ev::typed_bus bus{};
+            auto before{std::size_t{}};
+            auto after{std::size_t{}};
+            (void)bus.subscribe<dispatch_test::emit_event>(
+                [&before](const dispatch_test::emit_event &) {
+                    ++before;
+                    return refrain::status_ok();
+                });
+            (void)bus.subscribe<dispatch_test::emit_event>(
+                [](const dispatch_test::emit_event &) -> refrain::status {
+                    throw std::runtime_error{"listener failure"};
+                });
+            (void)bus.subscribe<dispatch_test::emit_event>(
+                [&after](const dispatch_test::emit_event &) {
+                    ++after;
+                    return refrain::status_ok();
+                });
+            const auto outcome{
+                bus.dispatch_emit(dispatch_test::emit_event{.value = 0})};
+            expect(!outcome.has_value());
+            expect(outcome.error().code == refrain::error_code::unknown);
+            expect(before == std::size_t{1});
+            expect(after == std::size_t{1});
+        };
+
+    "event/typed decide stops on the first non-empty decision"_test = [] {
+        ev::typed_bus bus{};
+        std::vector<std::string> order{};
+        (void)bus.subscribe<dispatch_test::decide_event>(
+            [&order](const dispatch_test::decide_event &)
+                -> refrain::result<refrain::contracts::event_decision> {
+                order.push_back("pass");
+                return refrain::contracts::event_decision{.decided = false};
+            },
+            ev::event_priority::high, "a", 0);
+        (void)bus.subscribe<dispatch_test::decide_event>(
+            [&order](const dispatch_test::decide_event &)
+                -> refrain::result<refrain::contracts::event_decision> {
+                order.push_back("deny");
+                return refrain::contracts::event_decision{
+                    .decided = true,
+                    .outcome = std::unexpected{refrain::make_error(
+                        refrain::error_code::permission_denied, "denied")}};
+            },
+            ev::event_priority::normal, "a", 1);
+        (void)bus.subscribe<dispatch_test::decide_event>(
+            [&order](const dispatch_test::decide_event &)
+                -> refrain::result<refrain::contracts::event_decision> {
+                order.push_back("never");
+                return refrain::contracts::event_decision{
+                    .decided = true, .outcome = refrain::status_ok()};
+            },
+            ev::event_priority::low, "a", 2);
+        const auto decision{
+            bus.dispatch_decide(dispatch_test::decide_event{.value = 1})};
+        expect(decision.has_value());
+        if (decision) {
+            expect(decision->decided);
+            expect(!decision->outcome.has_value());
+            expect(decision->outcome.error().code ==
+                   refrain::error_code::permission_denied);
+        }
+        expect(order == (std::vector<std::string>{"pass", "deny"}));
+
+        // No listener decides: the result is an empty decision.
+        ev::typed_bus empty{};
+        (void)empty.subscribe<dispatch_test::decide_event>(
+            [](const dispatch_test::decide_event &) {
+                return refrain::contracts::event_decision{.decided = false};
+            });
+        const auto undecided{
+            empty.dispatch_decide(dispatch_test::decide_event{.value = 0})};
+        expect(undecided.has_value());
+        if (undecided) {
+            expect(!undecided->decided);
+            expect(undecided->outcome.has_value());
+        }
+
+        // A failed listener fails the dispatch closed and stops the chain.
+        ev::typed_bus failing{};
+        auto later{false};
+        (void)failing.subscribe<dispatch_test::decide_event>(
+            [](const dispatch_test::decide_event &)
+                -> refrain::result<refrain::contracts::event_decision> {
+                return std::unexpected{refrain::make_error(
+                    refrain::error_code::io_error, "policy failed")};
+            },
+            ev::event_priority::normal, "a", 0);
+        (void)failing.subscribe<dispatch_test::decide_event>(
+            [&later](const dispatch_test::decide_event &) {
+                later = true;
+                return refrain::contracts::event_decision{.decided = true};
+            },
+            ev::event_priority::normal, "a", 1);
+        const auto failed{
+            failing.dispatch_decide(dispatch_test::decide_event{.value = 1})};
+        expect(!failed.has_value());
+        expect(!later);
+    };
+
+    "event/typed around wraps next, short-circuits and caps depth"_test = [] {
+        ev::typed_bus bus{};
+        std::vector<std::string> order{};
+        (void)bus.subscribe<dispatch_test::around_event>(
+            [&order](dispatch_test::around_event &event,
+                     ev::typed_bus::next_fn next) -> refrain::status {
+                order.push_back("outer-before");
+                event.value += 1;
+                auto inner{next()};
+                order.push_back("outer-after");
+                return inner;
+            },
+            ev::event_priority::high, "b", 0);
+        (void)bus.subscribe<dispatch_test::around_event>(
+            [&order](dispatch_test::around_event &event,
+                     ev::typed_bus::next_fn next) -> refrain::status {
+                order.push_back("inner-before");
+                event.value *= 2;
+                auto result{next()};
+                order.push_back("inner-after");
+                return result;
+            },
+            ev::event_priority::normal, "a", 0);
+        dispatch_test::around_event request{.value = 3};
+        auto terminal_calls{0};
+        const auto result{
+            bus.dispatch_around(request, [&]() -> refrain::status {
+                ++terminal_calls;
+                order.push_back("terminal");
+                return refrain::status_ok();
+            })};
+        expect(result.has_value());
+        expect(order == (std::vector<std::string>{
+                            "outer-before", "inner-before", "terminal",
+                            "inner-after", "outer-after"}));
+        expect(request.value == 8);
+        expect(terminal_calls == 1);
+
+        // Not calling next short-circuits the rest of the chain and terminal.
+        ev::typed_bus short_bus{};
+        order.clear();
+        (void)short_bus.subscribe<dispatch_test::around_event>(
+            [&order](dispatch_test::around_event &event,
+                     ev::typed_bus::next_fn) -> refrain::status {
+                order.push_back("short");
+                event.value = 42;
+                return std::unexpected{refrain::make_error(
+                    refrain::error_code::permission_denied, "stopped")};
+            },
+            ev::event_priority::high, "a", 0);
+        (void)short_bus.subscribe<dispatch_test::around_event>(
+            [&order](dispatch_test::around_event &,
+                     ev::typed_bus::next_fn next) -> refrain::status {
+                order.push_back("never");
+                return next();
+            });
+        dispatch_test::around_event short_request{.value = 1};
+        auto short_terminal{false};
+        const auto stopped{
+            short_bus.dispatch_around(short_request, [&]() -> refrain::status {
+                short_terminal = true;
+                return refrain::status_ok();
+            })};
+        expect(!stopped.has_value());
+        expect(stopped.error().code == refrain::error_code::permission_denied);
+        expect(order == (std::vector<std::string>{"short"}));
+        expect(!short_terminal);
+        expect(short_request.value == 42);
+
+        // Default depth cap is 16; a lowered cap rejects a longer chain.
+        ev::typed_bus capped{};
+        capped.set_max_around_depth(2);
+        for (int index = 0; index < 3; ++index) {
+            (void)capped.subscribe<dispatch_test::around_event>(
+                [](dispatch_test::around_event &event,
+                   ev::typed_bus::next_fn next) -> refrain::status {
+                    event.value += 1;
+                    return next();
+                },
+                ev::event_priority::normal, "a",
+                static_cast<std::size_t>(index));
+        }
+        dispatch_test::around_event capped_request{.value = 0};
+        ev::typed_bus empty_bus{};
+        const auto empty_result{empty_bus.dispatch_around(capped_request)};
+        expect(empty_result.has_value());
+        auto rejected{capped.dispatch_around(
+            capped_request, [] { return refrain::status_ok(); })};
+        expect(!rejected.has_value());
+        expect(rejected.error().code == refrain::error_code::unsupported);
+
+        // The default cap is exactly 16: a 16-listener chain succeeds and a
+        // 17-listener chain is rejected before any handler runs.
+        ev::typed_bus default_depth{};
+        for (int index = 0; index < 16; ++index) {
+            (void)default_depth.subscribe<dispatch_test::around_event>(
+                [](dispatch_test::around_event &event,
+                   ev::typed_bus::next_fn next) -> refrain::status {
+                    event.value += 1;
+                    return next();
+                },
+                ev::event_priority::normal, "a",
+                static_cast<std::size_t>(index));
+        }
+        dispatch_test::around_event depth_request{.value = 0};
+        expect(default_depth.dispatch_around(depth_request).has_value());
+        expect(depth_request.value == 16);
+        (void)default_depth.subscribe<dispatch_test::around_event>(
+            [](dispatch_test::around_event &event,
+               ev::typed_bus::next_fn next) -> refrain::status {
+                event.value += 1;
+                return next();
+            },
+            ev::event_priority::normal, "a", 16);
+        const auto too_deep{default_depth.dispatch_around(depth_request)};
+        expect(!too_deep.has_value());
+        expect(too_deep.error().code == refrain::error_code::unsupported);
+        expect(depth_request.value == 16);
+
+        // The continuation is forwarded as an rvalue to handlers that take it
+        // by value or rvalue reference.
+        ev::typed_bus rvalue_bus{};
+        (void)rvalue_bus.subscribe<dispatch_test::around_event>(
+            [](dispatch_test::around_event &event,
+               ev::typed_bus::next_fn &&next) -> refrain::status {
+                event.value += 7;
+                return next();
+            },
+            ev::event_priority::normal, "a", 0);
+        dispatch_test::around_event rvalue_request{.value = 1};
+        expect(rvalue_bus.dispatch_around(rvalue_request).has_value());
+        expect(rvalue_request.value == 8);
+    };
+
+    "event/typed pipeline threads values and returns the final one"_test = [] {
+        ev::typed_bus bus{};
+        std::vector<std::string> order{};
+        const auto add = [&](std::string label, int delta,
+                             ev::event_priority priority, std::size_t index) {
+            (void)bus.subscribe<dispatch_test::pipeline_event>(
+                [&order, label = std::move(label),
+                 delta](const dispatch_test::pipeline_event &value)
+                    -> refrain::result<dispatch_test::pipeline_event> {
+                    order.push_back(label);
+                    dispatch_test::pipeline_event next{value};
+                    next.value += delta;
+                    return next;
+                },
+                priority, "pipeline", index);
+        };
+        add("second", 20, ev::event_priority::normal, 1);
+        add("first", 1, ev::event_priority::normal, 0);
+        add("high", 100, ev::event_priority::high, 0);
+        const auto result{
+            bus.dispatch_pipeline(dispatch_test::pipeline_event{.value = 2})};
+        expect(result.has_value());
+        if (result) {
+            expect(result->value == 123);
+        }
+        expect(order == (std::vector<std::string>{"high", "first", "second"}));
+
+        ev::typed_bus failing{};
+        auto after{false};
+        (void)failing.subscribe<dispatch_test::pipeline_event>(
+            [](const dispatch_test::pipeline_event &)
+                -> refrain::result<dispatch_test::pipeline_event> {
+                return std::unexpected{refrain::make_error(
+                    refrain::error_code::invalid_argument, "bad value")};
+            });
+        (void)failing.subscribe<dispatch_test::pipeline_event>(
+            [&after](const dispatch_test::pipeline_event &value)
+                -> refrain::result<dispatch_test::pipeline_event> {
+                after = true;
+                return value;
+            },
+            ev::event_priority::low, "a", 1);
+        const auto failed{failing.dispatch_pipeline(
+            dispatch_test::pipeline_event{.value = 0})};
+        expect(!failed.has_value());
+        expect(failed.error().code == refrain::error_code::invalid_argument);
+        expect(!after);
+    };
+
+    "event/typed parallel runs on the job pool and merges deterministically"_test =
+        [] {
+            refrain::core::jobs::executor pool{2};
+            ev::typed_bus bus{};
+            bus.set_job_executor(&pool);
+            const auto caller{std::this_thread::get_id()};
+            std::atomic<int> workers{0};
+            (void)bus.subscribe<dispatch_test::parallel_event>(
+                [&](const dispatch_test::parallel_event &) {
+                    if (std::this_thread::get_id() != caller) {
+                        workers.fetch_add(1, std::memory_order_relaxed);
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds{15});
+                    return std::unexpected{refrain::make_error(
+                        refrain::error_code::io_error, "first")};
+                },
+                ev::event_priority::high, "a", 0);
+            (void)bus.subscribe<dispatch_test::parallel_event>(
+                [&](const dispatch_test::parallel_event &) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds{5});
+                    return std::unexpected{refrain::make_error(
+                        refrain::error_code::permission_denied, "second")};
+                },
+                ev::event_priority::normal, "a", 1);
+            (void)bus.subscribe<dispatch_test::parallel_event>(
+                [&](const dispatch_test::parallel_event &) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds{10});
+                    return std::unexpected{refrain::make_error(
+                        refrain::error_code::invalid_argument, "third")};
+                },
+                ev::event_priority::low, "a", 2);
+            const auto outcome{bus.dispatch_parallel(
+                dispatch_test::parallel_event{.value = 1})};
+            expect(!outcome.has_value());
+            // The first listener keeps its error code and every later message
+            // is appended in listener order, never completion order.
+            expect(outcome.error().code == refrain::error_code::io_error);
+            expect(outcome.error().message == "first; second; third");
+            expect(workers.load(std::memory_order_relaxed) > 0);
+        };
+
+    "event/typed mutation during dispatch affects the next dispatch only"_test =
+        [] {
+            ev::typed_bus bus{};
+            std::vector<std::string> order{};
+            ev::subscription_id victim{0};
+            auto added{false};
+            (void)bus.subscribe<dispatch_test::emit_event>(
+                [&](const dispatch_test::emit_event &) {
+                    order.push_back("A");
+                    bus.unsubscribe(victim);
+                    if (!added) {
+                        added = true;
+                        (void)bus.subscribe<dispatch_test::emit_event>(
+                            [&order](const dispatch_test::emit_event &) {
+                                order.push_back("C");
+                                return refrain::status_ok();
+                            },
+                            ev::event_priority::normal, "b", 0);
+                    }
+                    return refrain::status_ok();
+                },
+                ev::event_priority::normal, "a", 0);
+            victim = bus.subscribe<dispatch_test::emit_event>(
+                [&order](const dispatch_test::emit_event &) {
+                    order.push_back("B");
+                    return refrain::status_ok();
+                },
+                ev::event_priority::normal, "a", 1);
+            expect(bus.dispatch_emit(dispatch_test::emit_event{}).has_value());
+            expect(order == (std::vector<std::string>{"A"}));
+            order.clear();
+            expect(bus.dispatch_emit(dispatch_test::emit_event{}).has_value());
+            expect(order == (std::vector<std::string>{"A", "C"}));
+            expect(bus.subscribers() == std::size_t{2});
+        };
+
+    "event/typed listener budget rejects an oversized dispatch"_test = [] {
+        ev::typed_bus bus{};
+        bus.set_max_listeners_per_dispatch(2);
+        auto called{0};
+        for (std::size_t index = 0; index < 3; ++index) {
+            (void)bus.subscribe<dispatch_test::emit_event>(
+                [&called](const dispatch_test::emit_event &) {
+                    ++called;
+                    return refrain::status_ok();
+                },
+                ev::event_priority::normal, "a", index);
+        }
+        const auto outcome{bus.dispatch_emit(dispatch_test::emit_event{})};
+        expect(!outcome.has_value());
+        expect(outcome.error().code == refrain::error_code::unsupported);
+        expect(called == 0);
+        expect(bus.subscribers() == std::size_t{3});
+    };
+
+    "event/typed bus supports concurrent dispatch and registration"_test = [] {
+        ev::typed_bus bus{};
+        std::atomic<int> stable_calls{0};
+        const auto stable{bus.subscribe<dispatch_test::emit_event>(
+            [&stable_calls](const dispatch_test::emit_event &) {
+                stable_calls.fetch_add(1, std::memory_order_relaxed);
+                return refrain::status_ok();
+            },
+            ev::event_priority::normal, "stable", 0)};
+        expect(stable != 0);
+        std::atomic<bool> done{false};
+        std::thread mutator{[&] {
+            for (int iteration = 0; iteration < 2000; ++iteration) {
+                const auto ephemeral{bus.subscribe<dispatch_test::emit_event>(
+                    [](const dispatch_test::emit_event &) {
+                        return refrain::status_ok();
+                    },
+                    ev::event_priority::low, "ephemeral",
+                    static_cast<std::size_t>(iteration))};
+                bus.unsubscribe(ephemeral);
+            }
+            done.store(true, std::memory_order_release);
+        }};
+        std::thread dispatcher{[&] {
+            for (int iteration = 0; iteration < 2000; ++iteration) {
+                (void)bus.dispatch_emit(
+                    dispatch_test::emit_event{.value = iteration});
+            }
+        }};
+        std::thread observer{[&] {
+            while (!done.load(std::memory_order_acquire)) {
+                (void)bus.listener_count(
+                    ev::type_of<dispatch_test::emit_event>());
+                (void)bus.subscribers();
+            }
+        }};
+        mutator.join();
+        dispatcher.join();
+        observer.join();
+        expect(stable_calls.load() == 2000);
+        expect(bus.subscribers() == std::size_t{1});
+        bus.unsubscribe(stable);
+        expect(bus.subscribers() == std::size_t{0});
     };
 };

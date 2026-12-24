@@ -215,6 +215,16 @@ world contents and simulation state.
 Determinism is a contract: the same world and the same command sequence produce
 the same hash at the same tick. Timers are ordered by due tick and insertion
 id. The event bus is single-threaded and preserves subscription order.
+Typed RIDL events carry a declared dispatch mode (`emit`, `decide`, `around`,
+`pipeline` or `parallel`). Listeners run by priority descending and then by
+the registration key `(submod_id, declaration_index)`; `decide` stops on the
+first non-empty decision, `around` wraps `next` under a bounded depth,
+`pipeline` threads values through each listener and `parallel` runs read-only
+listeners on the job pool with results merged in listener order. Mutations
+during a dispatch affect only the next dispatch, removed listeners are skipped
+immediately, failures aggregate in listener order and no listener exception
+unwinds into the publisher. Hot-path simulation events stay batch-only `emit`
+notifications.
 
 ### Entities
 

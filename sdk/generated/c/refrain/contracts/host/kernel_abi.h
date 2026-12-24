@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 609b48b50eecda7f
+// Schema hash: 3deb6f0cc8737609
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_HOST_KERNEL_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_HOST_KERNEL_ABI_H
@@ -44,7 +44,7 @@ typedef void (*refrain_host_kernel_event_callback)(void * userdata, void * paylo
 
 #define REFRAIN_HOST_KERNEL_SERVICE_ID "refrain:host.kernel"
 #define REFRAIN_HOST_KERNEL_ABI_MAJOR 1u
-#define REFRAIN_HOST_KERNEL_ABI_MINOR 0u
+#define REFRAIN_HOST_KERNEL_ABI_MINOR 1u
 #define REFRAIN_HOST_KERNEL_ABI_PATCH 0u
 #define REFRAIN_HOST_KERNEL_SIDE REFRAIN_SIDE_BOTH
 #define REFRAIN_HOST_KERNEL_THREAD REFRAIN_THREAD_ANY
@@ -80,6 +80,18 @@ typedef struct refrain_host_kernel_vtable {
     // pointer is borrowed for the duration of the call.
     // attributes: #[thread(any)]
     void (*event_publish)(void *self, uint64_t event_type, void * payload, uint64_t size);
+    // Subscribe with the event's declared dispatch mode (the numeric value
+    // carried by `<EVENT>_DISPATCH` in the generated C header). The host
+    // validates the event type against the generated contract catalog and
+    // rejects a mode that differs from the declaration.
+    // attributes: #[thread(any)] #[can_fail]
+    refrain_status (*event_subscribe_mode)(void *self, uint64_t event_type, uint32_t mode, refrain_host_kernel_event_callback callback, void * userdata, refrain_host_kernel_handle_subscription *out_value);
+    // Publish with the event's declared dispatch mode. The host rejects an
+    // unknown event type or a mode that differs from the contract
+    // declaration; callback failures are contained and never unwind into the
+    // publisher.
+    // attributes: #[thread(any)] #[can_fail]
+    refrain_status (*event_publish_mode)(void *self, uint64_t event_type, uint32_t mode, void * payload, uint64_t size);
 } refrain_host_kernel_vtable; // service refrain:host.kernel
 
 #define REFRAIN_HOST_KERNEL_VTABLE_SIZE ((uint32_t)sizeof(refrain_host_kernel_vtable))

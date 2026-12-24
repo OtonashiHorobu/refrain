@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 609b48b50eecda7f
+// Schema hash: 3deb6f0cc8737609
 
 // Rust bindings for the sealed Refrain host contracts.
 // C ABI layout is authoritative; this file mirrors it.
@@ -167,11 +167,13 @@ pub mod kernel {
         pub event_subscribe: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, event_type: u64, callback: event_callback, userdata: *mut ::core::ffi::c_void, out_value: *mut subscription) -> RefrainStatus>,
         pub event_unsubscribe: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, handle: subscription) -> RefrainStatus>,
         pub event_publish: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, event_type: u64, payload: *mut ::core::ffi::c_void, size: u64) -> ()>,
+        pub event_subscribe_mode: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, event_type: u64, mode: u32, callback: event_callback, userdata: *mut ::core::ffi::c_void, out_value: *mut subscription) -> RefrainStatus>,
+        pub event_publish_mode: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, event_type: u64, mode: u32, payload: *mut ::core::ffi::c_void, size: u64) -> RefrainStatus>,
     }
 
     pub const REFRAIN_HOST_KERNEL_SERVICE_ID: &str = "refrain:host.kernel";
     pub const REFRAIN_HOST_KERNEL_ABI_MAJOR: u32 = 1;
-    pub const REFRAIN_HOST_KERNEL_ABI_MINOR: u32 = 0;
+    pub const REFRAIN_HOST_KERNEL_ABI_MINOR: u32 = 1;
     pub const REFRAIN_HOST_KERNEL_ABI_PATCH: u32 = 0;
 
 } // pub mod kernel

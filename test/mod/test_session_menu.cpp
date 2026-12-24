@@ -225,7 +225,7 @@ REFR_MOD_STATIC("refrain.test.menu_observer", "1.0.0", 1, observer_factory);
                 .abi_major = REFRAIN_HOST_KERNEL_ABI_MAJOR,
             };
             expect(static_cast<bool>(host.register_sealed_provider(
-                "refrain:host.kernel", kernel_api, "1.0.0")));
+                "refrain:host.kernel", kernel_api, "1.1.0")));
             const auto resolver{
                 [&](const mod::candidate &candidate)
                     -> refrain::result<std::unique_ptr<mod::package_source>> {

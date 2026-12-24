@@ -574,6 +574,7 @@ refrain_add_library(refrain-net ${REFRAIN_NET_SOURCES})
 target_include_directories(refrain-net PUBLIC
                            $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/sdk/generated/cpp>)
 target_link_libraries(refrain-net PUBLIC refrain-kernel refrain-data
+                                       refrain-contracts
                                        PRIVATE ZLIB::ZLIB asio::asio
                                                Threads::Threads openssl::openssl
                                                CURL::libcurl)

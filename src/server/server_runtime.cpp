@@ -1097,6 +1097,7 @@ void configure_network_base(
     [[maybe_unused]] world_port &world) {
     rt.network_bridge =
         refrain::server::make_command_bridge(rt.command_environment);
+    rt.network_inputs.hook_events = &rt.command_environment->hooks;
     auto &wiring{rt.wiring};
     rt.network_inputs.commands.tree =
         [&wiring](const net::player_identity &identity)

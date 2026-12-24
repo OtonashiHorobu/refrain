@@ -7,6 +7,7 @@
 #include <montage/effect.hpp>
 #include <refrain/contracts/abi.hpp>
 #include <refrain/core/error.hpp>
+#include <refrain/core/event.hpp>
 #include <refrain/core/semver.hpp>
 #include <refrain/kernel/service_registry.hpp>
 
@@ -22,6 +23,10 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+namespace refrain::core::jobs {
+class executor;
+} // namespace refrain::core::jobs
 
 namespace montage {
 
@@ -305,14 +310,22 @@ class scope {
         -> refrain::status;
 
     /// Dispatch listeners on `event` in deterministic order: priority
-    /// descending, then `(owner, declaration index)` ascending. `emit` runs all
-    /// observers and aggregates failures; `decide` stops on the first decision;
-    /// `around` chains `next` with a bounded depth; `pipeline` threads the
-    /// payload through every handler; `parallel` runs read-only handlers in
-    /// listener order and merges their results in that same order.
+    /// descending, then registration key `(submod_id, declaration index)`
+    /// ascending (`owner` carries the submod id). `emit` runs all observers and
+    /// aggregates failures in order; `decide` stops on the first non-empty
+    /// decision; `around` chains `next` with a bounded depth and skips the
+    /// remaining chain when a listener does not call `next`; `pipeline` threads
+    /// the payload through every handler; `parallel` runs read-only handlers on
+    /// the job pool and merges their results in listener order.
     [[nodiscard]] auto dispatch(std::string_view event, dispatch_mode mode,
                                 dispatch_payload payload = {})
         -> refrain::status;
+
+    /// Dispatch a `pipeline` event and return the final payload. The plain
+    /// `dispatch` form keeps the status-only signature for existing callers.
+    [[nodiscard]] auto dispatch_pipeline(std::string_view event,
+                                         dispatch_payload payload = {})
+        -> refrain::result<dispatch_payload>;
 
     /// Dispatch one tick phase to the active tick hooks in deterministic
     /// order: priority descending, then declaration order ascending. Like
@@ -375,6 +388,17 @@ class scope {
     [[nodiscard]] auto effect_snapshot(bool include_payload = false) const
         -> std::vector<std::string>;
 
+    /// Attach a job pool used by `parallel` dispatches. Null uses the shared
+    /// fallback pool in the core event runtime.
+    void set_job_executor(refrain::core::jobs::executor *executor) noexcept;
+
+    /// Override the per-dispatch listener budget (default
+    /// `core::events::default_max_listeners_per_dispatch`).
+    void set_max_listeners_per_dispatch(std::size_t max) noexcept;
+
+    /// Override the `around` nesting cap (default `max_around_depth`).
+    void set_max_around_depth(std::size_t max) noexcept;
+
   private:
     friend class registration;
     friend class effect_frame;
@@ -420,6 +444,10 @@ class scope {
     std::span<const service_binding> cached_bindings_{};
     std::uint64_t next_effect_id_{1};
     std::size_t next_declaration_index_{0};
+    refrain::core::jobs::executor *job_executor_{nullptr};
+    std::size_t max_listeners_per_dispatch_{
+        refrain::core::events::default_max_listeners_per_dispatch};
+    std::size_t around_depth_limit_{max_around_depth};
 };
 
 } // namespace montage

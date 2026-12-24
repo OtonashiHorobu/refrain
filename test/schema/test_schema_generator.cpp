@@ -828,6 +828,215 @@ service control : 1.0.0 {
             expect(cpp->find('\x1f') == std::string::npos);
         }
     };
+
+    // Every dispatch mode reaches the C ABI constants, the C++ trait, the
+    // per-mode typed dispatch wrappers and the generated event catalog.
+    "schema/generator emits dispatch metadata, typed dispatchers and catalog"_test =
+        [] {
+            constexpr std::string_view schema{
+                R"(module refrain::services::dispatchprobe;
+version 1.0.0;
+
+event defaulted { u32 value; }
+event emitted { dispatch = emit; u32 value; }
+event decided { dispatch = decide; u32 value; }
+event wrapped { dispatch = around; u32 value; }
+event piped { dispatch = pipeline; u32 value; }
+event fanned { dispatch = parallel; u32 value; }
+)"};
+            std::vector<refrain::schema::source_file> sources;
+            sources.push_back(refrain::schema::source_file{
+                "idl/refrain/dispatchprobe.ridl",
+                refrain::schema::dialect::ridl, std::string{schema}});
+            const auto generated{
+                refrain::schema::generate_from_sources(std::move(sources))};
+            expect(generated.has_value());
+            if (!generated) {
+                return;
+            }
+            const auto *abi{
+                find_file(*generated,
+                          "c/refrain/contracts/services/dispatchprobe_abi.h")};
+            const auto *cpp{
+                find_file(*generated,
+                          "cpp/refrain/contracts/services/dispatchprobe.hpp")};
+            const auto *dispatch_header{
+                find_file(*generated, "c/refrain/contracts/event_dispatch.h")};
+            const auto *catalog{find_file(*generated, "event_catalog.txt")};
+            const auto *metadata{
+                find_file(*generated, "cpp/refrain/metadata.hpp")};
+            expect(abi != nullptr);
+            expect(cpp != nullptr);
+            expect(dispatch_header != nullptr);
+            expect(catalog != nullptr);
+            expect(metadata != nullptr);
+            if (abi == nullptr || cpp == nullptr ||
+                dispatch_header == nullptr || catalog == nullptr ||
+                metadata == nullptr) {
+                return;
+            }
+            expect(dispatch_header->find(
+                       "#define REFRAIN_EVENT_DISPATCH_DECIDE 1u") !=
+                   std::string::npos);
+            expect(dispatch_header->find(
+                       "#define REFRAIN_EVENT_DISPATCH_PARALLEL 4u") !=
+                   std::string::npos);
+
+            expect(abi->find("REFRAIN_SERVICES_DISPATCHPROBE_EVENT_DEFAULTED_"
+                             "DISPATCH REFRAIN_EVENT_DISPATCH_EMIT") !=
+                   std::string::npos);
+            expect(abi->find(
+                       "REFRAIN_SERVICES_DISPATCHPROBE_EVENT_DECIDED_DISPATCH "
+                       "REFRAIN_EVENT_DISPATCH_DECIDE") != std::string::npos);
+            expect(abi->find("REFRAIN_SERVICES_DISPATCHPROBE_EVENT_WRAPPED_"
+                             "DISPATCH_NAME \"around\"") != std::string::npos);
+
+            expect(cpp->find("event_traits<::refrain::services::dispatchprobe::"
+                             "piped> {") != std::string::npos);
+            expect(cpp->find(
+                       "::refrain::contracts::event_dispatch_mode::pipeline") !=
+                   std::string::npos);
+            expect(cpp->find(
+                       "static constexpr std::uint32_t dispatch_code = 3u;") !=
+                   std::string::npos);
+            expect(
+                cpp->find("static constexpr std::string_view dispatch_name = "
+                          "\"pipeline\";") != std::string::npos);
+            // Each mode's wrapper is constrained to that mode; calling a
+            // different wrapper is removed from overload resolution.
+            expect(
+                cpp->find("event_traits<DispatchEvent>::dispatch == ::refrain::"
+                          "contracts::event_dispatch_mode::decide") !=
+                std::string::npos);
+            expect(
+                cpp->find("event_traits<DispatchEvent>::dispatch == ::refrain::"
+                          "contracts::event_dispatch_mode::parallel") !=
+                std::string::npos);
+            expect(
+                cpp->find(
+                    "return target.dispatch_decide<DispatchEvent>(event);") !=
+                std::string::npos);
+            expect(
+                cpp->find("return target.dispatch_around<DispatchEvent>(event, "
+                          "terminal);") != std::string::npos);
+            expect(cpp->find("inline auto around(decided &event,") !=
+                   std::string::npos);
+
+            expect(catalog->find(
+                       "refrain:event/refrain/services/dispatchprobe/defaulted|"
+                       "refrain::services::dispatchprobe|") !=
+                   std::string::npos);
+            expect(
+                catalog->find("|decided|refrain::services::dispatchprobe|") ==
+                std::string::npos);
+            expect(catalog->find(
+                       "refrain:event/refrain/services/dispatchprobe/decided|"
+                       "refrain::services::dispatchprobe|") !=
+                   std::string::npos);
+            expect(catalog->find("|decide|1.0.0|0|0|") != std::string::npos);
+            expect(catalog->find("|around|1.0.0|0|0|") != std::string::npos);
+            expect(catalog->find("|pipeline|1.0.0|0|0|") != std::string::npos);
+            expect(catalog->find("|parallel|1.0.0|0|0|") != std::string::npos);
+            expect(metadata->find("event_by_type") != std::string::npos);
+            expect(
+                metadata->find("event_entry{\"refrain:event/refrain/services/"
+                               "dispatchprobe/decided\"") != std::string::npos);
+        };
+
+    // Changing an existing event's dispatch mode is a breaking contract
+    // change: the generator refuses it until the module major version moves.
+    "schema/generator flags event mode changes as contract-breaking"_test = [] {
+        const auto build = [](std::string_view version, std::string_view body) {
+            std::vector<refrain::schema::source_file> sources;
+            sources.push_back(refrain::schema::source_file{
+                "idl/refrain/modechange.ridl", refrain::schema::dialect::ridl,
+                "module refrain::services::modechange;\nversion " +
+                    std::string{version} + ";\n" + std::string{body}});
+            return refrain::schema::generate_from_sources(std::move(sources));
+        };
+        const auto old_generation{
+            build("1.0.0", "event probe { dispatch = emit; u32 value; }\n")};
+        expect(old_generation.has_value());
+        if (!old_generation) {
+            return;
+        }
+        refrain::test::temp_directory temp{};
+        expect(refrain::schema::write_files(*old_generation, temp.path())
+                   .has_value());
+
+        // Same major carries a changed mode: both writing and checking refuse.
+        const auto changed{
+            build("1.0.0", "event probe { dispatch = decide; u32 value; }\n")};
+        expect(changed.has_value());
+        if (changed) {
+            const auto written{
+                refrain::schema::write_files(*changed, temp.path())};
+            expect(!written.has_value());
+            if (!written) {
+                expect(written.error().message.find(
+                           "breaking contract change") != std::string::npos);
+                expect(written.error().message.find(
+                           "from 'emit' to 'decide'") != std::string::npos);
+            }
+            const auto checked{
+                refrain::schema::check_files(*changed, temp.path())};
+            expect(!checked.has_value());
+            if (!checked) {
+                expect(checked.error().message.find(
+                           "breaking contract change") != std::string::npos);
+            }
+        }
+
+        // Bumping the module major allows the same mode change.
+        const auto bumped{
+            build("2.0.0", "event probe { dispatch = decide; u32 value; }\n")};
+        expect(bumped.has_value());
+        if (bumped) {
+            expect(
+                refrain::schema::write_files(*bumped, temp.path()).has_value());
+            const auto checked{
+                refrain::schema::check_files(*bumped, temp.path())};
+            expect(checked.has_value());
+            if (checked) {
+                expect(checked->ok());
+            }
+        }
+    };
+
+    // Adding a new event with a non-emit mode is additive and needs no major
+    // bump of the existing module.
+    "schema/generator accepts additive non-emit event declarations"_test = [] {
+        const auto build = [](std::string_view body) {
+            std::vector<refrain::schema::source_file> sources;
+            sources.push_back(refrain::schema::source_file{
+                "idl/refrain/additive.ridl", refrain::schema::dialect::ridl,
+                "module refrain::services::additive;\nversion 1.0.0;\n" +
+                    std::string{body}});
+            return refrain::schema::generate_from_sources(std::move(sources));
+        };
+        const auto previous{build("event probe { u32 value; }\n")};
+        expect(previous.has_value());
+        if (!previous) {
+            return;
+        }
+        refrain::test::temp_directory temp{};
+        expect(
+            refrain::schema::write_files(*previous, temp.path()).has_value());
+        const auto expanded{
+            build("event probe { u32 value; }\n"
+                  "event extra { dispatch = parallel; u32 value; }\n")};
+        expect(expanded.has_value());
+        if (expanded) {
+            expect(refrain::schema::write_files(*expanded, temp.path())
+                       .has_value());
+            const auto checked{
+                refrain::schema::check_files(*expanded, temp.path())};
+            expect(checked.has_value());
+            if (checked) {
+                expect(checked->ok());
+            }
+        }
+    };
 };
 
 } // namespace

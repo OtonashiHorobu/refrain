@@ -10,9 +10,12 @@
 #include <refrain/core/memory.hpp>
 #include <refrain/core/time.hpp>
 #include <refrain/kernel/crash.hpp>
+#include <refrain/metadata.hpp>
 #include <refrain/mod/host.hpp>
 #include <refrain/platform/mmap.hpp>
 #include <refrain/platform/random_access_file.hpp>
+
+#include <fmt/format.h>
 
 #include <algorithm>
 #include <bit>
@@ -653,6 +656,35 @@ auto host_context::event_subscribe(std::uint64_t event_type,
     return host_kernel::subscription{handle};
 }
 
+auto host_context::event_subscribe_mode(std::uint64_t event_type,
+                                        std::uint32_t mode,
+                                        host_kernel::event_callback callback,
+                                        void *userdata)
+    -> refrain::result<host_kernel::subscription> {
+    if (callback == nullptr) {
+        return std::unexpected{
+            refrain::make_error(refrain::error_code::invalid_argument,
+                                "event_subscribe_mode requires a callback")};
+    }
+    const auto *declared{refrain::metadata::event_by_type(event_type)};
+    if (declared == nullptr) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::not_found,
+            fmt::format("event type {} is not declared in the contract "
+                        "catalog",
+                        event_type))};
+    }
+    if (declared->dispatch != mode) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::invalid_argument,
+            fmt::format("event '{}' declares dispatch mode '{}' ({}), not "
+                        "mode {}",
+                        declared->id, declared->dispatch_name,
+                        declared->dispatch, mode))};
+    }
+    return event_subscribe(event_type, callback, userdata);
+}
+
 auto host_context::event_unsubscribe(host_kernel::subscription handle)
     -> refrain::status {
     std::scoped_lock lock{kernel_mutex_};
@@ -686,6 +718,29 @@ void host_context::event_publish(std::uint64_t event_type, void *payload,
             g_callback_exceptions.record();
         }
     }
+}
+
+auto host_context::event_publish_mode(std::uint64_t event_type,
+                                      std::uint32_t mode, void *payload,
+                                      std::uint64_t size) -> refrain::status {
+    const auto *declared{refrain::metadata::event_by_type(event_type)};
+    if (declared == nullptr) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::not_found,
+            fmt::format("event type {} is not declared in the contract "
+                        "catalog",
+                        event_type))};
+    }
+    if (declared->dispatch != mode) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::invalid_argument,
+            fmt::format("event '{}' declares dispatch mode '{}' ({}), not "
+                        "mode {}",
+                        declared->id, declared->dispatch_name,
+                        declared->dispatch, mode))};
+    }
+    event_publish(event_type, payload, size);
+    return refrain::status_ok();
 }
 
 } // namespace refrain::app

@@ -7,6 +7,7 @@
 #include <montage/submod.hpp>
 #include <refrain/app/composition_scope.hpp>
 #include <refrain/core/config.hpp>
+#include <refrain/core/jobs.hpp>
 #include <refrain/mod/manifest.hpp>
 
 #include <boost/ut.hpp>
@@ -14,7 +15,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -524,6 +527,241 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
         expect(root.dispatch("chain", dispatch_mode::pipeline, {.number = 40})
                    .has_value());
         expect(order == std::vector<std::string>{"first"});
+    };
+
+    "dispatch modes use the registration key, aggregate failures and run parallel handlers on the pool"_test =
+        [] {
+            service_registry registry;
+            scope root{registry};
+            std::vector<std::string> order{};
+
+            // Same priority: the registration key `(submod_id, declaration
+            // index)` orders "a" before "b" even though "b" registered first;
+            // a higher priority still wins over the key.
+            auto b{root.register_listener(
+                "ordered", dispatch_mode::emit, 5,
+                [&](dispatch_payload &, std::function<status()>) {
+                    order.push_back("b");
+                    return status_ok();
+                },
+                "b")};
+            auto a{root.register_listener(
+                "ordered", dispatch_mode::emit, 5,
+                [&](dispatch_payload &, std::function<status()>) {
+                    order.push_back("a");
+                    return status_ok();
+                },
+                "a")};
+            auto high{root.register_listener(
+                "ordered", dispatch_mode::emit, 10,
+                [&](dispatch_payload &, std::function<status()>) {
+                    order.push_back("high");
+                    return status_ok();
+                },
+                "z")};
+            expect(b && a && high);
+            expect(root.dispatch("ordered", dispatch_mode::emit).has_value());
+            expect(order == (std::vector<std::string>{"high", "a", "b"}));
+
+            // Failures aggregate in listener order and a throwing handler is
+            // contained without skipping the listeners behind it.
+            std::vector<std::string> runs{};
+            auto first{root.register_listener(
+                "failing", dispatch_mode::emit, 10,
+                [&](dispatch_payload &, std::function<status()>) {
+                    runs.push_back("first");
+                    return std::unexpected{
+                        make_error(error_code::permission_denied, "first")};
+                },
+                "a")};
+            auto throwing{root.register_listener(
+                "failing", dispatch_mode::emit, 5,
+                [&](dispatch_payload &, std::function<status()>) -> status {
+                    runs.push_back("throwing");
+                    throw std::runtime_error{"scope listener failure"};
+                },
+                "a")};
+            auto second{root.register_listener(
+                "failing", dispatch_mode::emit, 1,
+                [&](dispatch_payload &, std::function<status()>) {
+                    runs.push_back("second");
+                    return std::unexpected{
+                        make_error(error_code::io_error, "second")};
+                },
+                "a")};
+            expect(first && throwing && second);
+            const auto failed{root.dispatch("failing", dispatch_mode::emit)};
+            expect(!failed.has_value());
+            expect(failed.error().code == error_code::permission_denied);
+            expect(failed.error().message.find("first") != std::string::npos);
+            expect(failed.error().message.find("second") != std::string::npos);
+            expect(runs ==
+                   (std::vector<std::string>{"first", "throwing", "second"}));
+
+            // Pipeline returns the final payload through the result overload.
+            auto step{root.register_listener(
+                "flow", dispatch_mode::pipeline, 10,
+                [](dispatch_payload &payload, std::function<status()>) {
+                    payload.number += 5;
+                    payload.text += "x";
+                    return status_ok();
+                },
+                "a")};
+            auto step_two{root.register_listener(
+                "flow", dispatch_mode::pipeline, 1,
+                [](dispatch_payload &payload, std::function<status()>) {
+                    payload.number *= 2;
+                    payload.text += "y";
+                    return status_ok();
+                },
+                "a")};
+            expect(step && step_two);
+            auto flowed{
+                root.dispatch_pipeline("flow", {.text = "v", .number = 10})};
+            expect(flowed.has_value());
+            if (flowed) {
+                expect(flowed->number == 30);
+                expect(flowed->text == "vxy");
+            }
+
+            // Around: not calling next short-circuits the rest; the depth cap
+            // rejects a chain longer than the configured limit.
+            std::vector<std::string> around_order{};
+            auto short_circuit{root.register_listener(
+                "wrap", dispatch_mode::around, 10,
+                [&](dispatch_payload &, std::function<status()>) {
+                    around_order.push_back("short");
+                    return status_ok();
+                },
+                "a")};
+            auto never{root.register_listener(
+                "wrap", dispatch_mode::around, 1,
+                [&](dispatch_payload &, std::function<status()> next) {
+                    around_order.push_back("never");
+                    return next();
+                },
+                "a")};
+            expect(short_circuit && never);
+            expect(root.dispatch("wrap", dispatch_mode::around).has_value());
+            expect(around_order == (std::vector<std::string>{"short"}));
+            root.set_max_around_depth(1);
+            const auto too_deep{root.dispatch("wrap", dispatch_mode::around)};
+            expect(!too_deep.has_value());
+            expect(too_deep.error().code == error_code::unsupported);
+            root.set_max_around_depth(montage::max_around_depth);
+
+            // Parallel: handlers run on the attached job pool and failures
+            // merge in listener order, not completion order.
+            refrain::core::jobs::executor pool{2};
+            root.set_job_executor(&pool);
+            const auto caller{std::this_thread::get_id()};
+            std::atomic<int> worker_calls{0};
+            auto p0{root.register_listener(
+                "fan", dispatch_mode::parallel, 10,
+                [&](dispatch_payload &, std::function<status()>) {
+                    if (std::this_thread::get_id() != caller) {
+                        worker_calls.fetch_add(1, std::memory_order_relaxed);
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds{10});
+                    return std::unexpected{
+                        make_error(error_code::io_error, "p0")};
+                },
+                "a")};
+            auto p1{root.register_listener(
+                "fan", dispatch_mode::parallel, 5,
+                [&](dispatch_payload &, std::function<status()>) {
+                    return std::unexpected{
+                        make_error(error_code::permission_denied, "p1")};
+                },
+                "a")};
+            expect(p0 && p1);
+            const auto merged{root.dispatch("fan", dispatch_mode::parallel)};
+            expect(!merged.has_value());
+            expect(merged.error().code == error_code::io_error);
+            expect(merged.error().message == "p0; p1");
+            expect(worker_calls.load(std::memory_order_relaxed) > 0);
+
+            // Listener budget: dispatch rejects before running any handler.
+            root.set_max_listeners_per_dispatch(1);
+            auto budget_calls{0};
+            auto over_a{root.register_listener(
+                "budget", dispatch_mode::emit, 10,
+                [&](dispatch_payload &, std::function<status()>) {
+                    ++budget_calls;
+                    return status_ok();
+                },
+                "a")};
+            auto over_b{root.register_listener(
+                "budget", dispatch_mode::emit, 5,
+                [&](dispatch_payload &, std::function<status()>) {
+                    ++budget_calls;
+                    return status_ok();
+                },
+                "a")};
+            expect(over_a && over_b);
+            const auto rejected{root.dispatch("budget", dispatch_mode::emit)};
+            expect(!rejected.has_value());
+            expect(rejected.error().code == error_code::unsupported);
+            expect(budget_calls == 0);
+            root.set_max_listeners_per_dispatch(
+                refrain::core::events::default_max_listeners_per_dispatch);
+
+            // Mutation during dispatch: a listener removed by an earlier
+            // handler is skipped immediately; a listener added during the
+            // dispatch receives the next one.
+            std::vector<std::string> mutation{};
+            registration *victim_ptr{nullptr};
+            auto victim{root.register_listener(
+                "mutate", dispatch_mode::emit, 5,
+                [&](dispatch_payload &, std::function<status()>) {
+                    mutation.push_back("victim");
+                    return status_ok();
+                },
+                "b")};
+            victim_ptr = &victim;
+            auto adder{root.register_listener(
+                "mutate", dispatch_mode::emit, 10,
+                [&](dispatch_payload &, std::function<status()>) {
+                    mutation.push_back("adder");
+                    if (victim_ptr != nullptr) {
+                        (void)victim_ptr->release();
+                        victim_ptr = nullptr;
+                    }
+                    return status_ok();
+                },
+                "a")};
+            expect(adder && victim);
+            expect(root.dispatch("mutate", dispatch_mode::emit).has_value());
+            expect(mutation == (std::vector<std::string>{"adder"}));
+        };
+
+    "listeners added during a dispatch run on the next dispatch"_test = [] {
+        service_registry registry;
+        scope root{registry};
+        std::vector<std::string> order{};
+        std::optional<registration> added{};
+        auto first{root.register_listener(
+            "event", dispatch_mode::emit, 10,
+            [&](dispatch_payload &, std::function<status()>) {
+                order.push_back("first");
+                if (!added.has_value()) {
+                    added.emplace(root.register_listener(
+                        "event", dispatch_mode::emit, 5,
+                        [&](dispatch_payload &, std::function<status()>) {
+                            order.push_back("added");
+                            return status_ok();
+                        },
+                        "a"));
+                }
+                return status_ok();
+            },
+            "a")};
+        expect(static_cast<bool>(first));
+        expect(root.dispatch("event", dispatch_mode::emit).has_value());
+        expect(order == std::vector<std::string>{"first"});
+        order.clear();
+        expect(root.dispatch("event", dispatch_mode::emit).has_value());
+        expect(order == (std::vector<std::string>{"first", "added"}));
     };
 
     "manifest declares submod descriptors and defaults to one with the mod id"_test =

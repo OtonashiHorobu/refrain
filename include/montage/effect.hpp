@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <refrain/contracts/event.hpp>
 #include <refrain/core/error.hpp>
 
 #include <cstddef>
@@ -39,13 +40,7 @@ enum class registration_kind : std::uint8_t {
 /// Ordering and short-circuit semantics of a listener dispatch. The mode is
 /// part of the registration contract; generated typed events in the RIDL layer
 /// select the matching dispatcher at compile time.
-enum class dispatch_mode : std::uint8_t {
-    emit,
-    decide,
-    around,
-    pipeline,
-    parallel,
-};
+using dispatch_mode = refrain::contracts::event_dispatch_mode;
 
 [[nodiscard]] auto to_string(dispatch_mode mode) noexcept -> std::string_view;
 

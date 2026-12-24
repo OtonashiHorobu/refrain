@@ -1045,6 +1045,13 @@ declare it in `[provides]` or replace it through `register_provider`. The C ABI
 and C++ wrapper are generated from `sdk/idl/refrain/host/core.ridl`, so host
 code and mods share the same versioned contract definitions.
 
+Event metadata generated from RIDL carries each event's declared dispatch mode
+(`<EVENT>_DISPATCH` in the C header, `event_traits<T>::dispatch` in C++ and an
+entry in the generated event catalog). `refrain:host.kernel` exposes
+`event_subscribe_mode` and `event_publish_mode` alongside the mode-less
+entries: the host validates the requested mode against the catalog and rejects
+an unknown event type or a mismatched mode before any callback runs.
+
 ## Installing mods
 
 Every external mod is installed into a content store before it can load. The

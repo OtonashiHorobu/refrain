@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 609b48b50eecda7f
+// Schema hash: 3deb6f0cc8737609
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_HOST_KERNEL_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_HOST_KERNEL_HPP
@@ -56,7 +56,7 @@ using event_callback = void (*)(void * userdata, void * payload, std::uint64_t s
 
 inline constexpr std::string_view service_id = "refrain:host.kernel";
 inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 0;
+inline constexpr std::uint32_t abi_minor = 1;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::both;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::any;
@@ -132,6 +132,29 @@ class provider final {
     /// pointer is borrowed for the duration of the call.
     auto event_publish(std::uint64_t event_type, void * payload, std::uint64_t size) const -> void {
         table_->event_publish(self_, event_type, payload, size);
+    }
+
+    /// Subscribe with the event's declared dispatch mode (the numeric value
+    /// carried by `<EVENT>_DISPATCH` in the generated C header). The host
+    /// validates the event type against the generated contract catalog and
+    /// rejects a mode that differs from the declaration.
+    [[nodiscard]] auto event_subscribe_mode(std::uint64_t event_type, std::uint32_t mode, ::refrain::host::kernel::event_callback callback, void * userdata) const -> std::expected<::refrain::host::kernel::subscription, ::refrain::host::kernel::kernel_error> {
+        ::refrain_host_kernel_handle_subscription value{};
+        if (const auto code = table_->event_subscribe_mode(self_, event_type, mode, static_cast<refrain_host_kernel_event_callback>(callback), userdata, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::host::kernel::kernel_error>(code));
+        }
+        return ::refrain::host::kernel::subscription{value};
+    }
+
+    /// Publish with the event's declared dispatch mode. The host rejects an
+    /// unknown event type or a mode that differs from the contract
+    /// declaration; callback failures are contained and never unwind into the
+    /// publisher.
+    [[nodiscard]] auto event_publish_mode(std::uint64_t event_type, std::uint32_t mode, void * payload, std::uint64_t size) const -> std::expected<void, ::refrain::host::kernel::kernel_error> {
+        if (const auto code = table_->event_publish_mode(self_, event_type, mode, payload, size); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::host::kernel::kernel_error>(code));
+        }
+        return {};
     }
 
   private:

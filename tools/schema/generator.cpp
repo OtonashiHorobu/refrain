@@ -9,6 +9,8 @@
 #include <schema/parser.hpp>
 #include <schema/sema.hpp>
 
+#include <refrain/core/semver.hpp>
+
 #include <xxhash.h>
 
 #include <algorithm>
@@ -147,6 +149,114 @@ namespace {
     const auto digest{XXH64_digest(state)};
     XXH64_freeState(state);
     return std::format("{:016x}", digest);
+}
+
+struct catalog_event {
+    std::string module{};
+    std::string dispatch{};
+    std::string module_version{};
+};
+
+[[nodiscard]] auto split_catalog_line(std::string_view line)
+    -> std::vector<std::string_view> {
+    std::vector<std::string_view> fields{};
+    std::size_t start{0};
+    while (start <= line.size()) {
+        const auto end{line.find('|', start)};
+        if (end == std::string_view::npos) {
+            fields.push_back(line.substr(start));
+            break;
+        }
+        fields.push_back(line.substr(start, end - start));
+        start = end + 1;
+    }
+    return fields;
+}
+
+[[nodiscard]] auto parse_event_catalog(std::string_view text)
+    -> std::map<std::string, catalog_event> {
+    std::map<std::string, catalog_event> events{};
+    std::size_t start{0};
+    while (start <= text.size()) {
+        const auto end{text.find('\n', start)};
+        const auto line{end == std::string_view::npos
+                            ? text.substr(start)
+                            : text.substr(start, end - start)};
+        if (!line.empty() && line.front() != '#') {
+            const auto fields{split_catalog_line(line)};
+            // id|module|type|dispatch|module_version|batch|cancellable|size
+            if (fields.size() >= 5) {
+                events.emplace(std::string{fields[0]},
+                               catalog_event{
+                                   .module = std::string{fields[1]},
+                                   .dispatch = std::string{fields[3]},
+                                   .module_version = std::string{fields[4]},
+                               });
+            }
+        }
+        if (end == std::string_view::npos) {
+            break;
+        }
+        start = end + 1;
+    }
+    return events;
+}
+
+/// Changing the dispatch mode of an existing event is a breaking contract
+/// change: the declared module major version must move forward. The generated
+/// event catalog records the mode of every event, so a regeneration can
+/// compare the new declaration with the previously committed catalog and
+/// refuse a silent mode change.
+[[nodiscard]] auto
+check_event_catalog_compatibility(const generation &generated,
+                                  const std::filesystem::path &output_root)
+    -> status {
+    const auto catalog_path{output_root / "event_catalog.txt"};
+    std::error_code error;
+    if (!std::filesystem::exists(catalog_path, error)) {
+        return status_ok();
+    }
+    auto previous_text{read_text_file(catalog_path)};
+    if (!previous_text.has_value()) {
+        return std::unexpected{std::move(previous_text.error())};
+    }
+    const auto *new_file{static_cast<const generated_file *>(nullptr)};
+    for (const auto &file : generated.files) {
+        if (file.path == "event_catalog.txt") {
+            new_file = &file;
+            break;
+        }
+    }
+    if (new_file == nullptr) {
+        return status_ok();
+    }
+    const auto previous{parse_event_catalog(*previous_text)};
+    const auto current{parse_event_catalog(new_file->content)};
+    for (const auto &[id, before] : previous) {
+        const auto found{current.find(id)};
+        if (found == current.end() ||
+            found->second.dispatch == before.dispatch) {
+            continue;
+        }
+        auto old_version{refrain::core::semver::parse(before.module_version)};
+        auto new_version{
+            refrain::core::semver::parse(found->second.module_version)};
+        if (old_version.has_value() && new_version.has_value() &&
+            new_version->major > old_version->major) {
+            continue;
+        }
+        return std::unexpected{make_error(
+            error_code::version_mismatch,
+            std::format(
+                "breaking contract change: event '{}' changed dispatch mode "
+                "from '{}' to '{}' without a major version bump of module "
+                "'{}' (was {} now {})",
+                id, before.dispatch, found->second.dispatch,
+                before.module.empty() ? std::string{"<unknown>"}
+                                      : before.module,
+                before.module_version, found->second.module_version))};
+    }
+    return status_ok();
 }
 
 } // namespace
@@ -300,6 +410,11 @@ auto generate_from_roots(std::vector<std::filesystem::path> roots)
 
 auto write_files(const generation &generated,
                  const std::filesystem::path &output_root) -> status {
+    if (auto compatible{
+            check_event_catalog_compatibility(generated, output_root)};
+        !compatible) {
+        return compatible;
+    }
     for (const auto &file : generated.files) {
         const auto target{output_root / std::filesystem::path{file.path}};
         std::error_code error;
@@ -321,6 +436,11 @@ auto write_files(const generation &generated,
 auto check_files(const generation &generated,
                  const std::filesystem::path &output_root)
     -> result<check_report> {
+    if (auto compatible{
+            check_event_catalog_compatibility(generated, output_root)};
+        !compatible) {
+        return std::unexpected{std::move(compatible.error())};
+    }
     check_report report;
     std::set<std::string> expected;
     for (const auto &file : generated.files) {

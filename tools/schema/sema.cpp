@@ -27,6 +27,43 @@
 
 namespace refrain::schema {
 
+auto event_dispatch_name(event_dispatch_kind kind) noexcept
+    -> std::string_view {
+    switch (kind) {
+    case event_dispatch_kind::emit:
+        return "emit";
+    case event_dispatch_kind::decide:
+        return "decide";
+    case event_dispatch_kind::around:
+        return "around";
+    case event_dispatch_kind::pipeline:
+        return "pipeline";
+    case event_dispatch_kind::parallel:
+        return "parallel";
+    }
+    return "emit";
+}
+
+auto parse_event_dispatch(std::string_view text) noexcept
+    -> std::optional<event_dispatch_kind> {
+    if (text == "emit") {
+        return event_dispatch_kind::emit;
+    }
+    if (text == "decide") {
+        return event_dispatch_kind::decide;
+    }
+    if (text == "around") {
+        return event_dispatch_kind::around;
+    }
+    if (text == "pipeline") {
+        return event_dispatch_kind::pipeline;
+    }
+    if (text == "parallel") {
+        return event_dispatch_kind::parallel;
+    }
+    return std::nullopt;
+}
+
 auto primitive_name(primitive_kind value) noexcept -> std::string_view {
     switch (value) {
     case primitive_kind::u8:
@@ -908,7 +945,7 @@ class analyzer {
                 break;
             }
             resolve_event_fields(module_index, decl);
-            validate_event_attributes(decl);
+            validate_event_attributes(decl, source);
             break;
         }
     }
@@ -1105,11 +1142,26 @@ class analyzer {
 
     /// `#[batch]` requires exactly one `slice<scalar>` field; `#[cancellable]`
     /// is metadata only. Presence/argument-shape checks live in
-    /// validate_attributes(); this validates the field shape.
-    void validate_event_attributes(decl_model &decl) {
+    /// validate_attributes(); this validates the field shape and parses the
+    /// optional `dispatch = ...;` declaration metadata.
+    void validate_event_attributes(decl_model &decl,
+                                   const declaration &source) {
         decl.event_batch = find_attribute(decl.attributes, "batch") != nullptr;
         decl.event_cancellable =
             find_attribute(decl.attributes, "cancellable") != nullptr;
+        decl.event_dispatch = event_dispatch_kind::emit;
+        if (!source.event_dispatch.empty()) {
+            const auto parsed{parse_event_dispatch(source.event_dispatch)};
+            if (!parsed.has_value()) {
+                error(source.event_dispatch_location,
+                      std::format("invalid event dispatch mode '{}' for "
+                                  "'{}': expected emit, decide, around, "
+                                  "pipeline or parallel",
+                                  source.event_dispatch, decl.name));
+            } else {
+                decl.event_dispatch = *parsed;
+            }
+        }
         const auto *batch{find_attribute(decl.attributes, "batch")};
         if (batch == nullptr) {
             return;

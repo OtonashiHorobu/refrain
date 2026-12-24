@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 609b48b50eecda7f
+// Schema hash: 3deb6f0cc8737609
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_HPP
@@ -17,6 +17,7 @@
 #include <refrain/contracts/host/metadata.hpp>
 #include <refrain/contracts/host/platform.hpp>
 #include <refrain/contracts/services/data_packs.hpp>
+#include <refrain/contracts/services/hooks.hpp>
 #include <refrain/contracts/services/mod_loader.hpp>
 #include <refrain/contracts/services/net_protocol.hpp>
 #include <refrain/contracts/services/net_session.hpp>

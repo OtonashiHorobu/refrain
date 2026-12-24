@@ -6,12 +6,13 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 609b48b50eecda7f
+// Schema hash: 3deb6f0cc8737609
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_NET_SESSION_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_NET_SESSION_ABI_H
 
 #include <refrain/contracts/abi.h>
+#include <refrain/contracts/event_dispatch.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -44,6 +45,8 @@ typedef struct refrain_services_net_session_menu_opened {
 #define REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_OPENED_SIZE ((uint32_t)sizeof(refrain_services_net_session_menu_opened))
 #define REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_OPENED_ID "refrain:event/refrain/services/net_session/menu_opened"
 #define REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_OPENED_TYPE ((uint64_t)0xa91d4a6475644df2ULL)
+#define REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_OPENED_DISPATCH REFRAIN_EVENT_DISPATCH_EMIT
+#define REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_OPENED_DISPATCH_NAME "emit"
 
 // A menu closed.
 typedef struct refrain_services_net_session_menu_closed {
@@ -53,6 +56,8 @@ typedef struct refrain_services_net_session_menu_closed {
 #define REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_CLOSED_SIZE ((uint32_t)sizeof(refrain_services_net_session_menu_closed))
 #define REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_CLOSED_ID "refrain:event/refrain/services/net_session/menu_closed"
 #define REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_CLOSED_TYPE ((uint64_t)0x4c199e0f991d9763ULL)
+#define REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_CLOSED_DISPATCH REFRAIN_EVENT_DISPATCH_EMIT
+#define REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_CLOSED_DISPATCH_NAME "emit"
 
 // One slot of an open menu changed.
 typedef struct refrain_services_net_session_menu_slot_changed {
@@ -64,6 +69,8 @@ typedef struct refrain_services_net_session_menu_slot_changed {
 #define REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_SLOT_CHANGED_SIZE ((uint32_t)sizeof(refrain_services_net_session_menu_slot_changed))
 #define REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_SLOT_CHANGED_ID "refrain:event/refrain/services/net_session/menu_slot_changed"
 #define REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_SLOT_CHANGED_TYPE ((uint64_t)0x7821eb4a3cf00260ULL)
+#define REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_SLOT_CHANGED_DISPATCH REFRAIN_EVENT_DISPATCH_EMIT
+#define REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_SLOT_CHANGED_DISPATCH_NAME "emit"
 
 // A mouse click was applied to an open menu.
 typedef struct refrain_services_net_session_menu_clicked {
@@ -81,6 +88,8 @@ typedef struct refrain_services_net_session_menu_clicked {
 #define REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_CLICKED_SIZE ((uint32_t)sizeof(refrain_services_net_session_menu_clicked))
 #define REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_CLICKED_ID "refrain:event/refrain/services/net_session/menu_clicked"
 #define REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_CLICKED_TYPE ((uint64_t)0x2e6c36a831df39a8ULL)
+#define REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_CLICKED_DISPATCH REFRAIN_EVENT_DISPATCH_EMIT
+#define REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_CLICKED_DISPATCH_NAME "emit"
 
 struct refrain_services_net_session_session_profile {
     uint32_t struct_size;
