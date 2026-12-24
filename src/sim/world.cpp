@@ -910,12 +910,15 @@ auto world::compression_level_for(const chunk_pos &pos) const noexcept -> int {
     // (not truncation) keeps negative coordinates on the correct chunk. The
     // first player by entity id is the reference; with no players the chunk
     // distance is measured from the origin.
-    const auto *primary{entities_->players().first()};
+    // A caller may have mutated a boundary projection since the last tick;
+    // commit those writes before reading the component query.
+    entities_->players().flush();
+    const auto primary{entities_->primary_player_position()};
     const auto player_x{
-        std::floor((primary == nullptr ? 0.0 : primary->x) /
+        std::floor((primary.has_value() ? primary->first : 0.0) /
                    static_cast<double>(world_ns::section_edge))};
     const auto player_z{
-        std::floor((primary == nullptr ? 0.0 : primary->z) /
+        std::floor((primary.has_value() ? primary->second : 0.0) /
                    static_cast<double>(world_ns::section_edge))};
     // Doubles avoid an overflow-prone float→int cast for hostile positions;
     // the magnitudes here are exact (well below 2^53).
@@ -1536,18 +1539,12 @@ auto world::spawn_entity(std::string_view type, double x, double y, double z)
 }
 
 auto world::remove_entity(entity_id id) -> bool {
-    const auto handle{entities_->find(id)};
-    if (handle == entt::null) {
-        return false;
-    }
     // A generated entity is owned by its column: removing it from the store
     // also takes it out of the column record, so a later unload writes a record
     // that does not spawn it again and no client is announced a stale id.
-    const auto *origin{
-        entities_->registry().try_get<detail::component::column_origin>(
-            handle)};
-    if (origin != nullptr) {
-        if (auto *column{find_chunk(origin->pos)}; column != nullptr) {
+    if (const auto origin{entities_->column_origin_of(id)};
+        origin.has_value()) {
+        if (auto *column{find_chunk(*origin)}; column != nullptr) {
             const auto found{std::find(column->entity_ids.begin(),
                                        column->entity_ids.end(), id)};
             if (found != column->entity_ids.end()) {

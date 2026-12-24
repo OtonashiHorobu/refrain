@@ -172,14 +172,6 @@ struct runtime_entity {};
 /// Tag of an entity driven by player physics, survival and session adapters.
 struct player_entity {};
 
-/// Index and boundary adapter of the player entities in this registry. The
-/// adapter keeps projection pointers coherent with the component storage while
-/// session, command and network code migrates to component queries.
-struct players {
-    explicit players(entity_store &store) noexcept;
-    player_table table;
-};
-
 /// The canonical component tuple. Its index is the bit position in a
 /// `component_mask`, so required-component queries need no runtime type lookup.
 using tuple =
@@ -318,7 +310,8 @@ struct system_stage {
 /// ascending logical-id order of every live entity, including players, and is
 /// the only order any query returns. `order_` and `player_order_` are the
 /// ascending partitions backing the non-player `entity_view` and the player
-/// index; component pools are never walked directly.
+/// index; component pools are never walked directly. The `player_table`
+/// adapter is a boundary member of the store, not a component of an entity.
 ///
 /// Cached filtered lists are keyed by required-component mask and rebuilt from
 /// `all_order_` on structural change, so a recycled EnTT handle can never
@@ -412,6 +405,15 @@ class entity_store {
         return handle != entt::null && registry_.all_of<Cs...>(handle);
     }
 
+    /// Feet position of the player with the lowest logical id, for systems
+    /// that need one reference position without reading the adapter table.
+    [[nodiscard]] auto primary_player_position() const noexcept
+        -> std::optional<std::pair<double, double>>;
+
+    /// Loaded column that owns `id`, when the entity came from a column.
+    [[nodiscard]] auto column_origin_of(entity_id id) const noexcept
+        -> std::optional<::refrain::world::chunk_pos>;
+
     /// Bind a mutable view to one player entity's components, or return
     /// nullopt when `id` is not a live player.
     [[nodiscard]] auto player_view(entity_id id) noexcept
@@ -442,10 +444,6 @@ class entity_store {
     }
     [[nodiscard]] auto registry() const noexcept -> const entt::registry & {
         return registry_;
-    }
-    [[nodiscard]] auto order() const noexcept
-        -> const std::vector<entt::entity> & {
-        return order_;
     }
 
     /// Flat projection of the non-player entity at `index` in the order. The
@@ -539,14 +537,16 @@ class entity_store {
     detail::id_sequence ids_{};
     string_pool strings_{};
     entt::registry registry_{};
-    /// Entity that carries the player table adapter component.
-    entt::entity players_entity_{entt::null};
     /// Every live handle in ascending logical-id order. Canonical query order.
     std::vector<entt::entity> all_order_{};
     /// Non-player handles in ascending logical-id order (`entity_view`).
     std::vector<entt::entity> order_{};
     /// Player handles in ascending logical-id order (`player_table`).
     std::vector<entt::entity> player_order_{};
+    /// Compatibility boundary adapter for session, command and network callers.
+    /// Declared after the registry so its projections outlive component writes
+    /// during store destruction.
+    player_table players_;
     /// Logical id to handle. Only asked for lookups, never iterated.
     std::unordered_map<entity_id, entt::entity> by_id_{};
     /// Cached filtered id lists, keyed by required-component mask.

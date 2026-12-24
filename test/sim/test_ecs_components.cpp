@@ -368,16 +368,25 @@ suite<"sim/ecs-components"> ecs_components_tests = [] {
                 expect(source.find("entt::meta") == std::string::npos);
                 expect(source.find("entt::reflect") == std::string::npos);
             }
-            // Systems outside the store/systems layer never iterate a pool or a
-            // raw EnTT view directly.
-            for (const auto &name : {"player_physics.cpp", "world.cpp",
-                                     "player.cpp", "item.cpp", "light.cpp"}) {
+            // Every gameplay translation unit outside the store and system
+            // table reaches entities only through the query layer; raw pool
+            // iteration, raw views and single-component player storage are
+            // forbidden in gameplay code.
+            for (const auto &name :
+                 {"player_physics.cpp", "world.cpp", "player.cpp",
+                  "systems.cpp", "item.cpp", "light.cpp", "block_light.cpp",
+                  "replay.cpp", "rng.cpp", "world_clock.cpp"}) {
                 const auto source{read_source(std::string{"src/sim/"} + name)};
                 expect(!source.empty());
                 expect(source.find("registry.view") == std::string::npos);
                 expect(source.find("registry.each") == std::string::npos);
                 expect(source.find(".storage<") == std::string::npos);
+                expect(source.find("entities_->registry()") ==
+                       std::string::npos);
+                expect(source.find("component::players") == std::string::npos);
             }
+            const auto world_source{read_source("src/sim/world.cpp")};
+            expect(world_source.find("players().first()") == std::string::npos);
             // Structural listeners only maintain the query cache; gameplay
             // events go through core::events.
             const auto store_source{read_source("src/sim/entity_store.cpp")};
@@ -385,6 +394,77 @@ suite<"sim/ecs-components"> ecs_components_tests = [] {
             expect(store_source.find("on_structural_change") !=
                    std::string::npos);
             expect(store_source.find("tick_player") == std::string::npos);
+        };
+
+    "query-layer accessors replace direct registry and player-table reads"_test =
+        [] {
+            static_assert(std::tuple_size_v<detail::component::tuple> == 13U);
+            detail::entity_store store{};
+            expect(store.total_count() == 0U);
+            expect(!store.primary_player_position().has_value());
+            expect(!store.column_origin_of(1).has_value());
+
+            const auto first{store.create_player(
+                sim::player_table::registration{.connection = 1,
+                                                .name = "Alice",
+                                                .world = "overworld",
+                                                .x = 11.0,
+                                                .y = 64.0,
+                                                .z = 22.0})};
+            const auto second{store.create_player(
+                sim::player_table::registration{.connection = 2,
+                                                .name = "Bob",
+                                                .world = "overworld",
+                                                .x = 33.0,
+                                                .y = 64.0,
+                                                .z = 44.0})};
+            expect(first.has_value() && second.has_value());
+            if (!first || !second) {
+                return;
+            }
+            // No synthetic entity carries the adapter any more.
+            expect(store.total_count() == 2U);
+            expect(store.player_count() == 2U);
+            expect(store.size() == 0U);
+            expect(store.select<detail::component::identity>() ==
+                   std::vector<sim::entity_id>{*first, *second});
+
+            // The reference player is the lowest logical id, never an adapter
+            // map or creation-order artifact.
+            const auto reference{store.primary_player_position()};
+            expect(reference.has_value());
+            if (reference) {
+                expect(reference->first == 11.0);
+                expect(reference->second == 22.0);
+            }
+            expect(store.destroy(*first));
+            const auto after_removal{store.primary_player_position()};
+            expect(after_removal.has_value());
+            if (after_removal) {
+                expect(after_removal->first == 33.0);
+                expect(after_removal->second == 44.0);
+            }
+
+            static_cast<void>(
+                store.create(9, "minecraft:cow", 0.0, 10.0, 0.0, 0.0F, 0.0F,
+                             true, world_ns::chunk_pos{.x = 3, .z = -4}));
+            static_cast<void>(store.create(5, "minecraft:pig", 0.0, 10.0, 0.0,
+                                           0.0F, 0.0F, false));
+            expect(store.select<detail::component::column_origin>() ==
+                   std::vector<sim::entity_id>{9});
+            expect(store.select<detail::component::point_physics,
+                                detail::component::transform>() ==
+                   std::vector<sim::entity_id>{5});
+            const auto origin{store.column_origin_of(9)};
+            expect(origin.has_value());
+            if (origin) {
+                expect(origin->x == 3 && origin->z == -4);
+            }
+            expect(!store.column_origin_of(5).has_value());
+            expect(!store.column_origin_of(*second).has_value());
+            expect(store.destroy(9));
+            expect(!store.column_origin_of(9).has_value());
+            expect(store.select<detail::component::column_origin>().empty());
         };
 
     "player adapters stay equivalent across spawn, despawn, movement and column adoption"_test =

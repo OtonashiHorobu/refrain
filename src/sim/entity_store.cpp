@@ -223,15 +223,7 @@ auto string_pool::size() const -> std::size_t {
     return values_.size();
 }
 
-component::players::players(entity_store &store) noexcept : table{store} {}
-
-entity_store::entity_store() {
-    // The player table adapter is a component of this registry, not a side
-    // table: it shares the store's logical-id sequence and addresses player
-    // entities inside the same component storage.
-    players_entity_ = registry_.create();
-    registry_.emplace<component::players>(players_entity_, *this);
-
+entity_store::entity_store() : players_{*this} {
     // Structural listeners maintain cache staleness only. No gameplay side
     // effect is allowed in a listener.
     const auto connect =
@@ -253,12 +245,10 @@ void entity_store::on_structural_change(entt::registry &, entt::entity) {
     query_cache_dirty_ = true;
 }
 
-auto entity_store::players() noexcept -> player_table & {
-    return registry_.get<component::players>(players_entity_).table;
-}
+auto entity_store::players() noexcept -> player_table & { return players_; }
 
 auto entity_store::players() const noexcept -> const player_table & {
-    return registry_.get<component::players>(players_entity_).table;
+    return players_;
 }
 
 auto entity_store::allocate_id() -> result<entity_id> {
@@ -428,6 +418,30 @@ auto entity_store::select_mask(const component_mask &mask) const
     ++query_rebuilds_;
     ++allocations_;
     return query_cache_.emplace(mask, std::move(ids)).first->second;
+}
+
+auto entity_store::primary_player_position() const noexcept
+    -> std::optional<std::pair<double, double>> {
+    const auto &ids{select<component::player_entity, component::transform>()};
+    if (ids.empty()) {
+        return std::nullopt;
+    }
+    const auto &transform{
+        registry_.get<component::transform>(find(ids.front()))};
+    return std::pair{transform.x, transform.z};
+}
+
+auto entity_store::column_origin_of(entity_id id) const noexcept
+    -> std::optional<::refrain::world::chunk_pos> {
+    const auto handle{find(id)};
+    if (handle == entt::null) {
+        return std::nullopt;
+    }
+    const auto *origin{registry_.try_get<component::column_origin>(handle)};
+    if (origin == nullptr) {
+        return std::nullopt;
+    }
+    return origin->pos;
 }
 
 auto entity_store::player_view(entity_id id) noexcept
