@@ -348,6 +348,9 @@ if [[ ! -f "$work/tables/tables.rvtb" ]]; then
     exit 4
 fi
 
+# The datapack packer creates the output directory on the default path, so
+# --no-datapack into a fresh directory needs it before the first write.
+mkdir -p "$out"
 cp "$work/tables/tables.rvtb" "$out/tables.rvtb.tmp"
 mv "$out/tables.rvtb.tmp" "$out/tables.rvtb"
 echo "  wrote '$out/tables.rvtb'"
