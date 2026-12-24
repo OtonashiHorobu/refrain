@@ -178,10 +178,11 @@ fi
 # /proc/locks prints hex MAJ:MIN:inode, so derive the key from the mount's
 # major:minor and the lock file's inode.
 lock_file="\$HOME/.refrain-bench.lock"
-dev="\$(findmnt -n -o MAJ:MIN -T "\$lock_file" 2>/dev/null | tr -d '[:space:]')"
+dev="\$(findmnt -n -o MAJ:MIN -T "\$lock_file" 2>/dev/null | tr -d '[:space:]' || true)"
+lock_inode="\$(stat -c '%i' "\$lock_file" 2>/dev/null || true)"
 lock_key=""
-if [[ "\$dev" =~ ^[0-9]+:[0-9]+\$ ]]; then
-    lock_key="\$(printf '%02x:%02x' "\${dev%:*}" "\${dev#*:}"):\$(stat -c '%i' "\$lock_file" 2>/dev/null || true)"
+if [[ "\$dev" =~ ^[0-9]+:[0-9]+\$ && "\$lock_inode" =~ ^[0-9]+\$ ]]; then
+    lock_key="\$(printf '%02x:%02x' "\${dev%:*}" "\${dev#*:}"):\$lock_inode"
 fi
 distccd_waiting_on_lock() {
     local pid="\$1" cgroup
