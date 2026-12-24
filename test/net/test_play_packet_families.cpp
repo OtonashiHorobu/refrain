@@ -5,7 +5,7 @@
 // Dispatch coverage for the play packet families. Every family carries its
 // own decoding, connection-state mutation and hook delivery; this test sends
 // one packet from each family over the real listener and checks that the
-// gameplay callbacks and clientbound answers keep their exact order.
+// gameplay callbacks, queued events and clientbound answers keep their order.
 
 #include <refrain/core/config.hpp>
 #include <refrain/net/bot.hpp>
@@ -18,13 +18,13 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <mutex>
-#include <span>
 #include <string>
 #include <thread>
 #include <utility>
@@ -42,8 +42,8 @@ using boost::ut::operators::operator/;
 namespace config = refrain::core::config;
 namespace net = refrain::net;
 namespace common = refrain::protocol::v777::common;
-namespace play_sb = refrain::protocol::current::play::serverbound;
 namespace play_cb = refrain::protocol::current::play::clientbound;
+namespace play_sb = refrain::protocol::current::play::serverbound;
 
 /// Encode one serverbound play packet with its VarInt id prefix, the format
 /// `bot_options::play_actions` sends on the wire.
@@ -64,16 +64,25 @@ template <typename Packet, typename Encoder>
            (static_cast<std::int64_t>(y) & 0xFFFLL);
 }
 
-struct event_log {
+/// Latch that wakes the ticker as soon as all expected hooks have fired.
+struct event_latch {
     std::mutex mutex{};
+    std::condition_variable cv{};
     std::vector<std::string> entries{};
+    std::size_t expected{0};
 
     void add(std::string entry) {
-        const std::lock_guard lock{mutex};
-        entries.push_back(std::move(entry));
+        {
+            const std::lock_guard lock{mutex};
+            entries.push_back(std::move(entry));
+        }
+        cv.notify_all();
     }
-    [[nodiscard]] auto snapshot() -> std::vector<std::string> {
-        const std::lock_guard lock{mutex};
+    [[nodiscard]] auto wait_for(std::size_t count,
+                                std::chrono::milliseconds timeout)
+        -> std::vector<std::string> {
+        std::unique_lock lock{mutex};
+        cv.wait_for(lock, timeout, [&] { return entries.size() >= count; });
         return entries;
     }
 };
@@ -105,7 +114,7 @@ suite play_packet_family_tests = [] {
                 return;
             }
 
-            event_log events{};
+            event_latch events{};
             net::server_inputs inputs{};
             inputs.protocol = refrain::test::make_test_protocol();
             inputs.join_state = [](const net::player_identity &) {
@@ -156,6 +165,9 @@ suite play_packet_family_tests = [] {
             inputs.attack = [&events](const net::attack_event &event) {
                 events.add("attack:" + std::to_string(event.target_entity));
             };
+            inputs.held_slot = [&events](std::uint64_t, std::uint8_t slot) {
+                events.add("held:" + std::to_string(slot));
+            };
             inputs.respawn_request = [](std::uint64_t) { return false; };
 
             auto started{net::server::start(std::move(inputs), *view)};
@@ -167,19 +179,23 @@ suite play_packet_family_tests = [] {
             }
             auto running{std::move(*started)};
             const auto port{running->local_port()};
-            std::atomic<bool> ticking{true};
+
+            // Ticks are driven until every expected hook has been observed,
+            // rather than for a fixed linger duration.
+            std::atomic<bool> done{false};
+            constexpr std::size_t expected_hooks{8};
             auto ticker{std::thread{[&] {
-                while (ticking.load(std::memory_order_relaxed)) {
+                while (!done.load(std::memory_order_relaxed)) {
                     running->tick();
-                    std::this_thread::sleep_for(std::chrono::milliseconds{2});
+                    std::this_thread::sleep_for(std::chrono::milliseconds{1});
                 }
             }}};
 
-            const auto delay{std::chrono::milliseconds{8}};
             std::vector<net::bot_options::play_action> actions{};
             const auto push = [&](std::vector<std::byte> body) {
                 actions.push_back(net::bot_options::play_action{
-                    .delay = delay, .body = std::move(body)});
+                    .delay = std::chrono::milliseconds{4},
+                    .body = std::move(body)});
             };
             push(play_body(play_sb::keep_alive{.id = 42},
                            play_sb::encode_keep_alive));
@@ -211,28 +227,43 @@ suite play_packet_family_tests = [] {
                     .slot_num = 1,
                     .item_stack = net::item_stack{.count = 1, .item_id = 1}},
                 play_sb::encode_set_creative_mode_slot));
+            push(play_body(play_sb::set_carried_item{.slot = 4},
+                           play_sb::encode_set_carried_item));
+            push(play_body(play_sb::container_close{.container_id = 0},
+                           play_sb::encode_container_close));
+            push(play_body(
+                play_sb::container_click{
+                    .payload = net::container_click_data{.container_id = 0,
+                                                         .state_id = 3,
+                                                         .slot_num = 7,
+                                                         .button_num = 0,
+                                                         .container_input = 0}},
+                play_sb::encode_container_click));
             common::client_information_data info{};
             info.view_distance = 40;
             push(play_body(play_sb::client_information{.information = info},
                            play_sb::encode_client_information));
             push(play_body(play_sb::attack{.entity_id = 17},
                            play_sb::encode_attack));
-            push(play_body(play_sb::ping_request{.time = 99},
-                           play_sb::encode_ping_request));
-            push(play_body(play_sb::client_tick_end{},
-                           play_sb::encode_client_tick_end));
+            // Parse-only and client-state packets that carry no hook: their
+            // survival is proven by the pong response that follows them.
             push(play_body(play_sb::player_loaded{},
                            play_sb::encode_player_loaded));
+            push(play_body(play_sb::client_tick_end{},
+                           play_sb::encode_client_tick_end));
+            push(play_body(play_sb::ping_request{.time = 99},
+                           play_sb::encode_ping_request));
 
             net::bot_options bot_options{net::endpoint{"127.0.0.1", port},
                                          "FamilyBot"};
             bot_options.play_actions = std::move(actions);
             bot_options.capture = true;
-            bot_options.linger = std::chrono::milliseconds{60};
+            bot_options.linger = std::chrono::milliseconds{250};
             auto report{net::run_bot(bot_options)};
-            ticking.store(false, std::memory_order_relaxed);
+            const auto observed{
+                events.wait_for(expected_hooks, std::chrono::seconds{2})};
+            done.store(true, std::memory_order_relaxed);
             ticker.join();
-            running->stop();
             std::error_code error;
             std::filesystem::remove_all(dir, error);
 
@@ -241,15 +272,36 @@ suite play_packet_family_tests = [] {
                 return;
             }
             // The ordered hooks prove each packet family reached its own
-            // handler; the clamped viewport and blocked respawn prove policy
-            // stayed in place.
-            expect(events.snapshot() ==
-                   std::vector<std::string>{"move:3", "start_destroy:1",
-                                            "place:4:6:6", "command:help",
-                                            "suggest", "view:10", "attack:17"});
+            // handler; the clamped viewport proves policy stayed in place.
+            expect(observed == std::vector<std::string>{
+                                   "move:3", "start_destroy:1", "place:4:6:6",
+                                   "command:help", "suggest", "held:4",
+                                   "view:10", "attack:17"});
+            expect(observed.size() == expected_hooks);
+            // Client-state packets are queued for the simulation thread; check
+            // their contents rather than only their arrival.
+            const auto creative{running->take_creative_slots()};
+            expect(creative.size() == 1U);
+            if (creative.size() == 1U) {
+                expect(creative[0].slot == 1);
+                expect(creative[0].item_id == 1U);
+                expect(creative[0].count == 1U);
+            }
+            const auto closes{running->take_container_closes()};
+            expect(closes.size() == 1U);
+            if (closes.size() == 1U) {
+                expect(closes[0].container_id == 0);
+            }
+            const auto clicks{running->take_container_clicks()};
+            expect(clicks.size() == 1U);
+            if (clicks.size() == 1U) {
+                expect(clicks[0].state_id == 3);
+                expect(clicks[0].slot == 7);
+            }
             // The five clientbound answers from the block, command and ping
             // families must arrive in the same order as their triggering
-            // packets.
+            // packets, including after the parse-only packets.
+            running->stop();
             std::vector<std::uint32_t> answers{};
             for (const auto &packet : report->capture) {
                 if (packet.state == 2U && // bot_state::play
