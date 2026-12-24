@@ -1144,6 +1144,610 @@ auto publish_resolution_bytes(std::string_view index_path,
     return io::atomic_write_file(index_path, bytes);
 }
 
+namespace {
+
+/// State shared by the mark-and-sweep phases of `collect_garbage`. The phases
+/// run in a fixed sequence so that validation, reporting, publication and
+/// deletion keep their exact ordering.
+struct gc_phase_state {
+    std::string_view store_root;
+    const gc_options &options;
+    const std::function<void(std::string_view)> &log;
+    gc_report report{};
+    blob_table_view table{};
+    std::vector<resolution_index_file> indexes{};
+    std::optional<content_store> store{};
+    std::map<digest32, std::uint64_t> root_counts{};
+    std::vector<digest32> missing_blobs{};
+    std::vector<blob_table_entry> kept_entries{};
+    std::map<std::uint64_t, std::uint64_t> live_bytes{};
+    std::map<std::uint64_t, std::vector<const blob_table_entry *>>
+        live_entries{};
+    std::vector<physical_blob> blobs{};
+    std::vector<content_segment_file> segments{};
+    std::map<std::uint64_t, const content_segment_file *> segment_by_id{};
+    std::set<std::uint64_t> referenced_segment_ids{};
+    std::vector<std::string> invalid_segments{};
+    std::filesystem::file_time_type cutoff{};
+    std::vector<const physical_blob *> removable{};
+    std::uint64_t removable_bytes{0};
+    std::vector<const content_segment_file *> orphan_segments{};
+    std::uint64_t orphan_bytes{0};
+    std::vector<const content_segment_file *> candidates{};
+    std::uint64_t candidate_live_bytes{0};
+    std::uint64_t candidate_dead_bytes{0};
+};
+
+void gc_emit(const gc_phase_state &state, std::string_view line) {
+    if (state.log) {
+        state.log(line);
+    }
+}
+
+/// Validate the pending-delete queue and load the table and indexes before any
+/// phase can write to the store.
+[[nodiscard]] auto gc_load_store_state(gc_phase_state &state) -> status {
+    // An apply is a queue writer. Validate the existing queue before publishing
+    // any table/index (or sealing new compaction segments): a corrupt/foreign
+    // queue fails closed without touching the store, and the operator keeps the
+    // damaged file for diagnosis. The dry run does not need the queue.
+    if (state.options.apply) {
+        auto existing_queue{load_pending_deletes(state.store_root)};
+        if (!existing_queue) {
+            return std::unexpected{std::move(existing_queue.error())};
+        }
+    }
+
+    auto table{load_blob_table(state.store_root)};
+    if (!table) {
+        return std::unexpected{std::move(table.error())};
+    }
+    state.table = std::move(*table);
+    state.report.table_blobs = state.table.entries.size();
+    auto indexes{load_resolution_indexes(state.store_root, state.table)};
+    if (!indexes) {
+        return std::unexpected{std::move(indexes.error())};
+    }
+    state.indexes = std::move(*indexes);
+    return status_ok();
+}
+
+/// Mark phase: every RFRX reference plus the caller-supplied roots.
+/// The stored refcount is only a hint; this set is authoritative.
+[[nodiscard]] auto gc_mark_roots(gc_phase_state &state) -> status {
+    for (const auto &index : state.indexes) {
+        for (const auto &entry : index.view.entries) {
+            ++state.root_counts[state.table.entries[entry.blob_index].digest];
+            ++state.report.root_index_references;
+        }
+    }
+    for (const auto &digest : state.options.extra_roots) {
+        ++state.root_counts[digest];
+        ++state.report.root_extra;
+    }
+    state.report.root_blobs = state.root_counts.size();
+    gc_emit(state,
+            fmt::format("the gc roots are {} index references and {} receipt "
+                        "files",
+                        state.report.root_index_references,
+                        state.report.root_extra));
+
+    // No root at all would make every record look unreferenced; an --apply
+    // rebuild would wipe a store whose indexes/receipts were never published.
+    // Fail closed instead (a receipt alone is enough to permit apply).
+    if (state.options.apply && !state.options.allow_empty_roots &&
+        state.root_counts.empty() && !state.table.entries.empty()) {
+        return std::unexpected{make_error(
+            error_code::not_found,
+            "failed to rebuild the blobs.idx because there are no gc roots, "
+            "no resolution indexes and no install receipts")};
+    }
+    return status_ok();
+}
+
+/// Opening a content_store ensures <root>/content/blobs exists. A dry run
+/// must not create anything, so it only opens the handle when the directory
+/// is already there (opening then has no side effect) or when applying.
+[[nodiscard]] auto gc_open_store(gc_phase_state &state) -> status {
+    if (state.options.apply ||
+        io::is_directory(content_blobs_directory(state.store_root))) {
+        auto opened{content_store::open(state.store_root)};
+        if (!opened) {
+            return std::unexpected{opened.error()};
+        }
+        state.store.emplace(std::move(*opened));
+    }
+    return status_ok();
+}
+
+/// Rebuild the table entries that stay alive: recompute refcounts from the
+/// root set and probe the physical layout of any root missing a table record.
+[[nodiscard]] auto gc_rebuild_kept_entries(gc_phase_state &state) -> status {
+    std::map<digest32, blob_table_entry> previous_entries;
+    for (const auto &entry : state.table.entries) {
+        previous_entries.emplace(entry.digest, entry);
+    }
+    state.kept_entries.reserve(state.root_counts.size());
+    for (const auto &[digest, count] : state.root_counts) {
+        if (count > std::numeric_limits<std::uint32_t>::max()) {
+            return std::unexpected{
+                make_error(error_code::invalid_argument,
+                           "the blob refcount exceeds the 32-bit field")};
+        }
+        blob_table_entry entry{};
+        entry.digest = digest;
+        entry.refcount = static_cast<std::uint32_t>(count);
+        const auto previous{previous_entries.find(digest)};
+        if (previous != previous_entries.end()) {
+            entry = previous->second;
+            entry.refcount = static_cast<std::uint32_t>(count);
+        } else {
+            // Physical-probe fallback (slow path): a referenced blob with no
+            // table record can only be a standalone file; re-probe its
+            // physical layout.
+            if (!state.store) {
+                state.missing_blobs.push_back(digest);
+                continue;
+            }
+            auto layout{state.store->layout(digest)};
+            auto stored{io::file_size(state.store->path_for(digest))};
+            if (!layout || !stored ||
+                *stored > std::numeric_limits<std::uint32_t>::max()) {
+                state.missing_blobs.push_back(digest);
+                continue;
+            }
+            entry.logical_size = layout->logical_size;
+            entry.block_count = layout->block_count;
+            if (layout->kind == blob_kind::packed) {
+                entry.flags = blob_flags_packed;
+                if (layout->all_raw_blocks) {
+                    entry.flags |= blob_flags_all_raw_blocks;
+                }
+            }
+            entry.stored_size = static_cast<std::uint32_t>(*stored);
+            entry.kind = blob_kind_content;
+        }
+        state.kept_entries.push_back(entry);
+    }
+    return status_ok();
+}
+
+/// Segment-backed records: live bytes and the records that own them. A blob
+/// outside a segment is checked by file existence (as in the fallback path).
+void gc_collect_live_entries(gc_phase_state &state) {
+    for (const auto &entry : state.kept_entries) {
+        if ((entry.flags & blob_flags_in_segment) == 0U) {
+            if (!state.store || !state.store->contains(entry.digest)) {
+                state.missing_blobs.push_back(entry.digest);
+            }
+            continue;
+        }
+        state.live_bytes[entry.segment_id] += entry.stored_size;
+        state.live_entries[entry.segment_id].push_back(&entry);
+    }
+}
+
+/// Scan the physical layout and index the segments by id.
+[[nodiscard]] auto gc_scan_physical_layout(gc_phase_state &state) -> status {
+    auto blobs{scan_physical_blobs(state.store_root)};
+    if (!blobs) {
+        return std::unexpected{blobs.error()};
+    }
+    state.blobs = std::move(*blobs);
+    auto segments{scan_content_segments(state.store_root)};
+    if (!segments) {
+        return std::unexpected{segments.error()};
+    }
+    state.segments = std::move(*segments);
+    for (const auto &segment : state.segments) {
+        state.segment_by_id.emplace(segment.id, &segment);
+    }
+    for (const auto &entry : state.table.entries) {
+        if ((entry.flags & blob_flags_in_segment) != 0U) {
+            state.referenced_segment_ids.insert(entry.segment_id);
+        }
+    }
+    return status_ok();
+}
+
+/// Fail-closed segment checks: a referenced in-segment blob needs an
+/// existing segment with a readable header and an aligned in-body span.
+void gc_validate_segments(gc_phase_state &state) {
+    for (const auto &[id, entries] : state.live_entries) {
+        const auto found{state.segment_by_id.find(id)};
+        if (found == state.segment_by_id.end()) {
+            state.invalid_segments.push_back("failed to find the gc segment " +
+                                             segment_id_text(id));
+            continue;
+        }
+        const auto &segment{*found->second};
+        if (!segment.header_ok) {
+            state.invalid_segments.push_back(
+                "failed to read the header of the gc segment " +
+                segment_id_text(id));
+            continue;
+        }
+        std::uint64_t total{0};
+        for (const auto *entry : entries) {
+            const auto start{static_cast<std::uint64_t>(entry->segment_offset)};
+            const auto size{static_cast<std::uint64_t>(entry->stored_size)};
+            if (start % content_segment_alignment != 0U) {
+                state.invalid_segments.push_back(
+                    "failed to validate blob " +
+                    to_hex(entry->digest).substr(0, 16) +
+                    " of the gc segment " + segment_id_text(id) +
+                    ", it is not 8-byte aligned");
+            } else if (start > segment.data_bytes ||
+                       size > segment.data_bytes - start) {
+                state.invalid_segments.push_back(
+                    "failed to validate blob " +
+                    to_hex(entry->digest).substr(0, 16) +
+                    " of the gc segment " + segment_id_text(id) +
+                    fmt::format(", the span {}+{} exceeds the body of {} bytes",
+                                start, size, segment.data_bytes));
+            }
+            total += size;
+        }
+        if (total > segment.data_bytes) {
+            state.invalid_segments.push_back(
+                "failed to validate the gc segment " + segment_id_text(id) +
+                fmt::format(", the live bytes {} exceed the body of {} bytes",
+                            total, segment.data_bytes));
+        }
+    }
+}
+
+/// Plan the sweep and record the dry-run counters in `report`.
+void gc_plan_sweep(gc_phase_state &state) {
+    state.cutoff = std::filesystem::file_time_type::clock::now() -
+                   std::chrono::hours(
+                       24LL * static_cast<long long>(state.options.keep_days));
+    for (const auto &blob : state.blobs) {
+        if (state.root_counts.contains(blob.digest)) {
+            continue;
+        }
+        if (state.options.keep_days > 0 && blob.modified >= state.cutoff) {
+            continue;
+        }
+        state.removable.push_back(&blob);
+        state.removable_bytes += blob.size;
+    }
+    for (const auto &segment : state.segments) {
+        if (state.referenced_segment_ids.contains(segment.id)) {
+            continue;
+        }
+        if (state.options.keep_days > 0 && segment.modified >= state.cutoff) {
+            continue;
+        }
+        state.orphan_segments.push_back(&segment);
+        state.orphan_bytes += segment.file_size;
+    }
+
+    // Dead bytes = body bytes - live blob bytes; alignment padding counts as
+    // dead. Segments at/above 50% dead are compaction candidates.
+    for (const auto &[id, live] : state.live_bytes) {
+        const auto found{state.segment_by_id.find(id)};
+        if (found == state.segment_by_id.end() || !found->second->header_ok) {
+            continue; // reported through invalid_segments on --apply
+        }
+        const auto &segment{*found->second};
+        if (segment.data_bytes == 0U || live > segment.data_bytes) {
+            continue;
+        }
+        const auto dead{segment.data_bytes - live};
+        if (dead * 2U < segment.data_bytes) {
+            continue;
+        }
+        state.candidates.push_back(&segment);
+        state.candidate_live_bytes += live;
+        state.candidate_dead_bytes += dead;
+    }
+
+    state.report.unreferenced_blobs = state.removable.size();
+    state.report.unreferenced_bytes = state.removable_bytes;
+    state.report.orphan_segments = state.orphan_segments.size();
+    state.report.orphan_bytes = state.orphan_bytes;
+    state.report.compact_candidates = state.candidates.size();
+    state.report.compact_live_bytes = state.candidate_live_bytes;
+    state.report.compact_dead_bytes = state.candidate_dead_bytes;
+}
+
+[[nodiscard]] auto gc_dry_run(gc_phase_state &state) -> gc_report {
+    gc_emit(state, fmt::format("found {} unreferenced blobs totaling {} bytes",
+                               state.removable.size(), state.removable_bytes));
+    gc_emit(state,
+            fmt::format("found {} orphan segments totaling {} bytes",
+                        state.orphan_segments.size(), state.orphan_bytes));
+    if (state.options.compact) {
+        gc_emit(state, fmt::format(
+                           "found {} segments to compact holding {} live bytes "
+                           "and {} dead bytes",
+                           state.candidates.size(), state.candidate_live_bytes,
+                           state.candidate_dead_bytes));
+    }
+    for (const auto &problem : state.invalid_segments) {
+        gc_emit(state, problem);
+    }
+    if (!state.missing_blobs.empty()) {
+        gc_emit(state,
+                fmt::format("failed to find {} referenced blobs because they "
+                            "are missing from the store",
+                            state.missing_blobs.size()));
+    }
+    return state.report;
+}
+
+/// Fail closed before touching anything: dropping a record shifts every
+/// later blob_index and changes the table BLAKE3 prefix, invalidating all
+/// RFRX indexes; a dangling segment reference is equally unrecoverable.
+[[nodiscard]] auto gc_check_apply_preconditions(const gc_phase_state &state)
+    -> status {
+    if (!state.missing_blobs.empty()) {
+        std::string sample;
+        for (std::size_t index{0};
+             index < state.missing_blobs.size() && index < 3U; ++index) {
+            if (!sample.empty()) {
+                sample += ", ";
+            }
+            sample += to_hex(state.missing_blobs[index]);
+        }
+        return std::unexpected{make_error(
+            error_code::not_found,
+            "failed to rebuild the content index because " +
+                std::to_string(state.missing_blobs.size()) +
+                " referenced blobs are missing, including " + sample)};
+    }
+    if (!state.invalid_segments.empty()) {
+        std::string sample{state.invalid_segments.front()};
+        if (state.invalid_segments.size() > 1U) {
+            sample += ", ...";
+        }
+        return std::unexpected{make_error(
+            error_code::parse_error,
+            "failed to rebuild the content index because " +
+                std::to_string(state.invalid_segments.size()) +
+                " referenced segments are invalid, including " + sample)};
+    }
+    return status_ok();
+}
+
+/// Compaction reads the live blobs of each candidate and writes them into
+/// fresh segments. Nothing is published here: the new table/index bytes are
+/// built by `gc_publish_rebuilt_tables` and the commit point stays the
+/// blobs.idx rename.
+[[nodiscard]] auto gc_compact_segments(
+    gc_phase_state &state,
+    std::map<digest32, std::pair<std::uint64_t, std::uint32_t>> &relocated,
+    std::size_t &new_segment_count) -> status {
+    if (state.options.compact && !state.candidates.empty()) {
+        auto compacted{compact_content_segments(*state.store, state.candidates,
+                                                state.live_entries, relocated)};
+        if (!compacted) {
+            return std::unexpected{std::move(compacted.error())};
+        }
+        new_segment_count = *compacted;
+    }
+    return status_ok();
+}
+
+/// Build and publish the rebuilt blobs.idx and RFRX indexes, then emit the
+/// publication and compaction lines.
+[[nodiscard]] auto gc_publish_rebuilt_tables(
+    gc_phase_state &state,
+    const std::map<digest32, std::pair<std::uint64_t, std::uint32_t>>
+        &relocated,
+    std::size_t new_segment_count, std::vector<blob_table_entry> &table_entries)
+    -> status {
+    table_entries.reserve(state.kept_entries.size());
+    for (const auto &entry : state.kept_entries) {
+        blob_table_entry updated{entry};
+        const auto moved{relocated.find(entry.digest)};
+        if (moved != relocated.end()) {
+            updated.segment_id = moved->second.first;
+            updated.segment_offset = moved->second.second;
+        }
+        table_entries.push_back(updated);
+    }
+    auto table_bytes{build_blob_table(table_entries)};
+    if (!table_bytes) {
+        return std::unexpected{std::move(table_bytes.error())};
+    }
+    auto table_view{parse_blob_table(*table_bytes)};
+    if (!table_view) {
+        return std::unexpected{std::move(table_view.error())};
+    }
+    // Every RFRX is bound to the blobs.idx BLAKE3 prefix, so all of them are
+    // re-encoded in memory before the table is published.
+    std::vector<std::pair<std::string, std::vector<std::byte>>> rebuilt_indexes;
+    rebuilt_indexes.reserve(state.indexes.size());
+    for (const auto &index : state.indexes) {
+        std::vector<resolution_input> inputs;
+        inputs.reserve(index.view.entries.size());
+        for (const auto &entry : index.view.entries) {
+            inputs.push_back(resolution_input{
+                .location = entry.location,
+                .source = entry.source,
+                .priority = entry.priority,
+                .blob = state.table.entries[entry.blob_index].digest,
+                .flags = 0,
+            });
+        }
+        auto rebuilt{build_resolution_index(inputs, *table_view)};
+        if (!rebuilt) {
+            return std::unexpected{std::move(rebuilt.error())};
+        }
+        rebuilt_indexes.emplace_back(index.path, std::move(*rebuilt));
+    }
+
+    const auto table_path{content_blob_table_path(state.store_root)};
+    if (auto written{io::atomic_write_file(table_path, *table_bytes)};
+        !written) {
+        return std::unexpected{std::move(written.error())};
+    }
+    for (const auto &[path, bytes] : rebuilt_indexes) {
+        if (auto written{publish_resolution_bytes(path, bytes)}; !written) {
+            return std::unexpected{std::move(written.error())};
+        }
+    }
+    state.report.table_blobs = table_entries.size();
+    gc_emit(state, fmt::format("published the blobs.idx with {} blobs",
+                               table_entries.size()));
+    if (state.options.compact && !state.candidates.empty()) {
+        state.report.compacted_segments = state.candidates.size();
+        state.report.new_segments = new_segment_count;
+        gc_emit(state,
+                fmt::format(
+                    "compacted {} segments into {} new segments holding "
+                    "{} live bytes and {} dead bytes",
+                    state.candidates.size(), new_segment_count,
+                    state.candidate_live_bytes, state.candidate_dead_bytes));
+    }
+    return status_ok();
+}
+
+/// Persist the deletion plan to the pending-delete queue. In deferred mode
+/// this is the final phase; the background worker owns the drain.
+[[nodiscard]] auto
+gc_queue_deletions(gc_phase_state &state,
+                   const std::vector<blob_table_entry> &table_entries)
+    -> status {
+    // Apply never unlinks inline. The plan is persisted to the pending-delete
+    // queue first (a crash in between leaves orphan files that the next
+    // mark-sweep re-plans, never a table pointing at deleted bytes), and every
+    // physical deletion goes through drain_pending_deletes.
+    std::set<std::uint64_t> live_segment_ids;
+    for (const auto &entry : table_entries) {
+        if ((entry.flags & blob_flags_in_segment) != 0U) {
+            live_segment_ids.insert(entry.segment_id);
+        }
+    }
+    // A segment that lost its last reference in this rebuild (compaction or
+    // dropped records) is collected now; a segment that was already an orphan
+    // respects --keep-days.
+    std::vector<const content_segment_file *> removable_segments;
+    for (const auto &segment : state.segments) {
+        if (live_segment_ids.contains(segment.id)) {
+            continue;
+        }
+        const auto was_orphan{
+            !state.referenced_segment_ids.contains(segment.id)};
+        if (was_orphan && state.options.keep_days > 0 &&
+            segment.modified >= state.cutoff) {
+            continue;
+        }
+        removable_segments.push_back(&segment);
+    }
+
+    std::vector<pending_delete> queued;
+    queued.reserve(state.removable.size() + removable_segments.size());
+    for (const auto *blob : state.removable) {
+        queued.push_back(pending_delete{
+            .path = pending_blob_path(blob->digest),
+            .kind = pending_delete::pending_delete_kind::blob,
+            .size = blob->size,
+            .attempts = 0,
+        });
+    }
+    std::uint64_t queued_segment_bytes{0};
+    for (const auto *segment : removable_segments) {
+        queued.push_back(pending_delete{
+            .path = pending_segment_path(segment->id),
+            .kind = pending_delete::pending_delete_kind::segment,
+            .size = segment->file_size,
+            .attempts = 0,
+        });
+        queued_segment_bytes += segment->file_size;
+    }
+    if (!queued.empty()) {
+        if (auto enqueued{enqueue_pending_deletes(state.store_root, queued)};
+            !enqueued) {
+            return std::unexpected{
+                wrap_error(std::move(enqueued.error()),
+                           "failed to persist the pending delete queue")};
+        }
+    }
+    state.report.queued_blobs = state.removable.size();
+    state.report.queued_blob_bytes = state.removable_bytes;
+    state.report.queued_segments = removable_segments.size();
+    state.report.queued_segment_bytes = queued_segment_bytes;
+
+    if (state.options.defer_deletes) {
+        gc_emit(state, fmt::format("queued {} blobs totaling {} bytes",
+                                   state.report.queued_blobs,
+                                   state.report.queued_blob_bytes));
+        gc_emit(state, fmt::format("queued {} segments totaling {} bytes",
+                                   state.report.queued_segments,
+                                   state.report.queued_segment_bytes));
+        return status_ok();
+    }
+    return status_ok();
+}
+
+/// Synchronous drain (foreground CLI/startup): the drain summary lines would
+/// duplicate the stable blob/segment lines below, so forward its failure
+/// lines only and map the counters into `gc_report`.
+[[nodiscard]] auto gc_drain_deletions(gc_phase_state &state) -> status {
+    auto drained{drain_pending_deletes(
+        state.store_root, state.options.budget_ms,
+        [&state](std::string_view line) {
+            if (state.log && line.starts_with("failed to ")) {
+                state.log(line);
+            }
+        })};
+    if (!drained) {
+        return std::unexpected{std::move(drained.error())};
+    }
+    state.report.deleted_blobs = drained->deleted_blobs;
+    state.report.deleted_blob_bytes = drained->deleted_blob_bytes;
+    state.report.deleted_segments = drained->deleted_segments;
+    state.report.deleted_segment_bytes = drained->deleted_segment_bytes;
+    state.report.deferred_blobs = drained->deferred_blobs;
+    state.report.deferred_blob_bytes = drained->deferred_blob_bytes;
+    state.report.deferred_segments = drained->deferred_segments;
+    state.report.deferred_segment_bytes = drained->deferred_segment_bytes;
+    state.report.failed_blobs = drained->failed_blobs;
+    state.report.failed_blob_bytes = drained->failed_blob_bytes;
+    state.report.failed_segments = drained->failed_segments;
+    state.report.failed_segment_bytes = drained->failed_segment_bytes;
+    state.report.failed_stuck = drained->failed_stuck;
+    state.report.skipped_referenced = drained->skipped_referenced;
+    state.report.budget_exhausted = drained->budget_exhausted;
+
+    gc_emit(state, fmt::format("deleted {} blobs totaling {} bytes",
+                               state.report.deleted_blobs,
+                               state.report.deleted_blob_bytes));
+    if (state.report.deferred_blobs != 0U) {
+        gc_emit(state, fmt::format(
+                           "deferred {} blobs totaling {} bytes because the gc "
+                           "budget ran out",
+                           state.report.deferred_blobs,
+                           state.report.deferred_blob_bytes));
+    }
+    gc_emit(state, fmt::format("deleted {} segments totaling {} bytes",
+                               state.report.deleted_segments,
+                               state.report.deleted_segment_bytes));
+    if (state.report.deferred_segments != 0U) {
+        gc_emit(state, fmt::format(
+                           "deferred {} segments totaling {} bytes because the "
+                           "gc budget ran out",
+                           state.report.deferred_segments,
+                           state.report.deferred_segment_bytes));
+    }
+    if (state.report.failed_blobs != 0U || state.report.failed_segments != 0U) {
+        gc_emit(state,
+                fmt::format("kept {} failed blobs totaling {} bytes and {} "
+                            "failed segments totaling {} bytes in the pending "
+                            "delete queue",
+                            state.report.failed_blobs,
+                            state.report.failed_blob_bytes,
+                            state.report.failed_segments,
+                            state.report.failed_segment_bytes));
+    }
+    return status_ok();
+}
+
+} // namespace
+
 auto collect_garbage(std::string_view store_root, const gc_options &options,
                      const std::function<void(std::string_view)> &log)
     -> result<gc_report> {
@@ -1165,524 +1769,55 @@ auto collect_garbage(std::string_view store_root, const gc_options &options,
                        fmt::format("--keep-days {} exceeds the maximum of {}",
                                    options.keep_days, max_gc_keep_days))};
     }
-    const auto emit = [&log](std::string line) {
-        if (log) {
-            log(line);
-        }
-    };
-    gc_report report;
-    report.applied = options.apply;
+    gc_phase_state state{store_root, options, log};
+    state.report.applied = options.apply;
 
-    // An apply is a queue writer. Validate the existing queue before publishing
-    // any table/index (or sealing new compaction segments): a corrupt/foreign
-    // queue fails closed without touching the store, and the operator keeps the
-    // damaged file for diagnosis. The dry run does not need the queue.
-    if (options.apply) {
-        auto existing_queue{load_pending_deletes(store_root)};
-        if (!existing_queue) {
-            return std::unexpected{std::move(existing_queue.error())};
-        }
+    if (auto status{gc_load_store_state(state)}; !status) {
+        return std::unexpected{std::move(status.error())};
     }
-
-    auto table{load_blob_table(store_root)};
-    if (!table) {
-        return std::unexpected{std::move(table.error())};
+    if (auto status{gc_mark_roots(state)}; !status) {
+        return std::unexpected{std::move(status.error())};
     }
-    report.table_blobs = table->entries.size();
-    auto indexes{load_resolution_indexes(store_root, *table)};
-    if (!indexes) {
-        return std::unexpected{std::move(indexes.error())};
+    if (auto status{gc_open_store(state)}; !status) {
+        return std::unexpected{std::move(status.error())};
     }
-
-    // Root set: every RFRX reference plus the caller-supplied roots (receipt
-    // files for the CLI). The stored refcount is only a hint; this mark phase
-    // is authoritative.
-    std::map<digest32, std::uint64_t> root_counts;
-    for (const auto &index : *indexes) {
-        for (const auto &entry : index.view.entries) {
-            ++root_counts[table->entries[entry.blob_index].digest];
-            ++report.root_index_references;
-        }
+    if (auto status{gc_rebuild_kept_entries(state)}; !status) {
+        return std::unexpected{std::move(status.error())};
     }
-    for (const auto &digest : options.extra_roots) {
-        ++root_counts[digest];
-        ++report.root_extra;
+    gc_collect_live_entries(state);
+    if (auto status{gc_scan_physical_layout(state)}; !status) {
+        return std::unexpected{std::move(status.error())};
     }
-    report.root_blobs = root_counts.size();
-    emit(
-        fmt::format("the gc roots are {} index references and {} receipt files",
-                    report.root_index_references, report.root_extra));
-
-    // No root at all would make every record look unreferenced; an --apply
-    // rebuild would wipe a store whose indexes/receipts were never published.
-    // Fail closed instead (a receipt alone is enough to permit apply).
-    if (options.apply && !options.allow_empty_roots && root_counts.empty() &&
-        !table->entries.empty()) {
-        return std::unexpected{make_error(
-            error_code::not_found,
-            "failed to rebuild the blobs.idx because there are no gc roots, "
-            "no resolution indexes and no install receipts")};
-    }
-    // Opening a content_store ensures <root>/content/blobs exists. A dry run
-    // must not create anything, so it only opens the handle when the directory
-    // is already there (opening then has no side effect) or when applying; a
-    // dry run without the directory has no standalone blob to inspect, and an
-    // in-segment root cannot appear without a table record (RFBT is a
-    // segment's only directory).
-    std::optional<content_store> store;
-    if (options.apply ||
-        io::is_directory(content_blobs_directory(store_root))) {
-        auto opened{content_store::open(store_root)};
-        if (!opened) {
-            return std::unexpected{opened.error()};
-        }
-        store.emplace(std::move(*opened));
-    }
-
-    // The rebuilt table keeps exactly the root blobs (RFRX + receipt files),
-    // with refcounts recomputed from that set; the stored refcount is only a
-    // hint. A root digest without a table record falls back to the physical
-    // probe below.
-    std::map<digest32, blob_table_entry> previous_entries;
-    for (const auto &entry : table->entries) {
-        previous_entries.emplace(entry.digest, entry);
-    }
-    std::vector<blob_table_entry> kept_entries;
-    kept_entries.reserve(root_counts.size());
-    std::vector<digest32> missing_blobs;
-    for (const auto &[digest, count] : root_counts) {
-        if (count > std::numeric_limits<std::uint32_t>::max()) {
-            return std::unexpected{
-                make_error(error_code::invalid_argument,
-                           "the blob refcount exceeds the 32-bit field")};
-        }
-        blob_table_entry entry{};
-        entry.digest = digest;
-        entry.refcount = static_cast<std::uint32_t>(count);
-        const auto previous{previous_entries.find(digest)};
-        if (previous != previous_entries.end()) {
-            entry = previous->second;
-            entry.refcount = static_cast<std::uint32_t>(count);
-        } else {
-            // Physical-probe fallback (slow path): a referenced blob with no
-            // table record can only be a standalone file; re-probe its
-            // physical layout.
-            if (!store) {
-                missing_blobs.push_back(digest);
-                continue;
-            }
-            auto layout{store->layout(digest)};
-            auto stored{io::file_size(store->path_for(digest))};
-            if (!layout || !stored ||
-                *stored > std::numeric_limits<std::uint32_t>::max()) {
-                missing_blobs.push_back(digest);
-                continue;
-            }
-            entry.logical_size = layout->logical_size;
-            entry.block_count = layout->block_count;
-            if (layout->kind == blob_kind::packed) {
-                entry.flags = blob_flags_packed;
-                if (layout->all_raw_blocks) {
-                    entry.flags |= blob_flags_all_raw_blocks;
-                }
-            }
-            entry.stored_size = static_cast<std::uint32_t>(*stored);
-            entry.kind = blob_kind_content;
-        }
-        kept_entries.push_back(entry);
-    }
-
-    // Segment-backed records: live bytes and the records that own them. A
-    // blob outside a segment is checked by file existence (as in the
-    // fallback path).
-    std::map<std::uint64_t, std::uint64_t> live_bytes;
-    std::map<std::uint64_t, std::vector<const blob_table_entry *>> live_entries;
-    for (const auto &entry : kept_entries) {
-        if ((entry.flags & blob_flags_in_segment) == 0U) {
-            if (!store || !store->contains(entry.digest)) {
-                missing_blobs.push_back(entry.digest);
-            }
-            continue;
-        }
-        live_bytes[entry.segment_id] += entry.stored_size;
-        live_entries[entry.segment_id].push_back(&entry);
-    }
-
-    auto blobs{scan_physical_blobs(store_root)};
-    if (!blobs) {
-        return std::unexpected{blobs.error()};
-    }
-    auto segments{scan_content_segments(store_root)};
-    if (!segments) {
-        return std::unexpected{segments.error()};
-    }
-    std::map<std::uint64_t, const content_segment_file *> segment_by_id;
-    std::set<std::uint64_t> referenced_segment_ids;
-    for (const auto &segment : *segments) {
-        segment_by_id.emplace(segment.id, &segment);
-    }
-    for (const auto &entry : table->entries) {
-        if ((entry.flags & blob_flags_in_segment) != 0U) {
-            referenced_segment_ids.insert(entry.segment_id);
-        }
-    }
-
-    // Fail-closed segment checks: a referenced in-segment blob needs an
-    // existing segment with a readable header and an aligned in-body span.
-    std::vector<std::string> invalid_segments;
-    for (const auto &[id, entries] : live_entries) {
-        const auto found{segment_by_id.find(id)};
-        if (found == segment_by_id.end()) {
-            invalid_segments.push_back("failed to find the gc segment " +
-                                       segment_id_text(id));
-            continue;
-        }
-        const auto &segment{*found->second};
-        if (!segment.header_ok) {
-            invalid_segments.push_back(
-                "failed to read the header of the gc segment " +
-                segment_id_text(id));
-            continue;
-        }
-        std::uint64_t total{0};
-        for (const auto *entry : entries) {
-            const auto start{static_cast<std::uint64_t>(entry->segment_offset)};
-            const auto size{static_cast<std::uint64_t>(entry->stored_size)};
-            if (start % content_segment_alignment != 0U) {
-                invalid_segments.push_back("failed to validate blob " +
-                                           to_hex(entry->digest).substr(0, 16) +
-                                           " of the gc segment " +
-                                           segment_id_text(id) +
-                                           ", it is not 8-byte aligned");
-            } else if (start > segment.data_bytes ||
-                       size > segment.data_bytes - start) {
-                invalid_segments.push_back(
-                    "failed to validate blob " +
-                    to_hex(entry->digest).substr(0, 16) +
-                    " of the gc segment " + segment_id_text(id) +
-                    fmt::format(", the span {}+{} exceeds the body of {} bytes",
-                                start, size, segment.data_bytes));
-            }
-            total += size;
-        }
-        if (total > segment.data_bytes) {
-            invalid_segments.push_back(
-                "failed to validate the gc segment " + segment_id_text(id) +
-                fmt::format(", the live bytes {} exceed the body of {} bytes",
-                            total, segment.data_bytes));
-        }
-    }
-
-    const auto cutoff{
-        std::filesystem::file_time_type::clock::now() -
-        std::chrono::hours(24LL * static_cast<long long>(options.keep_days))};
-    std::vector<const physical_blob *> removable;
-    std::uint64_t removable_bytes{0};
-    for (const auto &blob : *blobs) {
-        if (root_counts.contains(blob.digest)) {
-            continue;
-        }
-        if (options.keep_days > 0 && blob.modified >= cutoff) {
-            continue;
-        }
-        removable.push_back(&blob);
-        removable_bytes += blob.size;
-    }
-    std::vector<const content_segment_file *> orphan_segments;
-    std::uint64_t orphan_bytes{0};
-    for (const auto &segment : *segments) {
-        if (referenced_segment_ids.contains(segment.id)) {
-            continue;
-        }
-        if (options.keep_days > 0 && segment.modified >= cutoff) {
-            continue;
-        }
-        orphan_segments.push_back(&segment);
-        orphan_bytes += segment.file_size;
-    }
-
-    // Dead bytes = body bytes - live blob bytes; alignment padding counts as
-    // dead. Segments at/above 50% dead are compaction candidates.
-    std::vector<const content_segment_file *> candidates;
-    std::uint64_t candidate_live_bytes{0};
-    std::uint64_t candidate_dead_bytes{0};
-    for (const auto &[id, live] : live_bytes) {
-        const auto found{segment_by_id.find(id)};
-        if (found == segment_by_id.end() || !found->second->header_ok) {
-            continue; // reported through invalid_segments on --apply
-        }
-        const auto &segment{*found->second};
-        if (segment.data_bytes == 0U || live > segment.data_bytes) {
-            continue;
-        }
-        const auto dead{segment.data_bytes - live};
-        if (dead * 2U < segment.data_bytes) {
-            continue;
-        }
-        candidates.push_back(&segment);
-        candidate_live_bytes += live;
-        candidate_dead_bytes += dead;
-    }
-
-    report.unreferenced_blobs = removable.size();
-    report.unreferenced_bytes = removable_bytes;
-    report.orphan_segments = orphan_segments.size();
-    report.orphan_bytes = orphan_bytes;
-    report.compact_candidates = candidates.size();
-    report.compact_live_bytes = candidate_live_bytes;
-    report.compact_dead_bytes = candidate_dead_bytes;
-
+    gc_validate_segments(state);
+    gc_plan_sweep(state);
     if (!options.apply) {
-        emit(fmt::format("found {} unreferenced blobs totaling {} bytes",
-                         removable.size(), removable_bytes));
-        emit(fmt::format("found {} orphan segments totaling {} bytes",
-                         orphan_segments.size(), orphan_bytes));
-        if (options.compact) {
-            emit(fmt::format(
-                "found {} segments to compact holding {} live bytes and {} "
-                "dead bytes",
-                candidates.size(), candidate_live_bytes, candidate_dead_bytes));
-        }
-        for (const auto &problem : invalid_segments) {
-            emit(problem);
-        }
-        if (!missing_blobs.empty()) {
-            emit(fmt::format(
-                "failed to find {} referenced blobs because they are missing "
-                "from the store",
-                missing_blobs.size()));
-        }
-        return report;
+        return gc_dry_run(state);
     }
-
-    // Fail closed before touching anything: dropping a record shifts every
-    // later blob_index and changes the table BLAKE3 prefix, invalidating all
-    // RFRX indexes; a dangling segment reference is equally unrecoverable.
-    if (!missing_blobs.empty()) {
-        std::string sample;
-        for (std::size_t index{0}; index < missing_blobs.size() && index < 3U;
-             ++index) {
-            if (!sample.empty()) {
-                sample += ", ";
-            }
-            sample += to_hex(missing_blobs[index]);
-        }
-        return std::unexpected{make_error(
-            error_code::not_found,
-            "failed to rebuild the content index because " +
-                std::to_string(missing_blobs.size()) +
-                " referenced blobs are missing, including " + sample)};
+    if (auto status{gc_check_apply_preconditions(state)}; !status) {
+        return std::unexpected{std::move(status.error())};
     }
-    if (!invalid_segments.empty()) {
-        std::string sample{invalid_segments.front()};
-        if (invalid_segments.size() > 1U) {
-            sample += ", ...";
-        }
-        return std::unexpected{make_error(
-            error_code::parse_error,
-            "failed to rebuild the content index because " +
-                std::to_string(invalid_segments.size()) +
-                " referenced segments are invalid, including " + sample)};
-    }
-
-    // Compaction reads the live blobs of each candidate and writes them into
-    // fresh segments. It publishes nothing: the new table/index bytes are
-    // built below and the commit point stays the blobs.idx rename.
     std::map<digest32, std::pair<std::uint64_t, std::uint32_t>> relocated;
     std::size_t new_segment_count{0};
-    if (options.compact && !candidates.empty()) {
-        auto compacted{compact_content_segments(*store, candidates,
-                                                live_entries, relocated)};
-        if (!compacted) {
-            return std::unexpected{std::move(compacted.error())};
-        }
-        new_segment_count = *compacted;
+    if (auto status{gc_compact_segments(state, relocated, new_segment_count)};
+        !status) {
+        return std::unexpected{std::move(status.error())};
     }
-
-    std::vector<blob_table_entry> table_entries;
-    table_entries.reserve(kept_entries.size());
-    for (const auto &entry : kept_entries) {
-        blob_table_entry updated{entry};
-        const auto moved{relocated.find(entry.digest)};
-        if (moved != relocated.end()) {
-            updated.segment_id = moved->second.first;
-            updated.segment_offset = moved->second.second;
-        }
-        table_entries.push_back(updated);
+    std::vector<blob_table_entry> table_entries{};
+    if (auto status{gc_publish_rebuilt_tables(
+            state, relocated, new_segment_count, table_entries)};
+        !status) {
+        return std::unexpected{std::move(status.error())};
     }
-    auto table_bytes{build_blob_table(table_entries)};
-    if (!table_bytes) {
-        return std::unexpected{std::move(table_bytes.error())};
+    if (auto status{gc_queue_deletions(state, table_entries)}; !status) {
+        return std::unexpected{std::move(status.error())};
     }
-    auto table_view{parse_blob_table(*table_bytes)};
-    if (!table_view) {
-        return std::unexpected{std::move(table_view.error())};
-    }
-    // Every RFRX is bound to the blobs.idx BLAKE3 prefix, so all of them are
-    // re-encoded in memory before the table is published.
-    std::vector<std::pair<std::string, std::vector<std::byte>>> rebuilt_indexes;
-    rebuilt_indexes.reserve(indexes->size());
-    for (const auto &index : *indexes) {
-        std::vector<resolution_input> inputs;
-        inputs.reserve(index.view.entries.size());
-        for (const auto &entry : index.view.entries) {
-            inputs.push_back(resolution_input{
-                .location = entry.location,
-                .source = entry.source,
-                .priority = entry.priority,
-                .blob = table->entries[entry.blob_index].digest,
-                .flags = 0,
-            });
-        }
-        auto rebuilt{build_resolution_index(inputs, *table_view)};
-        if (!rebuilt) {
-            return std::unexpected{std::move(rebuilt.error())};
-        }
-        rebuilt_indexes.emplace_back(index.path, std::move(*rebuilt));
-    }
-
-    const auto table_path{content_blob_table_path(store_root)};
-    if (auto written{io::atomic_write_file(table_path, *table_bytes)};
-        !written) {
-        return std::unexpected{std::move(written.error())};
-    }
-    for (const auto &[path, bytes] : rebuilt_indexes) {
-        if (auto written{publish_resolution_bytes(path, bytes)}; !written) {
-            return std::unexpected{std::move(written.error())};
-        }
-    }
-    report.table_blobs = table_entries.size();
-    emit(fmt::format("published the blobs.idx with {} blobs",
-                     table_entries.size()));
-    if (options.compact && !candidates.empty()) {
-        report.compacted_segments = candidates.size();
-        report.new_segments = new_segment_count;
-        emit(fmt::format(
-            "compacted {} segments into {} new segments holding {} live bytes "
-            "and {} dead bytes",
-            candidates.size(), new_segment_count, candidate_live_bytes,
-            candidate_dead_bytes));
-    }
-
-    // Apply never unlinks inline. The plan is persisted to the pending-delete
-    // queue first (a crash in between leaves orphan files that the next
-    // mark-sweep re-plans, never a table pointing at deleted bytes), and every
-    // physical deletion goes through drain_pending_deletes. With
-    // `defer_deletes` the server's `gc-delete` worker owns the drain; otherwise
-    // this call drains synchronously, bounded by `budget_ms`.
-    std::set<std::uint64_t> live_segment_ids;
-    for (const auto &entry : table_entries) {
-        if ((entry.flags & blob_flags_in_segment) != 0U) {
-            live_segment_ids.insert(entry.segment_id);
-        }
-    }
-    // A segment that lost its last reference in this rebuild (compaction or
-    // dropped records) is collected now; a segment that was already an orphan
-    // respects --keep-days.
-    std::vector<const content_segment_file *> removable_segments;
-    for (const auto &segment : *segments) {
-        if (live_segment_ids.contains(segment.id)) {
-            continue;
-        }
-        const auto was_orphan{!referenced_segment_ids.contains(segment.id)};
-        if (was_orphan && options.keep_days > 0 && segment.modified >= cutoff) {
-            continue;
-        }
-        removable_segments.push_back(&segment);
-    }
-
-    std::vector<pending_delete> queued;
-    queued.reserve(removable.size() + removable_segments.size());
-    for (const auto *blob : removable) {
-        queued.push_back(pending_delete{
-            .path = pending_blob_path(blob->digest),
-            .kind = pending_delete::pending_delete_kind::blob,
-            .size = blob->size,
-            .attempts = 0,
-        });
-    }
-    std::uint64_t queued_segment_bytes{0};
-    for (const auto *segment : removable_segments) {
-        queued.push_back(pending_delete{
-            .path = pending_segment_path(segment->id),
-            .kind = pending_delete::pending_delete_kind::segment,
-            .size = segment->file_size,
-            .attempts = 0,
-        });
-        queued_segment_bytes += segment->file_size;
-    }
-    if (!queued.empty()) {
-        if (auto enqueued{enqueue_pending_deletes(store_root, queued)};
-            !enqueued) {
-            return std::unexpected{
-                wrap_error(std::move(enqueued.error()),
-                           "failed to persist the pending delete queue")};
-        }
-    }
-    report.queued_blobs = removable.size();
-    report.queued_blob_bytes = removable_bytes;
-    report.queued_segments = removable_segments.size();
-    report.queued_segment_bytes = queued_segment_bytes;
-
     if (options.defer_deletes) {
-        emit(fmt::format("queued {} blobs totaling {} bytes",
-                         report.queued_blobs, report.queued_blob_bytes));
-        emit(fmt::format("queued {} segments totaling {} bytes",
-                         report.queued_segments, report.queued_segment_bytes));
-        return report;
+        return state.report;
     }
-
-    // Synchronous drain (foreground CLI/startup): the drain summary lines would
-    // duplicate the stable blob/segment lines below, so forward its failure
-    // lines only and map the counters into `gc_report`.
-    auto drained{drain_pending_deletes(
-        store_root, options.budget_ms, [&log](std::string_view line) {
-            if (log && line.starts_with("failed to ")) {
-                log(line);
-            }
-        })};
-    if (!drained) {
-        return std::unexpected{std::move(drained.error())};
+    if (auto status{gc_drain_deletions(state)}; !status) {
+        return std::unexpected{std::move(status.error())};
     }
-    report.deleted_blobs = drained->deleted_blobs;
-    report.deleted_blob_bytes = drained->deleted_blob_bytes;
-    report.deleted_segments = drained->deleted_segments;
-    report.deleted_segment_bytes = drained->deleted_segment_bytes;
-    report.deferred_blobs = drained->deferred_blobs;
-    report.deferred_blob_bytes = drained->deferred_blob_bytes;
-    report.deferred_segments = drained->deferred_segments;
-    report.deferred_segment_bytes = drained->deferred_segment_bytes;
-    report.failed_blobs = drained->failed_blobs;
-    report.failed_blob_bytes = drained->failed_blob_bytes;
-    report.failed_segments = drained->failed_segments;
-    report.failed_segment_bytes = drained->failed_segment_bytes;
-    report.failed_stuck = drained->failed_stuck;
-    report.skipped_referenced = drained->skipped_referenced;
-    report.budget_exhausted = drained->budget_exhausted;
-
-    emit(fmt::format("deleted {} blobs totaling {} bytes", report.deleted_blobs,
-                     report.deleted_blob_bytes));
-    if (report.deferred_blobs != 0U) {
-        emit(fmt::format(
-            "deferred {} blobs totaling {} bytes because the gc budget ran out",
-            report.deferred_blobs, report.deferred_blob_bytes));
-    }
-    emit(fmt::format("deleted {} segments totaling {} bytes",
-                     report.deleted_segments, report.deleted_segment_bytes));
-    if (report.deferred_segments != 0U) {
-        emit(fmt::format(
-            "deferred {} segments totaling {} bytes because the gc budget ran "
-            "out",
-            report.deferred_segments, report.deferred_segment_bytes));
-    }
-    if (report.failed_blobs != 0U || report.failed_segments != 0U) {
-        emit(fmt::format(
-            "kept {} failed blobs totaling {} bytes and {} failed segments "
-            "totaling {} bytes in the pending delete queue",
-            report.failed_blobs, report.failed_blob_bytes,
-            report.failed_segments, report.failed_segment_bytes));
-    }
-    return report;
+    return state.report;
 }
 
 } // namespace refrain::data

@@ -477,6 +477,27 @@ struct server::impl {
     void drain_lifecycle(std::size_t join_limit);
     void handle(std::uint64_t id, std::span<const std::byte> body);
     void handle_play(std::uint64_t id, std::span<const std::byte> body);
+    /// Play packet families, dispatched in packet-id order. Each handler
+    /// returns true when it matched the id and handled the packet, including
+    /// reject paths, so unknown ids reach `handle_play_parse_only`.
+    [[nodiscard]] auto handle_play_movement(std::uint64_t id,
+                                            std::uint32_t packet_id, reader &in)
+        -> bool;
+    [[nodiscard]] auto handle_play_blocks(std::uint64_t id,
+                                          std::uint32_t packet_id, reader &in)
+        -> bool;
+    [[nodiscard]] auto handle_play_chat_and_commands(std::uint64_t id,
+                                                     std::uint32_t packet_id,
+                                                     reader &in) -> bool;
+    [[nodiscard]] auto handle_play_client_state(std::uint64_t id,
+                                                std::uint32_t packet_id,
+                                                reader &in) -> bool;
+    [[nodiscard]] auto handle_play_controls_and_combat(std::uint64_t id,
+                                                       std::uint32_t packet_id,
+                                                       reader &in) -> bool;
+    [[nodiscard]] auto handle_play_parse_only(std::uint64_t id,
+                                              std::uint32_t packet_id,
+                                              reader &in) -> bool;
     void send(std::uint64_t id, std::uint16_t packet_id,
               std::span<const std::byte> payload);
     /// Send a body that still carries its VarInt packet id.
@@ -3023,13 +3044,38 @@ void server::impl::handle_play(std::uint64_t id,
         reject(id, "malformed or unexpected packet");
         return;
     }
-    switch (*packet_id) {
+    const auto id_value{*packet_id};
+    // Each packet family owns its own switch so decoding, connection-state
+    // mutation and hook delivery stay together in reviewable units. The
+    // family handlers run in the original packet-id dispatch order.
+    if (handle_play_movement(id, id_value, in)) {
+        return;
+    }
+    if (handle_play_blocks(id, id_value, in)) {
+        return;
+    }
+    if (handle_play_chat_and_commands(id, id_value, in)) {
+        return;
+    }
+    if (handle_play_client_state(id, id_value, in)) {
+        return;
+    }
+    if (handle_play_controls_and_combat(id, id_value, in)) {
+        return;
+    }
+    static_cast<void>(handle_play_parse_only(id, id_value, in));
+}
+
+auto server::impl::handle_play_movement(std::uint64_t id,
+                                        std::uint32_t packet_id, reader &in)
+    -> bool {
+    switch (packet_id) {
     case play_sb::accept_teleportation::packet_id: {
         play_sb::accept_teleportation packet{};
         if (auto decoded{play_sb::decode_accept_teleportation(in, packet)};
             !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         teleport_confirm_event event{};
         bool invalid_confirmation{false};
@@ -3038,17 +3084,17 @@ void server::impl::handle_play(std::uint64_t id,
         {
             const auto live{find_connection(id)};
             if (!live) {
-                return;
+                return true;
             }
             const std::lock_guard lock{live->mutex};
             auto &data{live->data};
             if (live->closed.load(std::memory_order_relaxed)) {
-                return;
+                return true;
             }
             if (packet.id != data.teleport_id) {
                 // The reference ignores a stale or unrequested id before
                 // inspecting the reported pose.
-                return;
+                return true;
             }
             if (!data.awaiting_teleport ||
                 (hardened ? invalid_hardened_teleport_confirmation(packet)
@@ -3103,18 +3149,18 @@ void server::impl::handle_play(std::uint64_t id,
                 id);
             send_play_disconnect(id, "Invalid player movement");
             close(id);
-            return;
+            return true;
         }
         if (teleport_confirm_hook) {
             teleport_confirm_hook(event);
         }
-        return;
+        return true;
     }
     case play_sb::keep_alive::packet_id: {
         play_sb::keep_alive packet{};
         if (auto decoded{play_sb::decode_keep_alive(in, packet)}; !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         if (!with_connection(id, [&packet](connection_state_data &data) {
                 if (data.keepalive_pending &&
@@ -3122,23 +3168,23 @@ void server::impl::handle_play(std::uint64_t id,
                     data.keepalive_pending = false;
                 }
             })) {
-            return;
+            return true;
         }
-        return;
+        return true;
     }
     case play_sb::move_player_pos::packet_id: {
         play_sb::move_player_pos packet{};
         if (auto decoded{play_sb::decode_move_player_pos(in, packet)};
             !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         float yaw{0.0F};
         float pitch{0.0F};
         {
             const auto live{find_connection(id)};
             if (!live) {
-                return;
+                return true;
             }
             const std::lock_guard lock{live->mutex};
             auto &data{live->data};
@@ -3147,7 +3193,7 @@ void server::impl::handle_play(std::uint64_t id,
                 // Movement is not accepted until the client acknowledges the
                 // server's teleport; the position it reports in between was
                 // computed from a position the server replaced.
-                return;
+                return true;
             }
             data.x = packet.x;
             data.y = packet.y;
@@ -3166,25 +3212,25 @@ void server::impl::handle_play(std::uint64_t id,
                                .pitch = pitch,
                                .on_ground = (packet.flags & 1U) != 0});
         }
-        return;
+        return true;
     }
     case play_sb::move_player_pos_rot::packet_id: {
         play_sb::move_player_pos_rot packet{};
         if (auto decoded{play_sb::decode_move_player_pos_rot(in, packet)};
             !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         {
             const auto live{find_connection(id)};
             if (!live) {
-                return;
+                return true;
             }
             const std::lock_guard lock{live->mutex};
             auto &data{live->data};
             if (live->closed.load(std::memory_order_relaxed) ||
                 data.awaiting_teleport) {
-                return;
+                return true;
             }
             data.x = packet.x;
             data.y = packet.y;
@@ -3203,25 +3249,25 @@ void server::impl::handle_play(std::uint64_t id,
                                .pitch = packet.x_rot,
                                .on_ground = (packet.flags & 1U) != 0});
         }
-        return;
+        return true;
     }
     case play_sb::move_player_rot::packet_id: {
         play_sb::move_player_rot packet{};
         if (auto decoded{play_sb::decode_move_player_rot(in, packet)};
             !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         movement_event event{};
         {
             const auto live{find_connection(id)};
             if (!live) {
-                return;
+                return true;
             }
             const std::lock_guard lock{live->mutex};
             auto &data{live->data};
             if (live->closed.load(std::memory_order_relaxed)) {
-                return;
+                return true;
             }
             data.yaw = packet.y_rot;
             data.pitch = packet.x_rot;
@@ -3237,25 +3283,25 @@ void server::impl::handle_play(std::uint64_t id,
         if (movement_hook) {
             movement_hook(event);
         }
-        return;
+        return true;
     }
     case play_sb::move_player_status_only::packet_id: {
         play_sb::move_player_status_only packet{};
         if (auto decoded{play_sb::decode_move_player_status_only(in, packet)};
             !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         movement_event event{};
         {
             const auto live{find_connection(id)};
             if (!live) {
-                return;
+                return true;
             }
             const std::lock_guard lock{live->mutex};
             auto &data{live->data};
             if (live->closed.load(std::memory_order_relaxed)) {
-                return;
+                return true;
             }
             data.on_ground = (packet.flags & 1U) != 0;
             event = movement_event{.connection = id,
@@ -3269,13 +3315,22 @@ void server::impl::handle_play(std::uint64_t id,
         if (movement_hook) {
             movement_hook(event);
         }
-        return;
+        return true;
     }
+    default:
+        break;
+    }
+    return false;
+}
+
+auto server::impl::handle_play_blocks(std::uint64_t id, std::uint32_t packet_id,
+                                      reader &in) -> bool {
+    switch (packet_id) {
     case play_sb::player_action::packet_id: {
         play_sb::player_action packet{};
         if (auto decoded{play_sb::decode_player_action(in, packet)}; !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         const auto [x, y, z] = unpack_block_position(packet.position);
         const break_action_event event{
@@ -3310,13 +3365,13 @@ void server::impl::handle_play(std::uint64_t id,
         play_cb::block_changed_ack ack{.sequence = packet.sequence};
         send_packet(id, play_cb::block_changed_ack::packet_id, ack,
                     play_cb::encode_block_changed_ack);
-        return;
+        return true;
     }
     case play_sb::use_item_on::packet_id: {
         play_sb::use_item_on packet{};
         if (auto decoded{play_sb::decode_use_item_on(in, packet)}; !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         auto [x, y, z] = unpack_block_position(packet.position);
         switch (packet.face) {
@@ -3353,54 +3408,64 @@ void server::impl::handle_play(std::uint64_t id,
         play_cb::block_changed_ack ack{.sequence = packet.sequence};
         send_packet(id, play_cb::block_changed_ack::packet_id, ack,
                     play_cb::encode_block_changed_ack);
-        return;
+        return true;
     }
+    default:
+        break;
+    }
+    return false;
+}
+
+auto server::impl::handle_play_chat_and_commands(std::uint64_t id,
+                                                 std::uint32_t packet_id,
+                                                 reader &in) -> bool {
+    switch (packet_id) {
     case play_sb::chat::packet_id: {
         play_sb::chat packet{};
         if (auto decoded{play_sb::decode_chat(in, packet)}; !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         if (packet.message.empty()) {
-            return;
+            return true;
         }
         std::string name;
         if (!with_connection(id, [&name](connection_state_data &data) {
                 name = data.name;
             })) {
-            return;
+            return true;
         }
         broadcast_system_chat(fmt::format("<{}> {}", name, packet.message));
-        return;
+        return true;
     }
     case play_sb::chat_command::packet_id: {
         play_sb::chat_command packet{};
         if (auto decoded{play_sb::decode_chat_command(in, packet)}; !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         execute_chat_command(id, packet.command);
-        return;
+        return true;
     }
     case play_sb::chat_command_signed::packet_id: {
         play_sb::chat_command_signed packet{};
         if (auto decoded{play_sb::decode_chat_command_signed(in, packet)};
             !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         execute_chat_command(id, packet.command);
-        return;
+        return true;
     }
     case play_sb::command_suggestion::packet_id: {
         play_sb::command_suggestion packet{};
         if (auto decoded{play_sb::decode_command_suggestion(in, packet)};
             !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         if (!commands.suggest) {
-            return;
+            return true;
         }
         std::string name;
         uuid profile{};
@@ -3409,7 +3474,7 @@ void server::impl::handle_play(std::uint64_t id,
                                  name = data.name;
                                  profile = data.profile;
                              })) {
-            return;
+            return true;
         }
         const player_identity identity{
             .connection = id,
@@ -3439,37 +3504,47 @@ void server::impl::handle_play(std::uint64_t id,
         }
         send_packet(id, play_cb::command_suggestions::packet_id, response,
                     play_cb::encode_command_suggestions);
-        return;
+        return true;
     }
+    default:
+        break;
+    }
+    return false;
+}
+
+auto server::impl::handle_play_client_state(std::uint64_t id,
+                                            std::uint32_t packet_id, reader &in)
+    -> bool {
+    switch (packet_id) {
     case play_sb::player_loaded::packet_id: {
         play_sb::player_loaded packet{};
         if (auto decoded{play_sb::decode_player_loaded(in, packet)}; !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         if (!with_connection(id, [](connection_state_data &data) {
                 data.client_loaded = true;
             })) {
-            return;
+            return true;
         }
-        return;
+        return true;
     }
     case play_sb::chunk_batch_received::packet_id: {
         play_sb::chunk_batch_received packet{};
         if (auto decoded{play_sb::decode_chunk_batch_received(in, packet)};
             !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         static_cast<void>(packet);
-        return;
+        return true;
     }
     case play_sb::set_creative_mode_slot::packet_id: {
         play_sb::set_creative_mode_slot packet{};
         if (auto decoded{play_sb::decode_set_creative_mode_slot(in, packet)};
             !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         // The slot packet is an item-creation primitive: it only exists for a
         // player with infinite materials (creative mode). The reference
@@ -3479,14 +3554,14 @@ void server::impl::handle_play(std::uint64_t id,
         if (!with_connection(id, [&mode](connection_state_data &data) {
                 mode = data.mode;
             })) {
-            return;
+            return true;
         }
         if (mode != game_mode::creative) {
             log_net.debug(
                 "ignored a creative slot packet from connection {} because its "
                 "game mode is not creative",
                 id);
-            return;
+            return true;
         }
         // Menu slots 1..45 are the modeled player menu; 0 is the crafting
         // result and negative slots are the reference's drop request, which
@@ -3500,7 +3575,7 @@ void server::impl::handle_play(std::uint64_t id,
                 "ignored a creative slot packet from connection {} for menu "
                 "slot {}",
                 id, packet.slot_num);
-            return;
+            return true;
         }
         const std::lock_guard lock{click_mutex};
         creative_slots.push_back(creative_slot_event{
@@ -3509,22 +3584,22 @@ void server::impl::handle_play(std::uint64_t id,
             .item_id = packet.item_stack.item_id,
             .count = packet.item_stack.count,
         });
-        return;
+        return true;
     }
     case play_sb::client_command::packet_id: {
         play_sb::client_command packet{};
         if (auto decoded{play_sb::decode_client_command(in, packet)};
             !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         if (packet.action != 0) {
-            return;
+            return true;
         }
         // The gameplay layer owns the death state: a client only performs a
         // respawn while its player is dead (or after the end poem).
         if (respawn_request_hook && !respawn_request_hook(id)) {
-            return;
+            return true;
         }
         game_mode mode{game_mode::creative};
         double spawn_x{config.spawn_x};
@@ -3533,12 +3608,12 @@ void server::impl::handle_play(std::uint64_t id,
         {
             const auto live{find_connection(id)};
             if (!live) {
-                return;
+                return true;
             }
             const std::lock_guard lock{live->mutex};
             auto &data{live->data};
             if (live->closed.load(std::memory_order_relaxed)) {
-                return;
+                return true;
             }
             data.x = spawn_x;
             data.y = spawn_y;
@@ -3567,33 +3642,33 @@ void server::impl::handle_play(std::uint64_t id,
         // The spawn position is a server teleport: the client must confirm it
         // before its movement is validated again.
         teleport_player(id, spawn_x, spawn_y, spawn_z, 0.0F, 0.0F);
-        return;
+        return true;
     }
     case play_sb::container_close::packet_id: {
         play_sb::container_close packet{};
         if (auto decoded{play_sb::decode_container_close(in, packet)};
             !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         const std::lock_guard lock{click_mutex};
         container_closes.push_back(container_close_event{
             .connection = id,
             .container_id = packet.container_id,
         });
-        return;
+        return true;
     }
     case play_sb::container_click::packet_id: {
         play_sb::container_click packet{};
         if (auto decoded{play_sb::decode_container_click(in, packet)};
             !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         // TODO: clicks for every menu except the player inventory are
         // dropped; block-entity containers need a menu registry first.
         if (packet.payload.container_id != 0) {
-            return;
+            return true;
         }
         const std::lock_guard lock{click_mutex};
         container_clicks.push_back(container_click_event{
@@ -3604,14 +3679,14 @@ void server::impl::handle_play(std::uint64_t id,
             .button = packet.payload.button_num,
             .mode = packet.payload.container_input,
         });
-        return;
+        return true;
     }
     case play_sb::set_carried_item::packet_id: {
         play_sb::set_carried_item packet{};
         if (auto decoded{play_sb::decode_set_carried_item(in, packet)};
             !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         // The reference ignores a slot outside the hotbar instead of asking
         // the client to revert; the value never reaches gameplay state.
@@ -3619,28 +3694,38 @@ void server::impl::handle_play(std::uint64_t id,
         if (packet.slot < 0 || packet.slot >= hotbar_slots) {
             log_net.warn("connection {} tried to select hotbar slot {}", id,
                          packet.slot);
-            return;
+            return true;
         }
         if (!with_connection(id, [&packet](connection_state_data &data) {
                 data.held_slot = static_cast<std::uint32_t>(packet.slot);
             })) {
-            return;
+            return true;
         }
         if (held_slot_hook) {
             held_slot_hook(id, static_cast<std::uint8_t>(packet.slot));
         }
-        return;
+        return true;
     }
+    default:
+        break;
+    }
+    return false;
+}
+
+auto server::impl::handle_play_controls_and_combat(std::uint64_t id,
+                                                   std::uint32_t packet_id,
+                                                   reader &in) -> bool {
+    switch (packet_id) {
     case play_sb::client_information::packet_id: {
         play_sb::client_information packet{};
         if (auto decoded{play_sb::decode_client_information(in, packet)};
             !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         const auto live{find_connection(id)};
         if (!live || live->closed.load(std::memory_order_acquire)) {
-            return;
+            return true;
         }
         // The client asks for a viewport; the server owns the effective value.
         // Clamping here keeps the event inside the configured range, so the
@@ -3655,52 +3740,52 @@ void server::impl::handle_play(std::uint64_t id,
             view_distance_hook(
                 view_distance_event{.connection = id, .distance = distance});
         }
-        return;
+        return true;
     }
     case play_sb::punch::packet_id: {
         play_sb::punch packet{};
         if (auto decoded{play_sb::decode_punch(in, packet)}; !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         if (animation_hook) {
             animation_hook(id, 0);
         }
-        return;
+        return true;
     }
     case play_sb::interact::packet_id: {
         play_sb::interact packet{};
         if (auto decoded{play_sb::decode_interact(in, packet)}; !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         if (animation_hook) {
             animation_hook(id, 0);
         }
-        return;
+        return true;
     }
     case play_sb::attack::packet_id: {
         play_sb::attack packet{};
         if (auto decoded{play_sb::decode_attack(in, packet)}; !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         if (attack_hook) {
             attack_hook(attack_event{.connection = id,
                                      .target_entity = packet.entity_id});
         }
-        return;
+        return true;
     }
     case play_sb::ping_request::packet_id: {
         play_sb::ping_request packet{};
         if (auto decoded{play_sb::decode_ping_request(in, packet)}; !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         play_cb::pong_response pong{.time = packet.time};
         send_packet(id, play_cb::pong_response::packet_id, pong,
                     play_cb::encode_pong_response);
-        return;
+        return true;
     }
     // Parse-only packets: these carry client presentation/acknowledgement
     // state that the server does not need yet. Decoding still validates frame
@@ -3710,13 +3795,13 @@ void server::impl::handle_play(std::uint64_t id,
         if (auto decoded{play_sb::decode_player_abilities(in, packet)};
             !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         if (flight_hook) {
             flight_hook(flight_event{.connection = id,
                                      .flying = packet.is_flying != 0});
         }
-        return;
+        return true;
     }
     case play_sb::player_command::packet_id: {
         play_sb::player_command packet{};
@@ -3724,32 +3809,42 @@ void server::impl::handle_play(std::uint64_t id,
             !decoded) {
             reject(id, "malformed or unexpected packet");
         }
-        return;
+        return true;
     }
     case play_sb::player_input::packet_id: {
         play_sb::player_input packet{};
         if (auto decoded{play_sb::decode_player_input(in, packet)}; !decoded) {
             reject(id, "malformed or unexpected packet");
-            return;
+            return true;
         }
         const auto flags{static_cast<std::uint8_t>(packet.input)};
         if (!with_connection(id, [flags](connection_state_data &data) {
                 data.last_input = flags;
             })) {
-            return;
+            return true;
         }
         if (input_hook) {
             input_hook(player_input_event{.connection = id, .flags = flags});
         }
-        return;
+        return true;
     }
+    default:
+        break;
+    }
+    return false;
+}
+
+auto server::impl::handle_play_parse_only(std::uint64_t id,
+                                          std::uint32_t packet_id, reader &in)
+    -> bool {
+    switch (packet_id) {
     case play_sb::bundle_item_selected::packet_id: {
         play_sb::bundle_item_selected packet{};
         if (auto decoded{play_sb::decode_bundle_item_selected(in, packet)};
             !decoded) {
             reject(id, "malformed or unexpected packet");
         }
-        return;
+        return true;
     }
     case play_sb::client_tick_end::packet_id: {
         play_sb::client_tick_end packet{};
@@ -3757,21 +3852,21 @@ void server::impl::handle_play(std::uint64_t id,
             !decoded) {
             reject(id, "malformed or unexpected packet");
         }
-        return;
+        return true;
     }
     case play_sb::pong::packet_id: {
         play_sb::pong packet{};
         if (auto decoded{play_sb::decode_pong(in, packet)}; !decoded) {
             reject(id, "malformed or unexpected packet");
         }
-        return;
+        return true;
     }
     case play_sb::chat_ack::packet_id: {
         play_sb::chat_ack packet{};
         if (auto decoded{play_sb::decode_chat_ack(in, packet)}; !decoded) {
             reject(id, "malformed or unexpected packet");
         }
-        return;
+        return true;
     }
     case play_sb::recipe_book_change_settings::packet_id: {
         play_sb::recipe_book_change_settings packet{};
@@ -3780,7 +3875,7 @@ void server::impl::handle_play(std::uint64_t id,
             !decoded) {
             reject(id, "malformed or unexpected packet");
         }
-        return;
+        return true;
     }
     case play_sb::recipe_book_seen_recipe::packet_id: {
         play_sb::recipe_book_seen_recipe packet{};
@@ -3788,7 +3883,7 @@ void server::impl::handle_play(std::uint64_t id,
             !decoded) {
             reject(id, "malformed or unexpected packet");
         }
-        return;
+        return true;
     }
     case play_sb::seen_advancements::packet_id: {
         play_sb::seen_advancements packet{};
@@ -3796,7 +3891,7 @@ void server::impl::handle_play(std::uint64_t id,
             !decoded) {
             reject(id, "malformed or unexpected packet");
         }
-        return;
+        return true;
     }
     case play_sb::container_button_click::packet_id: {
         play_sb::container_button_click packet{};
@@ -3804,7 +3899,7 @@ void server::impl::handle_play(std::uint64_t id,
             !decoded) {
             reject(id, "malformed or unexpected packet");
         }
-        return;
+        return true;
     }
     case play_sb::container_slot_state_changed::packet_id: {
         play_sb::container_slot_state_changed packet{};
@@ -3813,138 +3908,138 @@ void server::impl::handle_play(std::uint64_t id,
             !decoded) {
             reject(id, "malformed or unexpected packet");
         }
-        return;
+        return true;
     }
     case play_sb::block_entity_tag_query::packet_id:
         parse_only<play_sb::block_entity_tag_query>(
             id, in, play_sb::decode_block_entity_tag_query);
-        return;
+        return true;
     case play_sb::change_difficulty::packet_id:
         parse_only<play_sb::change_difficulty>(
             id, in, play_sb::decode_change_difficulty);
-        return;
+        return true;
     case play_sb::change_game_mode::packet_id:
         parse_only<play_sb::change_game_mode>(id, in,
                                               play_sb::decode_change_game_mode);
-        return;
+        return true;
     case play_sb::chat_session_update::packet_id:
         parse_only<play_sb::chat_session_update>(
             id, in, play_sb::decode_chat_session_update);
-        return;
+        return true;
     case play_sb::configuration_acknowledged::packet_id:
         parse_only<play_sb::configuration_acknowledged>(
             id, in, play_sb::decode_configuration_acknowledged);
-        return;
+        return true;
     case play_sb::cookie_response::packet_id:
         parse_only<play_sb::cookie_response>(id, in,
                                              play_sb::decode_cookie_response);
-        return;
+        return true;
     case play_sb::custom_payload::packet_id:
         if (!custom_payload_fits(in, serverbound_custom_payload_limit)) {
             reject(id, "serverbound custom_payload exceeds its limit");
-            return;
+            return true;
         }
         parse_only<play_sb::custom_payload>(id, in,
                                             play_sb::decode_custom_payload);
-        return;
+        return true;
     case play_sb::debug_subscription_request::packet_id:
         parse_only<play_sb::debug_subscription_request>(
             id, in, play_sb::decode_debug_subscription_request);
-        return;
+        return true;
     case play_sb::edit_book::packet_id:
         parse_only<play_sb::edit_book>(id, in, play_sb::decode_edit_book);
-        return;
+        return true;
     case play_sb::entity_tag_query::packet_id:
         parse_only<play_sb::entity_tag_query>(id, in,
                                               play_sb::decode_entity_tag_query);
-        return;
+        return true;
     case play_sb::jigsaw_generate::packet_id:
         parse_only<play_sb::jigsaw_generate>(id, in,
                                              play_sb::decode_jigsaw_generate);
-        return;
+        return true;
     case play_sb::lock_difficulty::packet_id:
         parse_only<play_sb::lock_difficulty>(id, in,
                                              play_sb::decode_lock_difficulty);
-        return;
+        return true;
     case play_sb::move_vehicle::packet_id:
         parse_only<play_sb::move_vehicle>(id, in, play_sb::decode_move_vehicle);
-        return;
+        return true;
     case play_sb::paddle_boat::packet_id:
         parse_only<play_sb::paddle_boat>(id, in, play_sb::decode_paddle_boat);
-        return;
+        return true;
     case play_sb::pick_item_from_block::packet_id:
         parse_only<play_sb::pick_item_from_block>(
             id, in, play_sb::decode_pick_item_from_block);
-        return;
+        return true;
     case play_sb::pick_item_from_entity::packet_id:
         parse_only<play_sb::pick_item_from_entity>(
             id, in, play_sb::decode_pick_item_from_entity);
-        return;
+        return true;
     case play_sb::place_recipe::packet_id:
         parse_only<play_sb::place_recipe>(id, in, play_sb::decode_place_recipe);
-        return;
+        return true;
     case play_sb::rename_item::packet_id:
         parse_only<play_sb::rename_item>(id, in, play_sb::decode_rename_item);
-        return;
+        return true;
     case play_sb::resource_pack::packet_id:
         parse_only<play_sb::resource_pack>(id, in,
                                            play_sb::decode_resource_pack);
-        return;
+        return true;
     case play_sb::select_trade::packet_id:
         parse_only<play_sb::select_trade>(id, in, play_sb::decode_select_trade);
-        return;
+        return true;
     case play_sb::set_beacon::packet_id:
         parse_only<play_sb::set_beacon>(id, in, play_sb::decode_set_beacon);
-        return;
+        return true;
     case play_sb::set_command_block::packet_id:
         parse_only<play_sb::set_command_block>(
             id, in, play_sb::decode_set_command_block);
-        return;
+        return true;
     case play_sb::set_command_minecart::packet_id:
         parse_only<play_sb::set_command_minecart>(
             id, in, play_sb::decode_set_command_minecart);
-        return;
+        return true;
     case play_sb::set_game_rule::packet_id:
         parse_only<play_sb::set_game_rule>(id, in,
                                            play_sb::decode_set_game_rule);
-        return;
+        return true;
     case play_sb::set_jigsaw_block::packet_id:
         parse_only<play_sb::set_jigsaw_block>(id, in,
                                               play_sb::decode_set_jigsaw_block);
-        return;
+        return true;
     case play_sb::set_structure_block::packet_id:
         parse_only<play_sb::set_structure_block>(
             id, in, play_sb::decode_set_structure_block);
-        return;
+        return true;
     case play_sb::set_test_block::packet_id:
         parse_only<play_sb::set_test_block>(id, in,
                                             play_sb::decode_set_test_block);
-        return;
+        return true;
     case play_sb::sign_update::packet_id:
         parse_only<play_sb::sign_update>(id, in, play_sb::decode_sign_update);
-        return;
+        return true;
     case play_sb::spectator_action::packet_id:
         parse_only<play_sb::spectator_action>(id, in,
                                               play_sb::decode_spectator_action);
-        return;
+        return true;
     case play_sb::teleport_to_entity::packet_id:
         parse_only<play_sb::teleport_to_entity>(
             id, in, play_sb::decode_teleport_to_entity);
-        return;
+        return true;
     case play_sb::test_instance_block_action::packet_id:
         parse_only<play_sb::test_instance_block_action>(
             id, in, play_sb::decode_test_instance_block_action);
-        return;
+        return true;
     case play_sb::use_item::packet_id:
         parse_only<play_sb::use_item>(id, in, play_sb::decode_use_item);
-        return;
+        return true;
     case play_sb::custom_click_action::packet_id:
         parse_only<play_sb::custom_click_action>(
             id, in, play_sb::decode_custom_click_action);
-        return;
+        return true;
     default:
         reject(id, "unknown play packet");
-        return;
+        return true;
     }
 }
 
@@ -3973,11 +4068,11 @@ void server::impl::send_many(std::span<const std::uint64_t> ids,
     if (!socket) {
         return;
     }
-    // A shared send only queues the frame on each recipient's codec, while a
-    // single send both queues and drains. Drain every recipient here under the
-    // same per-connection lock as a single send, so the codec queue still
-    // decides the byte order of the connection and a concurrent single send
-    // cannot split the pump.
+    // A shared send only queues the frame on each recipient's codec, while
+    // a single send both queues and drains. Drain every recipient here
+    // under the same per-connection lock as a single send, so the codec
+    // queue still decides the byte order of the connection and a concurrent
+    // single send cannot split the pump.
     for (const auto id : ids) {
         const auto live{find_connection(id)};
         if (!live || live->closed.load(std::memory_order_acquire)) {
@@ -4003,17 +4098,17 @@ void server::impl::send(std::uint64_t id, std::uint16_t packet_id,
         return;
     }
     // Serialising this connection's codec calls keeps the frame order the
-    // callers produced. Sends to other connections use other mutexes, and the
-    // table shard lock is not held here.
+    // callers produced. Sends to other connections use other mutexes, and
+    // the table shard lock is not held here.
     const std::lock_guard lock{live->mutex};
     if (live->closed.load(std::memory_order_relaxed)) {
         return;
     }
     if (!outbound_packet_fits(live->data.state, packet_id, payload)) {
-        log_net.error(
-            "connection {} dropped an oversized clientbound custom_payload of "
-            "{} bytes",
-            id, payload.size());
+        log_net.error("connection {} dropped an oversized clientbound "
+                      "custom_payload of "
+                      "{} bytes",
+                      id, payload.size());
         return;
     }
     packets_out.fetch_add(1, std::memory_order_relaxed);
@@ -4094,9 +4189,9 @@ void server::impl::close(std::uint64_t id) {
     } else {
         log_net.info("player {} left with id {}", name, id);
     }
-    // A local close leaves through the same removal step as an abrupt drop, so
-    // the session is released once. The transport callback that follows finds
-    // no entry and does nothing.
+    // A local close leaves through the same removal step as an abrupt drop,
+    // so the session is released once. The transport callback that follows
+    // finds no entry and does nothing.
     static_cast<void>(erase_connection(id));
     if (socket) {
         socket->close(id);
@@ -4117,9 +4212,10 @@ void server::impl::sweep_timeouts() {
             continue;
         }
         if (data.state != connection_state::play) {
-            // Handshake, status, login and configuration share one deadline:
-            // a connection that cannot reach play in time is not a player and
-            // must not hold a slot, a descriptor and a decoder buffer.
+            // Handshake, status, login and configuration share one
+            // deadline: a connection that cannot reach play in time is not
+            // a player and must not hold a slot, a descriptor and a decoder
+            // buffer.
             if (config.login_timeout_ns > 0 &&
                 now - data.opened_ns > config.login_timeout_ns) {
                 pre_play_expired.push_back(entry.id);
@@ -4245,9 +4341,9 @@ void server::impl::tick() {
         inbound_queued_bytes = 0;
     }
     for (const auto &packet : local) {
-        // Release this connection's share of the queue budget before applying
-        // the packet: `handle_play` may close the connection, after which its
-        // counters are gone with it.
+        // Release this connection's share of the queue budget before
+        // applying the packet: `handle_play` may close the connection,
+        // after which its counters are gone with it.
         static_cast<void>(with_connection(
             packet.connection, [&packet](connection_state_data &data) {
                 if (data.inbound_pending_packets > 0) {
@@ -4314,11 +4410,11 @@ auto server::start(server_inputs inputs, core::config::view view)
     config.bind.port = static_cast<std::uint16_t>(port);
     config.compression_threshold = static_cast<int>(compression);
 
-    // Every numeric network setting is range-checked here, before it is used.
-    // The values come from operator configuration and from imported
-    // `server.properties`, so an out-of-range value must stop startup instead
-    // of being narrowed into a different setting or reaching a contract that
-    // requires an ordered pair.
+    // Every numeric network setting is range-checked here, before it is
+    // used. The values come from operator configuration and from imported
+    // `server.properties`, so an out-of-range value must stop startup
+    // instead of being narrowed into a different setting or reaching a
+    // contract that requires an ordered pair.
     const auto assign_range =
         [&int_or](std::string_view key, std::int64_t fallback,
                   std::int64_t minimum, std::int64_t maximum,
@@ -4375,11 +4471,12 @@ auto server::start(server_inputs inputs, core::config::view view)
         return std::unexpected{std::move(checked.error())};
     }
     config.auth_timeout_ms = static_cast<std::int32_t>(configured);
-    // `rate_limit` is documented in packets per second for a play connection,
-    // which is the unit the token bucket refills in, so the key needs no unit
-    // conversion. The default is deliberately non-zero: a single connection
-    // that floods the shared I/O thread is bounded even before the queue
-    // budgets below come into play. Zero still disables the limiter.
+    // `rate_limit` is documented in packets per second for a play
+    // connection, which is the unit the token bucket refills in, so the key
+    // needs no unit conversion. The default is deliberately non-zero: a
+    // single connection that floods the shared I/O thread is bounded even
+    // before the queue budgets below come into play. Zero still disables
+    // the limiter.
     if (auto checked{assign_range(
             "rate_limit", static_cast<std::int64_t>(config.rate_limit), 0,
             std::numeric_limits<std::int32_t>::max(), configured)};
@@ -4387,10 +4484,11 @@ auto server::start(server_inputs inputs, core::config::view view)
         return std::unexpected{std::move(checked.error())};
     }
     config.rate_limit = static_cast<std::int32_t>(configured);
-    // Teleport confirmation policy. The reference game validates the reported
-    // pose after snapping to the server position; the hardened policy ignores
-    // the reported position and keeps only the view angle. An unknown value
-    // fails startup instead of silently weakening or strengthening the policy.
+    // Teleport confirmation policy. The reference game validates the
+    // reported pose after snapping to the server position; the hardened
+    // policy ignores the reported position and keeps only the view angle.
+    // An unknown value fails startup instead of silently weakening or
+    // strengthening the policy.
     const auto teleport_confirmation_text{
         view.contains("teleport_confirmation")
             ? view.get_string("teleport_confirmation", "vanilla")
@@ -4405,14 +4503,15 @@ auto server::start(server_inputs inputs, core::config::view view)
     } else if (teleport_confirmation_text == "hardened") {
         teleport_confirmation = teleport_confirmation_mode::hardened;
     } else {
-        return std::unexpected{make_error(
-            error_code::invalid_argument,
-            "network.teleport_confirmation must be 'vanilla' or 'hardened'")};
+        return std::unexpected{
+            make_error(error_code::invalid_argument,
+                       "network.teleport_confirmation must be 'vanilla' or "
+                       "'hardened'")};
     }
     // `player_idle_timeout` is documented in minutes, matching the Java
-    // `server.properties` key it is imported from. The keepalive path compares
-    // packets against a timeout in seconds, so the unit conversion belongs
-    // here, where the value is read.
+    // `server.properties` key it is imported from. The keepalive path
+    // compares packets against a timeout in seconds, so the unit conversion
+    // belongs here, where the value is read.
     const auto idle_minutes{int_or("player_idle_timeout", 0)};
     if (idle_minutes < 0 ||
         idle_minutes > std::numeric_limits<std::int32_t>::max() / 60) {
@@ -4436,9 +4535,9 @@ auto server::start(server_inputs inputs, core::config::view view)
         config.max_connections = static_cast<std::size_t>(
             config.status.max_players + server_settings::connection_margin);
     }
-    // Pre-play deadline: handshake, status, login and configuration share one
-    // budget, so an unauthenticated peer cannot hold a connection slot open
-    // indefinitely.
+    // Pre-play deadline: handshake, status, login and configuration share
+    // one budget, so an unauthenticated peer cannot hold a connection slot
+    // open indefinitely.
     if (auto checked{assign_range("login_timeout_ms", 30'000, 1'000, 600'000,
                                   configured)};
         !checked) {
