@@ -6,6 +6,7 @@
 // lookup. The resolver records the chosen quart coordinate and returns a fixed
 // id, so no biome registry is involved.
 
+#include <refrain/core/hash.hpp>
 #include <refrain/worldgen/biome/biome_manager.hpp>
 
 #include <boost/ut.hpp>
@@ -33,15 +34,6 @@ class recording_resolver final : public biome_resolver {
     jint z{0};
 };
 
-auto fnv1a(std::uint64_t hash, const std::string &text) -> std::uint64_t {
-    for (const char character : text) {
-        hash ^=
-            static_cast<std::uint64_t>(static_cast<unsigned char>(character));
-        hash *= 0x100000001B3ULL;
-    }
-    return hash;
-}
-
 constexpr std::array<jlong, 2> seeds{0, 12345};
 constexpr std::array<jint, 12> xs{-3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8};
 constexpr std::array<jint, 3> ys{-2, 0, 1};
@@ -67,7 +59,7 @@ suite<"worldgen/biome-manager"> biome_manager_tests = [] {
 
     "the fuzzy lookup selects the same quart corners as the reference"_test =
         [] {
-            std::uint64_t hash = 0xCBF29CE484222325ULL;
+            std::uint64_t hash = refrain::core::hash::fnv_offset_basis;
             std::size_t count = 0;
             for (const jlong seed : seeds) {
                 recording_resolver resolver;
@@ -77,10 +69,11 @@ suite<"worldgen/biome-manager"> biome_manager_tests = [] {
                     for (const jint y : ys) {
                         for (const jint z : zs) {
                             expect(manager.get_biome(x, y, z) == 0);
-                            hash = fnv1a(hash,
-                                         std::to_string(resolver.x) + "," +
-                                             std::to_string(resolver.y) + "," +
-                                             std::to_string(resolver.z) + "\n");
+                            hash = refrain::core::hash::fnv1a_64(
+                                std::to_string(resolver.x) + "," +
+                                    std::to_string(resolver.y) + "," +
+                                    std::to_string(resolver.z) + "\n",
+                                hash);
                             ++count;
                         }
                     }

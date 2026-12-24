@@ -6,6 +6,8 @@
 
 #include <refrain/sim/world.hpp>
 
+#include <refrain/core/hash.hpp>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -37,6 +39,15 @@ constexpr std::int32_t section_index_offset = -min_section_y;
 constexpr std::size_t light_bytes = 2048;
 constexpr std::size_t layer_cells = 4096;
 constexpr std::size_t layer_count = 2;
+
+/// Fingerprint version written into stored chunk records.
+///
+/// Earlier records used a truncated FNV offset basis; the version step makes
+/// every older fingerprint fail the stored-table equality check, so a loaded
+/// column is relit and stamped with the current fingerprint instead of having
+/// stale light arrays silently trusted. The chunk field is an opaque u64, so
+/// this needs no container layout change.
+constexpr std::uint64_t light_fingerprint_version{2};
 
 struct direction {
     std::int32_t dx;
@@ -1528,14 +1539,6 @@ auto block_light_table::fingerprint() const noexcept -> std::uint64_t {
     if (properties_.empty()) {
         return 0;
     }
-    constexpr std::uint64_t offset{1469598103934665603ULL};
-    constexpr std::uint64_t prime{1099511628211ULL};
-    const auto mix = [](std::uint64_t &state, std::uint64_t value) {
-        for (unsigned shift{0}; shift < 64; shift += 8) {
-            state ^= (value >> shift) & 0xFFU;
-            state *= prime;
-        }
-    };
     // The table is a hash map, so its iteration order must not decide the
     // value: accumulate the per-state hashes in commutative accumulators and
     // combine them once after the loop. The sum and the rotated xor each sort
@@ -1545,19 +1548,18 @@ auto block_light_table::fingerprint() const noexcept -> std::uint64_t {
     std::uint64_t sum{0};
     std::uint64_t xored{0};
     for (const auto &[key, property] : properties_) {
-        std::uint64_t entry{offset};
-        for (const char character : key) {
-            mix(entry, static_cast<std::uint8_t>(character));
-        }
-        mix(entry, property.emission);
-        mix(entry, property.dampening);
-        mix(entry, property.shape != nullptr ? 1U : 0U);
+        std::uint64_t entry = core::hash::fnv1a_64(key);
+        entry = core::hash::fnv1a_64_le(property.emission, entry);
+        entry = core::hash::fnv1a_64_le(property.dampening, entry);
+        entry =
+            core::hash::fnv1a_64_le(property.shape != nullptr ? 1U : 0U, entry);
         if (property.shape != nullptr) {
             for (const auto &face : property.shape->faces) {
-                mix(entry, face.size());
+                entry = core::hash::fnv1a_64_le(face.size(), entry);
                 for (const auto &box : face) {
                     for (const auto bound : box.bounds) {
-                        mix(entry, std::bit_cast<std::uint64_t>(bound));
+                        entry = core::hash::fnv1a_64_le(
+                            std::bit_cast<std::uint64_t>(bound), entry);
                     }
                 }
             }
@@ -1566,10 +1568,13 @@ auto block_light_table::fingerprint() const noexcept -> std::uint64_t {
         xored ^= std::rotl(entry, 17);
     }
     std::uint64_t combined{sum ^ std::rotl(xored, 29)};
-    combined ^= static_cast<std::uint64_t>(properties_.size()) * prime;
+    combined = core::hash::fnv1a_64_le(
+        static_cast<std::uint64_t>(properties_.size()) * core::hash::fnv_prime,
+        combined);
+    combined = core::hash::fnv1a_64_le(light_fingerprint_version, combined);
     // Zero is the conservative "unknown table" value, so a real table never
     // folds onto it.
-    return combined == 0 ? prime : combined;
+    return combined == 0 ? core::hash::fnv_prime : combined;
 }
 
 } // namespace refrain::sim

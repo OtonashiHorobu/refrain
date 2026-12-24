@@ -6,7 +6,6 @@
 #include <refrain/core/hash.hpp>
 #include <refrain/net/crypto.hpp>
 #include <refrain/worldgen/biome/biome_manager.hpp>
-#include <refrain/worldgen/core/md5.hpp>
 
 #include <boost/ut.hpp>
 
@@ -81,16 +80,16 @@ suite<"core/hash"> hash_tests = [] {
         const std::string_view second{"stone"};
         expect(hash::fnv1a_64(second, hash::fnv1a_64(first)) ==
                hash::fnv1a_64(std::string{"minecraft:stone"}));
-        const auto bytes = std::as_bytes(
-            std::span<const char>{first.data(), first.size()});
+        const auto bytes =
+            std::as_bytes(std::span<const char>{first.data(), first.size()});
         expect(hash::fnv1a_64(bytes) == hash::fnv1a_64(first));
         expect(hash::fnv1a_64_le(0x0102030405060708ULL) ==
                hash::fnv1a_64(
                    std::string_view{"\x08\x07\x06\x05\x04\x03\x02\x01", 8}));
         const std::string le42{"\x2a", 1};
-        expect(hash::fnv1a_64_le(42U, hash::fnv1a_64(first)) ==
-               hash::fnv1a_64(le42 + std::string(7, '\0'),
-                              hash::fnv1a_64(first)));
+        expect(
+            hash::fnv1a_64_le(42U, hash::fnv1a_64(first)) ==
+            hash::fnv1a_64(le42 + std::string(7, '\0'), hash::fnv1a_64(first)));
     };
 
     "md5 matches the RFC 1321 known answers"_test = [] {
@@ -105,14 +104,9 @@ suite<"core/hash"> hash_tests = [] {
         }
     };
 
-    "shared md5 has parity with the OpenSSL and worldgen implementations"_test =
-        [] {
+    "shared md5 has parity with the OpenSSL implementation"_test = [] {
         for (const auto &entry : known_digests) {
             const auto shared = hash::md5(entry.input);
-            const auto legacy = refrain::worldgen::md5(entry.input);
-            for (std::size_t i{0}; i < shared.size(); ++i) {
-                expect(std::to_integer<std::uint8_t>(shared[i]) == legacy[i]);
-            }
             const auto openssl = refrain::net::md5(entry.input);
             expect(openssl.has_value());
             if (openssl) {
@@ -122,8 +116,7 @@ suite<"core/hash"> hash_tests = [] {
     };
 
     "shared sha256 preserves the biome seed obfuscation derivation"_test = [] {
-        constexpr std::array<std::int64_t, 5> seeds{0, 1, 12345, -1,
-                                                    987654321};
+        constexpr std::array<std::int64_t, 5> seeds{0, 1, 12345, -1, 987654321};
         for (const std::int64_t seed : seeds) {
             std::array<std::byte, 8> bytes{};
             for (std::size_t i{0}; i < bytes.size(); ++i) {

@@ -2,6 +2,8 @@
 //
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
+#include <refrain/core/hash.hpp>
+
 #include <schema/code_writer.hpp>
 #include <schema/emit.hpp>
 
@@ -243,18 +245,12 @@ struct ridl_context {
 ///
 /// The tag is what a C consumer passes to `refrain:host.kernel`'s
 /// `event_subscribe()`; hashing the id here (instead of in the consumer) keeps
-/// the value identical in every generated header and every build. The
-/// algorithm is spelled out rather than borrowed from `std::hash`, whose value
-/// is implementation-defined.
+/// the value identical in every generated header and every build. The shared
+/// core FNV-1a implementation avoids the implementation-defined result of
+/// `std::hash`.
 [[nodiscard]] constexpr auto event_type_of(std::string_view id) noexcept
     -> std::uint64_t {
-    std::uint64_t hash{14695981039346656037ULL};
-    for (const char character : id) {
-        hash ^= static_cast<std::uint64_t>(
-            static_cast<unsigned char>(character)); // NOLINT
-        hash *= 1099511628211ULL;
-    }
-    return hash;
+    return core::hash::fnv1a_64(id);
 }
 
 /// C typedef that carries one `slice<scalar>` event field. Events do not reuse

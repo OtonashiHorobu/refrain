@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <refrain/core/hash.hpp>
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -44,33 +46,15 @@ enum class event_priority : std::int32_t {
     monitor = 1000,
 };
 
-namespace detail {
-
-/// Constexpr FNV-1a (64-bit): stable across compilers/standard libraries
-/// because it is spelled out here instead of relying on `std::hash`, whose
-/// value is implementation-defined and not stable across builds.
-[[nodiscard]] constexpr auto fnv1a_64(std::string_view text) noexcept
-    -> std::uint64_t {
-    std::uint64_t hash{14695981039346656037ULL};
-    for (const char character : text) {
-        hash ^= static_cast<std::uint64_t>(
-            static_cast<unsigned char>(character)); // NOLINT
-        hash *= 1099511628211ULL;
-    }
-    return hash;
-}
-
-} // namespace detail
-
 /// Stable compile-time tag for an event type. `consteval` guarantees the hash
 /// is baked into every image at build time (there is no runtime registry to
 /// initialize and no address identity involved).
 template <typename Event>
 [[nodiscard]] consteval auto type_of() noexcept -> event_type {
 #if defined(_MSC_VER) && !defined(__clang__)
-    return detail::fnv1a_64(__FUNCSIG__);
+    return hash::fnv1a_64(__FUNCSIG__);
 #else
-    return detail::fnv1a_64(__PRETTY_FUNCTION__);
+    return hash::fnv1a_64(__PRETTY_FUNCTION__);
 #endif
 }
 

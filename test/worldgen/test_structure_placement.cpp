@@ -2,6 +2,7 @@
 //
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
+#include <refrain/core/hash.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/data/json.hpp>
 #include <refrain/data/nbt.hpp>
@@ -1663,13 +1664,9 @@ suite<"worldgen/mansion-reference"> mansion_reference_tests = [] {
             chunk_pos{.x = 46, .z = 5}, 1, manager,
             [](jint, jint, heightmap_kind) { return jint{63}; });
         expect(start.pieces.size() == 484U);
-        std::uint64_t hash = 1469598103934665603ULL;
+        std::uint64_t hash = refrain::core::hash::fnv_offset_basis;
         const auto mix = [&](std::string_view text) {
-            for (const char ch : text) {
-                hash ^=
-                    static_cast<std::uint64_t>(static_cast<unsigned char>(ch));
-                hash *= 1099511628211ULL;
-            }
+            hash = refrain::core::hash::fnv1a_64(text, hash);
         };
         constexpr std::string_view prefix{"minecraft:woodland_mansion/"};
         for (const auto &piece : start.pieces) {
@@ -1686,7 +1683,7 @@ suite<"worldgen/mansion-reference"> mansion_reference_tests = [] {
                 std::to_string(piece.template_mirror) + ";";
             mix(line);
         }
-        expect(hash == 0x9e4d7e3609cb264eULL);
+        expect(hash == 0xb5e44f56a7f81bd0ULL);
     };
 
     "the mansion zero position follows size and rotation"_test = [] {

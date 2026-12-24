@@ -45,11 +45,11 @@ fnv1a_64(std::span<const std::byte> bytes,
 
 /// FNV-1a over the raw bytes of `text`, starting from `state`.
 [[nodiscard]] constexpr auto
-fnv1a_64(std::string_view text,
-         std::uint64_t state = fnv_offset_basis) noexcept -> std::uint64_t {
+fnv1a_64(std::string_view text, std::uint64_t state = fnv_offset_basis) noexcept
+    -> std::uint64_t {
     for (const char character : text) {
-        state ^= static_cast<std::uint64_t>(
-            static_cast<unsigned char>(character));
+        state ^=
+            static_cast<std::uint64_t>(static_cast<unsigned char>(character));
         state *= fnv_prime;
     }
     return state;
@@ -112,8 +112,8 @@ inline constexpr std::array<std::uint32_t, 64> sha256_table{
     return (value << bits) | (value >> (32U - bits));
 }
 
-[[nodiscard]] constexpr auto rotr(std::uint32_t value,
-                                  unsigned shift) noexcept -> std::uint32_t {
+[[nodiscard]] constexpr auto rotr(std::uint32_t value, unsigned shift) noexcept
+    -> std::uint32_t {
     return (value >> shift) | (value << (32U - shift));
 }
 
@@ -174,18 +174,17 @@ inline void sha256_block(const std::byte *block,
                          std::array<std::uint32_t, 8> &hash) noexcept {
     std::array<std::uint32_t, 64> schedule{};
     for (std::size_t i = 0; i < 16U; ++i) {
-        schedule[i] =
-            (static_cast<std::uint32_t>(
-                 std::to_integer<std::uint8_t>(block[i * 4U]))
-             << 24U) |
-            (static_cast<std::uint32_t>(
-                 std::to_integer<std::uint8_t>(block[i * 4U + 1U]))
-             << 16U) |
-            (static_cast<std::uint32_t>(
-                 std::to_integer<std::uint8_t>(block[i * 4U + 2U]))
-             << 8U) |
-            static_cast<std::uint32_t>(
-                std::to_integer<std::uint8_t>(block[i * 4U + 3U]));
+        schedule[i] = (static_cast<std::uint32_t>(
+                           std::to_integer<std::uint8_t>(block[i * 4U]))
+                       << 24U) |
+                      (static_cast<std::uint32_t>(
+                           std::to_integer<std::uint8_t>(block[i * 4U + 1U]))
+                       << 16U) |
+                      (static_cast<std::uint32_t>(
+                           std::to_integer<std::uint8_t>(block[i * 4U + 2U]))
+                       << 8U) |
+                      static_cast<std::uint32_t>(
+                          std::to_integer<std::uint8_t>(block[i * 4U + 3U]));
     }
     for (std::size_t i = 16U; i < 64U; ++i) {
         const auto s0 = rotr(schedule[i - 15U], 7U) ^
@@ -302,8 +301,8 @@ inline void sha256_block(const std::byte *block,
     const std::uint64_t bit_length =
         static_cast<std::uint64_t>(data.size()) * 8U;
     for (std::size_t i = 0; i < 8; ++i) {
-        tail[tail_length - 8 + i] = static_cast<std::byte>(
-            (bit_length >> (56U - (8U * i))) & 0xFFU);
+        tail[tail_length - 8 + i] =
+            static_cast<std::byte>((bit_length >> (56U - (8U * i))) & 0xFFU);
     }
 
     for (std::size_t offset = 0; offset < tail_length; offset += 64) {

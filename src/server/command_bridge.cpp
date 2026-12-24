@@ -6,6 +6,7 @@
 
 #include <refrain/app/mod_management.hpp>
 #include <refrain/command/parsers.hpp>
+#include <refrain/core/hash.hpp>
 #include <refrain/permissions/client.hpp>
 #include <refrain/server/command_tree_wire.hpp>
 
@@ -28,12 +29,7 @@
 namespace refrain::server {
 
 auto player_identity_key(const net::uuid &id) -> std::uint64_t {
-    std::uint64_t key{1469598103934665603ULL};
-    for (const auto byte : id.bytes) {
-        key ^= byte;
-        key *= 1099511628211ULL;
-    }
-    return key;
+    return core::hash::fnv1a_64(std::as_bytes(std::span{id.bytes}));
 }
 
 namespace {
@@ -97,17 +93,11 @@ namespace {
 /// fallback when no provider is active) and the opaque identity key.
 [[nodiscard]] auto subject_fingerprint(const command::source &source)
     -> std::uint64_t {
-    std::uint64_t hash{1469598103934665603ULL};
-    for (const char character : source.name()) {
-        hash ^=
-            static_cast<std::uint64_t>(static_cast<unsigned char>(character));
-        hash *= 1099511628211ULL;
-    }
-    hash ^= 0xFFU;
-    hash *= 1099511628211ULL;
-    hash ^= static_cast<std::uint64_t>(source.permission());
-    hash *= 1099511628211ULL;
-    hash ^= source.identity().key;
+    std::uint64_t hash = core::hash::fnv1a_64(source.name());
+    hash = core::hash::fnv1a_64_le(0xFFU, hash);
+    hash = core::hash::fnv1a_64_le(
+        static_cast<std::uint64_t>(source.permission()), hash);
+    hash = core::hash::fnv1a_64_le(source.identity().key, hash);
     return hash;
 }
 

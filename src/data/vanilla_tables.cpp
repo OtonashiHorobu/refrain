@@ -5,6 +5,7 @@
 #include <refrain/data/vanilla.hpp>
 
 #include <refrain/core/byte_order.hpp>
+#include <refrain/core/hash.hpp>
 #include <refrain/data/checksum.hpp>
 
 #include <algorithm>
@@ -97,11 +98,7 @@ auto align8(std::size_t value) -> std::size_t {
 }
 
 auto hash64(std::string_view text) -> std::uint64_t {
-    std::uint64_t hash = 1469598103934665603ULL;
-    for (const char ch : text) {
-        hash ^= static_cast<std::uint8_t>(ch);
-        hash *= 1099511628211ULL;
-    }
+    std::uint64_t hash = core::hash::fnv1a_64(text);
     hash ^= hash >> 33U;
     hash *= 0xFF51AFD7ED558CCDULL;
     hash ^= hash >> 33U;

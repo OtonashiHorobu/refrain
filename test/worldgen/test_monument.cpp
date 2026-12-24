@@ -2,6 +2,7 @@
 //
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
+#include <refrain/core/hash.hpp>
 #include <refrain/data/nbt.hpp>
 #include <refrain/worldgen/chunk/block_state_codec.hpp>
 #include <refrain/worldgen/chunk/block_state_registry.hpp>
@@ -134,10 +135,7 @@ auto openings_text(const structure::monument_room_state &room) -> std::string {
 auto digest_piece(std::uint64_t &hash, const structure::structure_piece &piece)
     -> void {
     const auto mix = [&](std::string_view text) {
-        for (const char ch : text) {
-            hash ^= static_cast<std::uint64_t>(static_cast<unsigned char>(ch));
-            hash *= 1099511628211ULL;
-        }
+        hash = refrain::core::hash::fnv1a_64(text, hash);
     };
     auto line = piece.type + "," + std::to_string(piece.bounds.min_x) + "," +
                 std::to_string(piece.bounds.min_y) + "," +
@@ -163,7 +161,7 @@ auto digest_piece(std::uint64_t &hash, const structure::structure_piece &piece)
 }
 
 auto start_digest(const structure::structure_start &start) -> std::uint64_t {
-    std::uint64_t hash = 1469598103934665603ULL;
+    std::uint64_t hash = refrain::core::hash::fnv_offset_basis;
     for (const auto &piece : start.pieces) {
         digest_piece(hash, piece);
     }

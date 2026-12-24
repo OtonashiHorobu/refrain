@@ -173,11 +173,6 @@ const suite tests = [] {
         if (!sha) {
             expect(sha.error().code == refrain::error_code::unsupported);
         }
-        const auto digest{net::md5("abc")};
-        expect(!digest.has_value());
-        if (!digest) {
-            expect(digest.error().code == refrain::error_code::unsupported);
-        }
     };
 
     "crypto/aes128 cfb8 matches the NIST multi-block vectors"_test = [] {
