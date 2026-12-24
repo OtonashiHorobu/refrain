@@ -853,6 +853,106 @@ auto scope::dispatch(std::string_view event, dispatch_mode mode,
     return result;
 }
 
+auto scope::dispatch_matching(registration_kind kind, std::string_view key,
+                              dispatch_payload payload) -> refrain::status {
+    if (auto checked{check_affinity()}; !checked) {
+        return checked;
+    }
+    // A tick phase normally has one hook. Find that hook without building a
+    // vector or sorting so the per-tick dispatch stays allocation-free; only a
+    // phase with several hooks needs the ordered list.
+    const effect_entry *single{nullptr};
+    std::size_t matches{0};
+    for (const auto &entry : effects_) {
+        if (entry.active && entry.kind == kind && entry.key == key &&
+            entry.handler) {
+            if (matches == 0) {
+                single = &entry;
+            }
+            ++matches;
+        }
+    }
+    if (matches == 0) {
+        return refrain::status_ok();
+    }
+    if (matches == 1) {
+        dispatch_handler handler{single->handler};
+        return handler(payload, {});
+    }
+    struct hook_ref {
+        std::uint64_t id{0};
+        int priority{0};
+        std::size_t declaration_index{0};
+    };
+    std::vector<hook_ref> hooks{};
+    hooks.reserve(matches);
+    for (const auto &entry : effects_) {
+        if (entry.active && entry.kind == kind && entry.key == key &&
+            entry.handler) {
+            hooks.push_back(
+                hook_ref{.id = entry.id,
+                         .priority = entry.priority,
+                         .declaration_index = entry.declaration_index});
+        }
+    }
+    std::sort(hooks.begin(), hooks.end(),
+              [](const hook_ref &lhs, const hook_ref &rhs) {
+                  if (lhs.priority != rhs.priority) {
+                      return lhs.priority > rhs.priority;
+                  }
+                  return lhs.declaration_index < rhs.declaration_index;
+              });
+    const auto handler_for{[this](std::uint64_t id) -> dispatch_handler {
+        for (const auto &entry : effects_) {
+            if (entry.id == id && entry.active && entry.handler) {
+                return entry.handler;
+            }
+        }
+        return {};
+    }};
+    auto aggregate{
+        [](refrain::status lhs, refrain::status rhs) -> refrain::status {
+            if (!lhs) {
+                auto combined{std::move(lhs.error())};
+                if (rhs) {
+                    return std::unexpected{std::move(combined)};
+                }
+                combined.message += "; " + rhs.error().message;
+                return std::unexpected{std::move(combined)};
+            }
+            return rhs;
+        }};
+    refrain::status result{refrain::status_ok()};
+    for (const auto &hook : hooks) {
+        auto handler{handler_for(hook.id)};
+        if (!handler) {
+            continue;
+        }
+        auto called{handler(payload, {})};
+        result = aggregate(std::move(result), std::move(called));
+    }
+    return result;
+}
+
+auto scope::dispatch_tick_hook(std::string_view phase, dispatch_payload payload)
+    -> refrain::status {
+    return dispatch_matching(registration_kind::tick_hook, phase,
+                             std::move(payload));
+}
+
+auto scope::dispatch_session_observer(std::string_view key,
+                                      dispatch_payload payload)
+    -> refrain::status {
+    return dispatch_matching(registration_kind::session_observer, key,
+                             std::move(payload));
+}
+
+auto scope::dispatch_schedule(std::string_view key, dispatch_payload payload)
+    -> refrain::status {
+    return dispatch_matching(registration_kind::schedule, key,
+                             std::move(payload));
+}
+
 auto scope::adopt(registration &&handle) -> refrain::status {
     if (auto checked{check_affinity()}; !checked) {
         return checked;

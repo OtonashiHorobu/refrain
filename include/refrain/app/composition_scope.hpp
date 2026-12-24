@@ -35,6 +35,11 @@ class composition_scope {
                                      montage::submod_descriptor::apply_fn apply)
         -> status;
 
+    /// Mount a built-in subsystem from a full descriptor when it declares
+    /// required or provided services in addition to its apply callback.
+    [[nodiscard]] auto mount_builtin(montage::submod_descriptor descriptor)
+        -> status;
+
     /// Mount every external loaded mod as one default submod activation with
     /// the mod's own id as the submod id. No package, signature or version
     /// identity is attached to the submod.

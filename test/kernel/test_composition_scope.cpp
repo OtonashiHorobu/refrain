@@ -836,6 +836,263 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
             expect(root.effect_snapshot().size() == 1U);
             expect(root.effect_snapshot()[0] == "command:common:second");
         };
+
+    "tick hooks, session observers and schedules dispatch in order and "
+    "release cleanly"_test = [] {
+        service_registry registry;
+        scope root{registry};
+        std::vector<std::string> order{};
+        const auto handler = [&order](std::string label) {
+            return [&order, label = std::move(label)](
+                       dispatch_payload &, std::function<status()>) -> status {
+                order.push_back(label);
+                return status_ok();
+            };
+        };
+        auto low{root.register_tick_hook("phase", 1, handler("low"), "a")};
+        auto high{root.register_tick_hook("phase", 10, handler("high"), "b")};
+        expect(low && high);
+        expect(root.dispatch_tick_hook("phase").has_value());
+        expect(order == std::vector<std::string>{"high", "low"});
+        order.clear();
+        expect(low.release().has_value());
+        expect(root.dispatch_tick_hook("phase").has_value());
+        expect(order == std::vector<std::string>{"high"});
+
+        auto later{
+            root.register_session_observer("join", 2, handler("later"), "a")};
+        auto first{
+            root.register_session_observer("join", 5, handler("first"), "b")};
+        expect(later && first);
+        order.clear();
+        expect(root.dispatch_session_observer("join").has_value());
+        expect(order == std::vector<std::string>{"first", "later"});
+
+        auto schedule{root.register_schedule("autosave",
+                                             std::chrono::milliseconds{100},
+                                             handler("schedule"), "a")};
+        expect(static_cast<bool>(schedule));
+        order.clear();
+        expect(root.dispatch_schedule("autosave").has_value());
+        expect(order == std::vector<std::string>{"schedule"});
+        expect(schedule.release().has_value());
+        order.clear();
+        expect(root.dispatch_schedule("autosave").has_value());
+        expect(order.empty());
+        expect(root.effect_snapshot().size() == 3U);
+    };
+
+    "failed teardown during an epoch rebuild quarantines only the affected "
+    "activation"_test = [] {
+        service_registry registry;
+        expect(install_provider(registry, "refrain:alpha", "alpha@1",
+                                "1.0.0") == 1U);
+        scope root{registry};
+        expect(root.bind_current("refrain:alpha").has_value());
+        activation_manager manager{root};
+        bool fail_once{true};
+        auto failing_apply = [&fail_once](scope &s,
+                                          std::string_view) -> status {
+            auto effect{s.effect(
+                [&fail_once]() -> status {
+                    if (fail_once) {
+                        fail_once = false;
+                        return std::unexpected{make_error(
+                            error_code::mod_error, "teardown failed for a")};
+                    }
+                    return status_ok();
+                },
+                registration_kind::command, "a", "com.example.a")};
+            if (!effect) {
+                return std::unexpected{*effect.failure()};
+            }
+            return s.retain(std::move(effect));
+        };
+        auto healthy_apply = [](scope &s, std::string_view) -> status {
+            auto effect{s.effect([]() -> status { return status_ok(); },
+                                 registration_kind::command, "b",
+                                 "com.example.b")};
+            if (!effect) {
+                return std::unexpected{*effect.failure()};
+            }
+            return s.retain(std::move(effect));
+        };
+        auto untouched_apply = [](scope &s, std::string_view) -> status {
+            auto effect{s.effect([]() -> status { return status_ok(); },
+                                 registration_kind::command, "c",
+                                 "com.example.c")};
+            if (!effect) {
+                return std::unexpected{*effect.failure()};
+            }
+            return s.retain(std::move(effect));
+        };
+        expect(bool(manager.register_submod(
+            submod_descriptor{.id = "com.example.a",
+                              .mod_id = "com.example.a",
+                              .required = {requirement("refrain:alpha")},
+                              .apply = failing_apply})));
+        expect(bool(manager.register_submod(
+            submod_descriptor{.id = "com.example.b",
+                              .mod_id = "com.example.b",
+                              .required = {requirement("refrain:alpha")},
+                              .apply = healthy_apply})));
+        expect(bool(manager.register_submod(
+            submod_descriptor{.id = "com.example.c",
+                              .mod_id = "com.example.c",
+                              .apply = untouched_apply})));
+        expect(manager.activate().has_value());
+        expect(root.effect_snapshot().size() == 3U);
+
+        expect(install_provider(registry, "refrain:alpha", "alpha@2",
+                                "1.0.0") == 2U);
+        const auto report{manager.commit_epoch(2)};
+        expect(!report.published);
+        expect(report.quarantined == std::vector<std::string>{"com.example.a"});
+        expect(report.stopped == std::vector<std::string>{"com.example.b"});
+        expect(report.reapplied == std::vector<std::string>{"com.example.b"});
+        expect(report.errors.size() == 1U);
+        expect(manager.find("com.example.a")->state() ==
+               activation_state::quarantined);
+        expect(manager.find("com.example.b")->state() ==
+               activation_state::active);
+        expect(manager.find("com.example.c")->state() ==
+               activation_state::active);
+        expect(root.effect_snapshot().size() == 2U);
+
+        expect(manager.retry_quarantined().has_value());
+        expect(manager.find("com.example.a")->state() ==
+               activation_state::active);
+        expect(root.effect_snapshot().size() == 3U);
+    };
+
+    "stopping one activation with a failing disposer quarantines only that "
+    "activation"_test = [] {
+        service_registry registry;
+        scope root{registry};
+        activation_manager manager{root};
+        auto failing_apply = [](scope &s, std::string_view) -> status {
+            auto effect{s.effect(
+                []() -> status {
+                    return std::unexpected{make_error(error_code::mod_error,
+                                                      "teardown failed for a")};
+                },
+                registration_kind::command, "a", "com.example.a")};
+            if (!effect) {
+                return std::unexpected{*effect.failure()};
+            }
+            return s.retain(std::move(effect));
+        };
+        auto healthy_apply = [](scope &s, std::string_view) -> status {
+            auto effect{s.effect([]() -> status { return status_ok(); },
+                                 registration_kind::command, "b",
+                                 "com.example.b")};
+            if (!effect) {
+                return std::unexpected{*effect.failure()};
+            }
+            return s.retain(std::move(effect));
+        };
+        expect(bool(manager.register_submod(
+            submod_descriptor{.id = "com.example.a",
+                              .mod_id = "com.example.a",
+                              .apply = failing_apply})));
+        expect(bool(manager.register_submod(
+            submod_descriptor{.id = "com.example.b",
+                              .mod_id = "com.example.b",
+                              .apply = healthy_apply})));
+        expect(manager.activate().has_value());
+        expect(root.effect_snapshot().size() == 2U);
+
+        const auto report{manager.stop("com.example.a")};
+        expect(!report.ok());
+        expect(manager.find("com.example.a")->state() ==
+               activation_state::quarantined);
+        expect(manager.find("com.example.b")->state() ==
+               activation_state::active);
+        expect(root.effect_snapshot().size() == 1U);
+        expect(root.effect_snapshot()[0] == "command:com.example.b:b");
+
+        expect(manager.stop("com.example.b").ok());
+        expect(manager.find("com.example.b")->state() ==
+               activation_state::stopped);
+        const auto unknown{manager.stop("com.example.absent")};
+        expect(!unknown.ok());
+        if (!unknown.ok()) {
+            expect(unknown.errors.front().code == error_code::not_found);
+        }
+    };
+
+    "quarantining an active activation still unwinds its effects on stop"_test =
+        [] {
+            service_registry registry;
+            scope root{registry};
+            activation_manager manager{root};
+            bool disposed{false};
+            auto registered{manager.register_submod(submod_descriptor{
+                .id = "com.example.q",
+                .mod_id = "com.example.q",
+                .apply = [&disposed](scope &s, std::string_view) -> status {
+                    auto effect{s.effect(
+                        [&disposed]() -> status {
+                            disposed = true;
+                            return status_ok();
+                        },
+                        registration_kind::command, "q", "com.example.q")};
+                    if (!effect) {
+                        return std::unexpected{*effect.failure()};
+                    }
+                    return s.retain(std::move(effect));
+                }})};
+            expect(registered.has_value());
+            if (!registered) {
+                return;
+            }
+            auto *activation{*registered};
+            expect(manager.activate().has_value());
+            expect(root.effect_snapshot().size() == 1U);
+            activation->quarantine("operator quarantine");
+            expect(activation->state() == activation_state::quarantined);
+            expect(!disposed);
+            const auto report{manager.stop("com.example.q")};
+            expect(report.ok());
+            expect(disposed);
+            expect(root.effect_snapshot().empty());
+            expect(activation->state() == activation_state::quarantined);
+        };
+
+    "manager destruction unwinds an activation quarantined while active"_test =
+        [] {
+            bool disposed{false};
+            {
+                service_registry registry;
+                scope root{registry};
+                activation_manager manager{root};
+                auto registered{manager.register_submod(submod_descriptor{
+                    .id = "com.example.q2",
+                    .mod_id = "com.example.q2",
+                    .apply = [&disposed](scope &s, std::string_view) -> status {
+                        auto effect{s.effect(
+                            [&disposed]() -> status {
+                                disposed = true;
+                                return status_ok();
+                            },
+                            registration_kind::command, "q2",
+                            "com.example.q2")};
+                        if (!effect) {
+                            return std::unexpected{*effect.failure()};
+                        }
+                        return s.retain(std::move(effect));
+                    }})};
+                expect(registered.has_value());
+                if (!registered) {
+                    return;
+                }
+                expect(manager.activate().has_value());
+                (*registered)->quarantine("operator quarantine");
+                expect((*registered)->state() == activation_state::quarantined);
+                expect(!disposed);
+            }
+            expect(disposed);
+        };
 };
 
 } // namespace

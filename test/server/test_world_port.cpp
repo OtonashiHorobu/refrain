@@ -25,6 +25,7 @@
 #include <refrain/contracts/services/sim_abi.h>
 #include <refrain/contracts/services/storage_abi.h>
 #include <refrain/contracts/services/world_abi.h>
+#include <refrain/core/config.hpp>
 #include <refrain/core/error.hpp>
 #include <refrain/core/log.hpp>
 #include <refrain/data/checksum.hpp>
@@ -57,6 +58,7 @@
 #include <utility>
 #include <vector>
 
+#include "net/test_protocol.hpp"
 #include "support/scratch_directory.hpp"
 
 namespace {
@@ -1667,6 +1669,51 @@ const refrain_services_storage_vtable recording_storage_vtable{
         expect(provider.effective_zstd_level == 3);
         expect(text.find("set_zstd_level") != std::string::npos) << text;
         expect(text.find("invalid_argument") != std::string::npos) << text;
+    };
+
+    "world port/run_server stops the listener before unwinding when console "
+    "setup fails"_test = [] {
+        test_support::scratch_directory directory{};
+        const auto world_path{directory.path() / "world"};
+        auto opened{open_flat_world(world_path)};
+        expect(opened.has_value());
+        if (!opened) {
+            return;
+        }
+        recording_provider provider{.world = &*opened};
+        auto handles{recording_contract_handles(provider)};
+        auto port{server::make_world_port(handles)};
+        expect(port != nullptr);
+        if (!port) {
+            return;
+        }
+        const auto network_path{directory.path() / "network.toml"};
+        {
+            std::ofstream stream{network_path,
+                                 std::ios::binary | std::ios::trunc};
+            stream << "bind_host = \"127.0.0.1\"\nport = 0\n"
+                      "online_mode = false\n";
+        }
+        auto store{refrain::core::config::store::empty()};
+        expect(static_cast<bool>(
+            store.mount({.name = "network", .path = network_path.string()})));
+        expect(static_cast<bool>(store.load_all()));
+        auto view{store.module("network")};
+        expect(static_cast<bool>(view));
+        if (!view) {
+            return;
+        }
+        server::server_run_options options{};
+        options.world_path = world_path.string();
+        options.ticks = 1;
+        options.network = *view;
+        options.protocol = refrain::test::make_test_protocol();
+        // The console rejects a command file and a replay script together
+        // after the listener has already started.
+        options.command_file = "commands.txt";
+        options.script_file = "script.txt";
+        expect(server::run_server(options, handles, *port) == 1);
+        expect(provider.sim_ticks == 0);
     };
 
     "world port/run_server stops when no provider answers the level "
