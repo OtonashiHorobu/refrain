@@ -92,6 +92,9 @@ suite gc_phase_order_tests = [] {
         expect(
             static_cast<bool>(io::atomic_write_file(table_path, *table_bytes)));
 
+        const auto table_before{io::read_file(table_path)};
+        expect(static_cast<bool>(table_before));
+
         refrain::data::gc_options options{};
         options.apply = false;
         options.extra_roots = {blobs[0].digest};
@@ -106,19 +109,13 @@ suite gc_phase_order_tests = [] {
             expect(report->unreferenced_blobs == 0U);
             expect(report->orphan_segments == 0U);
         }
-        for (const auto &l : lines)
-            fprintf(stderr, "GC_LINE: %s\n", l.c_str());
-        if (report)
-            fprintf(stderr, "GC_ROOTS: %llu %llu UNREF: %llu %llu\n",
-                    (unsigned long long)report->root_extra,
-                    (unsigned long long)report->root_blobs,
-                    (unsigned long long)report->unreferenced_blobs,
-                    (unsigned long long)report->unreferenced_bytes);
         expect(lines == std::vector<std::string>{
                             "the gc roots are 0 index references and 1 receipt "
                             "files",
                             "found 0 unreferenced blobs totaling 0 bytes",
                             "found 0 orphan segments totaling 0 bytes"});
+        auto table_after{io::read_file(table_path)};
+        expect(table_after && table_before && *table_after == *table_before);
         fs::remove_all(dir, error);
     };
 };

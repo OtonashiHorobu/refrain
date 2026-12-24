@@ -599,103 +599,19 @@ struct startup_state {
 
 void define_cli_options([[maybe_unused]] CLI::App &app,
                         [[maybe_unused]] cli_options &o) {
-    [[maybe_unused]] auto &accept_eula = o.accept_eula;
-    [[maybe_unused]] auto &allow_downgrade = o.allow_downgrade;
-    [[maybe_unused]] auto &allow_downgrade_option = o.allow_downgrade_option;
-    [[maybe_unused]] auto &auto_install_option = o.auto_install_option;
-    [[maybe_unused]] auto &autosave_interval_ticks = o.autosave_interval_ticks;
-    [[maybe_unused]] auto &banner_option = o.banner_option;
-    [[maybe_unused]] auto &bind_host = o.bind_host;
-    [[maybe_unused]] auto &bind_port = o.bind_port;
-    [[maybe_unused]] auto &check_only = o.check_only;
-    [[maybe_unused]] auto &command_file = o.command_file;
-    [[maybe_unused]] auto &compact_garbage_percent = o.compact_garbage_percent;
-    [[maybe_unused]] auto &compact_interval_ticks = o.compact_interval_ticks;
-    [[maybe_unused]] auto &compact_min_bytes = o.compact_min_bytes;
-    [[maybe_unused]] auto &config_dir = o.config_dir;
-    [[maybe_unused]] auto &content_composition = o.content_composition;
-    [[maybe_unused]] auto &content_composition_option =
-        o.content_composition_option;
-    [[maybe_unused]] auto &content_gc = o.content_gc;
-    [[maybe_unused]] auto &content_gc_interval_ticks =
-        o.content_gc_interval_ticks;
-    [[maybe_unused]] auto &content_gc_option = o.content_gc_option;
-    [[maybe_unused]] auto &content_inbox = o.content_inbox;
-    [[maybe_unused]] auto &content_inbox_option = o.content_inbox_option;
-    [[maybe_unused]] auto &content_require_signature =
-        o.content_require_signature;
-    [[maybe_unused]] auto &content_require_signature_option =
-        o.content_require_signature_option;
-    [[maybe_unused]] auto &content_store = o.content_store;
-    [[maybe_unused]] auto &content_trusted_key_option =
-        o.content_trusted_key_option;
-    [[maybe_unused]] auto &content_trusted_keys = o.content_trusted_keys;
-    [[maybe_unused]] auto &crash_dir = o.crash_dir;
-    [[maybe_unused]] auto &data_dir = o.data_dir;
-    [[maybe_unused]] auto &data_manifest_url = o.data_manifest_url;
-    [[maybe_unused]] auto &datapack_dirs = o.datapack_dirs;
-    [[maybe_unused]] auto &dev_dirs = o.dev_dirs;
-    [[maybe_unused]] auto &dump_gamepack = o.dump_gamepack;
-    [[maybe_unused]] auto &eula_file = o.eula_file;
-    [[maybe_unused]] auto &force_auto_install = o.force_auto_install;
-    [[maybe_unused]] auto &force_auto_scan = o.force_auto_scan;
-    [[maybe_unused]] auto &gamepack = o.gamepack;
-    [[maybe_unused]] auto &gc_budget_ms = o.gc_budget_ms;
-    [[maybe_unused]] auto &gc_budget_ms_option = o.gc_budget_ms_option;
-    [[maybe_unused]] auto &gc_keep_days = o.gc_keep_days;
-    [[maybe_unused]] auto &gc_keep_days_option = o.gc_keep_days_option;
-    [[maybe_unused]] auto &hash_every = o.hash_every;
-    [[maybe_unused]] auto &import_properties_path = o.import_properties_path;
-    [[maybe_unused]] auto &keep_signer_pin = o.keep_signer_pin;
-    [[maybe_unused]] auto &keep_signer_pin_option = o.keep_signer_pin_option;
-    [[maybe_unused]] auto &lock_timeout_ms = o.lock_timeout_ms;
-    [[maybe_unused]] auto &lock_timeout_option = o.lock_timeout_option;
-    [[maybe_unused]] auto &log_level = o.log_level;
-    [[maybe_unused]] auto &mods_lock = o.mods_lock;
-    [[maybe_unused]] auto &mods_lock_option = o.mods_lock_option;
-    [[maybe_unused]] auto &mods_option = o.mods_option;
-    [[maybe_unused]] auto &mods_roots = o.mods_roots;
-    [[maybe_unused]] auto &no_auto_install = o.no_auto_install;
-    [[maybe_unused]] auto &no_auto_install_option = o.no_auto_install_option;
-    [[maybe_unused]] auto &no_auto_scan = o.no_auto_scan;
-    [[maybe_unused]] auto &no_data_download = o.no_data_download;
-    [[maybe_unused]] auto &replace_same_version = o.replace_same_version;
-    [[maybe_unused]] auto &replace_same_version_option =
-        o.replace_same_version_option;
-    [[maybe_unused]] auto &required_services = o.required_services;
-    [[maybe_unused]] auto &run_ticks = o.run_ticks;
-    [[maybe_unused]] auto &script_file = o.script_file;
-    [[maybe_unused]] auto &seed_given = o.seed_given;
-    [[maybe_unused]] auto &seed_option = o.seed_option;
-    [[maybe_unused]] auto &seed_value = o.seed_value;
-    [[maybe_unused]] auto &server_jar = o.server_jar;
-    [[maybe_unused]] auto &signature_policy = o.signature_policy;
-    [[maybe_unused]] auto &signature_policy_option = o.signature_policy_option;
-    [[maybe_unused]] auto &store_compact_interval_ticks =
-        o.store_compact_interval_ticks;
-    [[maybe_unused]] auto &update_lock = o.update_lock;
-    [[maybe_unused]] auto &update_lock_option = o.update_lock_option;
-    [[maybe_unused]] auto &watchdog_timeout_ms = o.watchdog_timeout_ms;
-    [[maybe_unused]] auto &world_path = o.world_path;
-    [[maybe_unused]] auto &world_zstd_level = o.world_zstd_level;
-    [[maybe_unused]] auto &zstd_far_level = o.zstd_far_level;
-    [[maybe_unused]] auto &zstd_mid_level = o.zstd_mid_level;
-    [[maybe_unused]] auto &zstd_mid_radius = o.zstd_mid_radius;
-    [[maybe_unused]] auto &zstd_near_level = o.zstd_near_level;
-    [[maybe_unused]] auto &zstd_near_radius = o.zstd_near_radius;
-    app.add_option("-g,--gamepack", gamepack,
+    app.add_option("-g,--gamepack", o.gamepack,
                    "Path to gamepack.toml (default: gamepack/gamepack.toml in "
                    "the working directory, next to the executable or in the "
                    "checkout root above it)");
-    config_dir = "config";
-    app.add_option("--config-dir", config_dir,
+    o.config_dir = "config";
+    app.add_option("--config-dir", o.config_dir,
                    "Directory with per-namespace TOML configuration files, "
                    "created with the defaults on first start (disabled when "
                    "empty; default: config)");
-    log_level = "info";
-    app.add_option("--log-level", log_level, "Console and file log level");
-    banner_option = "auto";
-    app.add_option("--banner", banner_option,
+    o.log_level = "info";
+    app.add_option("--log-level", o.log_level, "Console and file log level");
+    o.banner_option = "auto";
+    app.add_option("--banner", o.banner_option,
                    "Startup banner policy: auto (interactive terminal only), "
                    "always or never")
         ->check(CLI::IsMember({"auto", "always", "never"}));
@@ -703,206 +619,208 @@ void define_cli_options([[maybe_unused]] CLI::App &app,
     // the instance directory and the handler is discovered next to the
     // executable. `--crash-dir` overrides the location; an empty handler path
     // is resolved by the kernel from the installed layout.
-    app.add_option("--crash-dir", crash_dir,
+    app.add_option("--crash-dir", o.crash_dir,
                    "Directory for the local crash database (default: crash)");
-    dump_gamepack = false;
-    app.add_flag("--dump-gamepack", dump_gamepack,
+    o.dump_gamepack = false;
+    app.add_flag("--dump-gamepack", o.dump_gamepack,
                  "Print the resolved gamepack/provider graph and exit");
-    check_only = false;
-    app.add_flag("--check", check_only,
+    o.check_only = false;
+    app.add_flag("--check", o.check_only,
                  "Verify the configuration, the mod composition and the lock, "
                  "then exit without creating a world or starting the tick "
                  "loop");
-    seed_value = 0;
-    seed_given = false;
-    seed_option = app.add_option("--seed", seed_value,
-                                 "World seed for a newly created world");
-    seed_option->take_last();
-    app.add_option("--world", world_path,
+    o.seed_value = 0;
+    o.seed_given = false;
+    o.seed_option = app.add_option("--seed", o.seed_value,
+                                   "World seed for a newly created world");
+    o.seed_option->take_last();
+    app.add_option("--world", o.world_path,
                    "RWF world directory (default: world, or world.path from "
                    "the configuration)");
-    app.add_option("--data-dir", data_dir,
+    app.add_option("--data-dir", o.data_dir,
                    "Game data directory holding the datapack, its marker and "
                    "the structure templates (default: data; the installed "
                    "content snapshot is used when it already holds the "
                    "datapack)");
-    app.add_option("--server-jar", server_jar,
+    app.add_option("--server-jar", o.server_jar,
                    "Your own Minecraft 26.3 server archive; when the tracked "
                    "tables and reports are missing and the source tooling is "
                    "available, the server generates them from this archive on "
                    "first start");
-    no_data_download = false;
-    app.add_flag("--no-data-download", no_data_download,
+    o.no_data_download = false;
+    app.add_flag("--no-data-download", o.no_data_download,
                  "Never fetch the official server archive; start only from a "
                  "staged or cached data directory, or generate from "
                  "--server-jar");
-    data_manifest_url =
+    o.data_manifest_url =
         std::string{refrain::server::default_version_manifest_url};
-    app.add_option("--data-manifest-url", data_manifest_url,
+    app.add_option("--data-manifest-url", o.data_manifest_url,
                    "Version manifest used to locate the official server "
                    "archive (default: Mojang's launcher manifest)");
-    accept_eula = false;
-    app.add_flag("--accept-eula", accept_eula,
+    o.accept_eula = false;
+    app.add_flag("--accept-eula", o.accept_eula,
                  "Record acceptance of the Minecraft End User License "
                  "Agreement (https://www.minecraft.net/en-us/eula) and start");
-    eula_file = "eula.toml";
-    app.add_option("--eula-file", eula_file,
+    o.eula_file = "eula.toml";
+    app.add_option("--eula-file", o.eula_file,
                    "EULA acceptance file written and read by the server "
                    "(default: eula.toml)");
-    app.add_option("--bind", bind_host,
+    app.add_option("--bind", o.bind_host,
                    "Listening address override (default: bind_host from "
                    "network.toml, 0.0.0.0)");
-    bind_port = -1;
-    app.add_option("--port", bind_port,
+    o.bind_port = -1;
+    app.add_option("--port", o.bind_port,
                    "Listening port override (default: port from network.toml, "
                    "25565)")
         ->check(CLI::Range(0, 65535));
-    app.add_option("--import-properties", import_properties_path,
+    app.add_option("--import-properties", o.import_properties_path,
                    "Import a Java server.properties file as a fallback layer");
-    run_ticks = 0;
-    app.add_option("--ticks", run_ticks,
+    o.run_ticks = 0;
+    app.add_option("--ticks", o.run_ticks,
                    "Run N ticks then stop (0 = until 'stop'/EOF)");
-    app.add_option("--cmd-file", command_file,
+    app.add_option("--cmd-file", o.command_file,
                    "Batch console commands, one per line (tick 0)");
-    app.add_option("--script", script_file,
+    app.add_option("--script", o.script_file,
                    "Tick-indexed replay script ('<tick> <command>' per line)");
-    hash_every = 0;
-    app.add_option("--hash-every", hash_every,
+    o.hash_every = 0;
+    app.add_option("--hash-every", o.hash_every,
                    "Log the state hash every N ticks (0 disables)");
-    world_zstd_level = 3;
+    o.world_zstd_level = 3;
     app.add_option(
-        "--world-zstd-level", world_zstd_level,
+        "--world-zstd-level", o.world_zstd_level,
         "Default zstd level for regions opened by the runtime (1..19)");
-    zstd_near_level = 1;
-    app.add_option("--zstd-near-level", zstd_near_level,
+    o.zstd_near_level = 1;
+    app.add_option("--zstd-near-level", o.zstd_near_level,
                    "Adaptive zstd level within the near radius (default: 1)");
-    zstd_mid_level = 3;
-    app.add_option("--zstd-mid-level", zstd_mid_level,
+    o.zstd_mid_level = 3;
+    app.add_option("--zstd-mid-level", o.zstd_mid_level,
                    "Adaptive zstd level within the mid radius (default: 3)");
-    zstd_far_level = 6;
-    app.add_option("--zstd-far-level", zstd_far_level,
+    o.zstd_far_level = 6;
+    app.add_option("--zstd-far-level", o.zstd_far_level,
                    "Adaptive zstd level beyond the mid radius (default: 6)");
-    zstd_near_radius = 2;
-    app.add_option("--zstd-near-radius", zstd_near_radius,
+    o.zstd_near_radius = 2;
+    app.add_option("--zstd-near-radius", o.zstd_near_radius,
                    "Near chunk radius for the adaptive policy (default: 2)");
-    zstd_mid_radius = 8;
-    app.add_option("--zstd-mid-radius", zstd_mid_radius,
+    o.zstd_mid_radius = 8;
+    app.add_option("--zstd-mid-radius", o.zstd_mid_radius,
                    "Mid chunk radius for the adaptive policy (default: 8)");
-    watchdog_timeout_ms = 5000;
-    app.add_option("--watchdog-timeout-ms", watchdog_timeout_ms,
+    o.watchdog_timeout_ms = 5000;
+    app.add_option("--watchdog-timeout-ms", o.watchdog_timeout_ms,
                    "Warn when a tick is stalled longer than N ms (0 disables)");
-    autosave_interval_ticks = 6000;
-    app.add_option("--autosave-interval-ticks", autosave_interval_ticks,
+    o.autosave_interval_ticks = 6000;
+    app.add_option("--autosave-interval-ticks", o.autosave_interval_ticks,
                    "Flush dirty chunks every N ticks (0 disables)");
-    compact_interval_ticks = 0;
-    app.add_option("--compact-interval-ticks", compact_interval_ticks,
+    o.compact_interval_ticks = 0;
+    app.add_option("--compact-interval-ticks", o.compact_interval_ticks,
                    "Try runtime region compaction every N ticks (0 disables)");
-    store_compact_interval_ticks = 0;
+    o.store_compact_interval_ticks = 0;
     app.add_option("--store-compact-interval-ticks",
-                   store_compact_interval_ticks,
+                   o.store_compact_interval_ticks,
                    "Compact aux object/blob stores every N ticks (0 disables)");
-    compact_min_bytes = 1ULL * 1024ULL * 1024ULL;
-    app.add_option("--compact-min-bytes", compact_min_bytes,
+    o.compact_min_bytes = 1ULL * 1024ULL * 1024ULL;
+    app.add_option("--compact-min-bytes", o.compact_min_bytes,
                    "Minimum region bytes before runtime compaction "
                    "(default: 1 MiB)")
         ->check(CLI::NonNegativeNumber);
-    compact_garbage_percent = 40;
-    app.add_option("--compact-garbage-percent", compact_garbage_percent,
+    o.compact_garbage_percent = 40;
+    app.add_option("--compact-garbage-percent", o.compact_garbage_percent,
                    "Compact a region when garbage reaches this percent");
-    content_gc_interval_ticks = 0;
+    o.content_gc_interval_ticks = 0;
     app.add_option(
-        "--content-gc-interval-ticks", content_gc_interval_ticks,
+        "--content-gc-interval-ticks", o.content_gc_interval_ticks,
         "Run content store mark-sweep GC every N ticks (0 disables)");
     app.add_option(
-           "--require", required_services,
+           "--require", o.required_services,
            "Service keys this host cannot start without (repeatable, comma "
            "separated)")
         ->delimiter(',');
     // `auto_scan` / `mods.lock` runtime wiring. `--mods` names a content
     // store root whose install receipts are the external mod catalog; a
     // `mods/<id>/` directory is never a load source.
-    mods_option =
-        app.add_option("--mods", mods_roots,
+    o.mods_option =
+        app.add_option("--mods", o.mods_roots,
                        "Content store root with installed mod receipts "
                        "(repeatable; requires auto_scan)");
-    mods_lock_option =
-        app.add_option("--mods-lock", mods_lock,
+    o.mods_lock_option =
+        app.add_option("--mods-lock", o.mods_lock,
                        "Path to mods.lock (default: <gamepack.toml "
                        "directory>/mods.lock)");
-    force_auto_scan = false;
-    app.add_flag("--auto-scan", force_auto_scan, "Force mod auto-discovery on");
-    no_auto_scan = false;
-    app.add_flag("--no-auto-scan", no_auto_scan,
+    o.force_auto_scan = false;
+    app.add_flag("--auto-scan", o.force_auto_scan,
+                 "Force mod auto-discovery on");
+    o.no_auto_scan = false;
+    app.add_flag("--no-auto-scan", o.no_auto_scan,
                  "Force mod auto-discovery off (ignore gamepack auto_scan)");
-    update_lock = false;
-    update_lock_option =
-        app.add_flag("--update-lock", update_lock,
+    o.update_lock = false;
+    o.update_lock_option =
+        app.add_flag("--update-lock", o.update_lock,
                      "Rewrite an existing mods.lock when the composition "
                      "drifted (never rewritten silently)");
 
     // Startup content bootstrap. Every
     // option is inert unless --content-store is given, so the default startup
     // sequence is unchanged.
-    app.add_option("--content-store", content_store,
+    app.add_option("--content-store", o.content_store,
                    "Content store root; enables the startup content "
                    "bootstrap (scan inbox, install, publish index, GC)");
-    content_inbox_option = app.add_option("--content-inbox", content_inbox,
-                                          "RFMOD inbox directory (default: "
-                                          "<store>/mods/inbox)");
-    content_composition_option =
-        app.add_option("--content-composition", content_composition,
+    o.content_inbox_option = app.add_option("--content-inbox", o.content_inbox,
+                                            "RFMOD inbox directory (default: "
+                                            "<store>/mods/inbox)");
+    o.content_composition_option =
+        app.add_option("--content-composition", o.content_composition,
                        "Resolution composition to publish (default: "
                        "gamepack-<gamepack id>)");
-    force_auto_install = false;
-    auto_install_option =
-        app.add_flag("--auto-install", force_auto_install,
+    o.force_auto_install = false;
+    o.auto_install_option =
+        app.add_flag("--auto-install", o.force_auto_install,
                      "Install inbox packages even when discovery is disabled "
                      "(default: follow the effective auto-discovery policy)");
-    no_auto_install = false;
-    no_auto_install_option =
-        app.add_flag("--no-auto-install", no_auto_install,
+    o.no_auto_install = false;
+    o.no_auto_install_option =
+        app.add_flag("--no-auto-install", o.no_auto_install,
                      "Never install inbox packages (scan/report only)");
-    content_gc = "apply";
-    content_gc_option =
-        app.add_option("--content-gc", content_gc,
+    o.content_gc = "apply";
+    o.content_gc_option =
+        app.add_option("--content-gc", o.content_gc,
                        "Startup GC policy: off, dry-run or apply")
             ->check(CLI::IsMember({"off", "dry-run", "apply"}));
-    gc_keep_days = 7;
-    gc_keep_days_option =
-        app.add_option("--gc-keep-days", gc_keep_days,
+    o.gc_keep_days = 7;
+    o.gc_keep_days_option =
+        app.add_option("--gc-keep-days", o.gc_keep_days,
                        "Keep unreferenced content newer than N days");
-    gc_budget_ms = 2000;
-    gc_budget_ms_option =
-        app.add_option("--gc-budget-ms", gc_budget_ms,
+    o.gc_budget_ms = 2000;
+    o.gc_budget_ms_option =
+        app.add_option("--gc-budget-ms", o.gc_budget_ms,
                        "Wall-time budget for the startup GC deletion phase in "
                        "milliseconds; 0 = unlimited (default: 2000)")
             ->check(CLI::NonNegativeNumber);
-    lock_timeout_ms = 5000;
-    lock_timeout_option = app.add_option("--lock-timeout-ms", lock_timeout_ms,
-                                         "Store lock timeout in milliseconds");
-    content_require_signature = false;
-    content_require_signature_option =
-        app.add_flag("--content-require-signature", content_require_signature,
+    o.lock_timeout_ms = 5000;
+    o.lock_timeout_option =
+        app.add_option("--lock-timeout-ms", o.lock_timeout_ms,
+                       "Store lock timeout in milliseconds");
+    o.content_require_signature = false;
+    o.content_require_signature_option =
+        app.add_flag("--content-require-signature", o.content_require_signature,
                      "Require a trusted signature for startup installs");
-    content_trusted_key_option =
-        app.add_option("--content-trusted-key", content_trusted_keys,
+    o.content_trusted_key_option =
+        app.add_option("--content-trusted-key", o.content_trusted_keys,
                        "Trusted signing key <id>:<hex> (repeatable)");
-    allow_downgrade = false;
-    allow_downgrade_option =
-        app.add_flag("--allow-downgrade", allow_downgrade,
+    o.allow_downgrade = false;
+    o.allow_downgrade_option =
+        app.add_flag("--allow-downgrade", o.allow_downgrade,
                      "Accept a mod version lower than the installed highest");
-    replace_same_version = false;
-    replace_same_version_option =
-        app.add_flag("--replace-same-version", replace_same_version,
+    o.replace_same_version = false;
+    o.replace_same_version_option =
+        app.add_flag("--replace-same-version", o.replace_same_version,
                      "Accept the same mod (id, version) with a different "
                      "archive digest");
-    keep_signer_pin = false;
-    keep_signer_pin_option =
-        app.add_flag("--keep-signer-pin", keep_signer_pin,
+    o.keep_signer_pin = false;
+    o.keep_signer_pin_option =
+        app.add_flag("--keep-signer-pin", o.keep_signer_pin,
                      "Keep a mod's signer pin after uninstalling its last "
                      "version");
-    signature_policy_option =
-        app.add_option("--signature-policy", signature_policy,
+    o.signature_policy_option =
+        app.add_option("--signature-policy", o.signature_policy,
                        "Override the install signature policy: strict or "
                        "trusted-any")
             ->check(CLI::IsMember({"strict", "trusted-any"}));
@@ -910,10 +828,10 @@ void define_cli_options([[maybe_unused]] CLI::App &app,
     // Runtime content mount: external datapack directories layered on top
     // of the published content composition. Repeatable; later entries have
     // higher priority (data::vfs semantics). Independent of --content-store.
-    app.add_option("--dev", dev_dirs,
+    app.add_option("--dev", o.dev_dirs,
                    "Loose development datapack directory (repeatable; mounted "
                    "above --datapack, never cooked)");
-    app.add_option("--datapack", datapack_dirs,
+    app.add_option("--datapack", o.datapack_dirs,
                    "External datapack directory to mount at runtime "
                    "(repeatable; later entries override earlier ones)")
         ->expected(0, 16);
@@ -943,53 +861,24 @@ void define_cli_options([[maybe_unused]] CLI::App &app,
 [[nodiscard]] auto validate_cli_options([[maybe_unused]] CLI::App &app,
                                         [[maybe_unused]] cli_options &o)
     -> int {
-    [[maybe_unused]] auto &allow_downgrade_option = o.allow_downgrade_option;
-    [[maybe_unused]] auto &auto_install_option = o.auto_install_option;
-    [[maybe_unused]] auto &cli_signature_policy = o.cli_signature_policy;
-    [[maybe_unused]] auto &content_composition_option =
-        o.content_composition_option;
-    [[maybe_unused]] auto &content_gc = o.content_gc;
-    [[maybe_unused]] auto &content_gc_mode = o.content_gc_mode;
-    [[maybe_unused]] auto &content_gc_option = o.content_gc_option;
-    [[maybe_unused]] auto &content_inbox_option = o.content_inbox_option;
-    [[maybe_unused]] auto &content_keys = o.content_keys;
-    [[maybe_unused]] auto &content_require_signature_option =
-        o.content_require_signature_option;
-    [[maybe_unused]] auto &content_store = o.content_store;
-    [[maybe_unused]] auto &content_trusted_key_option =
-        o.content_trusted_key_option;
-    [[maybe_unused]] auto &content_trusted_keys = o.content_trusted_keys;
-    [[maybe_unused]] auto &force_auto_install = o.force_auto_install;
-    [[maybe_unused]] auto &force_auto_scan = o.force_auto_scan;
-    [[maybe_unused]] auto &gc_budget_ms_option = o.gc_budget_ms_option;
-    [[maybe_unused]] auto &gc_keep_days = o.gc_keep_days;
-    [[maybe_unused]] auto &gc_keep_days_option = o.gc_keep_days_option;
-    [[maybe_unused]] auto &keep_signer_pin_option = o.keep_signer_pin_option;
-    [[maybe_unused]] auto &lock_timeout_option = o.lock_timeout_option;
-    [[maybe_unused]] auto &no_auto_install = o.no_auto_install;
-    [[maybe_unused]] auto &no_auto_install_option = o.no_auto_install_option;
-    [[maybe_unused]] auto &no_auto_scan = o.no_auto_scan;
-    [[maybe_unused]] auto &replace_same_version_option =
-        o.replace_same_version_option;
-    [[maybe_unused]] auto &signature_policy = o.signature_policy;
-    [[maybe_unused]] auto &signature_policy_option = o.signature_policy_option;
     // The cutoff is `now - hours(24 * keep_days)`; values above the library
     // bound overflow the filesystem clock (UB) and silently disable the
     // retention window. Reject them as a usage error before anything runs.
-    if (gc_keep_days < 0 || gc_keep_days > refrain::data::max_gc_keep_days) {
+    if (o.gc_keep_days < 0 ||
+        o.gc_keep_days > refrain::data::max_gc_keep_days) {
         fmt::println(stderr,
                      "refrain-server: --gc-keep-days must be in [0, {}]",
                      refrain::data::max_gc_keep_days);
         return 2;
     }
 
-    if (force_auto_scan && no_auto_scan) {
+    if (o.force_auto_scan && o.no_auto_scan) {
         fmt::println(stderr,
                      "refrain-server: --auto-scan and --no-auto-scan are "
                      "mutually exclusive");
         return 2;
     }
-    if (force_auto_install && no_auto_install) {
+    if (o.force_auto_install && o.no_auto_install) {
         fmt::println(stderr,
                      "refrain-server: --auto-install and --no-auto-install "
                      "are mutually exclusive");
@@ -999,40 +888,42 @@ void define_cli_options([[maybe_unused]] CLI::App &app,
     // the operator believe the bootstrap ran; reject the combination instead
     // (same policy as --mods without auto_scan).
     const bool explicit_content_inputs{
-        content_inbox_option->count() > 0 ||
-        content_composition_option->count() > 0 ||
-        auto_install_option->count() > 0 ||
-        no_auto_install_option->count() > 0 || content_gc_option->count() > 0 ||
-        gc_keep_days_option->count() > 0 || gc_budget_ms_option->count() > 0 ||
-        lock_timeout_option->count() > 0 ||
-        content_require_signature_option->count() > 0 ||
-        content_trusted_key_option->count() > 0 ||
-        allow_downgrade_option->count() > 0 ||
-        replace_same_version_option->count() > 0 ||
-        keep_signer_pin_option->count() > 0 ||
-        signature_policy_option->count() > 0};
-    if (content_store.empty() && explicit_content_inputs) {
+        o.content_inbox_option->count() > 0 ||
+        o.content_composition_option->count() > 0 ||
+        o.auto_install_option->count() > 0 ||
+        o.no_auto_install_option->count() > 0 ||
+        o.content_gc_option->count() > 0 ||
+        o.gc_keep_days_option->count() > 0 ||
+        o.gc_budget_ms_option->count() > 0 ||
+        o.lock_timeout_option->count() > 0 ||
+        o.content_require_signature_option->count() > 0 ||
+        o.content_trusted_key_option->count() > 0 ||
+        o.allow_downgrade_option->count() > 0 ||
+        o.replace_same_version_option->count() > 0 ||
+        o.keep_signer_pin_option->count() > 0 ||
+        o.signature_policy_option->count() > 0};
+    if (o.content_store.empty() && explicit_content_inputs) {
         fmt::println(stderr, "refrain-server: --content-* / --gc-keep-days / "
                              "--gc-budget-ms / --lock-timeout-ms require "
                              "--content-store");
         return 2;
     }
-    content_gc_mode = parse_gc_mode(content_gc);
-    if (!content_gc_mode) {
+    o.content_gc_mode = parse_gc_mode(o.content_gc);
+    if (!o.content_gc_mode) {
         fmt::println(stderr,
                      "refrain-server: --content-gc must be off, dry-run or "
                      "apply");
         return 2;
     }
-    content_keys = parse_content_trusted_keys(content_trusted_keys);
-    if (!content_keys) {
-        fmt::println(stderr, "{}", content_keys.error().message);
+    o.content_keys = parse_content_trusted_keys(o.content_trusted_keys);
+    if (!o.content_keys) {
+        fmt::println(stderr, "{}", o.content_keys.error().message);
         return 2;
     }
-    if (!signature_policy.empty()) {
-        cli_signature_policy =
-            refrain::mod::parse_rfmod_signature_policy(signature_policy);
-        if (!cli_signature_policy) {
+    if (!o.signature_policy.empty()) {
+        o.cli_signature_policy =
+            refrain::mod::parse_rfmod_signature_policy(o.signature_policy);
+        if (!o.cli_signature_policy) {
             fmt::println(stderr, "refrain-server: --signature-policy must be "
                                  "strict or trusted-any");
             return 2;
@@ -1043,29 +934,13 @@ void define_cli_options([[maybe_unused]] CLI::App &app,
 
 [[nodiscard]] auto load_install_policy([[maybe_unused]] CLI::App &app,
                                        [[maybe_unused]] cli_options &o) -> int {
-    [[maybe_unused]] auto &allow_downgrade = o.allow_downgrade;
-    [[maybe_unused]] auto &allow_downgrade_option = o.allow_downgrade_option;
-    [[maybe_unused]] auto &cli_signature_policy = o.cli_signature_policy;
-    [[maybe_unused]] auto &config_dir = o.config_dir;
-    [[maybe_unused]] auto &content_keys = o.content_keys;
-    [[maybe_unused]] auto &content_require_signature_option =
-        o.content_require_signature_option;
-    [[maybe_unused]] auto &content_trusted_key_option =
-        o.content_trusted_key_option;
-    [[maybe_unused]] auto &install_policy = o.install_policy;
-    [[maybe_unused]] auto &keep_signer_pin = o.keep_signer_pin;
-    [[maybe_unused]] auto &keep_signer_pin_option = o.keep_signer_pin_option;
-    [[maybe_unused]] auto &replace_same_version = o.replace_same_version;
-    [[maybe_unused]] auto &replace_same_version_option =
-        o.replace_same_version_option;
-    [[maybe_unused]] auto &signature_policy = o.signature_policy;
     // Mod install/trust policy: `config/mods.toml` is the deployment source of
     // truth; the command line overrides individual values for this one run.
     // The built-in default is the production default (require a trusted
     // signature, strict signer continuity).
-    if (!config_dir.empty()) {
+    if (!o.config_dir.empty()) {
         const auto policy_path{
-            refrain::data::join_path(config_dir, "mods.toml")};
+            refrain::data::join_path(o.config_dir, "mods.toml")};
         if (refrain::core::io::exists(policy_path)) {
             auto loaded{refrain::mod::load_install_policy(policy_path)};
             if (!loaded) {
@@ -1073,30 +948,31 @@ void define_cli_options([[maybe_unused]] CLI::App &app,
                              loaded.error().message);
                 return 1;
             }
-            install_policy = std::move(*loaded);
+            o.install_policy = std::move(*loaded);
         }
     }
     {
         refrain::mod::install_policy_overrides overrides{};
-        if (content_require_signature_option->count() > 0) {
+        if (o.content_require_signature_option->count() > 0) {
             overrides.require_signature = true;
         }
-        if (content_trusted_key_option->count() > 0) {
-            overrides.trusted_keys = std::move(*content_keys);
+        if (o.content_trusted_key_option->count() > 0) {
+            overrides.trusted_keys = std::move(*o.content_keys);
         }
-        if (allow_downgrade_option->count() > 0) {
+        if (o.allow_downgrade_option->count() > 0) {
             overrides.allow_downgrade = true;
         }
-        if (replace_same_version_option->count() > 0) {
+        if (o.replace_same_version_option->count() > 0) {
             overrides.replace_same_version = true;
         }
-        if (keep_signer_pin_option->count() > 0) {
+        if (o.keep_signer_pin_option->count() > 0) {
             overrides.keep_signer_pin = true;
         }
-        if (cli_signature_policy.has_value()) {
-            overrides.signature_policy = *cli_signature_policy;
+        if (o.cli_signature_policy.has_value()) {
+            overrides.signature_policy = *o.cli_signature_policy;
         }
-        refrain::mod::apply_install_policy_overrides(install_policy, overrides);
+        refrain::mod::apply_install_policy_overrides(o.install_policy,
+                                                     overrides);
     }
     return 0;
 }
@@ -1104,18 +980,13 @@ void define_cli_options([[maybe_unused]] CLI::App &app,
 [[nodiscard]] auto validate_mod_cli_options([[maybe_unused]] CLI::App &app,
                                             [[maybe_unused]] cli_options &o)
     -> int {
-    [[maybe_unused]] auto &dump_gamepack = o.dump_gamepack;
-    [[maybe_unused]] auto &explicit_mod_inputs = o.explicit_mod_inputs;
-    [[maybe_unused]] auto &mods_lock_option = o.mods_lock_option;
-    [[maybe_unused]] auto &mods_option = o.mods_option;
-    [[maybe_unused]] auto &update_lock_option = o.update_lock_option;
     // `--dump-gamepack` returns before the auto_scan/mods.lock stage, so mod
     // inputs would otherwise be silently ignored. Reject the combination up
     // front with the same usage-error policy as the auto_scan section below.
-    explicit_mod_inputs = mods_option->count() > 0 ||
-                          mods_lock_option->count() > 0 ||
-                          update_lock_option->count() > 0;
-    if (dump_gamepack && explicit_mod_inputs) {
+    o.explicit_mod_inputs = o.mods_option->count() > 0 ||
+                            o.mods_lock_option->count() > 0 ||
+                            o.update_lock_option->count() > 0;
+    if (o.dump_gamepack && o.explicit_mod_inputs) {
         fmt::println(stderr,
                      "refrain-server: --mods/--mods-lock/--update-lock cannot "
                      "be combined with --dump-gamepack");
@@ -1127,23 +998,19 @@ void define_cli_options([[maybe_unused]] CLI::App &app,
 [[nodiscard]] auto ensure_eula_accepted([[maybe_unused]] CLI::App &app,
                                         [[maybe_unused]] cli_options &o)
     -> int {
-    [[maybe_unused]] auto &accept_eula = o.accept_eula;
-    [[maybe_unused]] auto &check_only = o.check_only;
-    [[maybe_unused]] auto &dump_gamepack = o.dump_gamepack;
-    [[maybe_unused]] auto &eula = o.eula;
-    [[maybe_unused]] auto &eula_file = o.eula_file;
-    [[maybe_unused]] auto &starts_runtime = o.starts_runtime;
     // A run that only inspects the composition (`--check`, `--dump-gamepack`)
     // never creates a world or opens a port, so it does not need the EULA; a
     // run that starts the server refuses to do anything before the agreement
     // is accepted. The notice goes to stdout because logging is not running
     // yet and the operator must see it whatever the log level is.
-    starts_runtime = !check_only && !dump_gamepack;
-    if (starts_runtime) {
-        const auto legacy{refrain::core::io::parent_directory(eula_file) +
+    o.starts_runtime = !o.check_only && !o.dump_gamepack;
+    if (o.starts_runtime) {
+        const auto legacy{refrain::core::io::parent_directory(o.eula_file) +
                           "/eula.txt"};
-        auto state{refrain::server::ensure_eula(refrain::server::eula_options{
-            .path = eula_file, .legacy_path = legacy, .accept = accept_eula})};
+        auto state{refrain::server::ensure_eula(
+            refrain::server::eula_options{.path = o.eula_file,
+                                          .legacy_path = legacy,
+                                          .accept = o.accept_eula})};
         if (!state) {
             fmt::println(stderr, "refrain-server: {}", state.error().message);
             return 1;
@@ -1152,15 +1019,13 @@ void define_cli_options([[maybe_unused]] CLI::App &app,
             fmt::print("{}", refrain::server::format_eula_notice(*state));
             return 1;
         }
-        eula = std::move(*state);
+        o.eula = std::move(*state);
     }
     return 0;
 }
 
 [[nodiscard]] auto discover_layout([[maybe_unused]] CLI::App &app,
                                    [[maybe_unused]] cli_options &o) -> int {
-    [[maybe_unused]] auto &gamepack = o.gamepack;
-    [[maybe_unused]] auto &layout = o.layout;
     // Resolve the installed layout before anything logs: the composition file
     // and the tracked game data live next to the executable in a release
     // archive and in the checkout root for a build tree, so a zero-argument
@@ -1168,33 +1033,27 @@ void define_cli_options([[maybe_unused]] CLI::App &app,
     auto discovered_layout{refrain::server::discover_install_layout(
         refrain::server::install_layout_options{
             .game_version = std::string{refrain::server::game_data_version},
-            .gamepack = gamepack})};
+            .gamepack = o.gamepack})};
     if (!discovered_layout) {
         fmt::println(stderr, "refrain-server: {}",
                      discovered_layout.error().message);
         return 1;
     }
-    layout = std::move(*discovered_layout);
-    if (gamepack.empty()) {
-        gamepack = layout->gamepack;
+    o.layout = std::move(*discovered_layout);
+    if (o.gamepack.empty()) {
+        o.gamepack = o.layout->gamepack;
     }
     return 0;
 }
 
 [[nodiscard]] auto load_logging_setup([[maybe_unused]] CLI::App &app,
                                       [[maybe_unused]] cli_options &o) -> int {
-    [[maybe_unused]] auto &config_banner = o.config_banner;
-    [[maybe_unused]] auto &config_banner_error = o.config_banner_error;
-    [[maybe_unused]] auto &config_banner_present = o.config_banner_present;
-    [[maybe_unused]] auto &config_dir = o.config_dir;
-    [[maybe_unused]] auto &effective_log_level = o.effective_log_level;
-    [[maybe_unused]] auto &log_level = o.log_level;
     // CLI --log-level wins; otherwise refrain.toml [logging].level is read
     // before the full store exists so early startup logs already honor it.
-    effective_log_level = log_level;
-    config_banner_present = false;
-    if (!config_dir.empty()) {
-        const auto path{std::filesystem::path{config_dir} / "refrain.toml"};
+    o.effective_log_level = o.log_level;
+    o.config_banner_present = false;
+    if (!o.config_dir.empty()) {
+        const auto path{std::filesystem::path{o.config_dir} / "refrain.toml"};
         if (std::filesystem::exists(path)) {
             auto host_config{
                 refrain::core::config::document::parse_file(path.string())};
@@ -1204,25 +1063,25 @@ void define_cli_options([[maybe_unused]] CLI::App &app,
                 return 1;
             }
             if (app.get_option("--log-level")->count() == 0) {
-                effective_log_level =
-                    host_config->get_string("logging.level", log_level);
+                o.effective_log_level =
+                    host_config->get_string("logging.level", o.log_level);
             }
             const auto parsed_banner{
                 refrain::core::banner::parse_config(*host_config)};
             if (parsed_banner.status ==
                 refrain::core::banner::config_status::valid) {
-                config_banner = parsed_banner.text;
-                config_banner_present = true;
+                o.config_banner = parsed_banner.text;
+                o.config_banner_present = true;
             } else if (parsed_banner.status ==
                        refrain::core::banner::config_status::wrong_type) {
-                config_banner_error = fmt::format(
+                o.config_banner_error = fmt::format(
                     "refrain-server: banner in '{}' must be a string: auto, "
                     "always or never",
                     path.string());
             } else if (parsed_banner.status ==
                        refrain::core::banner::config_status::invalid_value) {
-                config_banner = parsed_banner.text;
-                config_banner_present = true;
+                o.config_banner = parsed_banner.text;
+                o.config_banner_present = true;
             }
         }
     }
@@ -1231,24 +1090,22 @@ void define_cli_options([[maybe_unused]] CLI::App &app,
 
 [[nodiscard]] auto init_logging([[maybe_unused]] CLI::App &app,
                                 [[maybe_unused]] cli_options &o) -> int {
-    [[maybe_unused]] auto &cfg = o.cfg;
-    [[maybe_unused]] auto &effective_log_level = o.effective_log_level;
-    [[maybe_unused]] auto &file_logging_error = o.file_logging_error;
     // File logging is always on: a rotating sink writes `logs/refrain.log`
     // under the instance directory (the working directory) at the same level
     // as the console. A start where the log directory cannot be created or
     // opened degrades to console-only logging and reports why, because losing
     // diagnostics must never keep the server down.
     constexpr std::string_view default_log_path{"logs/refrain.log"};
-    cfg.console_level = refrain::log::level_from_string(effective_log_level);
-    cfg.file_level = cfg.console_level;
-    cfg.file_path = std::string{default_log_path};
-    auto logging{refrain::log::init(cfg)};
+    o.cfg.console_level =
+        refrain::log::level_from_string(o.effective_log_level);
+    o.cfg.file_level = o.cfg.console_level;
+    o.cfg.file_path = std::string{default_log_path};
+    auto logging{refrain::log::init(o.cfg)};
     if (!logging) {
-        file_logging_error = logging.error().message;
-        cfg.file_path.clear();
-        cfg.file_level = refrain::log::level::off;
-        logging = refrain::log::init(cfg);
+        o.file_logging_error = logging.error().message;
+        o.cfg.file_path.clear();
+        o.cfg.file_level = refrain::log::level::off;
+        logging = refrain::log::init(o.cfg);
         if (!logging) {
             fmt::println(stderr,
                          "refrain-server: failed to initialize logging: {}",
@@ -1263,40 +1120,35 @@ void define_cli_options([[maybe_unused]] CLI::App &app,
                                        [[maybe_unused]] cli_options &o,
                                        [[maybe_unused]] startup_state &s)
     -> int {
-    [[maybe_unused]] auto &banner_mode = o.banner_mode;
-    [[maybe_unused]] auto &banner_option = o.banner_option;
-    [[maybe_unused]] auto &config_banner = o.config_banner;
-    [[maybe_unused]] auto &config_banner_error = o.config_banner_error;
-    [[maybe_unused]] auto &config_banner_present = o.config_banner_present;
-    [[maybe_unused]] auto &config_dir = o.config_dir;
     // Banner policy is CLI > refrain.toml > auto. An invalid value in the host
     // configuration fails startup instead of silently falling back to auto.
-    if (!config_banner_error.empty()) {
+    if (!o.config_banner_error.empty()) {
         return report_fatal(refrain::make_error(
-            refrain::error_code::invalid_argument, config_banner_error));
+            refrain::error_code::invalid_argument, o.config_banner_error));
     }
-    banner_mode = refrain::core::banner::mode::automatic;
+    o.banner_mode = refrain::core::banner::mode::automatic;
     if (app.get_option("--banner")->count() > 0) {
-        const auto parsed{refrain::core::banner::parse_mode(banner_option)};
+        const auto parsed{refrain::core::banner::parse_mode(o.banner_option)};
         if (!parsed) {
             fmt::println(stderr,
                          "refrain-server: --banner must be auto, always or "
                          "never");
             return 2;
         }
-        banner_mode = *parsed;
-    } else if (config_banner_present) {
-        const auto parsed{refrain::core::banner::parse_mode(config_banner)};
+        o.banner_mode = *parsed;
+    } else if (o.config_banner_present) {
+        const auto parsed{refrain::core::banner::parse_mode(o.config_banner)};
         if (!parsed) {
             return report_fatal(refrain::make_error(
                 refrain::error_code::invalid_argument,
-                fmt::format("refrain-server: banner in '{}' must be auto, "
-                            "always or never, got '{}'",
-                            (std::filesystem::path{config_dir} / "refrain.toml")
-                                .string(),
-                            config_banner)));
+                fmt::format(
+                    "refrain-server: banner in '{}' must be auto, "
+                    "always or never, got '{}'",
+                    (std::filesystem::path{o.config_dir} / "refrain.toml")
+                        .string(),
+                    o.config_banner)));
         }
-        banner_mode = *parsed;
+        o.banner_mode = *parsed;
     }
     return 0;
 }
@@ -1304,13 +1156,11 @@ void define_cli_options([[maybe_unused]] CLI::App &app,
 void print_startup_banner([[maybe_unused]] CLI::App &app,
                           [[maybe_unused]] cli_options &o,
                           [[maybe_unused]] startup_state &s) {
-    [[maybe_unused]] auto &banner_mode = o.banner_mode;
-    [[maybe_unused]] auto &starts_runtime = o.starts_runtime;
     // The banner goes straight to stdout, never through the logger or file
     // sink, and only when this process is actually starting a server.
-    if (starts_runtime &&
-        (banner_mode == refrain::core::banner::mode::always ||
-         (banner_mode == refrain::core::banner::mode::automatic &&
+    if (o.starts_runtime &&
+        (o.banner_mode == refrain::core::banner::mode::always ||
+         (o.banner_mode == refrain::core::banner::mode::automatic &&
           refrain::platform::stdout_is_terminal()))) {
         const auto rendered{refrain::core::banner::render(
             {.terminal_width = refrain::platform::stdout_terminal_width(),
@@ -1326,37 +1176,32 @@ void print_startup_banner([[maybe_unused]] CLI::App &app,
 void log_startup_info([[maybe_unused]] CLI::App &app,
                       [[maybe_unused]] cli_options &o,
                       [[maybe_unused]] startup_state &s) {
-    [[maybe_unused]] auto &cfg = o.cfg;
-    [[maybe_unused]] auto &eula = o.eula;
-    [[maybe_unused]] auto &file_logging_error = o.file_logging_error;
-    [[maybe_unused]] auto &layout = o.layout;
     log_cli.info("starting {} with mod profile {} (build {})",
                  refrain::version::string(), refrain::version::mod_profile,
                  refrain::version::mod_build_id);
-    if (file_logging_error.empty()) {
+    if (o.file_logging_error.empty()) {
         log_logging.info("writing the log to '{}'",
-                         absolute_path(cfg.file_path));
+                         absolute_path(o.cfg.file_path));
     } else {
-        log_logging.warn("file logging is disabled: {}", file_logging_error);
+        log_logging.warn("file logging is disabled: {}", o.file_logging_error);
     }
-    if (eula) {
-        if (eula->imported_legacy) {
+    if (o.eula) {
+        if (o.eula->imported_legacy) {
             log_cli.info("imported the EULA acceptance from '{}'",
-                         eula->legacy_path);
-        } else if (eula->written) {
-            log_cli.info("recorded the EULA acceptance in '{}'", eula->path);
+                         o.eula->legacy_path);
+        } else if (o.eula->written) {
+            log_cli.info("recorded the EULA acceptance in '{}'", o.eula->path);
         }
     }
-    if (!layout->content_root.empty()) {
+    if (!o.layout->content_root.empty()) {
         log_content.debug("found the installed content snapshot '{}'",
-                          layout->content_root);
+                          o.layout->content_root);
     }
 }
 
 void init_crash_reporter([[maybe_unused]] CLI::App &app,
                          [[maybe_unused]] cli_options &o,
                          [[maybe_unused]] startup_state &s) {
-    [[maybe_unused]] auto &crash_dir = o.crash_dir;
     // Crash reporting is on by default. The database lives in `crash/` under
     // the instance directory, the handler is discovered from the installed
     // layout next to the executable, and `--crash-dir` only overrides the
@@ -1365,7 +1210,8 @@ void init_crash_reporter([[maybe_unused]] CLI::App &app,
     refrain::kernel::crash_config crash{};
     crash.product = "Refrain";
     crash.version = std::string{refrain::version::release_version};
-    crash.database_path = crash_dir.empty() ? std::string{"crash"} : crash_dir;
+    crash.database_path =
+        o.crash_dir.empty() ? std::string{"crash"} : o.crash_dir;
     crash.fallback_marker = true;
     crash.start_handler = true;
     crash.upload = refrain::kernel::crash_upload::disabled;
@@ -1383,25 +1229,21 @@ void init_crash_reporter([[maybe_unused]] CLI::App &app,
 [[nodiscard]] auto load_gamepack([[maybe_unused]] CLI::App &app,
                                  [[maybe_unused]] cli_options &o,
                                  [[maybe_unused]] startup_state &s) -> int {
-    [[maybe_unused]] auto &gamepack = o.gamepack;
-    [[maybe_unused]] auto &gamepack_spec = s.gamepack_spec;
-    [[maybe_unused]] auto &required_services = o.required_services;
-    [[maybe_unused]] auto &services = s.services;
-    log_host.info("loading gamepack from '{}'", gamepack);
+    log_host.info("loading gamepack from '{}'", o.gamepack);
 
-    services.reserve(required_services.size());
-    for (const auto &service : required_services) {
-        services.push_back(service);
+    s.services.reserve(o.required_services.size());
+    for (const auto &service : o.required_services) {
+        s.services.push_back(service);
     }
     auto loaded_gamepack_spec{
-        refrain::mod::load_gamepack_spec(gamepack, "server")};
+        refrain::mod::load_gamepack_spec(o.gamepack, "server")};
     if (!loaded_gamepack_spec) {
         // report_error() goes through log::error; the shutdown guard runs
         // afterwards, so the diagnostic that explains the non-zero exit code
         // is never dropped.
         return report_error(loaded_gamepack_spec.error());
     }
-    gamepack_spec = std::move(*loaded_gamepack_spec);
+    s.gamepack_spec = std::move(*loaded_gamepack_spec);
     return 0;
 }
 
@@ -1409,17 +1251,12 @@ void init_crash_reporter([[maybe_unused]] CLI::App &app,
                                               [[maybe_unused]] cli_options &o,
                                               [[maybe_unused]] startup_state &s)
     -> int {
-    [[maybe_unused]] auto &effective_auto_scan = o.effective_auto_scan;
-    [[maybe_unused]] auto &explicit_mod_inputs = o.explicit_mod_inputs;
-    [[maybe_unused]] auto &force_auto_scan = o.force_auto_scan;
-    [[maybe_unused]] auto &gamepack_spec = s.gamepack_spec;
-    [[maybe_unused]] auto &no_auto_scan = o.no_auto_scan;
     // The CLI override decides whether `--mods` is meaningful *before* any
     // scanning happens: an explicit mod input without auto_scan is a usage
     // error, not a silently ignored flag (one composition pipeline).
-    effective_auto_scan =
-        force_auto_scan || (gamepack_spec->auto_scan && !no_auto_scan);
-    if (!effective_auto_scan && explicit_mod_inputs) {
+    o.effective_auto_scan =
+        o.force_auto_scan || (s.gamepack_spec->auto_scan && !o.no_auto_scan);
+    if (!o.effective_auto_scan && o.explicit_mod_inputs) {
         fmt::println(stderr, "refrain-server: --mods/--mods-lock/--update-lock "
                              "require auto_scan (enable with --auto-scan or "
                              "gamepack auto_scan = true)");
@@ -1432,31 +1269,26 @@ void init_crash_reporter([[maybe_unused]] CLI::App &app,
                                         [[maybe_unused]] cli_options &o,
                                         [[maybe_unused]] startup_state &s)
     -> int {
-    [[maybe_unused]] auto &content_composition = o.content_composition;
-    [[maybe_unused]] auto &content_composition_name =
-        s.content_composition_name;
-    [[maybe_unused]] auto &gamepack_spec = s.gamepack_spec;
-    [[maybe_unused]] auto &image_bytes = s.image_bytes;
     // Verify the embedded built-in content image (manifests +
     // data of every internal mod) before it seeds the composition.
-    image_bytes = std::span<const std::byte>{refrain::builtin::image_data(),
-                                             refrain::builtin::image_size()};
-    auto image{refrain::data::builtin_image::open(image_bytes)};
+    s.image_bytes = std::span<const std::byte>{refrain::builtin::image_data(),
+                                               refrain::builtin::image_size()};
+    auto image{refrain::data::builtin_image::open(s.image_bytes)};
     if (!image) {
         return report_error(image.error());
     }
 
     log_content.info("loaded {} content files totaling {} bytes, digest {}",
-                     image->file_count(), image_bytes.size(),
+                     image->file_count(), s.image_bytes.size(),
                      refrain::data::to_hex(image->digest()));
 
     // Composition name shared by the startup publish and the runtime
     // mount: explicit `--content-composition`, else the sanitized
     // gamepack-derived default.
-    content_composition_name =
-        content_composition.empty()
-            ? "gamepack-" + sanitize_component(gamepack_spec->id)
-            : content_composition;
+    s.content_composition_name =
+        o.content_composition.empty()
+            ? "gamepack-" + sanitize_component(s.gamepack_spec->id)
+            : o.content_composition;
     return 0;
 }
 
@@ -1464,54 +1296,38 @@ void init_crash_reporter([[maybe_unused]] CLI::App &app,
 run_startup_content_bootstrap([[maybe_unused]] CLI::App &app,
                               [[maybe_unused]] cli_options &o,
                               [[maybe_unused]] startup_state &s) -> int {
-    [[maybe_unused]] auto &content_composition_name =
-        s.content_composition_name;
-    [[maybe_unused]] auto &content_gc_mode = o.content_gc_mode;
-    [[maybe_unused]] auto &content_inbox = o.content_inbox;
-    [[maybe_unused]] auto &content_store = o.content_store;
-    [[maybe_unused]] auto &effective_auto_scan = o.effective_auto_scan;
-    [[maybe_unused]] auto &force_auto_install = o.force_auto_install;
-    [[maybe_unused]] auto &gamepack = o.gamepack;
-    [[maybe_unused]] auto &gamepack_spec = s.gamepack_spec;
-    [[maybe_unused]] auto &gc_budget_ms = o.gc_budget_ms;
-    [[maybe_unused]] auto &gc_keep_days = o.gc_keep_days;
-    [[maybe_unused]] auto &install_policy = o.install_policy;
-    [[maybe_unused]] auto &lock_timeout_ms = o.lock_timeout_ms;
-    [[maybe_unused]] auto &mods = s.mods;
-    [[maybe_unused]] auto &mods_lock = o.mods_lock;
-    [[maybe_unused]] auto &no_auto_install = o.no_auto_install;
     // Startup content bootstrap, before the mod host loads anything.
     // `--content-store` opts in; without it this stage is a no-op. The inbox
     // scan/install/index/GC order and the failure policy live in
     // mod/startup_content.hpp. This runs on the `--dump-gamepack` path too so
     // CI can smoke-test the whole pipeline without a world boot.
-    if (!content_store.empty()) {
+    if (!o.content_store.empty()) {
         refrain::mod::startup_content_options content{};
-        content.store_root = content_store;
-        content.inbox_dir = content_inbox;
-        content.composition = content_composition_name;
-        // Layer order is the priority list. The gamepack `[mods].list`
+        content.store_root = o.content_store;
+        content.inbox_dir = o.content_inbox;
+        content.composition = s.content_composition_name;
+        // Layer order is the priority list. The gamepack `[&o, &s].list`
         // declaration order is authoritative (first entry = highest priority);
         // ids declared there without a content receipt (builtin mods) are
         // reported once and skipped by the startup index. `mods.lock` stays
         // id-sorted and its fingerprint is unchanged.
         content.base_priority = 1000;
-        content.layer_order.reserve(gamepack_spec->mods.size());
+        content.layer_order.reserve(s.gamepack_spec->mods.size());
         std::vector<refrain::mod::mod_ref> gamepack_pins{};
-        gamepack_pins.reserve(gamepack_spec->mods.size());
-        for (const auto &entry : gamepack_spec->mods) {
+        gamepack_pins.reserve(s.gamepack_spec->mods.size());
+        for (const auto &entry : s.gamepack_spec->mods) {
             content.layer_order.push_back(entry.ref.id);
             gamepack_pins.push_back(entry.ref);
         }
-        // Pin baseline is mods.lock; the gamepack [mods].list is an explicit
+        // Pin baseline is mods.lock; the gamepack [&o, &s].list is an explicit
         // override. With auto_scan disabled the lock is
         // deliberately never read: gamepack.toml is the sole source.
         std::optional<refrain::mod::mod_lock> baseline{};
-        if (effective_auto_scan) {
+        if (o.effective_auto_scan) {
             const auto lock_path{
-                mods_lock.empty()
-                    ? refrain::app::default_mods_lock_path(gamepack)
-                    : mods_lock};
+                o.mods_lock.empty()
+                    ? refrain::app::default_mods_lock_path(o.gamepack)
+                    : o.mods_lock};
             if (refrain::core::io::exists(lock_path)) {
                 auto stored{refrain::mod::read_mod_lock(lock_path)};
                 if (!stored) {
@@ -1545,14 +1361,14 @@ run_startup_content_bootstrap([[maybe_unused]] CLI::App &app,
         // opt-out that keeps scanned mods out of the composition also keeps
         // the startup bootstrap from installing them. `--auto-install` is the
         // explicit override for a run that wants the store maintained anyway.
-        content.auto_install =
-            force_auto_install || (effective_auto_scan && !no_auto_install);
+        content.auto_install = o.force_auto_install ||
+                               (o.effective_auto_scan && !o.no_auto_install);
         content.keep_installed = true;
-        content.policy = install_policy;
-        content.gc = *content_gc_mode;
-        content.gc_keep_days = gc_keep_days;
-        content.gc_budget_ms = gc_budget_ms;
-        content.lock_timeout_ms = lock_timeout_ms;
+        content.policy = o.install_policy;
+        content.gc = *o.content_gc_mode;
+        content.gc_keep_days = o.gc_keep_days;
+        content.gc_budget_ms = o.gc_budget_ms;
+        content.lock_timeout_ms = o.lock_timeout_ms;
         content.log = [](std::string_view line) { log_cli.info("{}", line); };
         auto content_report{refrain::mod::run_startup_content(content)};
         if (!content_report) {
@@ -1578,20 +1394,17 @@ run_startup_content_bootstrap([[maybe_unused]] CLI::App &app,
                                          [[maybe_unused]] cli_options &o,
                                          [[maybe_unused]] startup_state &s)
     -> std::optional<int> {
-    [[maybe_unused]] auto &dump_gamepack = o.dump_gamepack;
-    [[maybe_unused]] auto &gamepack_spec = s.gamepack_spec;
-    [[maybe_unused]] auto &services = s.services;
     // `--dump-gamepack` is a manifest-level inspection command: it prints the
     // gamepack's declared plan (`preview_composition`, no package reads), which
     // keeps the stable `startup-plan.txt` contract. The full catalog
     // composition above still validates the built-in image for the log line and
     // for later stages.
-    if (!dump_gamepack) {
+    if (!o.dump_gamepack) {
         return std::nullopt;
     }
     {
         auto preview{
-            refrain::mod::preview_composition(*gamepack_spec, services)};
+            refrain::mod::preview_composition(*s.gamepack_spec, s.services)};
         if (!preview) {
             return report_error(preview.error());
         }
@@ -1604,43 +1417,32 @@ run_startup_content_bootstrap([[maybe_unused]] CLI::App &app,
                                            [[maybe_unused]] cli_options &o,
                                            [[maybe_unused]] startup_state &s)
     -> int {
-    [[maybe_unused]] auto &content_store = o.content_store;
-    [[maybe_unused]] auto &effective_auto_scan = o.effective_auto_scan;
-    [[maybe_unused]] auto &gamepack = o.gamepack;
-    [[maybe_unused]] auto &gamepack_spec = s.gamepack_spec;
-    [[maybe_unused]] auto &image_bytes = s.image_bytes;
-    [[maybe_unused]] auto &installed_stores = s.installed_stores;
-    [[maybe_unused]] auto &mods = s.mods;
-    [[maybe_unused]] auto &mods_roots = o.mods_roots;
-    [[maybe_unused]] auto &plan = s.plan;
-    [[maybe_unused]] auto &required_services = o.required_services;
-    [[maybe_unused]] auto &services = s.services;
     // External mod catalog: the content store's install receipts. `--mods`
     // names additional store roots; explicit roots must be a store directory
     // (a typo must not silently resolve to an empty catalog). The
     // `--content-store` root is always included, so mods installed by the
     // startup bootstrap above are part of the composition.
-    installed_stores.reserve(mods_roots.size() + 1);
+    s.installed_stores.reserve(o.mods_roots.size() + 1);
     // Preflight: a gamepack that pins a mod this binary was not built with
     // fails here with the profile diagnostic instead of surfacing later as a
     // missing service key. `--dump-gamepack` is a manifest inspection command
     // and has already returned above, so it stays usable for foreign presets.
     {
         std::vector<std::string> pinned{};
-        pinned.reserve(gamepack_spec->mods.size());
-        for (const auto &entry : gamepack_spec->mods) {
+        pinned.reserve(s.gamepack_spec->mods.size());
+        for (const auto &entry : s.gamepack_spec->mods) {
             pinned.push_back(entry.ref.id);
         }
-        auto unbuilt{missing_composition_mods(pinned, installed_stores)};
+        auto unbuilt{missing_composition_mods(pinned, s.installed_stores)};
         if (!unbuilt.empty()) {
             return report_error(refrain::make_error(
                 refrain::error_code::not_found,
                 refrain::app::format_unbuilt_mod_error(
-                    fmt::format("gamepack '{}'", gamepack), unbuilt)));
+                    fmt::format("gamepack '{}'", o.gamepack), unbuilt)));
         }
     }
 
-    for (const auto &root : mods_roots) {
+    for (const auto &root : o.mods_roots) {
         if (!refrain::core::io::is_directory(root)) {
             fmt::println(stderr,
                          "refrain-server: mod store root '{}' is not a "
@@ -1649,7 +1451,7 @@ run_startup_content_bootstrap([[maybe_unused]] CLI::App &app,
             return 2;
         }
         const auto mods_dir{refrain::data::join_path(root, "mods")};
-        if (root != content_store &&
+        if (root != o.content_store &&
             !refrain::core::io::is_directory(mods_dir)) {
             fmt::println(stderr,
                          "refrain-server: mod store root '{}' has no 'mods' "
@@ -1657,31 +1459,31 @@ run_startup_content_bootstrap([[maybe_unused]] CLI::App &app,
                          root);
             return 2;
         }
-        installed_stores.push_back(root);
+        s.installed_stores.push_back(root);
     }
-    if (!content_store.empty() &&
-        std::find(installed_stores.begin(), installed_stores.end(),
-                  content_store) == installed_stores.end()) {
-        installed_stores.push_back(content_store);
+    if (!o.content_store.empty() &&
+        std::find(s.installed_stores.begin(), s.installed_stores.end(),
+                  o.content_store) == s.installed_stores.end()) {
+        s.installed_stores.push_back(o.content_store);
     }
     auto resolved_plan{refrain::app::resolve_server_mods(
-        *gamepack_spec, refrain::app::server_mods_options{
-                            .installed_stores = installed_stores,
-                            .builtin_image = image_bytes,
-                            .required_services = services,
-                            .auto_scan = effective_auto_scan,
-                            .discovery = {.require_mods_dir = false}})};
+        *s.gamepack_spec, refrain::app::server_mods_options{
+                              .installed_stores = s.installed_stores,
+                              .builtin_image = s.image_bytes,
+                              .required_services = s.services,
+                              .auto_scan = o.effective_auto_scan,
+                              .discovery = {.require_mods_dir = false}})};
     if (!resolved_plan) {
         return report_error(resolved_plan.error());
     }
-    plan = std::move(*resolved_plan);
-    plan->profile = refrain::version::mod_profile;
-    plan->build_id = refrain::version::mod_build_id;
+    s.plan = std::move(*resolved_plan);
+    s.plan->profile = refrain::version::mod_profile;
+    s.plan->build_id = refrain::version::mod_build_id;
     log_host.info("resolved gamepack {} {} with ABI {}, {} mods and {} "
                   "providers",
-                  plan->spec.id, plan->spec.version, plan->spec.abi,
-                  plan->load_order.size(), plan->providers.size());
-    for (const auto &mod : plan->load_order) {
+                  s.plan->spec.id, s.plan->spec.version, s.plan->spec.abi,
+                  s.plan->load_order.size(), s.plan->providers.size());
+    for (const auto &mod : s.plan->load_order) {
         log_host.info("planned mod {} {}", mod.id, mod.version);
     }
     return 0;
@@ -1691,17 +1493,13 @@ run_startup_content_bootstrap([[maybe_unused]] CLI::App &app,
                                              [[maybe_unused]] cli_options &o,
                                              [[maybe_unused]] startup_state &s)
     -> int {
-    [[maybe_unused]] auto &config_dir = o.config_dir;
-    [[maybe_unused]] auto &config_store = s.config_store;
-    [[maybe_unused]] auto &mods = s.mods;
-    [[maybe_unused]] auto &plan = s.plan;
-    const std::filesystem::path root{config_dir};
+    const std::filesystem::path root{o.config_dir};
     const auto mount_namespace = [&](std::string name,
                                      const std::filesystem::path &path) {
-        if (config_dir.empty()) {
+        if (o.config_dir.empty()) {
             return refrain::status_ok();
         }
-        return config_store.mount(
+        return s.config_store.mount(
             {.name = std::move(name), .path = path.string()});
     };
     if (auto status{mount_namespace("host", root / "refrain.toml")}; !status) {
@@ -1715,31 +1513,31 @@ run_startup_content_bootstrap([[maybe_unused]] CLI::App &app,
             return report_error(status.error());
         }
     }
-    for (const auto &provider : plan->providers) {
+    for (const auto &provider : s.plan->providers) {
         auto id{provider.provider};
         if (const auto at{id.find('@')}; at != std::string::npos) {
             id.resize(at);
         }
         const auto path{root / "providers" / (id + ".toml")};
         std::error_code error;
-        if (config_dir.empty() || !std::filesystem::exists(path, error)) {
+        if (o.config_dir.empty() || !std::filesystem::exists(path, error)) {
             continue;
         }
         if (auto status{mount_namespace("provider/" + id, path)}; !status) {
             return report_error(status.error());
         }
     }
-    for (const auto &selected : plan->mods) {
+    for (const auto &selected : s.plan->mods) {
         const auto path{root / "mods" / (selected.id + ".toml")};
         std::error_code error;
-        if (config_dir.empty() || !std::filesystem::exists(path, error)) {
+        if (o.config_dir.empty() || !std::filesystem::exists(path, error)) {
             continue;
         }
         if (auto status{mount_namespace("mod/" + selected.id, path)}; !status) {
             return report_error(status.error());
         }
     }
-    if (auto status{config_store.load_all()}; !status) {
+    if (auto status{s.config_store.load_all()}; !status) {
         return report_error(status.error());
     }
     return 0;
@@ -1748,17 +1546,15 @@ run_startup_content_bootstrap([[maybe_unused]] CLI::App &app,
 [[nodiscard]] auto import_properties([[maybe_unused]] CLI::App &app,
                                      [[maybe_unused]] cli_options &o,
                                      [[maybe_unused]] startup_state &s) -> int {
-    [[maybe_unused]] auto &config_store = s.config_store;
-    [[maybe_unused]] auto &import_properties_path = o.import_properties_path;
-    if (!import_properties_path.empty()) {
+    if (!o.import_properties_path.empty()) {
         auto text{refrain::core::io::read_text(
-            import_properties_path,
+            o.import_properties_path,
             {.max_bytes = 1ULL * 1024ULL * 1024ULL, .allow_symlink = false})};
         if (!text) {
             return report_error(text.error());
         }
         auto imported{refrain::server::apply_server_properties(
-            *text, config_store, refrain::core::config::layer::fallback,
+            *text, s.config_store, refrain::core::config::layer::fallback,
             false)};
         if (!imported) {
             return report_error(imported.error());
@@ -1767,7 +1563,7 @@ run_startup_content_bootstrap([[maybe_unused]] CLI::App &app,
             log_config.warn("ignoring unknown server.properties key '{}'", key);
         }
         log_config.info("imported {} properties from '{}'", imported->applied,
-                        import_properties_path);
+                        o.import_properties_path);
     }
     return 0;
 }
@@ -1776,26 +1572,8 @@ run_startup_content_bootstrap([[maybe_unused]] CLI::App &app,
                                               [[maybe_unused]] cli_options &o,
                                               [[maybe_unused]] startup_state &s)
     -> int {
-    [[maybe_unused]] auto &autosave_interval_ticks = o.autosave_interval_ticks;
-    [[maybe_unused]] auto &bind_host = o.bind_host;
-    [[maybe_unused]] auto &bind_port = o.bind_port;
-    [[maybe_unused]] auto &compact_garbage_percent = o.compact_garbage_percent;
-    [[maybe_unused]] auto &compact_interval_ticks = o.compact_interval_ticks;
-    [[maybe_unused]] auto &compact_min_bytes = o.compact_min_bytes;
-    [[maybe_unused]] auto &config_dir = o.config_dir;
-    [[maybe_unused]] auto &config_store = s.config_store;
-    [[maybe_unused]] auto &config_world_path = s.config_world_path;
-    [[maybe_unused]] auto &store_compact_interval_ticks =
-        o.store_compact_interval_ticks;
-    [[maybe_unused]] auto &watchdog_timeout_ms = o.watchdog_timeout_ms;
-    [[maybe_unused]] auto &world_zstd_level = o.world_zstd_level;
-    [[maybe_unused]] auto &zstd_far_level = o.zstd_far_level;
-    [[maybe_unused]] auto &zstd_mid_level = o.zstd_mid_level;
-    [[maybe_unused]] auto &zstd_mid_radius = o.zstd_mid_radius;
-    [[maybe_unused]] auto &zstd_near_level = o.zstd_near_level;
-    [[maybe_unused]] auto &zstd_near_radius = o.zstd_near_radius;
-    if (auto view{config_store.module("world")}) {
-        config_world_path = view->get_string("path", "");
+    if (auto view{s.config_store.module("world")}) {
+        s.config_world_path = view->get_string("path", "");
     }
     const auto override_int =
         [&](const char *option, std::string_view name_space,
@@ -1803,8 +1581,8 @@ run_startup_content_bootstrap([[maybe_unused]] CLI::App &app,
         if (app.get_option(option)->count() == 0) {
             return refrain::status_ok();
         }
-        return config_store.set_int64(name_space, key, value,
-                                      refrain::core::config::layer::override);
+        return s.config_store.set_int64(name_space, key, value,
+                                        refrain::core::config::layer::override);
     };
     const auto apply_override = [&](const char *option,
                                     std::string_view name_space,
@@ -1816,89 +1594,90 @@ run_startup_content_bootstrap([[maybe_unused]] CLI::App &app,
         return refrain::status_ok();
     };
     if (auto status{apply_override("--world-zstd-level", "storage",
-                                   "zstd_level", world_zstd_level)};
+                                   "zstd_level", o.world_zstd_level)};
         !status) {
         return report_error(status.error());
     }
     if (auto status{apply_override("--zstd-near-level", "storage",
-                                   "zstd_near_level", zstd_near_level)};
+                                   "zstd_near_level", o.zstd_near_level)};
         !status) {
         return report_error(status.error());
     }
     if (auto status{apply_override("--zstd-mid-level", "storage",
-                                   "zstd_mid_level", zstd_mid_level)};
+                                   "zstd_mid_level", o.zstd_mid_level)};
         !status) {
         return report_error(status.error());
     }
     if (auto status{apply_override("--zstd-far-level", "storage",
-                                   "zstd_far_level", zstd_far_level)};
+                                   "zstd_far_level", o.zstd_far_level)};
         !status) {
         return report_error(status.error());
     }
     if (auto status{apply_override("--zstd-near-radius", "storage",
-                                   "zstd_near_radius", zstd_near_radius)};
+                                   "zstd_near_radius", o.zstd_near_radius)};
         !status) {
         return report_error(status.error());
     }
     if (auto status{apply_override("--zstd-mid-radius", "storage",
-                                   "zstd_mid_radius", zstd_mid_radius)};
+                                   "zstd_mid_radius", o.zstd_mid_radius)};
         !status) {
         return report_error(status.error());
     }
     if (auto status{apply_override("--watchdog-timeout-ms", "runtime",
-                                   "watchdog_timeout_ms", watchdog_timeout_ms)};
+                                   "watchdog_timeout_ms",
+                                   o.watchdog_timeout_ms)};
         !status) {
         return report_error(status.error());
     }
     if (auto status{apply_override(
             "--autosave-interval-ticks", "storage", "autosave_interval_ticks",
-            static_cast<std::int64_t>(autosave_interval_ticks))};
+            static_cast<std::int64_t>(o.autosave_interval_ticks))};
         !status) {
         return report_error(status.error());
     }
     if (auto status{apply_override(
             "--compact-interval-ticks", "storage", "compact_interval_ticks",
-            static_cast<std::int64_t>(compact_interval_ticks))};
+            static_cast<std::int64_t>(o.compact_interval_ticks))};
         !status) {
         return report_error(status.error());
     }
     if (auto status{apply_override(
             "--store-compact-interval-ticks", "storage",
             "store_compact_interval_ticks",
-            static_cast<std::int64_t>(store_compact_interval_ticks))};
+            static_cast<std::int64_t>(o.store_compact_interval_ticks))};
         !status) {
         return report_error(status.error());
     }
     if (auto status{apply_override(
             "--compact-min-bytes", "storage", "compact_min_bytes",
-            static_cast<std::int64_t>(compact_min_bytes))};
+            static_cast<std::int64_t>(o.compact_min_bytes))};
         !status) {
         return report_error(status.error());
     }
     if (auto status{apply_override("--compact-garbage-percent", "storage",
                                    "compact_garbage_percent",
-                                   compact_garbage_percent)};
+                                   o.compact_garbage_percent)};
         !status) {
         return report_error(status.error());
     }
-    if (!bind_host.empty()) {
-        if (auto status{config_store.set_string(
-                "network", "bind_host", bind_host,
+    if (!o.bind_host.empty()) {
+        if (auto status{s.config_store.set_string(
+                "network", "bind_host", o.bind_host,
                 refrain::core::config::layer::override)};
             !status) {
             return report_error(status.error());
         }
     }
-    if (bind_port >= 0) {
-        if (auto status{
-                config_store.set_int64("network", "port", bind_port,
-                                       refrain::core::config::layer::override)};
+    if (o.bind_port >= 0) {
+        if (auto status{s.config_store.set_int64(
+                "network", "port", o.bind_port,
+                refrain::core::config::layer::override)};
             !status) {
             return report_error(status.error());
         }
     }
     log_config.info("loaded {} configuration namespaces from '{}'",
-                    config_store.names().size(), config_dir);
+                    s.config_store.names().size(), o.config_dir);
     return 0;
 }
 
@@ -1906,7 +1685,6 @@ run_startup_content_bootstrap([[maybe_unused]] CLI::App &app,
                                            [[maybe_unused]] cli_options &o,
                                            [[maybe_unused]] startup_state &s)
     -> int {
-    [[maybe_unused]] auto &config_store = s.config_store;
     // The distance limits are part of a contract: the network layer narrows
     // them to a byte width and the gameplay layer clamps a client request
     // between 2 and the configured value. Checking the effective values once
@@ -1914,7 +1692,7 @@ run_startup_content_bootstrap([[maybe_unused]] CLI::App &app,
     // merged, stops a bad configuration before any subsystem starts instead of
     // letting it reach that clamp. The network server repeats the check, so an
     // embedding that bypasses this host still fails closed.
-    if (auto network_view{config_store.module("network")}) {
+    if (auto network_view{s.config_store.module("network")}) {
         const auto enforce_distance =
             [&network_view](std::string_view key) -> refrain::status {
             if (!network_view->contains(key)) {
@@ -1943,65 +1721,57 @@ run_startup_content_bootstrap([[maybe_unused]] CLI::App &app,
 void resolve_world_path([[maybe_unused]] CLI::App &app,
                         [[maybe_unused]] cli_options &o,
                         [[maybe_unused]] startup_state &s) {
-    [[maybe_unused]] auto &config_world_path = s.config_world_path;
-    [[maybe_unused]] auto &resolved_world_path = s.resolved_world_path;
-    [[maybe_unused]] auto &world_path = o.world_path;
-    resolved_world_path = world_path.empty() ? config_world_path : world_path;
-    if (resolved_world_path.empty()) {
-        resolved_world_path = "world";
+    s.resolved_world_path =
+        o.world_path.empty() ? s.config_world_path : o.world_path;
+    if (s.resolved_world_path.empty()) {
+        s.resolved_world_path = "world";
     }
-    log_config.info("using world directory '{}'", resolved_world_path);
+    log_config.info("using world directory '{}'", s.resolved_world_path);
 }
 
 [[nodiscard]] auto activate_mod_host([[maybe_unused]] CLI::App &app,
                                      [[maybe_unused]] cli_options &o,
                                      [[maybe_unused]] startup_state &s) -> int {
-    [[maybe_unused]] auto &config_store = s.config_store;
-    [[maybe_unused]] auto &host_context = s.host_context;
-    [[maybe_unused]] auto &image_bytes = s.image_bytes;
-    [[maybe_unused]] auto &mods = s.mods;
-    [[maybe_unused]] auto &plan = s.plan;
-    [[maybe_unused]] auto &services = s.services;
-    mods.set_config(config_store);
+    s.mods.set_config(s.config_store);
     // The host runtime API is a sealed service: register the process-owned
     // provider before any mod factory runs. Mods may query it through the
     // frozen registry, but cannot provide or replace it.
     const refrain::mod::provider_api host_core_api{
         .vtable = &refrain::host::core_vtable(),
-        .self = &host_context,
+        .self = &s.host_context,
         .abi_major = REFRAIN_HOST_CORE_ABI_MAJOR,
     };
-    if (auto registered = mods.register_sealed_provider("refrain:host.core",
-                                                        host_core_api, "1.0.0");
+    if (auto registered = s.mods.register_sealed_provider(
+            "refrain:host.core", host_core_api, "1.0.0");
         !registered) {
         return report_fatal(registered.error());
     }
     const refrain::mod::provider_api host_platform_api{
         .vtable = &refrain::host::platform_vtable(),
-        .self = static_cast<refrain::host::platform_context *>(&host_context),
+        .self = static_cast<refrain::host::platform_context *>(&s.host_context),
         .abi_major = REFRAIN_HOST_PLATFORM_ABI_MAJOR,
     };
-    if (auto registered = mods.register_sealed_provider(
+    if (auto registered = s.mods.register_sealed_provider(
             "refrain:host.platform", host_platform_api, "1.0.0");
         !registered) {
         return report_fatal(registered.error());
     }
     const refrain::mod::provider_api host_kernel_api{
         .vtable = &refrain::host::kernel_vtable(),
-        .self = static_cast<refrain::host::kernel_context *>(&host_context),
+        .self = static_cast<refrain::host::kernel_context *>(&s.host_context),
         .abi_major = REFRAIN_HOST_KERNEL_ABI_MAJOR,
     };
-    if (auto registered = mods.register_sealed_provider(
+    if (auto registered = s.mods.register_sealed_provider(
             "refrain:host.kernel", host_kernel_api, "1.0.0");
         !registered) {
         return report_fatal(registered.error());
     }
     const refrain::mod::provider_api host_metadata_api{
         .vtable = &refrain::host::metadata_vtable(),
-        .self = &host_context,
+        .self = &s.host_context,
         .abi_major = REFRAIN_HOST_METADATA_ABI_MAJOR,
     };
-    if (auto registered = mods.register_sealed_provider(
+    if (auto registered = s.mods.register_sealed_provider(
             "refrain:host.metadata", host_metadata_api, "1.0.0");
         !registered) {
         return report_fatal(registered.error());
@@ -2010,24 +1780,24 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
                   "refrain:host.platform, refrain:host.kernel and "
                   "refrain:host.metadata");
     auto mods_loaded{
-        refrain::app::activate_server_mods(mods, *plan, image_bytes)};
+        refrain::app::activate_server_mods(s.mods, *s.plan, s.image_bytes)};
     if (!mods_loaded) {
         return report_error(mods_loaded.error());
     }
-    log_host.info("loaded {} mods", mods.mods().size());
-    for (const auto &mod : mods.mods()) {
+    log_host.info("loaded {} mods", s.mods.mods().size());
+    for (const auto &mod : s.mods.mods()) {
         log_host.info("loaded mod {} {} with ABI {}, {}{}", mod.id, mod.version,
                       mod.abi, mod.has_code ? "code" : "data only",
                       mod.provides_summary.empty()
                           ? std::string{}
                           : ", provides " + mod.provides_summary);
     }
-    s.composed.emplace(mods.services());
-    auto &composed = *s.composed;
-    if (auto mounted{composed.mount_external_mods(mods.mods())}; !mounted) {
+    s.composed.emplace(s.mods.services());
+    if (auto mounted{(*s.composed).mount_external_mods(s.mods.mods())};
+        !mounted) {
         return report_fatal(mounted.error());
     }
-    if (auto activated{composed.activate()}; !activated) {
+    if (auto activated{(*s.composed).activate()}; !activated) {
         return report_fatal(activated.error());
     }
     return 0;
@@ -2037,13 +1807,6 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
                                          [[maybe_unused]] cli_options &o,
                                          [[maybe_unused]] startup_state &s)
     -> int {
-    [[maybe_unused]] auto &content_composition_name =
-        s.content_composition_name;
-    [[maybe_unused]] auto &content_layers = s.content_layers;
-    [[maybe_unused]] auto &content_store = o.content_store;
-    [[maybe_unused]] auto &datapack_dirs = o.datapack_dirs;
-    [[maybe_unused]] auto &dev_dirs = o.dev_dirs;
-    [[maybe_unused]] auto &runtime_view = s.runtime_view;
     // --- runtime content mount ---------------------------------------------
     // Mount the composition published by the startup bootstrap as the
     // lowest-priority layer, then every `--datapack` directory in CLI order
@@ -2052,43 +1815,43 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
     // or semantically invalid content aborts startup. The builtin RFSI image
     // is deliberately not mounted here: its paths live under `mods/<id>/...`,
     // not at a datapack root.
-    if (!content_store.empty()) {
-        content_layers.push_back(refrain::data::content_source{
+    if (!o.content_store.empty()) {
+        s.content_layers.push_back(refrain::data::content_source{
             .kind = refrain::data::content_source_kind::composition,
-            .path = content_store,
-            .composition = content_composition_name,
+            .path = o.content_store,
+            .composition = s.content_composition_name,
         });
     }
-    std::vector<std::string> runtime_datapacks{datapack_dirs};
-    runtime_datapacks.insert(runtime_datapacks.end(), dev_dirs.begin(),
-                             dev_dirs.end());
+    std::vector<std::string> runtime_datapacks{o.datapack_dirs};
+    runtime_datapacks.insert(runtime_datapacks.end(), o.dev_dirs.begin(),
+                             o.dev_dirs.end());
     for (const auto &datapack_dir : runtime_datapacks) {
-        content_layers.push_back(refrain::data::content_source{
+        s.content_layers.push_back(refrain::data::content_source{
             .kind = refrain::data::content_source_kind::directory,
             .path = datapack_dir,
             .label = datapack_dir,
         });
     }
     auto built_view{refrain::data::content_view::build(
-        content_layers,
+        s.content_layers,
         refrain::data::content_view_build_options{.expected_pack_format = 0,
                                                   .parse_structures = true})};
     if (!built_view) {
         return report_fatal(built_view.error());
     }
-    runtime_view = std::make_shared<const refrain::data::content_view>(
+    s.runtime_view = std::make_shared<const refrain::data::content_view>(
         std::move(*built_view));
     constexpr std::size_t max_reported_diagnostics{5};
     const auto shown_warnings{
-        std::min(runtime_view->warnings().size(), max_reported_diagnostics)};
+        std::min(s.runtime_view->warnings().size(), max_reported_diagnostics)};
     for (std::size_t index{0}; index < shown_warnings; ++index) {
-        log_content.warn("{}", runtime_view->warnings()[index]);
+        log_content.warn("{}", s.runtime_view->warnings()[index]);
     }
-    if (runtime_view->warnings().size() > shown_warnings) {
+    if (s.runtime_view->warnings().size() > shown_warnings) {
         log_content.warn("{} more warnings were suppressed",
-                         runtime_view->warnings().size() - shown_warnings);
+                         s.runtime_view->warnings().size() - shown_warnings);
     }
-    if (runtime_view->empty()) {
+    if (s.runtime_view->empty()) {
         log_content.info("found no external content packages");
     } else {
         // The build fails closed on validation errors, so the merged view that
@@ -2097,8 +1860,8 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
         log_content.info(
             "loaded {} content layers and {} files with 0 errors and {} "
             "warnings",
-            runtime_view->layer_count(), runtime_view->file_count(),
-            runtime_view->warnings().size());
+            s.runtime_view->layer_count(), s.runtime_view->file_count(),
+            s.runtime_view->warnings().size());
     }
     return 0;
 }
@@ -2107,19 +1870,10 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
                                          [[maybe_unused]] cli_options &o,
                                          [[maybe_unused]] startup_state &s)
     -> int {
-    [[maybe_unused]] auto &content_store = o.content_store;
-    [[maybe_unused]] auto &effective_auto_scan = o.effective_auto_scan;
-    [[maybe_unused]] auto &force_auto_scan = o.force_auto_scan;
-    [[maybe_unused]] auto &gamepack = o.gamepack;
-    [[maybe_unused]] auto &installed_stores = s.installed_stores;
-    [[maybe_unused]] auto &mods = s.mods;
-    [[maybe_unused]] auto &mods_lock = o.mods_lock;
-    [[maybe_unused]] auto &plan = s.plan;
-    [[maybe_unused]] auto &update_lock = o.update_lock;
     // Runtime content and the mod host are live; auto_scan/mods.lock is the
     // last optional stage, so a gamepack with auto_scan disabled returns before
     // it (the lock is only meaningful for a scanned catalog).
-    if (!effective_auto_scan) {
+    if (!o.effective_auto_scan) {
         log_discovery.info("mod auto-discovery is disabled");
     } else {
         // --- mods.lock wiring ----------------------------------------------
@@ -2128,11 +1882,11 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
         // (`mod::resolve_composition`), so the resolved lock is authoritative
         // here. Drift is fatal by default (no silent composition change);
         // `--update-lock` opts into a rewrite.
-        const refrain::mod::mod_lock &lock{*plan};
+        const refrain::mod::mod_lock &lock{*s.plan};
 
         // An installed mod may deliberately override a built-in one; make the
         // shadowing visible in the log but keep the resolved lock.
-        for (const auto &selected : plan->load_order) {
+        for (const auto &selected : s.plan->load_order) {
             const auto shadows_builtin{std::any_of(
                 selected.shadowed.begin(), selected.shadowed.end(),
                 [](const refrain::mod::shadowed_mod &loser) {
@@ -2146,8 +1900,9 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
         }
 
         const auto lock_path{
-            mods_lock.empty() ? refrain::app::default_mods_lock_path(gamepack)
-                              : mods_lock};
+            o.mods_lock.empty()
+                ? refrain::app::default_mods_lock_path(o.gamepack)
+                : o.mods_lock};
         if (!refrain::core::io::exists(lock_path)) {
             auto written{refrain::mod::write_mod_lock(lock_path, lock)};
             if (!written) {
@@ -2173,7 +1928,7 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
                     }
                 }
                 auto unbuilt{
-                    missing_composition_mods(locked, installed_stores)};
+                    missing_composition_mods(locked, s.installed_stores)};
                 if (!unbuilt.empty()) {
                     return report_fatal(refrain::make_error(
                         refrain::error_code::not_found,
@@ -2183,12 +1938,12 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
                 }
             }
             auto verified{
-                refrain::mod::verify_mod_lock(*stored, plan->load_order)};
+                refrain::mod::verify_mod_lock(*stored, s.plan->load_order)};
             const bool drifted{!verified ||
                                stored->fingerprint() != lock.fingerprint()};
             if (!drifted) {
                 log_mods.info("verified lockfile {}", lock_path);
-            } else if (update_lock) {
+            } else if (o.update_lock) {
                 if (!verified) {
                     log_mods.warn("failed to verify lockfile {}: {}", lock_path,
                                   verified.error().message);
@@ -2207,12 +1962,12 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
                 // and the exact resolve-only command that refreshes it. The
                 // same resolution runs without opening a world or a port.
                 std::string refresh{
-                    fmt::format("refrain-server --gamepack '{}'", gamepack)};
-                if (force_auto_scan) {
+                    fmt::format("refrain-server --gamepack '{}'", o.gamepack)};
+                if (o.force_auto_scan) {
                     refresh += " --auto-scan";
                 }
-                for (const auto &root : installed_stores) {
-                    if (!content_store.empty() && root == content_store) {
+                for (const auto &root : s.installed_stores) {
+                    if (!o.content_store.empty() && root == o.content_store) {
                         refresh += fmt::format(" --content-store '{}'", root);
                     } else {
                         refresh += fmt::format(" --mods '{}'", root);
@@ -2258,13 +2013,6 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
 [[nodiscard]] auto ensure_game_data([[maybe_unused]] CLI::App &app,
                                     [[maybe_unused]] cli_options &o,
                                     [[maybe_unused]] startup_state &s) -> int {
-    [[maybe_unused]] auto &data_dir = o.data_dir;
-    [[maybe_unused]] auto &data_manifest_url = o.data_manifest_url;
-    [[maybe_unused]] auto &downloader = s.downloader;
-    [[maybe_unused]] auto &game_data = s.game_data;
-    [[maybe_unused]] auto &layout = o.layout;
-    [[maybe_unused]] auto &no_data_download = o.no_data_download;
-    [[maybe_unused]] auto &server_jar = o.server_jar;
     // --- first-run game data ------------------------------------------------
     // The datapack is not shipped with the server: after the EULA is accepted
     // the first start fetches the official server archive from Mojang, checks
@@ -2276,10 +2024,10 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
     // reports, the generation entry point of a source checkout regenerates them
     // from the operator's own archive; a new world otherwise fails here with
     // one message instead of failing halfway through generation.
-    if (!no_data_download) {
+    if (!o.no_data_download) {
         auto transport{refrain::net::make_curl_download_transport()};
         if (transport) {
-            downloader = std::move(*transport);
+            s.downloader = std::move(*transport);
         } else {
             log_cli.warn("HTTPS downloads are unavailable: {}",
                          transport.error().message);
@@ -2287,24 +2035,24 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
     }
     auto resolved_game_data{refrain::server::ensure_game_data(
         refrain::server::game_data_options{
-            .data_dir = data_dir,
-            .installed_content_root = layout->content_root,
-            .download_allowed = !no_data_download,
-            .manifest_url = data_manifest_url,
+            .data_dir = o.data_dir,
+            .installed_content_root = o.layout->content_root,
+            .download_allowed = !o.no_data_download,
+            .manifest_url = o.data_manifest_url,
             .working_directory = {},
             .generation =
                 refrain::server::game_data_generation_options{
-                    .script = layout->generation_script,
-                    .server_jar = server_jar,
-                    .tools = layout->tools_program},
+                    .script = o.layout->generation_script,
+                    .server_jar = o.server_jar,
+                    .tools = o.layout->tools_program},
             // A world that generates chunks and serves clients cannot run
             // without the tracked data; refuse before opening or creating one.
             .require_tracked_artifacts = true},
-        downloader.get())};
+        s.downloader.get())};
     if (!resolved_game_data) {
         return report_fatal(resolved_game_data.error());
     }
-    game_data = std::move(*resolved_game_data);
+    s.game_data = std::move(*resolved_game_data);
     return 0;
 }
 
@@ -2312,21 +2060,18 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
                                          [[maybe_unused]] cli_options &o,
                                          [[maybe_unused]] startup_state &s)
     -> int {
-    [[maybe_unused]] auto &config_dir = o.config_dir;
-    [[maybe_unused]] auto &created_config_files = s.created_config_files;
-    [[maybe_unused]] auto &import_properties_path = o.import_properties_path;
     // The generated configuration files make every default visible and
     // editable. They are written after the `--check` exit so inspection runs
     // leave the filesystem untouched; this run already uses the same values as
     // code defaults. `--import-properties` keeps them unwritten: the import is
     // a fallback layer below the operator's TOML files, and creating files with
     // the defaults above it would silently shadow the imported values.
-    if (!config_dir.empty() && import_properties_path.empty()) {
-        auto created{write_default_config_files(config_dir)};
+    if (!o.config_dir.empty() && o.import_properties_path.empty()) {
+        auto created{write_default_config_files(o.config_dir)};
         if (!created) {
             return report_fatal(created.error());
         }
-        created_config_files = std::move(*created);
+        s.created_config_files = std::move(*created);
     }
     return 0;
 }
@@ -2335,28 +2080,23 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
                                           [[maybe_unused]] cli_options &o,
                                           [[maybe_unused]] startup_state &s)
     -> int {
-    [[maybe_unused]] auto &resolved_world_path = s.resolved_world_path;
-    [[maybe_unused]] auto &seed_given = o.seed_given;
-    [[maybe_unused]] auto &seed_option = o.seed_option;
-    [[maybe_unused]] auto &seed_value = o.seed_value;
-    [[maybe_unused]] auto &world_created = s.world_created;
     // From here on the process owns a world: create it when the directory does
     // not hold one yet, then hand it to the runtime provider.
-    world_created = false;
-    if (!refrain::core::io::exists(resolved_world_path + "/meta.rfw")) {
-        seed_given = seed_option->count() > 0;
-        if (!seed_given) {
-            seed_value =
+    s.world_created = false;
+    if (!refrain::core::io::exists(s.resolved_world_path + "/meta.rfw")) {
+        o.seed_given = o.seed_option->count() > 0;
+        if (!o.seed_given) {
+            o.seed_value =
                 static_cast<std::int64_t>(std::random_device{}() & 0x7FFFFFFFU);
         }
-        auto created{refrain::world::create_world(resolved_world_path,
-                                                  seed_value, "world")};
+        auto created{refrain::world::create_world(s.resolved_world_path,
+                                                  o.seed_value, "world")};
         if (!created) {
             return report_fatal(created.error());
         }
-        world_created = true;
+        s.world_created = true;
         log_world.info("created world at '{}' with seed {}",
-                       resolved_world_path, seed_value);
+                       s.resolved_world_path, o.seed_value);
     }
     return 0;
 }
@@ -2365,11 +2105,8 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
                                             [[maybe_unused]] cli_options &o,
                                             [[maybe_unused]] startup_state &s)
     -> int {
-    [[maybe_unused]] auto &mods = s.mods;
-    [[maybe_unused]] auto &runtime = s.runtime;
-    [[maybe_unused]] auto &services = s.services;
     const auto runtime_provider{
-        mods.services().active_provider("refrain:runtime")};
+        s.mods.services().active_provider("refrain:runtime")};
     if (!runtime_provider) {
         return report_fatal(refrain::make_error(
             refrain::error_code::not_found,
@@ -2392,57 +2129,43 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
 void publish_runtime_inputs([[maybe_unused]] CLI::App &app,
                             [[maybe_unused]] cli_options &o,
                             [[maybe_unused]] startup_state &s) {
-    [[maybe_unused]] auto &content_layers = s.content_layers;
-    [[maybe_unused]] auto &effective_auto_scan = o.effective_auto_scan;
-    [[maybe_unused]] auto &game_data = s.game_data;
-    [[maybe_unused]] auto &installed_stores = s.installed_stores;
-    [[maybe_unused]] auto &runtime_view = s.runtime_view;
     // The frozen `refrain:runtime` contract has no game-data fields. The
     // first-party runtime provider runs in this process, so the resolved paths
     // are published for it here; an embedding that never publishes keeps the
     // runtime's checkout defaults.
-    refrain::server::publish_game_data_paths(*game_data);
+    refrain::server::publish_game_data_paths(*s.game_data);
     // A staged hot change re-resolves the installed catalog, so the runtime
     // must use the same roots and effective auto-scan policy this composition
     // was resolved with. The contract carries only the content store path
     // (the periodic GC target); the rest is handed over the same way.
     refrain::server::publish_mod_lifecycle_inputs(
         refrain::server::mod_lifecycle_inputs{
-            .store_roots = installed_stores,
-            .auto_scan = effective_auto_scan,
+            .store_roots = s.installed_stores,
+            .auto_scan = o.effective_auto_scan,
         });
     // The content view the server starts with and the re-openable layer list it
     // was built from. The runtime rebuilds the same stack for a hot content
     // reload and publishes each committed view for the tick.
     refrain::server::publish_content_reload_inputs(
         refrain::server::content_reload_inputs{
-            .sources = content_layers,
-            .initial = runtime_view,
+            .sources = s.content_layers,
+            .initial = s.runtime_view,
         });
 }
 
 void assemble_and_log_startup_summary([[maybe_unused]] CLI::App &app,
                                       [[maybe_unused]] cli_options &o,
                                       [[maybe_unused]] startup_state &s) {
-    [[maybe_unused]] auto &bind_host = o.bind_host;
-    [[maybe_unused]] auto &config_dir = o.config_dir;
-    [[maybe_unused]] auto &config_store = s.config_store;
-    [[maybe_unused]] auto &created_config_files = s.created_config_files;
-    [[maybe_unused]] auto &game_data = s.game_data;
-    [[maybe_unused]] auto &resolved_world_path = s.resolved_world_path;
-    [[maybe_unused]] auto &seed_value = o.seed_value;
-    [[maybe_unused]] auto &world_created = s.world_created;
-    [[maybe_unused]] auto &world_path = o.world_path;
     // Effective network values for the startup summary: the same views the
     // runtime reads, after the CLI overrides installed above.
     startup_summary summary{};
-    summary.world_path = resolved_world_path;
-    summary.world_created = world_created;
-    summary.seed = world_created ? seed_value : 0;
-    summary.config_dir = config_dir;
-    summary.created_config_files = created_config_files;
-    summary.game_data_detail = game_data->detail;
-    if (auto network_view{config_store.module("network")}) {
+    summary.world_path = s.resolved_world_path;
+    summary.world_created = s.world_created;
+    summary.seed = s.world_created ? o.seed_value : 0;
+    summary.config_dir = o.config_dir;
+    summary.created_config_files = s.created_config_files;
+    summary.game_data_detail = s.game_data->detail;
+    if (auto network_view{s.config_store.module("network")}) {
         summary.bind_host = network_view->get_string("bind_host", "0.0.0.0");
         summary.port = network_view->get_int64("port", 25565);
         summary.online_mode = network_view->get_bool("online_mode", true);
@@ -2458,73 +2181,46 @@ void assemble_and_log_startup_summary([[maybe_unused]] CLI::App &app,
                                         [[maybe_unused]] cli_options &o,
                                         [[maybe_unused]] startup_state &s)
     -> refrain::services::runtime::runtime_config {
-    [[maybe_unused]] auto &autosave_interval_ticks = o.autosave_interval_ticks;
-    [[maybe_unused]] auto &command_file = o.command_file;
-    [[maybe_unused]] auto &compact_garbage_percent = o.compact_garbage_percent;
-    [[maybe_unused]] auto &compact_interval_ticks = o.compact_interval_ticks;
-    [[maybe_unused]] auto &compact_min_bytes = o.compact_min_bytes;
-    [[maybe_unused]] auto &config_dir = o.config_dir;
-    [[maybe_unused]] auto &content_gc_interval_ticks =
-        o.content_gc_interval_ticks;
-    [[maybe_unused]] auto &content_gc_mode = o.content_gc_mode;
-    [[maybe_unused]] auto &content_store = o.content_store;
-    [[maybe_unused]] auto &gc_budget_ms = o.gc_budget_ms;
-    [[maybe_unused]] auto &gc_keep_days = o.gc_keep_days;
-    [[maybe_unused]] auto &hash_every = o.hash_every;
-    [[maybe_unused]] auto &resolved_world_path = s.resolved_world_path;
-    [[maybe_unused]] auto &run_ticks = o.run_ticks;
-    [[maybe_unused]] auto &runtime = s.runtime;
-    [[maybe_unused]] auto &script_file = o.script_file;
-    [[maybe_unused]] auto &services = s.services;
-    [[maybe_unused]] auto &store_compact_interval_ticks =
-        o.store_compact_interval_ticks;
-    [[maybe_unused]] auto &watchdog_timeout_ms = o.watchdog_timeout_ms;
-    [[maybe_unused]] auto &world_path = o.world_path;
-    [[maybe_unused]] auto &world_zstd_level = o.world_zstd_level;
-    [[maybe_unused]] auto &zstd_far_level = o.zstd_far_level;
-    [[maybe_unused]] auto &zstd_mid_level = o.zstd_mid_level;
-    [[maybe_unused]] auto &zstd_mid_radius = o.zstd_mid_radius;
-    [[maybe_unused]] auto &zstd_near_level = o.zstd_near_level;
-    [[maybe_unused]] auto &zstd_near_radius = o.zstd_near_radius;
     // Pure data assembly: every string is borrowed from the CLI locals above
     // and stays alive for the whole `run` call.
     auto runtime_config{refrain::services::runtime::make_runtime_config()};
-    runtime_config.world_path =
-        refrain::contracts::to_borrowed(std::string_view{resolved_world_path});
-    runtime_config.ticks = run_ticks;
+    runtime_config.world_path = refrain::contracts::to_borrowed(
+        std::string_view{s.resolved_world_path});
+    runtime_config.ticks = o.run_ticks;
     runtime_config.command_file =
-        refrain::contracts::to_borrowed(std::string_view{command_file});
+        refrain::contracts::to_borrowed(std::string_view{o.command_file});
     runtime_config.script_file =
-        refrain::contracts::to_borrowed(std::string_view{script_file});
-    runtime_config.hash_every = hash_every;
-    runtime_config.world_zstd_level = world_zstd_level;
-    runtime_config.zstd_near_level = zstd_near_level;
-    runtime_config.zstd_mid_level = zstd_mid_level;
-    runtime_config.zstd_far_level = zstd_far_level;
-    runtime_config.zstd_near_radius = zstd_near_radius;
-    runtime_config.zstd_mid_radius = zstd_mid_radius;
-    runtime_config.watchdog_timeout_ms = watchdog_timeout_ms;
-    runtime_config.autosave_interval_ticks = autosave_interval_ticks;
-    runtime_config.compact_interval_ticks = compact_interval_ticks;
-    runtime_config.compact_min_bytes = compact_min_bytes;
-    runtime_config.compact_garbage_percent = compact_garbage_percent;
-    runtime_config.store_compact_interval_ticks = store_compact_interval_ticks;
+        refrain::contracts::to_borrowed(std::string_view{o.script_file});
+    runtime_config.hash_every = o.hash_every;
+    runtime_config.world_zstd_level = o.world_zstd_level;
+    runtime_config.zstd_near_level = o.zstd_near_level;
+    runtime_config.zstd_mid_level = o.zstd_mid_level;
+    runtime_config.zstd_far_level = o.zstd_far_level;
+    runtime_config.zstd_near_radius = o.zstd_near_radius;
+    runtime_config.zstd_mid_radius = o.zstd_mid_radius;
+    runtime_config.watchdog_timeout_ms = o.watchdog_timeout_ms;
+    runtime_config.autosave_interval_ticks = o.autosave_interval_ticks;
+    runtime_config.compact_interval_ticks = o.compact_interval_ticks;
+    runtime_config.compact_min_bytes = o.compact_min_bytes;
+    runtime_config.compact_garbage_percent = o.compact_garbage_percent;
+    runtime_config.store_compact_interval_ticks =
+        o.store_compact_interval_ticks;
     runtime_config.content_store =
-        refrain::contracts::to_borrowed(std::string_view{content_store});
+        refrain::contracts::to_borrowed(std::string_view{o.content_store});
     runtime_config.content_gc_apply =
-        content_gc_mode ==
+        o.content_gc_mode ==
         refrain::mod::startup_content_options::gc_mode::apply;
-    runtime_config.content_gc_keep_days = gc_keep_days;
-    runtime_config.content_gc_budget_ms = gc_budget_ms;
+    runtime_config.content_gc_keep_days = o.gc_keep_days;
+    runtime_config.content_gc_budget_ms = o.gc_budget_ms;
     runtime_config.content_gc_interval_ticks =
-        content_gc_mode == refrain::mod::startup_content_options::gc_mode::off
+        o.content_gc_mode == refrain::mod::startup_content_options::gc_mode::off
             ? 0
-            : content_gc_interval_ticks;
+            : o.content_gc_interval_ticks;
     // The runtime reads the mod management policy and the hot lifecycle gates
     // from the host configuration directory; the directory itself stays
     // host-owned and is only borrowed for the duration of `run`.
     runtime_config.config_dir =
-        refrain::contracts::to_borrowed(std::string_view{config_dir});
+        refrain::contracts::to_borrowed(std::string_view{o.config_dir});
     return runtime_config;
 }
 
@@ -2532,7 +2228,6 @@ void assemble_and_log_startup_summary([[maybe_unused]] CLI::App &app,
     [[maybe_unused]] CLI::App &app, [[maybe_unused]] cli_options &o,
     [[maybe_unused]] startup_state &s,
     const refrain::services::runtime::runtime_config &runtime_config) -> int {
-    [[maybe_unused]] auto &runtime = s.runtime;
     auto exit_code{s.runtime->run(runtime_config)};
     if (!exit_code) {
         return report_fatal(refrain::make_error(

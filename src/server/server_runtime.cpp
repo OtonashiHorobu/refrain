@@ -314,28 +314,6 @@ struct runtime_context {
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) -> int {
-    [[maybe_unused]] auto &autosave_interval = rt.autosave_interval;
-    [[maybe_unused]] auto &compact_garbage_percent = rt.compact_garbage_percent;
-    [[maybe_unused]] auto &compact_interval = rt.compact_interval;
-    [[maybe_unused]] auto &compact_min_bytes = rt.compact_min_bytes;
-    [[maybe_unused]] auto &effective = rt.effective;
-    [[maybe_unused]] auto &level_name = rt.level_name;
-    [[maybe_unused]] auto &maintenance = rt.maintenance;
-    [[maybe_unused]] auto &management_settings = rt.management_settings;
-    [[maybe_unused]] auto &max_players = rt.max_players;
-    [[maybe_unused]] auto &online_mode = rt.online_mode;
-    [[maybe_unused]] auto &players = *rt.players;
-    [[maybe_unused]] auto &simulation_distance = rt.simulation_distance;
-    [[maybe_unused]] auto &store_compact_interval = rt.store_compact_interval;
-    [[maybe_unused]] auto &view_distance = rt.view_distance;
-    [[maybe_unused]] auto &watchdog = rt.watchdog;
-    [[maybe_unused]] auto &watchdog_timeout = rt.watchdog_timeout;
-    [[maybe_unused]] auto &zstd_far_level = rt.zstd_far_level;
-    [[maybe_unused]] auto &zstd_level = rt.zstd_level;
-    [[maybe_unused]] auto &zstd_mid_level = rt.zstd_mid_level;
-    [[maybe_unused]] auto &zstd_mid_radius = rt.zstd_mid_radius;
-    [[maybe_unused]] auto &zstd_near_level = rt.zstd_near_level;
-    [[maybe_unused]] auto &zstd_near_radius = rt.zstd_near_radius;
     if (options.world_path.empty()) {
         return report_error(refrain::make_error(
             refrain::error_code::invalid_argument,
@@ -349,7 +327,7 @@ struct runtime_context {
     if (!loaded_management_settings) {
         return report_error(loaded_management_settings.error());
     }
-    management_settings = std::move(*loaded_management_settings);
+    rt.management_settings = std::move(*loaded_management_settings);
     // The world is opened below; upgrade a save recorded with an older data
     // version first, or refuse it when no migration provider is active. A
     // current world is untouched by this call.
@@ -363,67 +341,67 @@ struct runtime_context {
         return report_error(prepared.error());
     }
 
-    level_name = options.world.get_string("level_name", "world");
-    view_distance = static_cast<std::int32_t>(
+    rt.level_name = options.world.get_string("level_name", "world");
+    rt.view_distance = static_cast<std::int32_t>(
         options.network.get_int64("view_distance", 10));
-    simulation_distance = static_cast<std::int32_t>(
+    rt.simulation_distance = static_cast<std::int32_t>(
         options.network.get_int64("simulation_distance", 10));
-    max_players = options.network.get_int64("status.max_players", 20);
-    online_mode = options.network.get_bool("online_mode", true);
+    rt.max_players = options.network.get_int64("status.max_players", 20);
+    rt.online_mode = options.network.get_bool("online_mode", true);
     log_config.info(
         "configured level name '{}', view distance {}, simulation distance {}, "
         "{} max players, online mode {}",
-        level_name, view_distance, simulation_distance, max_players,
-        online_mode);
-    zstd_level = static_cast<int>(
+        rt.level_name, rt.view_distance, rt.simulation_distance, rt.max_players,
+        rt.online_mode);
+    rt.zstd_level = static_cast<int>(
         options.storage.get_int64("zstd_level", options.world_zstd_level));
-    zstd_near_level = static_cast<int>(
+    rt.zstd_near_level = static_cast<int>(
         options.storage.get_int64("zstd_near_level", options.zstd_near_level));
-    zstd_mid_level = static_cast<int>(
+    rt.zstd_mid_level = static_cast<int>(
         options.storage.get_int64("zstd_mid_level", options.zstd_mid_level));
-    zstd_far_level = static_cast<int>(
+    rt.zstd_far_level = static_cast<int>(
         options.storage.get_int64("zstd_far_level", options.zstd_far_level));
-    zstd_near_radius = static_cast<std::int32_t>(options.storage.get_int64(
+    rt.zstd_near_radius = static_cast<std::int32_t>(options.storage.get_int64(
         "zstd_near_radius", options.zstd_near_radius));
-    zstd_mid_radius = static_cast<std::int32_t>(
+    rt.zstd_mid_radius = static_cast<std::int32_t>(
         options.storage.get_int64("zstd_mid_radius", options.zstd_mid_radius));
-    autosave_interval = static_cast<std::uint64_t>(options.storage.get_int64(
+    rt.autosave_interval = static_cast<std::uint64_t>(options.storage.get_int64(
         "autosave_interval_ticks",
         static_cast<std::int64_t>(options.autosave_interval_ticks)));
-    compact_interval = static_cast<std::uint64_t>(options.storage.get_int64(
+    rt.compact_interval = static_cast<std::uint64_t>(options.storage.get_int64(
         "compact_interval_ticks",
         static_cast<std::int64_t>(options.compact_interval_ticks)));
-    store_compact_interval =
+    rt.store_compact_interval =
         static_cast<std::uint64_t>(options.storage.get_int64(
             "store_compact_interval_ticks",
             static_cast<std::int64_t>(options.store_compact_interval_ticks)));
-    compact_min_bytes = static_cast<std::uint64_t>(options.storage.get_int64(
+    rt.compact_min_bytes = static_cast<std::uint64_t>(options.storage.get_int64(
         "compact_min_bytes",
         static_cast<std::int64_t>(options.compact_min_bytes)));
-    compact_garbage_percent =
+    rt.compact_garbage_percent =
         static_cast<std::uint32_t>(options.storage.get_int64(
             "compact_garbage_percent", options.compact_garbage_percent));
-    watchdog_timeout = static_cast<std::uint32_t>(options.runtime.get_int64(
+    rt.watchdog_timeout = static_cast<std::uint32_t>(options.runtime.get_int64(
         "watchdog_timeout_ms", options.watchdog_timeout_ms));
     log_config.info(
         "using zstd level {}, watchdog timeout {}ms, autosave every {} ticks",
-        zstd_level, watchdog_timeout, autosave_interval);
+        rt.zstd_level, rt.watchdog_timeout, rt.autosave_interval);
 
     // Keep the maintenance worker's option view consistent with the resolved
     // configuration values.
-    effective = options;
-    effective.world_zstd_level = zstd_level;
-    effective.zstd_near_level = zstd_near_level;
-    effective.zstd_mid_level = zstd_mid_level;
-    effective.zstd_far_level = zstd_far_level;
-    effective.zstd_near_radius = zstd_near_radius;
-    effective.zstd_mid_radius = zstd_mid_radius;
-    effective.watchdog_timeout_ms = watchdog_timeout;
-    effective.autosave_interval_ticks = autosave_interval;
-    effective.compact_interval_ticks = compact_interval;
-    effective.store_compact_interval_ticks = store_compact_interval;
-    effective.compact_min_bytes = compact_min_bytes;
-    effective.compact_garbage_percent = compact_garbage_percent;
+    rt.effective = options;
+    rt.effective.world_zstd_level = rt.zstd_level;
+    rt.effective.zstd_near_level = rt.zstd_near_level;
+    rt.effective.zstd_mid_level = rt.zstd_mid_level;
+    rt.effective.zstd_far_level = rt.zstd_far_level;
+    rt.effective.zstd_near_radius = rt.zstd_near_radius;
+    rt.effective.zstd_mid_radius = rt.zstd_mid_radius;
+    rt.effective.watchdog_timeout_ms = rt.watchdog_timeout;
+    rt.effective.autosave_interval_ticks = rt.autosave_interval;
+    rt.effective.compact_interval_ticks = rt.compact_interval;
+    rt.effective.store_compact_interval_ticks = rt.store_compact_interval;
+    rt.effective.compact_min_bytes = rt.compact_min_bytes;
+    rt.effective.compact_garbage_percent = rt.compact_garbage_percent;
     return 0;
 }
 
@@ -432,57 +410,47 @@ open_world_and_tables([[maybe_unused]] runtime_context &rt,
                       [[maybe_unused]] const server_run_options &options,
                       [[maybe_unused]] const server_service_handles &services,
                       [[maybe_unused]] world_port &world) -> int {
-    [[maybe_unused]] auto &block_mining = rt.block_mining;
-    [[maybe_unused]] auto &data_root = rt.data_root;
-    [[maybe_unused]] auto &datapack_root = rt.datapack_root;
-    [[maybe_unused]] auto &item_tools = rt.item_tools;
-    [[maybe_unused]] auto &mining = rt.mining;
-    [[maybe_unused]] auto &protocol_registry_path = rt.protocol_registry_path;
-    [[maybe_unused]] auto &state = rt.state;
-    [[maybe_unused]] auto &table_bytes = rt.table_bytes;
-    [[maybe_unused]] auto &tables = rt.tables;
-    [[maybe_unused]] auto &tables_path = rt.tables_path;
-    [[maybe_unused]] auto &templates_root = rt.templates_root;
     if (auto opened{world.open(options.world_path)}; !opened) {
         return report_error(opened.error());
     }
     // Resolved game data paths. The defaults keep a checkout usable for tests
     // and embedders that only set `world_path`; the composition root passes the
     // paths the first-run data directory actually resolved.
-    data_root = options.data_dir.empty() ? std::string{"content/vanilla/26.3"}
-                                         : options.data_dir;
-    datapack_root = options.datapack_root.empty() ? data_root + "/data"
-                                                  : options.datapack_root;
-    templates_root = options.templates_root.empty()
-                         ? datapack_root + "/../templates"
-                         : options.templates_root;
-    tables_path = options.tables_path.empty() ? data_root + "/tables.rvtb"
-                                              : options.tables_path;
-    protocol_registry_path = options.protocol_registry_path.empty()
-                                 ? data_root + "/protocol_registry.json"
-                                 : options.protocol_registry_path;
+    rt.data_root = options.data_dir.empty()
+                       ? std::string{"content/vanilla/26.3"}
+                       : options.data_dir;
+    rt.datapack_root = options.datapack_root.empty() ? rt.data_root + "/data"
+                                                     : options.datapack_root;
+    rt.templates_root = options.templates_root.empty()
+                            ? rt.datapack_root + "/../templates"
+                            : options.templates_root;
+    rt.tables_path = options.tables_path.empty() ? rt.data_root + "/tables.rvtb"
+                                                 : options.tables_path;
+    rt.protocol_registry_path = options.protocol_registry_path.empty()
+                                    ? rt.data_root + "/protocol_registry.json"
+                                    : options.protocol_registry_path;
     // The content tables are read before the first column loads: the light
     // engine derives every stored light array from them, so a table installed
     // after the spawn area was lit would leave those columns on the fallback.
-    auto read_tables{refrain::core::io::read_file(tables_path)};
+    auto read_tables{refrain::core::io::read_file(rt.tables_path)};
     if (!read_tables) {
         log_net.warn("vanilla tables are unavailable: {}",
                      read_tables.error().message);
     } else {
-        table_bytes = std::move(*read_tables);
-        auto opened{refrain::data::vanilla_tables::open(table_bytes)};
+        rt.table_bytes = std::move(*read_tables);
+        auto opened{refrain::data::vanilla_tables::open(rt.table_bytes)};
         if (!opened) {
             log_net.warn("vanilla tables are invalid: {}",
                          opened.error().message);
         } else {
-            tables = std::move(*opened);
+            rt.tables = std::move(*opened);
         }
     }
-    if (tables) {
-        world.set_item_table(refrain::sim::item_table::from_tables(*tables));
+    if (rt.tables) {
+        world.set_item_table(refrain::sim::item_table::from_tables(*rt.tables));
         if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
             auto light_table{
-                refrain::sim::block_light_table::from_tables(*tables)};
+                refrain::sim::block_light_table::from_tables(*rt.tables)};
             if (light_table.empty()) {
                 log_world.warn(
                     "vanilla tables carry no block light data: every block "
@@ -494,15 +462,16 @@ open_world_and_tables([[maybe_unused]] runtime_context &rt,
     // Block breaking reads the mining and tool records of the same content
     // container: the destroy time and tool rules of every block, and the
     // family, harvest level and durability of every tool item.
-    if (tables) {
-        block_mining = refrain::data::block_mining_table::from_tables(*tables);
-        item_tools = refrain::data::item_tool_table::from_tables(*tables);
-        if (block_mining->empty()) {
+    if (rt.tables) {
+        rt.block_mining =
+            refrain::data::block_mining_table::from_tables(*rt.tables);
+        rt.item_tools = refrain::data::item_tool_table::from_tables(*rt.tables);
+        if (rt.block_mining->empty()) {
             log_world.warn(
                 "vanilla tables carry no block mining data: survival cannot "
                 "break any block");
         }
-        if (item_tools->empty()) {
+        if (rt.item_tools->empty()) {
             log_world.warn(
                 "vanilla tables carry no tool data: every item mines at the "
                 "bare-hand speed");
@@ -516,35 +485,21 @@ open_world_and_tables([[maybe_unused]] runtime_context &rt,
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) -> int {
-    [[maybe_unused]] auto &boot_projection = rt.boot_projection;
-    [[maybe_unused]] auto &chunks = rt.chunks;
-    [[maybe_unused]] auto &data_root = rt.data_root;
-    [[maybe_unused]] auto &datapack_root = rt.datapack_root;
-    [[maybe_unused]] auto &initial_mode = rt.initial_mode;
-    [[maybe_unused]] auto &listener = rt.listener;
-    [[maybe_unused]] auto &projection = rt.projection;
-    [[maybe_unused]] auto &templates_root = rt.templates_root;
-    [[maybe_unused]] auto &zstd_far_level = rt.zstd_far_level;
-    [[maybe_unused]] auto &zstd_level = rt.zstd_level;
-    [[maybe_unused]] auto &zstd_mid_level = rt.zstd_mid_level;
-    [[maybe_unused]] auto &zstd_mid_radius = rt.zstd_mid_radius;
-    [[maybe_unused]] auto &zstd_near_level = rt.zstd_near_level;
-    [[maybe_unused]] auto &zstd_near_radius = rt.zstd_near_radius;
     auto loaded_boot_projection{world.level()};
     if (!loaded_boot_projection) {
         return report_error(loaded_boot_projection.error());
     }
-    boot_projection = std::move(*loaded_boot_projection);
-    if (!boot_projection->has_chunks) {
+    rt.boot_projection = std::move(*loaded_boot_projection);
+    if (!rt.boot_projection->has_chunks) {
         // The store holds no chunk yet, so this is a fresh world: fill the
         // spawn area before the listener accepts joins.
-        const auto seed{boot_projection->level.seed};
+        const auto seed{rt.boot_projection->level.seed};
         const auto spawn{refrain::world::chunk_pos{0, 0}};
         auto generated{refrain::server::generate_spawn_area(
             world,
             refrain::server::world_bootstrap_config{
-                .data_root = datapack_root,
-                .templates_root = templates_root,
+                .data_root = rt.datapack_root,
+                .templates_root = rt.templates_root,
                 .seed = seed,
                 .radius = 3,
             },
@@ -558,9 +513,9 @@ open_world_and_tables([[maybe_unused]] runtime_context &rt,
     // a fixed worker pool, so walking past the spawn area keeps streaming
     // terrain. The credit level adapts until an operator pins it.
     refrain::server::chunk_generation::config generation_config{
-        .data_root = datapack_root,
-        .templates_root = templates_root,
-        .seed = boot_projection->level.seed,
+        .data_root = rt.datapack_root,
+        .templates_root = rt.templates_root,
+        .seed = rt.boot_projection->level.seed,
     };
     generation_config.admission.min_credits =
         static_cast<std::size_t>(std::max<std::int64_t>(
@@ -568,19 +523,19 @@ open_world_and_tables([[maybe_unused]] runtime_context &rt,
     generation_config.admission.max_credits =
         static_cast<std::size_t>(std::max<std::int64_t>(
             options.runtime.get_int64("generation_max_credits", 8), 1));
-    if (auto started{chunks.start_generation(generation_config)}; !started) {
+    if (auto started{rt.chunks.start_generation(generation_config)}; !started) {
         log_world.warn("chunk generation is unavailable: {}",
                        started.error().message);
     }
-    if (auto configured{world.set_zstd_level(zstd_level)}; !configured) {
+    if (auto configured{world.set_zstd_level(rt.zstd_level)}; !configured) {
         return report_error(configured.error());
     }
     if (auto configured{world.set_zstd_policy(
-            refrain::sim::zstd_policy{.near_level = zstd_near_level,
-                                      .mid_level = zstd_mid_level,
-                                      .far_level = zstd_far_level,
-                                      .near_radius = zstd_near_radius,
-                                      .mid_radius = zstd_mid_radius})};
+            refrain::sim::zstd_policy{.near_level = rt.zstd_near_level,
+                                      .mid_level = rt.zstd_mid_level,
+                                      .far_level = rt.zstd_far_level,
+                                      .near_radius = rt.zstd_near_radius,
+                                      .mid_radius = rt.zstd_mid_radius})};
         !configured) {
         return report_error(configured.error());
     }
@@ -588,15 +543,16 @@ open_world_and_tables([[maybe_unused]] runtime_context &rt,
     if (!loaded_projection) {
         return report_error(loaded_projection.error());
     }
-    projection = std::move(*loaded_projection);
+    rt.projection = std::move(*loaded_projection);
     log_world.info("opened world '{}' with data version {} and seed {}",
-                   options.world_path, projection->level.data_version,
-                   projection->level.seed);
-    initial_mode =
-        projection->level.game_mode >= 0 && projection->level.game_mode <= 3
-            ? static_cast<refrain::net::game_mode>(projection->level.game_mode)
-            : refrain::net::game_mode::creative;
-    world.seed(static_cast<std::uint64_t>(projection->level.seed));
+                   options.world_path, rt.projection->level.data_version,
+                   rt.projection->level.seed);
+    rt.initial_mode = rt.projection->level.game_mode >= 0 &&
+                              rt.projection->level.game_mode <= 3
+                          ? static_cast<refrain::net::game_mode>(
+                                rt.projection->level.game_mode)
+                          : refrain::net::game_mode::creative;
+    world.seed(static_cast<std::uint64_t>(rt.projection->level.seed));
     return 0;
 }
 
@@ -605,37 +561,27 @@ open_world_and_tables([[maybe_unused]] runtime_context &rt,
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) -> int {
-    [[maybe_unused]] auto &commands = *rt.commands;
-    [[maybe_unused]] auto &console = *rt.console;
-    [[maybe_unused]] auto &initial_mode = rt.initial_mode;
-    [[maybe_unused]] auto &level_name = rt.level_name;
-    [[maybe_unused]] auto &listener = rt.listener;
-    [[maybe_unused]] auto &projection = rt.projection;
-    [[maybe_unused]] auto &spawn_x = rt.spawn_x;
-    [[maybe_unused]] auto &spawn_y = rt.spawn_y;
-    [[maybe_unused]] auto &spawn_z = rt.spawn_z;
-    [[maybe_unused]] auto &state = rt.state;
     // Survival and physics state live in the simulation. The level record is
     // the authority for the spawn point, difficulty and hardcore flag; a
     // provider-owned simulation has no in-process world to configure and
     // keeps them itself.
-    spawn_x = static_cast<double>(projection->level.spawn_x) + 0.5;
-    spawn_y = static_cast<double>(projection->level.spawn_y);
-    spawn_z = static_cast<double>(projection->level.spawn_z) + 0.5;
+    rt.spawn_x = static_cast<double>(rt.projection->level.spawn_x) + 0.5;
+    rt.spawn_y = static_cast<double>(rt.projection->level.spawn_y);
+    rt.spawn_z = static_cast<double>(rt.projection->level.spawn_z) + 0.5;
     if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
         sim_level->set_spawn_point(refrain::sim::world::spawn_point{
-            .x = spawn_x,
-            .y = spawn_y,
-            .z = spawn_z,
+            .x = rt.spawn_x,
+            .y = rt.spawn_y,
+            .z = rt.spawn_z,
             .yaw = 0.0F,
             .pitch = 0.0F,
         });
         sim_level->set_difficulty(
-            projection->level.difficulty >= 0 &&
-                    projection->level.difficulty <= 3
-                ? static_cast<std::uint32_t>(projection->level.difficulty)
+            rt.projection->level.difficulty >= 0 &&
+                    rt.projection->level.difficulty <= 3
+                ? static_cast<std::uint32_t>(rt.projection->level.difficulty)
                 : 2U);
-        sim_level->set_hardcore(projection->level.hardcore);
+        sim_level->set_hardcore(rt.projection->level.hardcore);
     }
     // The console and replay scripts drive one synthetic player; it is created
     // before the listener starts, so it is always the first player by entity id
@@ -644,11 +590,11 @@ open_world_and_tables([[maybe_unused]] runtime_context &rt,
         world.add_player(refrain::sim::player_table::registration{
             .connection = refrain::sim::synthetic_connection,
             .name = std::string{"@console"},
-            .world = std::string{level_name},
-            .x = static_cast<double>(projection->level.spawn_x) + 0.5,
-            .y = static_cast<double>(projection->level.spawn_y),
-            .z = static_cast<double>(projection->level.spawn_z) + 0.5,
-            .game_mode = static_cast<std::uint32_t>(initial_mode),
+            .world = std::string{rt.level_name},
+            .x = static_cast<double>(rt.projection->level.spawn_x) + 0.5,
+            .y = static_cast<double>(rt.projection->level.spawn_y),
+            .z = static_cast<double>(rt.projection->level.spawn_z) + 0.5,
+            .game_mode = static_cast<std::uint32_t>(rt.initial_mode),
         })};
     if (!console_player) {
         return report_error(console_player.error());
@@ -660,19 +606,16 @@ void seed_spawn_tickets([[maybe_unused]] runtime_context &rt,
                         [[maybe_unused]] const server_run_options &options,
                         [[maybe_unused]] const server_service_handles &services,
                         [[maybe_unused]] world_port &world) {
-    [[maybe_unused]] auto &chunks = rt.chunks;
-    [[maybe_unused]] auto &projection = rt.projection;
-    [[maybe_unused]] auto &spawn_x = rt.spawn_x;
-    [[maybe_unused]] auto &spawn_z = rt.spawn_z;
     // Ticket seeding: the spawn column plus its 3x3 neighbourhood. The
     // tick loop keeps them loaded; a missing chunk in a sparse imported world
     // is a warning, not a fatal startup error.
     const auto spawn_chunk{refrain::sim::chunk_pos{
-        projection->level.spawn_x >= 0 ? projection->level.spawn_x / 16
-                                       : (projection->level.spawn_x - 15) / 16,
-        projection->level.spawn_z >= 0
-            ? projection->level.spawn_z / 16
-            : (projection->level.spawn_z - 15) / 16}};
+        rt.projection->level.spawn_x >= 0
+            ? rt.projection->level.spawn_x / 16
+            : (rt.projection->level.spawn_x - 15) / 16,
+        rt.projection->level.spawn_z >= 0
+            ? rt.projection->level.spawn_z / 16
+            : (rt.projection->level.spawn_z - 15) / 16}};
     for (std::int32_t dx{-1}; dx <= 1; ++dx) {
         for (std::int32_t dz{-1}; dz <= 1; ++dz) {
             const refrain::sim::chunk_pos pos{spawn_chunk.x + dx,
@@ -701,15 +644,13 @@ void load_registries([[maybe_unused]] runtime_context &rt,
                      [[maybe_unused]] const server_run_options &options,
                      [[maybe_unused]] const server_service_handles &services,
                      [[maybe_unused]] world_port &world) {
-    [[maybe_unused]] auto &protocol_registry_path = rt.protocol_registry_path;
-    [[maybe_unused]] auto &registries = rt.registries;
     auto loaded_registries{
-        refrain::net::registry_catalog::load(protocol_registry_path)};
+        refrain::net::registry_catalog::load(rt.protocol_registry_path)};
     if (!loaded_registries) {
         log_net.warn("registry catalog is unavailable: {}",
                      loaded_registries.error().message);
     } else {
-        registries = std::move(*loaded_registries);
+        rt.registries = std::move(*loaded_registries);
     }
 }
 
@@ -718,10 +659,6 @@ void initialize_mod_lifecycle(
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) {
-    [[maybe_unused]] auto &effective = rt.effective;
-    [[maybe_unused]] auto &lifecycle_unavailable_reason =
-        rt.lifecycle_unavailable_reason;
-    [[maybe_unused]] auto &mod_lifecycle_service = rt.mod_lifecycle_service;
     // Hot mod lifecycle: the one service allowed to stage a change of the
     // running composition. It is built from the host the composition root
     // loaded and the catalog inputs that root resolved (content-store roots
@@ -731,11 +668,11 @@ void initialize_mod_lifecycle(
     // loop below and performs no package or store IO.
     const auto lifecycle_inputs{refrain::server::take_mod_lifecycle_inputs()};
     if (options.mod_host == nullptr) {
-        lifecycle_unavailable_reason =
+        rt.lifecycle_unavailable_reason =
             "the runtime was started without a loaded mod host, so the "
             "running composition cannot be changed";
     } else if (!options.mod_host->loaded()) {
-        lifecycle_unavailable_reason =
+        rt.lifecycle_unavailable_reason =
             "the mod host has not loaded a composition, so the running "
             "composition cannot be changed";
     } else if (lifecycle_inputs.has_value() || !options.content_store.empty()) {
@@ -762,10 +699,10 @@ void initialize_mod_lifecycle(
         }
         lifecycle_options.discovery =
             refrain::mod::discover_options{.require_mods_dir = false};
-        mod_lifecycle_service.emplace(*options.mod_host,
-                                      std::move(lifecycle_options));
+        rt.mod_lifecycle_service.emplace(*options.mod_host,
+                                         std::move(lifecycle_options));
     } else {
-        lifecycle_unavailable_reason =
+        rt.lifecycle_unavailable_reason =
             "the server was started without a mod content store, so the "
             "running composition cannot be re-resolved from installed "
             "receipts";
@@ -777,10 +714,6 @@ void initialize_content_reload(
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) {
-    [[maybe_unused]] auto &content_reload_service = rt.content_reload_service;
-    [[maybe_unused]] auto &content_reload_unavailable_reason =
-        rt.content_reload_unavailable_reason;
-    [[maybe_unused]] auto &management_settings = rt.management_settings;
     // Content view epoch: the composition root built and validated the view
     // the server starts with and published the layer list it was built from.
     // The service rebuilds the same stack off the tick, validates it and
@@ -789,10 +722,10 @@ void initialize_content_reload(
     if (auto content_inputs{refrain::server::take_content_reload_inputs()};
         content_inputs.has_value()) {
         refrain::app::content_reload_options reload_options{};
-        reload_options.enabled = management_settings->hot_reload_data;
-        reload_options.gate_source = management_settings->admin_source;
+        reload_options.enabled = rt.management_settings->hot_reload_data;
+        reload_options.gate_source = rt.management_settings->admin_source;
         auto sources{std::move(content_inputs->sources)};
-        content_reload_service.emplace(
+        rt.content_reload_service.emplace(
             refrain::app::content_view_snapshot{
                 .generation = 1,
                 .view = std::move(content_inputs->initial),
@@ -809,9 +742,9 @@ void initialize_content_reload(
                     std::move(*built));
             });
         refrain::server::publish_content_view(
-            content_reload_service->snapshot());
+            rt.content_reload_service->snapshot());
     } else {
-        content_reload_unavailable_reason =
+        rt.content_reload_unavailable_reason =
             "the composition root did not publish the content layers this "
             "server reads";
     }
@@ -822,15 +755,6 @@ void initialize_mod_management(
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) {
-    [[maybe_unused]] auto &console = *rt.console;
-    [[maybe_unused]] auto &content_reload_service = rt.content_reload_service;
-    [[maybe_unused]] auto &content_reload_unavailable_reason =
-        rt.content_reload_unavailable_reason;
-    [[maybe_unused]] auto &lifecycle_unavailable_reason =
-        rt.lifecycle_unavailable_reason;
-    [[maybe_unused]] auto &management_settings = rt.management_settings;
-    [[maybe_unused]] auto &mod_lifecycle_service = rt.mod_lifecycle_service;
-    [[maybe_unused]] auto &mods_management = *rt.mods_management;
     // One mod management service behind the console `mods ...` command and
     // the in-game `/mods` tree, so both frontends report the same results.
     // The hot lifecycle and content reload ports are the only places that may
@@ -838,58 +762,59 @@ void initialize_mod_management(
     // keeps its gates, durable store transactions and audit.
     refrain::app::mod_management_context management{};
     management.store = options.content_store;
-    management.policy = management_settings->policy;
-    management.policy_source = management_settings->policy_source;
-    management.admin_source = management_settings->admin_source;
-    management.hot_install = management_settings->hot_install;
-    management.hot_reload = management_settings->hot_reload;
-    management.hot_reload_data = management_settings->hot_reload_data;
+    management.policy = rt.management_settings->policy;
+    management.policy_source = rt.management_settings->policy_source;
+    management.admin_source = rt.management_settings->admin_source;
+    management.hot_install = rt.management_settings->hot_install;
+    management.hot_reload = rt.management_settings->hot_reload;
+    management.hot_reload_data = rt.management_settings->hot_reload_data;
     management.loaded = loaded_composition_snapshot(options);
-    if (mod_lifecycle_service) {
+    if (rt.mod_lifecycle_service) {
         management.lifecycle =
-            refrain::app::make_mod_lifecycle_port(*mod_lifecycle_service);
+            refrain::app::make_mod_lifecycle_port(*rt.mod_lifecycle_service);
     } else {
-        management.lifecycle.unavailable_reason = lifecycle_unavailable_reason;
+        management.lifecycle.unavailable_reason =
+            rt.lifecycle_unavailable_reason;
     }
-    if (content_reload_service) {
+    if (rt.content_reload_service) {
         management.content_reload =
-            refrain::app::make_content_reload_port(*content_reload_service);
+            refrain::app::make_content_reload_port(*rt.content_reload_service);
     } else {
         management.content_reload.unavailable_reason =
-            content_reload_unavailable_reason;
+            rt.content_reload_unavailable_reason;
     }
     rt.mods_management.emplace(std::move(management));
     log_mods.info(
         "mod management is available with hot install {}, hot reload {}, "
         "targeting {}; the in-game command requires the 'refrain.mods.admin' "
         "permission node",
-        management_settings->hot_install ? "on" : "off",
-        management_settings->hot_reload ? "on" : "off",
+        rt.management_settings->hot_install ? "on" : "off",
+        rt.management_settings->hot_reload ? "on" : "off",
         options.content_store.empty() ? std::string{"no content store"}
                                       : options.content_store);
-    if (mod_lifecycle_service) {
+    if (rt.mod_lifecycle_service) {
         log_mods.info(
             "the hot lifecycle is wired to {} catalog root(s) with auto-scan "
             "{}",
-            mod_lifecycle_service->options().store_roots.size(),
-            mod_lifecycle_service->options().auto_scan.value_or(
+            rt.mod_lifecycle_service->options().store_roots.size(),
+            rt.mod_lifecycle_service->options().auto_scan.value_or(
                 options.mod_host->active_composition().spec.auto_scan)
                 ? "on"
                 : "off");
     } else {
         log_mods.info("the hot lifecycle is unavailable: {}",
-                      lifecycle_unavailable_reason);
+                      rt.lifecycle_unavailable_reason);
     }
-    if (content_reload_service) {
-        const auto live{content_reload_service->snapshot()};
+    if (rt.content_reload_service) {
+        const auto live{rt.content_reload_service->snapshot()};
         log_content.info(
             "content reload is {} with generation {} live over {} layer(s)",
-            management_settings->hot_reload_data ? "enabled" : "disabled",
+            rt.management_settings->hot_reload_data ? "enabled" : "disabled",
             live.generation,
             live.view ? live.view->layer_count() : std::size_t{0});
     } else {
         log_content.info("content reload is unavailable: {}",
-                         content_reload_unavailable_reason);
+                         rt.content_reload_unavailable_reason);
     }
 }
 
@@ -898,27 +823,18 @@ void initialize_mod_management(
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) -> int {
-    [[maybe_unused]] auto &command_environment = rt.command_environment;
-    [[maybe_unused]] auto &commands = *rt.commands;
-    [[maybe_unused]] auto &initial_mode = rt.initial_mode;
-    [[maybe_unused]] auto &initial_permission_revision =
-        rt.initial_permission_revision;
-    [[maybe_unused]] auto &mods_management = *rt.mods_management;
-    [[maybe_unused]] auto &online_mode = rt.online_mode;
-    [[maybe_unused]] auto &published_permission_revision =
-        rt.published_permission_revision;
-    command_environment =
+    rt.command_environment =
         std::make_shared<refrain::server::command_environment>();
-    command_environment->world = &world;
-    command_environment->default_mode = initial_mode;
-    command_environment->mods = &mods_management;
+    rt.command_environment->world = &world;
+    rt.command_environment->default_mode = rt.initial_mode;
+    rt.command_environment->mods = &(*rt.mods_management);
     // The permission service is authoritative when the composition provides
     // it: the command filter, the explicit denial path and the tree cache all
     // read through this binding. Without a provider the command nodes fall
     // back to their declared op levels.
     if (services.permissions != nullptr &&
         services.permissions_self != nullptr) {
-        refrain::server::bind_permissions(command_environment,
+        refrain::server::bind_permissions(rt.command_environment,
                                           *services.permissions,
                                           services.permissions_self);
         // `/permissions check` asks the active provider itself, so a node a
@@ -926,7 +842,7 @@ void initialize_mod_management(
         // answer.
         const refrain::permissions::client permission_client{
             *services.permissions, services.permissions_self};
-        command_environment->permissions.query =
+        rt.command_environment->permissions.query =
             [permission_client](
                 const refrain::permissions::subject_view &subject,
                 std::string_view node,
@@ -956,18 +872,18 @@ void initialize_mod_management(
             services.permissions_provider.empty()
                 ? std::string{"the built-in policy"}
                 : services.permissions_provider,
-            command_environment->permission_revision());
+            rt.command_environment->permission_revision());
     } else {
         log_permissions.info(
             "no permission provider is active; commands fall back to their "
             "declared op levels");
     }
     if (services.permissions_admin != nullptr) {
-        command_environment->permissions.admin = services.permissions_admin;
+        rt.command_environment->permissions.admin = services.permissions_admin;
         // The command layer resolves the subject of a `/permissions` command
         // against the live player identities the bridge already tracks.
-        auto *const raw{command_environment.get()};
-        command_environment->permissions.find_player =
+        auto *const raw{rt.command_environment.get()};
+        rt.command_environment->permissions.find_player =
             [raw](std::string_view name) {
                 return raw->find_online_player(name);
             };
@@ -1017,16 +933,16 @@ void initialize_mod_management(
             };
         }
         static_cast<void>(refrain::server::install_offline_profile_lookup(
-            command_environment->permissions, online_mode,
+            rt.command_environment->permissions, rt.online_mode,
             std::move(offline_profiles)));
         log_permissions.info("permission administration is available to the "
                              "'refrain.permissions.admin' node");
     }
-    initial_permission_revision =
-        command_environment->permission_revision
-            ? command_environment->permission_revision()
+    rt.initial_permission_revision =
+        rt.command_environment->permission_revision
+            ? rt.command_environment->permission_revision()
             : 0U;
-    published_permission_revision = initial_permission_revision;
+    rt.published_permission_revision = rt.initial_permission_revision;
     return 0;
 }
 
@@ -1035,36 +951,28 @@ create_session_services([[maybe_unused]] runtime_context &rt,
                         [[maybe_unused]] const server_run_options &options,
                         [[maybe_unused]] const server_service_handles &services,
                         [[maybe_unused]] world_port &world) -> int {
-    [[maybe_unused]] auto &broadcast_limits = rt.broadcast_limits;
-    [[maybe_unused]] auto &gateway = rt.gateway;
-    [[maybe_unused]] auto &listener = rt.listener;
-    [[maybe_unused]] auto &player_store = rt.player_store;
-    [[maybe_unused]] auto &projection = rt.projection;
-    [[maybe_unused]] auto &tracking_chunks = rt.tracking_chunks;
-    [[maybe_unused]] auto &players = *rt.players;
-    [[maybe_unused]] auto &broadcaster = *rt.broadcaster;
     // The first-party port owns the simulation table in this process, so the
     // session forwards to it without a copy. A contract port owns no such
     // table: the provider keeps it and hands the runtime a projection, so the
     // session reads a store that refreshes that projection once per tick.
     if (auto *table = world.players(); table != nullptr) {
-        player_store =
+        rt.player_store =
             std::make_unique<refrain::session::table_player_store>(*table);
     } else {
-        player_store = refrain::server::make_world_port_player_store(world);
+        rt.player_store = refrain::server::make_world_port_player_store(world);
     }
-    rt.players.emplace(*player_store);
+    rt.players.emplace(*rt.player_store);
     // Read the projection once before the listener starts: a provider without
     // a player table fails the boot here, naming the operation, instead of
     // ticking over an empty view.
-    if (auto refreshed{players.refresh()}; !refreshed) {
+    if (auto refreshed{(*rt.players).refresh()}; !refreshed) {
         return report_error(refreshed.error());
     }
-    tracking_chunks = static_cast<std::int32_t>(std::max<std::int64_t>(
+    rt.tracking_chunks = static_cast<std::int32_t>(std::max<std::int64_t>(
         1, options.network.get_int64("entity_tracking_range", 512) / 16));
     using broadcast_budgets = refrain::server::entity_broadcaster::budgets;
     constexpr broadcast_budgets default_broadcast_budgets{};
-    broadcast_limits = broadcast_budgets::from_config(
+    rt.broadcast_limits = broadcast_budgets::from_config(
         options.network.get_int64(
             "broadcast.info_bytes_per_tick",
             static_cast<std::int64_t>(
@@ -1084,11 +992,11 @@ create_session_services([[maybe_unused]] runtime_context &rt,
     log_config.info(
         "broadcast is limited to {} info bytes per tick, {} queued info bytes, "
         "{} visibility pairs per tick and {} spawns per tick",
-        broadcast_limits.max_info_bytes_per_tick,
-        broadcast_limits.max_queued_info_bytes,
-        broadcast_limits.max_visibility_pairs_per_tick,
-        broadcast_limits.max_spawns_per_tick);
-    rt.broadcaster.emplace(gateway, tracking_chunks, broadcast_limits);
+        rt.broadcast_limits.max_info_bytes_per_tick,
+        rt.broadcast_limits.max_queued_info_bytes,
+        rt.broadcast_limits.max_visibility_pairs_per_tick,
+        rt.broadcast_limits.max_spawns_per_tick);
+    rt.broadcaster.emplace(rt.gateway, rt.tracking_chunks, rt.broadcast_limits);
     return 0;
 }
 
@@ -1097,19 +1005,9 @@ void configure_mining_service(
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) {
-    [[maybe_unused]] auto &active_listener = rt.active_listener;
-    [[maybe_unused]] auto &block_mining = rt.block_mining;
-    [[maybe_unused]] auto &broadcaster = *rt.broadcaster;
-    [[maybe_unused]] auto &external_join = rt.external_join;
-    [[maybe_unused]] auto &external_leave = rt.external_leave;
-    [[maybe_unused]] auto &item_tools = rt.item_tools;
-    [[maybe_unused]] auto &listener = rt.listener;
-    [[maybe_unused]] auto &mining = rt.mining;
-    [[maybe_unused]] auto &players = *rt.players;
-    [[maybe_unused]] auto &registries = rt.registries;
-    [[maybe_unused]] auto &tables = rt.tables;
-    broadcaster.set_damage_handler(
-        [&world](std::uint64_t attacker, std::uint64_t target, float damage) {
+    (*rt.broadcaster)
+        .set_damage_handler([&world](std::uint64_t attacker,
+                                     std::uint64_t target, float damage) {
             auto *sim_level{world.sim_world()};
             if (sim_level == nullptr) {
                 return false;
@@ -1122,44 +1020,42 @@ void configure_mining_service(
                 *record, sim::damage_source::player_attack, damage, attacker);
         });
 
-    external_join = options.player_join;
-    external_leave = options.player_leave;
+    rt.external_join = options.player_join;
+    rt.external_leave = options.player_leave;
     // Server-authoritative block breaking. The service owns one break record
     // per connection and reads the destroy time, the correct-tool rule and the
     // held tool from the content tables; the listener carries its stage
     // animations to the observers and the block-update corrections back to the
     // client whose prediction the server rejected.
-    if (block_mining && item_tools) {
+    if (rt.block_mining && rt.item_tools) {
         if (auto *sim_players{world.players()}; sim_players != nullptr) {
-            mining = std::make_unique<refrain::server::mining_service>(
-                *block_mining, *item_tools, world, *sim_players,
+            rt.mining = std::make_unique<refrain::server::mining_service>(
+                *rt.block_mining, *rt.item_tools, world, *sim_players,
                 refrain::server::mining_service::outbound{
                     .destroy_stage =
-                        [&active_listener](std::uint64_t connection,
-                                           std::int32_t entity_id,
-                                           const refrain::sim::block_pos &pos,
-                                           std::int32_t stage) {
-                            if (active_listener != nullptr) {
-                                active_listener->send_block_destroy_stage(
+                        [&rt](std::uint64_t connection, std::int32_t entity_id,
+                              const refrain::sim::block_pos &pos,
+                              std::int32_t stage) {
+                            if (rt.active_listener != nullptr) {
+                                rt.active_listener->send_block_destroy_stage(
                                     connection, entity_id, pos.x,
                                     static_cast<std::int32_t>(pos.y), pos.z,
                                     stage);
                             }
                         },
                     .block_state =
-                        [&active_listener, &world, &tables,
-                         &registries](std::uint64_t connection,
+                        [&rt, &world](std::uint64_t connection,
                                       const refrain::sim::block_pos &pos,
                                       refrain::sim::block_state_id state) {
-                            if (active_listener == nullptr || !tables ||
-                                !registries) {
+                            if (rt.active_listener == nullptr || !rt.tables ||
+                                !rt.registries) {
                                 return;
                             }
                             auto body{refrain::server::encode_block_update(
                                 refrain::server::chunk_packet_source{
                                     .world = &world,
-                                    .tables = &*tables,
-                                    .registries = &*registries},
+                                    .tables = &*rt.tables,
+                                    .registries = &*rt.registries},
                                 refrain::sim::block_change{.pos = pos,
                                                            .old_state = state,
                                                            .new_state =
@@ -1171,7 +1067,7 @@ void configure_mining_service(
                                     connection, body.error().message);
                                 return;
                             }
-                            active_listener->send_raw(connection, *body);
+                            rt.active_listener->send_raw(connection, *body);
                         },
                 });
         } else {
@@ -1187,56 +1083,47 @@ void configure_network_base(
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) {
-    [[maybe_unused]] auto &command_environment = rt.command_environment;
-    [[maybe_unused]] auto &commands = *rt.commands;
-    [[maybe_unused]] auto &max_players = rt.max_players;
-    [[maybe_unused]] auto &network_inputs = rt.network_inputs;
-    [[maybe_unused]] auto &online_mode = rt.online_mode;
-    [[maybe_unused]] auto &projection = rt.projection;
-    [[maybe_unused]] auto &simulation_distance = rt.simulation_distance;
-    [[maybe_unused]] auto &spawn_chunk_x = rt.spawn_chunk_x;
-    [[maybe_unused]] auto &spawn_chunk_z = rt.spawn_chunk_z;
-    [[maybe_unused]] auto &spawn_x = rt.spawn_x;
-    [[maybe_unused]] auto &spawn_z = rt.spawn_z;
-    [[maybe_unused]] auto &view_distance = rt.view_distance;
-    network_inputs.commands =
-        refrain::server::make_command_bridge(command_environment);
-    network_inputs.policy.hardcore = projection->level.hardcore;
-    network_inputs.policy.difficulty =
-        projection->level.difficulty >= 0 && projection->level.difficulty <= 3
-            ? static_cast<std::uint32_t>(projection->level.difficulty)
+    rt.network_inputs.commands =
+        refrain::server::make_command_bridge(rt.command_environment);
+    rt.network_inputs.policy.hardcore = rt.projection->level.hardcore;
+    rt.network_inputs.policy.difficulty =
+        rt.projection->level.difficulty >= 0 &&
+                rt.projection->level.difficulty <= 3
+            ? static_cast<std::uint32_t>(rt.projection->level.difficulty)
             : 2U;
-    network_inputs.policy.difficulty_locked =
-        projection->level.difficulty_locked;
-    network_inputs.join_state =
-        [command_environment](const refrain::net::player_identity &identity) {
-            return command_environment->join_state(identity.connection);
+    rt.network_inputs.policy.difficulty_locked =
+        rt.projection->level.difficulty_locked;
+    rt.network_inputs.join_state =
+        [&rt](const refrain::net::player_identity &identity) {
+            return rt.command_environment->join_state(identity.connection);
         };
-    network_inputs.fallback_bind_host =
+    rt.network_inputs.fallback_bind_host =
         options.network.get_string("bind_host", "0.0.0.0");
-    network_inputs.fallback_port =
+    rt.network_inputs.fallback_port =
         static_cast<std::uint16_t>(options.network.get_int64("port", 25565));
-    network_inputs.fallback_compression = static_cast<std::int32_t>(
+    rt.network_inputs.fallback_compression = static_cast<std::int32_t>(
         options.network.get_int64("compression_threshold", 256));
-    network_inputs.fallback_view_distance = static_cast<std::int32_t>(
+    rt.network_inputs.fallback_view_distance = static_cast<std::int32_t>(
         options.network.get_int64("view_distance", 10));
-    network_inputs.fallback_simulation_distance = static_cast<std::int32_t>(
+    rt.network_inputs.fallback_simulation_distance = static_cast<std::int32_t>(
         options.network.get_int64("simulation_distance", 10));
-    network_inputs.fallback_max_players = static_cast<std::int32_t>(
+    rt.network_inputs.fallback_max_players = static_cast<std::int32_t>(
         options.network.get_int64("status.max_players", 20));
-    network_inputs.fallback_online_mode =
+    rt.network_inputs.fallback_online_mode =
         options.network.get_bool("online_mode", true);
-    network_inputs.fallback_secure_chat =
+    rt.network_inputs.fallback_secure_chat =
         options.network.get_bool("enforce_secure_profile", true);
-    network_inputs.fallback_motd =
+    rt.network_inputs.fallback_motd =
         options.network.get_string("status.motd", "A Refrain Server");
-    network_inputs.make_transport = options.make_transport;
-    network_inputs.protocol = options.protocol;
-    network_inputs.status = options.status;
-    network_inputs.tab = options.tab;
-    network_inputs.encode_tab = options.encode_tab;
-    spawn_chunk_x = static_cast<std::int32_t>(projection->level.spawn_x / 16);
-    spawn_chunk_z = static_cast<std::int32_t>(projection->level.spawn_z / 16);
+    rt.network_inputs.make_transport = options.make_transport;
+    rt.network_inputs.protocol = options.protocol;
+    rt.network_inputs.status = options.status;
+    rt.network_inputs.tab = options.tab;
+    rt.network_inputs.encode_tab = options.encode_tab;
+    rt.spawn_chunk_x =
+        static_cast<std::int32_t>(rt.projection->level.spawn_x / 16);
+    rt.spawn_chunk_z =
+        static_cast<std::int32_t>(rt.projection->level.spawn_z / 16);
 }
 
 void install_join_leave_callbacks(
@@ -1244,63 +1131,46 @@ void install_join_leave_callbacks(
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) {
-    [[maybe_unused]] auto &broadcaster = *rt.broadcaster;
-    [[maybe_unused]] auto &command_environment = rt.command_environment;
-    [[maybe_unused]] auto &external_join = rt.external_join;
-    [[maybe_unused]] auto &external_leave = rt.external_leave;
-    [[maybe_unused]] auto &listener = rt.listener;
-    [[maybe_unused]] auto &mining = rt.mining;
-    [[maybe_unused]] auto &network_inputs = rt.network_inputs;
-    [[maybe_unused]] auto &players = *rt.players;
-    [[maybe_unused]] auto &spawn_chunk_x = rt.spawn_chunk_x;
-    [[maybe_unused]] auto &spawn_chunk_z = rt.spawn_chunk_z;
-    [[maybe_unused]] auto &spawn_x = rt.spawn_x;
-    [[maybe_unused]] auto &spawn_y = rt.spawn_y;
-    [[maybe_unused]] auto &spawn_z = rt.spawn_z;
-    [[maybe_unused]] auto &survival_sent = rt.survival_sent;
-    [[maybe_unused]] auto &view_distance = rt.view_distance;
-    [[maybe_unused]] auto &views = rt.views;
     // The network shell queues this event from its I/O thread and delivers it
     // from `listener->tick()`, so the session table stays simulation-owned.
-    network_inputs.player_join =
-        [&players, &views, &broadcaster, &command_environment, external_join,
-         spawn_chunk_x, spawn_chunk_z, spawn_x, spawn_y, spawn_z,
-         view_distance](const refrain::net::player_identity &identity) {
+    rt.network_inputs.player_join =
+        [&rt](const refrain::net::player_identity &identity) {
             const auto mode{
-                command_environment->join_state(identity.connection).mode};
-            const auto added{players.add_player(
-                identity.connection, identity.id, std::string{identity.name},
-                std::string{identity.world}, spawn_x, spawn_y, spawn_z,
-                static_cast<std::uint32_t>(mode))};
+                rt.command_environment->join_state(identity.connection).mode};
+            const auto added{(*rt.players)
+                                 .add_player(identity.connection, identity.id,
+                                             std::string{identity.name},
+                                             std::string{identity.world},
+                                             rt.spawn_x, rt.spawn_y, rt.spawn_z,
+                                             static_cast<std::uint32_t>(mode))};
             if (added) {
-                static_cast<void>(views.update(identity.connection,
-                                               spawn_chunk_x, spawn_chunk_z,
-                                               view_distance));
-                broadcaster.joined(identity.connection);
+                static_cast<void>(
+                    rt.views.update(identity.connection, rt.spawn_chunk_x,
+                                    rt.spawn_chunk_z, rt.view_distance));
+                (*rt.broadcaster).joined(identity.connection);
             }
-            if (external_join) {
-                external_join(identity);
+            if (rt.external_join) {
+                rt.external_join(identity);
             }
         };
-    network_inputs.player_leave =
-        [&players, &views, &broadcaster, &survival_sent, &mining,
-         external_leave](const refrain::net::player_identity &identity) {
-            if (mining) {
-                mining->reset(identity.connection);
+    rt.network_inputs.player_leave =
+        [&rt](const refrain::net::player_identity &identity) {
+            if (rt.mining) {
+                rt.mining->reset(identity.connection);
             }
-            const auto leaving{players.player_of(identity.connection)};
+            const auto leaving{(*rt.players).player_of(identity.connection)};
             const auto copy{
                 leaving == nullptr
                     ? std::nullopt
                     : std::optional<refrain::session::player>{*leaving}};
-            static_cast<void>(players.remove_player(identity.connection));
-            static_cast<void>(views.remove(identity.connection));
-            survival_sent.erase(identity.connection);
+            static_cast<void>((*rt.players).remove_player(identity.connection));
+            static_cast<void>(rt.views.remove(identity.connection));
+            rt.survival_sent.erase(identity.connection);
             if (copy) {
-                broadcaster.left(*copy);
+                (*rt.broadcaster).left(*copy);
             }
-            if (external_leave) {
-                external_leave(identity);
+            if (rt.external_leave) {
+                rt.external_leave(identity);
             }
         };
 }
@@ -1310,81 +1180,74 @@ void install_movement_callbacks(
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) {
-    [[maybe_unused]] auto &active_listener = rt.active_listener;
-    [[maybe_unused]] auto &mining = rt.mining;
-    [[maybe_unused]] auto &network_inputs = rt.network_inputs;
-    [[maybe_unused]] auto &players = *rt.players;
-    [[maybe_unused]] auto &projection = rt.projection;
-    [[maybe_unused]] auto &view_distance = rt.view_distance;
-    [[maybe_unused]] auto &views = rt.views;
-    network_inputs.movement = [&players, &views, view_distance, &world,
-                               &active_listener, &mining](
-                                  const refrain::net::movement_event &event) {
-        const auto update_view =
-            [&views, view_distance](std::uint64_t connection,
-                                    const sim::player_state &record) {
-                static_cast<void>(views.update(
+    rt.network_inputs.movement =
+        [&rt, &world](const refrain::net::movement_event &event) {
+            const auto update_view = [&rt](std::uint64_t connection,
+                                           const sim::player_state &record) {
+                static_cast<void>(rt.views.update(
                     connection, view_chunk(record.x), view_chunk(record.z),
-                    std::min(record.view_distance, view_distance)));
+                    std::min(record.view_distance, rt.view_distance)));
             };
-        if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
-            auto *record{
-                sim_level->players().find_by_connection(event.connection)};
-            if (record == nullptr) {
+            if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
+                auto *record{
+                    sim_level->players().find_by_connection(event.connection)};
+                if (record == nullptr) {
+                    return;
+                }
+                const auto verdict{sim_level->submit_player_move(
+                    *record, sim::player_move_request{
+                                 .x = event.x,
+                                 .y = event.y,
+                                 .z = event.z,
+                                 .yaw = event.yaw,
+                                 .pitch = event.pitch,
+                                 .on_ground = event.on_ground,
+                             })};
+                if (verdict == sim::player_move_verdict::corrected &&
+                    rt.active_listener != nullptr) {
+                    // The client reported a position the world does not
+                    // allow. Send the authoritative position and keep the
+                    // teleport confirmation handshake, so the client's next
+                    // packets are not validated against the stale position. A
+                    // break in flight must not finish from the old position.
+                    log_net.debug(
+                        "rejected the movement report of connection {} at "
+                        "({:.3f}, {:.3f}, {:.3f}) and sent the position "
+                        "({:.3f}, {:.3f}, {:.3f}) back",
+                        event.connection, event.x, event.y, event.z, record->x,
+                        record->y, record->z);
+                    if (rt.mining) {
+                        rt.mining->reset(event.connection);
+                    }
+                    rt.active_listener->teleport_player(
+                        event.connection, record->x, record->y, record->z,
+                        record->yaw, record->pitch);
+                }
+                update_view(event.connection, *record);
                 return;
             }
-            const auto verdict{sim_level->submit_player_move(
-                *record, sim::player_move_request{
-                             .x = event.x,
-                             .y = event.y,
-                             .z = event.z,
-                             .yaw = event.yaw,
-                             .pitch = event.pitch,
-                             .on_ground = event.on_ground,
-                         })};
-            if (verdict == sim::player_move_verdict::corrected &&
-                active_listener != nullptr) {
-                // The client reported a position the world does not
-                // allow. Send the authoritative position and keep the
-                // teleport confirmation handshake, so the client's next
-                // packets are not validated against the stale position. A
-                // break in flight must not finish from the old position.
-                log_net.debug(
-                    "rejected the movement report of connection {} at "
-                    "({:.3f}, {:.3f}, {:.3f}) and sent the position "
-                    "({:.3f}, {:.3f}, {:.3f}) back",
-                    event.connection, event.x, event.y, event.z, record->x,
-                    record->y, record->z);
-                if (mining) {
-                    mining->reset(event.connection);
-                }
-                active_listener->teleport_player(event.connection, record->x,
-                                                 record->y, record->z,
-                                                 record->yaw, record->pitch);
+            // A provider-owned simulation decides movement itself; the
+            // runtime only applies the projection so visibility and chunk
+            // streaming keep following the player. A non-finite report has no
+            // position the projection can hold, so it is dropped before the
+            // store sees it.
+            if (!finite_position(event.x, event.y, event.z, event.yaw,
+                                 event.pitch)) {
+                return;
             }
-            update_view(event.connection, *record);
-            return;
-        }
-        // A provider-owned simulation decides movement itself; the
-        // runtime only applies the projection so visibility and chunk
-        // streaming keep following the player. A non-finite report has no
-        // position the projection can hold, so it is dropped before the store
-        // sees it.
-        if (!finite_position(event.x, event.y, event.z, event.yaw,
-                             event.pitch)) {
-            return;
-        }
-        static_cast<void>(players.update_position(event.connection, event.x,
-                                                  event.y, event.z, event.yaw,
-                                                  event.pitch));
-        if (const auto *player{players.player_of(event.connection)};
-            player != nullptr) {
-            static_cast<void>(views.update(
-                event.connection, view_chunk(player->x), view_chunk(player->z),
-                std::min(player->view_distance, view_distance)));
-        }
-    };
-    network_inputs.input =
+            static_cast<void>((*rt.players)
+                                  .update_position(event.connection, event.x,
+                                                   event.y, event.z, event.yaw,
+                                                   event.pitch));
+            if (const auto *player{(*rt.players).player_of(event.connection)};
+                player != nullptr) {
+                static_cast<void>(rt.views.update(
+                    event.connection, view_chunk(player->x),
+                    view_chunk(player->z),
+                    std::min(player->view_distance, rt.view_distance)));
+            }
+        };
+    rt.network_inputs.input =
         [&world](const refrain::net::player_input_event &event) {
             auto *sim_level{world.sim_world()};
             if (sim_level == nullptr) {
@@ -1396,8 +1259,8 @@ void install_movement_callbacks(
                 record->input = static_cast<sim::player_input>(event.flags);
             }
         };
-    network_inputs.flight = [&world, &active_listener](
-                                const refrain::net::flight_event &event) {
+    rt.network_inputs.flight = [&world,
+                                &rt](const refrain::net::flight_event &event) {
         auto *sim_level{world.sim_world()};
         if (sim_level == nullptr) {
             return;
@@ -1412,10 +1275,10 @@ void install_movement_callbacks(
             record->flying = true;
         } else if (!event.flying) {
             record->flying = false;
-        } else if (active_listener != nullptr) {
+        } else if (rt.active_listener != nullptr) {
             // A survival client asked to fly: re-send the abilities for
             // its mode, which also clears the client-side flight flag.
-            active_listener->set_player_game_mode(
+            rt.active_listener->set_player_game_mode(
                 event.connection,
                 static_cast<refrain::net::game_mode>(record->game_mode));
         }
@@ -1427,22 +1290,14 @@ void install_teleport_confirm_callback(
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) {
-    [[maybe_unused]] auto &active_listener = rt.active_listener;
-    [[maybe_unused]] auto &mining = rt.mining;
-    [[maybe_unused]] auto &network_inputs = rt.network_inputs;
-    [[maybe_unused]] auto &players = *rt.players;
-    [[maybe_unused]] auto &view_distance = rt.view_distance;
-    [[maybe_unused]] auto &views = rt.views;
-    network_inputs.teleport_confirm =
-        [&players, &views, view_distance, &world, &mining,
-         &active_listener](const refrain::net::teleport_confirm_event &event) {
-            const auto update_view =
-                [&views, view_distance](std::uint64_t connection,
-                                        const sim::player_state &record) {
-                    static_cast<void>(views.update(
-                        connection, view_chunk(record.x), view_chunk(record.z),
-                        std::min(record.view_distance, view_distance)));
-                };
+    rt.network_inputs.teleport_confirm =
+        [&rt, &world](const refrain::net::teleport_confirm_event &event) {
+            const auto update_view = [&rt](std::uint64_t connection,
+                                           const sim::player_state &record) {
+                static_cast<void>(rt.views.update(
+                    connection, view_chunk(record.x), view_chunk(record.z),
+                    std::min(record.view_distance, rt.view_distance)));
+            };
             // The server pose is the snap anchor and a chunk coordinate
             // below, so a non-finite component or a position outside the
             // addressable world has no valid conversion. The reported
@@ -1467,8 +1322,8 @@ void install_teleport_confirm_callback(
                     event.connection);
                 return;
             }
-            if (mining) {
-                mining->reset(event.connection);
+            if (rt.mining) {
+                rt.mining->reset(event.connection);
             }
             const auto hardened{
                 event.mode ==
@@ -1526,8 +1381,8 @@ void install_teleport_confirm_callback(
                             record->y, record->z);
                         record->yaw = target_yaw;
                         record->pitch = target_pitch;
-                        if (active_listener != nullptr) {
-                            active_listener->teleport_player(
+                        if (rt.active_listener != nullptr) {
+                            rt.active_listener->teleport_player(
                                 event.connection, record->x, record->y,
                                 record->z, target_yaw, target_pitch);
                         }
@@ -1539,9 +1394,11 @@ void install_teleport_confirm_callback(
             // A provider-owned simulation keeps its own movement rules; the
             // runtime projects the pose the selected policy exposes.
             if (hardened) {
-                static_cast<void>(players.update_position(
-                    event.connection, event.x, event.y, event.z,
-                    event.reported_yaw, event.reported_pitch));
+                static_cast<void>(
+                    (*rt.players)
+                        .update_position(event.connection, event.x, event.y,
+                                         event.z, event.reported_yaw,
+                                         event.reported_pitch));
                 return;
             }
             if (finite_position(event.reported_x, event.reported_y,
@@ -1549,10 +1406,12 @@ void install_teleport_confirm_callback(
                                 event.reported_pitch) &&
                 addressable_position(event.reported_x, event.reported_y,
                                      event.reported_z)) {
-                static_cast<void>(players.update_position(
-                    event.connection, event.reported_x, event.reported_y,
-                    event.reported_z, event.reported_yaw,
-                    event.reported_pitch));
+                static_cast<void>(
+                    (*rt.players)
+                        .update_position(event.connection, event.reported_x,
+                                         event.reported_y, event.reported_z,
+                                         event.reported_yaw,
+                                         event.reported_pitch));
             } else {
                 log_net.warn(
                     "refused the teleport confirmation of connection {} "
@@ -1568,76 +1427,63 @@ void install_view_and_combat_callbacks(
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) {
-    [[maybe_unused]] auto &active_listener = rt.active_listener;
-    [[maybe_unused]] auto &broadcaster = *rt.broadcaster;
-    [[maybe_unused]] auto &mining = rt.mining;
-    [[maybe_unused]] auto &network_inputs = rt.network_inputs;
-    [[maybe_unused]] auto &players = *rt.players;
-    [[maybe_unused]] auto &spawn_x = rt.spawn_x;
-    [[maybe_unused]] auto &spawn_y = rt.spawn_y;
-    [[maybe_unused]] auto &spawn_z = rt.spawn_z;
-    [[maybe_unused]] auto &state = rt.state;
-    [[maybe_unused]] auto &view_distance = rt.view_distance;
-    [[maybe_unused]] auto &views = rt.views;
-    network_inputs.view_distance =
-        [&players, &views,
-         view_distance](const refrain::net::view_distance_event &event) {
+    rt.network_inputs.view_distance =
+        [&rt](const refrain::net::view_distance_event &event) {
             // The server owns the viewport: a client asking for more than the
             // configured distance gets the configured one, and a client asking
             // for nothing still gets the minimum renderable square. The loader
             // rejects an out-of-range configured distance, so this call is a
             // defense in depth for an embedding rather than the primary check.
             const auto clamped_distance{
-                clamp_view_distance(event.distance, view_distance)};
+                clamp_view_distance(event.distance, rt.view_distance)};
             static_cast<void>(
-                players.set_view_distance(event.connection, clamped_distance));
-            const auto player{players.player_of(event.connection)};
+                (*rt.players)
+                    .set_view_distance(event.connection, clamped_distance));
+            const auto player{(*rt.players).player_of(event.connection)};
             if (player != nullptr) {
                 static_cast<void>(
-                    views.update(event.connection, view_chunk(player->x),
-                                 view_chunk(player->z), clamped_distance));
+                    rt.views.update(event.connection, view_chunk(player->x),
+                                    view_chunk(player->z), clamped_distance));
             }
         };
-    network_inputs.attack = [&players, &broadcaster, &active_listener,
-                             &world](const refrain::net::attack_event &event) {
-        if (active_listener == nullptr) {
-            return;
-        }
-        if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
-            const auto *attacker{
-                sim_level->players().find_by_connection(event.connection)};
-            const auto *target{sim_level->players().find(
-                static_cast<sim::entity_id>(event.target_entity))};
-            if (attacker == nullptr || target == nullptr ||
-                target->id == attacker->id || target->dead ||
-                attacker->game_mode == sim::game_mode_spectator) {
+    rt.network_inputs.attack =
+        [&rt, &world](const refrain::net::attack_event &event) {
+            if (rt.active_listener == nullptr) {
                 return;
             }
-            // Vanilla's player attack reach is three blocks from the eye.
-            const auto dx{target->x - attacker->x};
-            const auto dy{target->y + 0.9 - (attacker->y + 1.62)};
-            const auto dz{target->z - attacker->z};
-            if (dx * dx + dy * dy + dz * dz > 9.0) {
-                return;
+            if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
+                const auto *attacker{
+                    sim_level->players().find_by_connection(event.connection)};
+                const auto *target{sim_level->players().find(
+                    static_cast<sim::entity_id>(event.target_entity))};
+                if (attacker == nullptr || target == nullptr ||
+                    target->id == attacker->id || target->dead ||
+                    attacker->game_mode == sim::game_mode_spectator) {
+                    return;
+                }
+                // Vanilla's player attack reach is three blocks from the eye.
+                const auto dx{target->x - attacker->x};
+                const auto dy{target->y + 0.9 - (attacker->y + 1.62)};
+                const auto dz{target->z - attacker->z};
+                if (dx * dx + dy * dy + dz * dz > 9.0) {
+                    return;
+                }
             }
-        }
-        broadcaster.attack(players, event);
-    };
-    network_inputs.animation = [&players, &broadcaster,
-                                &active_listener](std::uint64_t connection,
-                                                  std::int8_t action) {
-        if (active_listener != nullptr) {
-            broadcaster.animation(players, connection, action);
-        }
-    };
-    network_inputs.play_ready =
-        [&players, &broadcaster,
-         &active_listener](const refrain::net::player_identity &identity) {
-            if (active_listener != nullptr) {
-                broadcaster.play_ready(players, identity.connection);
-            }
+            (*rt.broadcaster).attack((*rt.players), event);
         };
-    network_inputs.respawn_request = [&world](std::uint64_t connection) {
+    rt.network_inputs.animation = [&rt](std::uint64_t connection,
+                                        std::int8_t action) {
+        if (rt.active_listener != nullptr) {
+            (*rt.broadcaster).animation((*rt.players), connection, action);
+        }
+    };
+    rt.network_inputs
+        .play_ready = [&rt](const refrain::net::player_identity &identity) {
+        if (rt.active_listener != nullptr) {
+            (*rt.broadcaster).play_ready((*rt.players), identity.connection);
+        }
+    };
+    rt.network_inputs.respawn_request = [&world](std::uint64_t connection) {
         auto *sim_level{world.sim_world()};
         if (sim_level == nullptr) {
             // A provider-owned simulation keeps the death state; the runtime
@@ -1647,20 +1493,19 @@ void install_view_and_combat_callbacks(
         const auto *record{sim_level->players().find_by_connection(connection)};
         return record != nullptr && record->dead;
     };
-    network_inputs.respawn = [&players, &broadcaster, &world, &mining, spawn_x,
-                              spawn_y, spawn_z](std::uint64_t connection) {
-        if (mining) {
-            mining->reset(connection);
+    rt.network_inputs.respawn = [&rt, &world](std::uint64_t connection) {
+        if (rt.mining) {
+            rt.mining->reset(connection);
         }
         if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
             if (auto *record{
                     sim_level->players().find_by_connection(connection)};
                 record != nullptr) {
-                sim_level->respawn_player(*record, spawn_x, spawn_y, spawn_z,
-                                          0.0F, 0.0F);
+                sim_level->respawn_player(*record, rt.spawn_x, rt.spawn_y,
+                                          rt.spawn_z, 0.0F, 0.0F);
             }
         }
-        broadcaster.respawn(players, connection);
+        (*rt.broadcaster).respawn((*rt.players), connection);
     };
 }
 
@@ -1669,25 +1514,15 @@ void install_block_callbacks(
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) {
-    [[maybe_unused]] auto &console = *rt.console;
-    [[maybe_unused]] auto &listener = rt.listener;
-    [[maybe_unused]] auto &mining = rt.mining;
-    [[maybe_unused]] auto &network_inputs = rt.network_inputs;
-    [[maybe_unused]] auto &players = *rt.players;
-    [[maybe_unused]] auto &projection = rt.projection;
-    [[maybe_unused]] auto &protocol_registry_path = rt.protocol_registry_path;
-    [[maybe_unused]] auto &spawn_x = rt.spawn_x;
-    [[maybe_unused]] auto &spawn_y = rt.spawn_y;
-    [[maybe_unused]] auto &spawn_z = rt.spawn_z;
-    [[maybe_unused]] auto &state = rt.state;
-    network_inputs.verify_session = options.verify_session;
-    network_inputs.seed = projection->level.seed;
-    network_inputs.spawn_x =
-        static_cast<double>(projection->level.spawn_x) + 0.5;
-    network_inputs.spawn_y = static_cast<double>(projection->level.spawn_y);
-    network_inputs.spawn_z =
-        static_cast<double>(projection->level.spawn_z) + 0.5;
-    network_inputs.registry_catalog_path = protocol_registry_path;
+    rt.network_inputs.verify_session = options.verify_session;
+    rt.network_inputs.seed = rt.projection->level.seed;
+    rt.network_inputs.spawn_x =
+        static_cast<double>(rt.projection->level.spawn_x) + 0.5;
+    rt.network_inputs.spawn_y =
+        static_cast<double>(rt.projection->level.spawn_y);
+    rt.network_inputs.spawn_z =
+        static_cast<double>(rt.projection->level.spawn_z) + 0.5;
+    rt.network_inputs.registry_catalog_path = rt.protocol_registry_path;
     // Apply one block mutation and publish it on the contract's event type.
     // The world records the previous state; forwarding the same triple keeps a
     // listener's view identical to the state the world committed.
@@ -1727,8 +1562,8 @@ void install_block_callbacks(
     };
     // The selected hotbar slot is part of the player record: the break rules
     // read the held tool from it and the console can inspect it.
-    network_inputs.held_slot = [&world](std::uint64_t connection,
-                                        std::uint8_t slot) {
+    rt.network_inputs.held_slot = [&world](std::uint64_t connection,
+                                           std::uint8_t slot) {
         auto *sim_level{world.sim_world()};
         if (sim_level == nullptr) {
             return;
@@ -1742,29 +1577,30 @@ void install_block_callbacks(
         return refrain::sim::block_pos{
             event.x, static_cast<std::int16_t>(event.y), event.z};
     };
-    network_inputs.start_destroy_block =
-        [&mining, action_pos](const refrain::net::break_action_event &event) {
-            if (mining) {
-                mining->start(event.connection, action_pos(event));
+    rt.network_inputs.start_destroy_block =
+        [&rt, action_pos](const refrain::net::break_action_event &event) {
+            if (rt.mining) {
+                rt.mining->start(event.connection, action_pos(event));
             }
         };
-    network_inputs.stop_destroy_block =
-        [&mining, action_pos](const refrain::net::break_action_event &event) {
-            if (mining) {
-                mining->stop(event.connection, action_pos(event));
+    rt.network_inputs.stop_destroy_block =
+        [&rt, action_pos](const refrain::net::break_action_event &event) {
+            if (rt.mining) {
+                rt.mining->stop(event.connection, action_pos(event));
             }
         };
-    network_inputs.abort_destroy_block =
-        [&mining, action_pos](const refrain::net::break_action_event &event) {
-            if (mining) {
-                mining->abort(event.connection, action_pos(event));
+    rt.network_inputs.abort_destroy_block =
+        [&rt, action_pos](const refrain::net::break_action_event &event) {
+            if (rt.mining) {
+                rt.mining->abort(event.connection, action_pos(event));
             }
         };
     // TODO: placing ignores the held item, placement rules and orientation;
     // every placement writes minecraft:stone.
-    network_inputs.place_block = [&world, apply_block, may_edit](
-                                     std::uint64_t connection, std::int32_t x,
-                                     std::int32_t y, std::int32_t z) {
+    rt.network_inputs.place_block = [&world, apply_block,
+                                     may_edit](std::uint64_t connection,
+                                               std::int32_t x, std::int32_t y,
+                                               std::int32_t z) {
         if (y < std::numeric_limits<std::int16_t>::min() ||
             y > std::numeric_limits<std::int16_t>::max() ||
             !may_edit(connection, x, y, z)) {
@@ -1780,14 +1616,7 @@ void start_listener([[maybe_unused]] runtime_context &rt,
                     [[maybe_unused]] const server_run_options &options,
                     [[maybe_unused]] const server_service_handles &services,
                     [[maybe_unused]] world_port &world) {
-    [[maybe_unused]] auto &active_listener = rt.active_listener;
-    [[maybe_unused]] auto &command_environment = rt.command_environment;
-    [[maybe_unused]] auto &commands = *rt.commands;
-    [[maybe_unused]] auto &console = *rt.console;
-    [[maybe_unused]] auto &gateway = rt.gateway;
-    [[maybe_unused]] auto &listener = rt.listener;
-    [[maybe_unused]] auto &network_inputs = rt.network_inputs;
-    auto network{refrain::net::server::start(std::move(network_inputs),
+    auto network{refrain::net::server::start(std::move(rt.network_inputs),
                                              options.network)};
     if (!network) {
         log_net.error("failed to start listening on {}:{}: {}",
@@ -1795,19 +1624,19 @@ void start_listener([[maybe_unused]] runtime_context &rt,
                       options.network.get_int64("port", 25565),
                       network.error().message);
     } else {
-        listener = std::move(*network);
-        active_listener = listener.get();
-        gateway.reset(active_listener);
-        command_environment->listener = listener.get();
+        rt.listener = std::move(*network);
+        rt.active_listener = rt.listener.get();
+        rt.gateway.reset(rt.active_listener);
+        rt.command_environment->listener = rt.listener.get();
         log_net.info("listening on {}:{}",
                      options.network.get_string("bind_host", "0.0.0.0"),
-                     listener->local_port());
+                     rt.listener->local_port());
         log_server.info(
             "ready for Minecraft {} clients, type help for console commands "
             "and stop to shut down",
             options.game_version);
         if (options.on_listening) {
-            options.on_listening(listener->local_port());
+            options.on_listening(rt.listener->local_port());
         }
     }
 }
@@ -1817,16 +1646,10 @@ void attach_chunk_streaming(
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) {
-    [[maybe_unused]] auto &chunks = rt.chunks;
-    [[maybe_unused]] auto &gateway = rt.gateway;
-    [[maybe_unused]] auto &listener = rt.listener;
-    [[maybe_unused]] auto &registries = rt.registries;
-    [[maybe_unused]] auto &state = rt.state;
-    [[maybe_unused]] auto &tables = rt.tables;
     // Chunk streaming owns its state (per-connection viewports and the shared
     // encoded chunk cache) and is attached once the listener and the tables
     // exist.
-    if (listener && tables && registries) {
+    if (rt.listener && rt.tables && rt.registries) {
         using chunk_backlog = refrain::server::chunk_streamer::backlog_limits;
         constexpr chunk_backlog default_chunk_backlog{};
         const auto chunk_limits{chunk_backlog::from_config(
@@ -1842,13 +1665,13 @@ void attach_chunk_streaming(
             "chunk stream backlog is limited to {} bytes per connection and {} "
             "bytes in total",
             chunk_limits.max_connection_bytes, chunk_limits.max_total_bytes);
-        chunks.attach(gateway,
-                      refrain::server::chunk_packet_source{
-                          .world = &world,
-                          .tables = &*tables,
-                          .registries = &*registries,
-                      },
-                      chunk_limits);
+        rt.chunks.attach(rt.gateway,
+                         refrain::server::chunk_packet_source{
+                             .world = &world,
+                             .tables = &*rt.tables,
+                             .registries = &*rt.registries,
+                         },
+                         chunk_limits);
     }
 
     // Generated entities follow the column that carries them: the streamer
@@ -1857,7 +1680,7 @@ void attach_chunk_streaming(
     // columns in another process has no in-process world and therefore no
     // entity records to announce.
     if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
-        chunks.set_entity_source([sim_level](refrain::sim::chunk_pos pos) {
+        rt.chunks.set_entity_source([sim_level](refrain::sim::chunk_pos pos) {
             return sim_level->chunk_entities(pos);
         });
     }
@@ -1868,17 +1691,12 @@ void define_world_state_publisher(
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) {
-    [[maybe_unused]] auto &have_published_weather = rt.have_published_weather;
-    [[maybe_unused]] auto &listener = rt.listener;
-    [[maybe_unused]] auto &publish_world_state = rt.publish_world_state;
-    [[maybe_unused]] auto &published_world_state = rt.published_world_state;
     // Publish the world clock and weather the login burst reads. The clock
     // lives in the simulation thread; the listener copies the values under its
     // own lock.
-    have_published_weather = false;
-    publish_world_state = [&listener, &world, &published_world_state,
-                           &have_published_weather]() {
-        if (!listener) {
+    rt.have_published_weather = false;
+    rt.publish_world_state = [&rt, &world]() {
+        if (!rt.listener) {
             return;
         }
         const auto *clock{world.clock()};
@@ -1887,7 +1705,7 @@ void define_world_state_publisher(
         }
         const auto snapshot{clock->snapshot()};
         const auto weather{clock->weather()};
-        listener->set_world_state(net::world_state_snapshot{
+        rt.listener->set_world_state(net::world_state_snapshot{
             .game_time = snapshot.game_time,
             .clock_total_ticks = snapshot.total_ticks,
             .clock_partial_tick = snapshot.partial_tick,
@@ -1896,23 +1714,25 @@ void define_world_state_publisher(
             .rain_level = weather.rain_level,
             .thunder_level = weather.thunder_level,
         });
-        if (have_published_weather) {
-            if (published_world_state.raining != weather.raining) {
-                listener->broadcast_game_event(weather.raining ? 1 : 2, 0.0F);
+        if (rt.have_published_weather) {
+            if (rt.published_world_state.raining != weather.raining) {
+                rt.listener->broadcast_game_event(weather.raining ? 1 : 2,
+                                                  0.0F);
             }
-            if (published_world_state.rain_level != weather.rain_level) {
-                listener->broadcast_game_event(7, weather.rain_level);
+            if (rt.published_world_state.rain_level != weather.rain_level) {
+                rt.listener->broadcast_game_event(7, weather.rain_level);
             }
-            if (published_world_state.thunder_level != weather.thunder_level) {
-                listener->broadcast_game_event(8, weather.thunder_level);
+            if (rt.published_world_state.thunder_level !=
+                weather.thunder_level) {
+                rt.listener->broadcast_game_event(8, weather.thunder_level);
             }
         }
-        published_world_state.raining = weather.raining;
-        published_world_state.rain_level = weather.rain_level;
-        published_world_state.thunder_level = weather.thunder_level;
-        have_published_weather = true;
+        rt.published_world_state.raining = weather.raining;
+        rt.published_world_state.rain_level = weather.rain_level;
+        rt.published_world_state.thunder_level = weather.thunder_level;
+        rt.have_published_weather = true;
     };
-    publish_world_state();
+    rt.publish_world_state();
 }
 
 [[nodiscard]] auto initialize_inventory_and_maintenance(
@@ -1920,23 +1740,16 @@ void define_world_state_publisher(
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) -> int {
-    [[maybe_unused]] auto &chunks = rt.chunks;
-    [[maybe_unused]] auto &effective = rt.effective;
-    [[maybe_unused]] auto &gateway = rt.gateway;
-    [[maybe_unused]] auto &maintenance = rt.maintenance;
-    [[maybe_unused]] auto &registries = rt.registries;
-    [[maybe_unused]] auto &tables = rt.tables;
-    [[maybe_unused]] auto &inventory = *rt.inventory;
-    rt.inventory.emplace(gateway, tables ? &*tables : nullptr,
-                         registries ? &*registries : nullptr);
+    rt.inventory.emplace(rt.gateway, rt.tables ? &*rt.tables : nullptr,
+                         rt.registries ? &*rt.registries : nullptr);
 
-    if (auto started{maintenance.start(world, effective)}; !started) {
+    if (auto started{rt.maintenance.start(world, rt.effective)}; !started) {
         return report_error(started.error());
     }
     // A residency unload writes a dirty column synchronously. Wait for the
     // autosave writer to go idle first, so an older snapshot of the same
     // column cannot land on disk after the newer unload flush.
-    chunks.set_unload_barrier([&maintenance] { maintenance.drain(); });
+    rt.chunks.set_unload_barrier([&rt] { rt.maintenance.drain(); });
     return 0;
 }
 
@@ -1945,64 +1758,54 @@ start_console([[maybe_unused]] runtime_context &rt,
               [[maybe_unused]] const server_run_options &options,
               [[maybe_unused]] const server_service_handles &services,
               [[maybe_unused]] world_port &world) -> int {
-    [[maybe_unused]] auto &command_environment = rt.command_environment;
-    [[maybe_unused]] auto &composed_tick = rt.composed_tick;
-    [[maybe_unused]] auto &listener = rt.listener;
-    [[maybe_unused]] auto &maintenance = rt.maintenance;
-    [[maybe_unused]] auto &metrics = rt.metrics;
-    [[maybe_unused]] auto &mods_management = *rt.mods_management;
-    [[maybe_unused]] auto &standalone_services = rt.standalone_services;
-    [[maybe_unused]] auto &state = rt.state;
-    [[maybe_unused]] auto &commands = *rt.commands;
-    [[maybe_unused]] auto &composed = *rt.composed;
-    [[maybe_unused]] auto &console = *rt.console;
-    state = std::make_shared<runtime_state>();
-    state->heartbeat_ns.store(refrain::core::now_ns(),
-                              std::memory_order_relaxed);
+    rt.state = std::make_shared<runtime_state>();
+    rt.state->heartbeat_ns.store(refrain::core::now_ns(),
+                                 std::memory_order_relaxed);
 
     rt.commands.emplace(
         console_dependencies{.world = &world,
-                             .maintenance = &maintenance,
-                             .listener = listener.get(),
+                             .maintenance = &rt.maintenance,
+                             .listener = rt.listener.get(),
                              .config = options.config,
-                             .stop = state->stop.get(),
-                             .mods = &mods_management,
-                             .permissions = &command_environment->permissions},
-        metrics);
+                             .stop = rt.state->stop.get(),
+                             .mods = &*rt.mods_management,
+                             .permissions =
+                                 &rt.command_environment->permissions},
+        rt.metrics);
     // Mount the built-in console subsystem through the composition scope. The
     // command effect is the only dispatch path; unwinding the scope removes it
     // before the command bodies it captures are destroyed.
     const auto &composition_services{options.mod_host != nullptr
                                          ? options.mod_host->services()
-                                         : standalone_services};
+                                         : rt.standalone_services};
     rt.composed.emplace(composition_services, montage::affinity::current(1));
-    auto mounted_console{composed.mount_builtin(
-        "refrain.server.vanilla:console", "refrain.server.vanilla",
-        [&commands, &composed_tick](montage::scope &s,
-                                    std::string_view) -> refrain::status {
-            auto registered{s.register_command(
-                "console",
-                [&commands,
-                 &composed_tick](std::string_view line) -> refrain::status {
-                    commands.execute(line, composed_tick);
-                    return refrain::status_ok();
-                },
-                "refrain.server.vanilla:console")};
-            if (!registered) {
-                return std::unexpected{*registered.failure()};
-            }
-            return s.retain(std::move(registered));
-        })};
+    auto mounted_console{
+        (*rt.composed)
+            .mount_builtin(
+                "refrain.server.vanilla:console", "refrain.server.vanilla",
+                [&rt](montage::scope &s, std::string_view) -> refrain::status {
+                    auto registered{s.register_command(
+                        "console",
+                        [&rt](std::string_view line) -> refrain::status {
+                            (*rt.commands).execute(line, rt.composed_tick);
+                            return refrain::status_ok();
+                        },
+                        "refrain.server.vanilla:console")};
+                    if (!registered) {
+                        return std::unexpected{*registered.failure()};
+                    }
+                    return s.retain(std::move(registered));
+                })};
     if (!mounted_console) {
         return report_error(mounted_console.error());
     }
-    if (auto activated_console{composed.activate()}; !activated_console) {
+    if (auto activated_console{(*rt.composed).activate()}; !activated_console) {
         return report_error(activated_console.error());
     }
     rt.console.emplace(
         [&](std::string_view line, const refrain::core::tick_info &tick) {
-            composed_tick = tick;
-            (void)composed.root().dispatch_command("console", line);
+            rt.composed_tick = tick;
+            (void)rt.composed->root().dispatch_command("console", line);
         });
 
     if (!options.command_file.empty() && !options.script_file.empty()) {
@@ -2021,7 +1824,7 @@ start_console([[maybe_unused]] runtime_context &rt,
         if (!parsed) {
             return report_error(parsed.error());
         }
-        console.load_replay(std::move(*parsed));
+        (*rt.console).load_replay(std::move(*parsed));
     }
     if (!options.command_file.empty()) {
         auto text{refrain::core::io::read_text(
@@ -2030,9 +1833,9 @@ start_console([[maybe_unused]] runtime_context &rt,
         if (!text) {
             return report_error(text.error());
         }
-        console.push_text(*text);
+        (*rt.console).push_text(*text);
     } else if (options.script_file.empty()) {
-        console.start_stdin(state->stop);
+        (*rt.console).start_stdin(rt.state->stop);
     }
     return 0;
 }
@@ -2041,19 +1844,16 @@ void start_watchdog([[maybe_unused]] runtime_context &rt,
                     [[maybe_unused]] const server_run_options &options,
                     [[maybe_unused]] const server_service_handles &services,
                     [[maybe_unused]] world_port &world) {
-    [[maybe_unused]] auto &state = rt.state;
-    [[maybe_unused]] auto &watchdog = rt.watchdog;
-    [[maybe_unused]] auto &watchdog_timeout = rt.watchdog_timeout;
-    if (watchdog_timeout > 0) {
-        watchdog = std::thread{[state, timeout = watchdog_timeout] {
+    if (rt.watchdog_timeout > 0) {
+        rt.watchdog = std::thread{[&rt, timeout = rt.watchdog_timeout] {
             refrain::log::set_thread_name("watchdog");
             const auto timeout_ns{static_cast<std::int64_t>(timeout) *
                                   1'000'000LL};
             bool warned{false};
-            while (!state->stop->load(std::memory_order_acquire)) {
+            while (!rt.state->stop->load(std::memory_order_acquire)) {
                 std::this_thread::sleep_for(std::chrono::milliseconds{250});
                 const auto heartbeat{
-                    state->heartbeat_ns.load(std::memory_order_relaxed)};
+                    rt.state->heartbeat_ns.load(std::memory_order_relaxed)};
                 const auto stalled{heartbeat != 0 &&
                                    refrain::core::now_ns() - heartbeat >
                                        timeout_ns};
@@ -2073,16 +1873,10 @@ void start_tick_clock([[maybe_unused]] runtime_context &rt,
                       [[maybe_unused]] const server_run_options &options,
                       [[maybe_unused]] const server_service_handles &services,
                       [[maybe_unused]] world_port &world) {
-    [[maybe_unused]] auto &clock = rt.clock;
-    [[maybe_unused]] auto &player_projection_failed =
-        rt.player_projection_failed;
-    [[maybe_unused]] auto &provider_validation_failed =
-        rt.provider_validation_failed;
-    [[maybe_unused]] auto &ticks_run = rt.ticks_run;
-    clock.start();
-    ticks_run = 0;
-    player_projection_failed = false;
-    provider_validation_failed = false;
+    rt.clock.start();
+    rt.ticks_run = 0;
+    rt.player_projection_failed = false;
+    rt.provider_validation_failed = false;
     log_server.info("target tick rate is {} tps",
                     refrain::core::ticks_per_second);
 }
@@ -2092,17 +1886,6 @@ commit_tick_boundary([[maybe_unused]] runtime_context &rt,
                      [[maybe_unused]] const server_run_options &options,
                      [[maybe_unused]] const server_service_handles &services,
                      [[maybe_unused]] world_port &world) -> int {
-    [[maybe_unused]] auto &commands = *rt.commands;
-    [[maybe_unused]] auto &composed = *rt.composed;
-    [[maybe_unused]] auto &content_reload_service = rt.content_reload_service;
-    [[maybe_unused]] auto &player_projection_failed =
-        rt.player_projection_failed;
-    [[maybe_unused]] auto &players = *rt.players;
-    [[maybe_unused]] auto &projection = rt.projection;
-    [[maybe_unused]] auto &provider_validation_failed =
-        rt.provider_validation_failed;
-    [[maybe_unused]] auto &state = rt.state;
-    [[maybe_unused]] auto &tables = rt.tables;
     // Publish a staged mod composition change at the tick boundary before
     // anything in this tick can call a provider: the registry switch is
     // atomic, retired generations are drained outside the tick and the
@@ -2117,7 +1900,7 @@ commit_tick_boundary([[maybe_unused]] runtime_context &rt,
     // any provider.
     if (options.mod_host != nullptr) {
         const auto report{
-            composed.commit_epoch(options.mod_host->services().epoch())};
+            (*rt.composed).commit_epoch(options.mod_host->services().epoch())};
         for (const auto &failure : report.errors) {
             log_server.error("failed to rebuild a composition activation: {}",
                              failure.message);
@@ -2133,8 +1916,8 @@ commit_tick_boundary([[maybe_unused]] runtime_context &rt,
                 services, options.mod_host->services())};
             !valid) {
             log_server.error("{}", valid.error().message);
-            provider_validation_failed = true;
-            state->stop->store(true, std::memory_order_release);
+            rt.provider_validation_failed = true;
+            rt.state->stop->store(true, std::memory_order_release);
             return 1;
         }
     }
@@ -2145,22 +1928,22 @@ commit_tick_boundary([[maybe_unused]] runtime_context &rt,
     // refused as restart-required and the live view stays; a registry
     // document change publishes an immutable registry generation with the
     // new view. The service logs the outcome.
-    if (content_reload_service) {
-        const auto committed{content_reload_service->commit()};
+    if (rt.content_reload_service) {
+        const auto committed{rt.content_reload_service->commit()};
         if (committed.published) {
             refrain::server::publish_content_view(
-                content_reload_service->snapshot());
+                rt.content_reload_service->snapshot());
         }
     }
     // The provider ticks its own player table at the end of the loop body,
     // so the projection is re-read here, before this tick's commands and
     // packets read it. A failed read is fatal: every player view below
     // would be stale.
-    if (auto refreshed{players.refresh()}; !refreshed) {
+    if (auto refreshed{(*rt.players).refresh()}; !refreshed) {
         log_server.error("failed to read the player table: {}",
                          refreshed.error().message);
-        player_projection_failed = true;
-        state->stop->store(true, std::memory_order_release);
+        rt.player_projection_failed = true;
+        rt.state->stop->store(true, std::memory_order_release);
         return 1;
     }
     return 0;
@@ -2172,33 +1955,22 @@ void run_tick_systems([[maybe_unused]] runtime_context &rt,
                       [[maybe_unused]] world_port &world,
                       [[maybe_unused]] const refrain::core::tick_info &tick,
                       [[maybe_unused]] std::int64_t tick_start_ns) {
-    [[maybe_unused]] auto &broadcaster = *rt.broadcaster;
-    [[maybe_unused]] auto &chunks = rt.chunks;
-    [[maybe_unused]] auto &console = *rt.console;
-    [[maybe_unused]] auto &inventory = *rt.inventory;
-    [[maybe_unused]] auto &listener = rt.listener;
-    [[maybe_unused]] auto &maintenance = rt.maintenance;
-    [[maybe_unused]] auto &mining = rt.mining;
-    [[maybe_unused]] auto &players = *rt.players;
-    [[maybe_unused]] auto &state = rt.state;
-    [[maybe_unused]] auto &ticks_run = rt.ticks_run;
-    [[maybe_unused]] auto &views = rt.views;
-    maintenance.collect_completed();
-    console.tick(tick, ticks_run, *state->stop);
-    maintenance.pre_tick(ticks_run);
-    if (listener) {
-        listener->tick();
-        broadcaster.tick(players);
+    rt.maintenance.collect_completed();
+    (*rt.console).tick(tick, rt.ticks_run, *rt.state->stop);
+    rt.maintenance.pre_tick(rt.ticks_run);
+    if (rt.listener) {
+        rt.listener->tick();
+        (*rt.broadcaster).tick((*rt.players));
     }
     // Break progress advances after this tick's play packets were applied
     // and before the block updates are broadcast, so a break that finishes
     // here announces its air block in the same tick.
-    if (mining) {
-        mining->tick();
+    if (rt.mining) {
+        rt.mining->tick();
     }
-    chunks.tick(world, players, views, tick_start_ns);
-    chunks.broadcast_updates(world);
-    inventory.tick(players);
+    rt.chunks.tick(world, (*rt.players), rt.views, tick_start_ns);
+    rt.chunks.broadcast_updates(world);
+    (*rt.inventory).tick((*rt.players));
     world.tick();
 }
 
@@ -2207,21 +1979,16 @@ void sync_survival_state(
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) {
-    [[maybe_unused]] auto &active_listener = rt.active_listener;
-    [[maybe_unused]] auto &players = *rt.players;
-    [[maybe_unused]] auto &state = rt.state;
-    [[maybe_unused]] auto &survival_sent = rt.survival_sent;
     // Survival packets follow the simulation tick: death, health, hunger
     // and experience are simulation state and the client only sees them
     // through these updates.
     if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
         sim_level->players().for_each(
-            [&sim_level, &survival_sent,
-             &active_listener](refrain::sim::player_state &record) {
+            [&sim_level, &rt](refrain::sim::player_state &record) {
                 if (record.connection == refrain::sim::synthetic_connection) {
                     return;
                 }
-                auto &sent{survival_sent[record.connection]};
+                auto &sent{rt.survival_sent[record.connection]};
                 if (record.dead) {
                     if (sent.death_sent) {
                         return;
@@ -2239,17 +2006,17 @@ void sync_survival_state(
                         }
                     }
                     const auto message{death_message(*sim_level, record)};
-                    if (active_listener != nullptr) {
-                        active_listener->send_player_combat_kill(
+                    if (rt.active_listener != nullptr) {
+                        rt.active_listener->send_player_combat_kill(
                             record.connection,
                             static_cast<std::int32_t>(record.id), message);
-                        active_listener->broadcast_system_chat(message);
+                        rt.active_listener->broadcast_system_chat(message);
                         for (const auto &[other_id, other] :
                              sim_level->players().records()) {
                             if (other.connection !=
                                     refrain::sim::synthetic_connection &&
                                 other.connection != record.connection) {
-                                active_listener->send_entity_event(
+                                rt.active_listener->send_entity_event(
                                     other.connection,
                                     static_cast<std::int32_t>(record.id),
                                     3); // death animation
@@ -2263,8 +2030,8 @@ void sync_survival_state(
                 if (respawned || record.health != sent.health ||
                     record.food_level != sent.food ||
                     record.saturation != sent.saturation) {
-                    if (active_listener != nullptr) {
-                        active_listener->send_player_health(
+                    if (rt.active_listener != nullptr) {
+                        rt.active_listener->send_player_health(
                             record.connection, record.health, record.food_level,
                             record.saturation);
                     }
@@ -2275,8 +2042,8 @@ void sync_survival_state(
                 if (respawned || record.experience_level != sent.level ||
                     record.total_experience != sent.total ||
                     record.experience_progress != sent.progress) {
-                    if (active_listener != nullptr) {
-                        active_listener->send_player_experience(
+                    if (rt.active_listener != nullptr) {
+                        rt.active_listener->send_player_experience(
                             record.connection, record.experience_progress,
                             record.experience_level, record.total_experience);
                     }
@@ -2295,44 +2062,34 @@ finish_tick([[maybe_unused]] runtime_context &rt,
             [[maybe_unused]] world_port &world,
             [[maybe_unused]] const refrain::core::tick_info &tick,
             [[maybe_unused]] std::int64_t tick_start_ns) -> bool {
-    [[maybe_unused]] auto &chunks = rt.chunks;
-    [[maybe_unused]] auto &clock = rt.clock;
-    [[maybe_unused]] auto &command_environment = rt.command_environment;
-    [[maybe_unused]] auto &listener = rt.listener;
-    [[maybe_unused]] auto &maintenance = rt.maintenance;
-    [[maybe_unused]] auto &metrics = rt.metrics;
-    [[maybe_unused]] auto &players = *rt.players;
-    [[maybe_unused]] auto &publish_world_state = rt.publish_world_state;
-    [[maybe_unused]] auto &published_permission_revision =
-        rt.published_permission_revision;
-    [[maybe_unused]] auto &state = rt.state;
-    [[maybe_unused]] auto &ticks_run = rt.ticks_run;
-    publish_world_state();
+    rt.publish_world_state();
     // The reference re-synchronises the world clock once per second; the
     // client interpolates the clock in between from the game time it
     // receives with every sync.
-    if (ticks_run % 20 == 0 && listener) {
-        listener->broadcast_world_time();
+    if (rt.ticks_run % 20 == 0 && rt.listener) {
+        rt.listener->broadcast_world_time();
     }
-    ++ticks_run;
-    maintenance.post_tick(ticks_run);
+    ++rt.ticks_run;
+    rt.maintenance.post_tick(rt.ticks_run);
     const auto work_ns{
         static_cast<std::uint64_t>(refrain::core::now_ns() - tick_start_ns)};
-    metrics.record(work_ns);
-    chunks.observe_tick(work_ns);
+    rt.metrics.record(work_ns);
+    rt.chunks.observe_tick(work_ns);
     if (options.on_tick) {
-        options.on_tick(static_cast<std::uint64_t>(ticks_run));
+        options.on_tick(static_cast<std::uint64_t>(rt.ticks_run));
     }
     // A permission policy change invalidates every cached command tree:
     // rebuild and resend them so a new grant or revoke takes effect in
     // play without a reconnect.
-    if (command_environment->permission_revision) {
-        const auto policy_revision{command_environment->permission_revision()};
-        if (policy_revision != published_permission_revision) {
-            published_permission_revision = policy_revision;
-            if (listener) {
-                const auto player_count{listener->active_connections().size()};
-                listener->resend_commands();
+    if (rt.command_environment->permission_revision) {
+        const auto policy_revision{
+            rt.command_environment->permission_revision()};
+        if (policy_revision != rt.published_permission_revision) {
+            rt.published_permission_revision = policy_revision;
+            if (rt.listener) {
+                const auto player_count{
+                    rt.listener->active_connections().size()};
+                rt.listener->resend_commands();
                 log_permissions.info(
                     "permission policy revision changed to {}, resent the "
                     "command tree to {} players",
@@ -2341,12 +2098,12 @@ finish_tick([[maybe_unused]] runtime_context &rt,
         }
     }
     if (options.hash_every > 0 &&
-        (ticks_run % static_cast<std::int64_t>(options.hash_every)) == 0) {
-        log_sim.info("tick {} state hash is {}", ticks_run,
+        (rt.ticks_run % static_cast<std::int64_t>(options.hash_every)) == 0) {
+        log_sim.info("tick {} state hash is {}", rt.ticks_run,
                      refrain::data::to_hex(world.state_hash()));
     }
-    if (options.ticks > 0 && ticks_run >= options.ticks) {
-        state->stop->store(true, std::memory_order_release);
+    if (options.ticks > 0 && rt.ticks_run >= options.ticks) {
+        rt.state->stop->store(true, std::memory_order_release);
         return true;
     }
     return false;
@@ -2356,42 +2113,30 @@ auto shutdown_runtime([[maybe_unused]] runtime_context &rt,
                       [[maybe_unused]] const server_run_options &options,
                       [[maybe_unused]] const server_service_handles &services,
                       [[maybe_unused]] world_port &world) -> int {
-    [[maybe_unused]] auto &chunks = rt.chunks;
-    [[maybe_unused]] auto &listener = rt.listener;
-    [[maybe_unused]] auto &maintenance = rt.maintenance;
-    [[maybe_unused]] auto &mining = rt.mining;
-    [[maybe_unused]] auto &player_projection_failed =
-        rt.player_projection_failed;
-    [[maybe_unused]] auto &players = *rt.players;
-    [[maybe_unused]] auto &provider_validation_failed =
-        rt.provider_validation_failed;
-    [[maybe_unused]] auto &state = rt.state;
-    [[maybe_unused]] auto &ticks_run = rt.ticks_run;
-    [[maybe_unused]] auto &watchdog = rt.watchdog;
-    state->stop->store(true, std::memory_order_release);
-    if (watchdog.joinable()) {
-        watchdog.join();
+    rt.state->stop->store(true, std::memory_order_release);
+    if (rt.watchdog.joinable()) {
+        rt.watchdog.join();
     }
     // Clear the animations of the breaks that were still in flight while the
     // connections can still receive them, then stop accepting connections
     // before the world teardown so no handler can observe a half-destroyed
     // store.
-    if (mining) {
-        mining->clear();
+    if (rt.mining) {
+        rt.mining->clear();
     }
-    if (listener) {
-        listener->stop();
-        listener.reset();
+    if (rt.listener) {
+        rt.listener->stop();
+        rt.listener.reset();
     }
     // Shutdown order: the world writer first, then the content queue worker
     // (so no unlink overlaps store teardown), and only then the final flush.
-    maintenance.stop();
+    rt.maintenance.stop();
     log_sim.info("final state hash at tick {} is {}", world.ticks(),
                  refrain::data::to_hex(world.state_hash()));
     // Residency at the end of the run: the resident set follows the viewports,
     // not the distance the players have walked, and the unload count is what
     // the policy actually released.
-    const auto residency{chunks.residency()};
+    const auto residency{rt.chunks.residency()};
     log_world.info(
         "stopped world: {} resident chunks, peak {}, {} unloaded, resident "
         "memory {}MiB",
@@ -2419,8 +2164,8 @@ auto shutdown_runtime([[maybe_unused]] runtime_context &rt,
             }
         }
     }
-    log_server.info("ran {} ticks", ticks_run);
-    return player_projection_failed || provider_validation_failed ? 1 : 0;
+    log_server.info("ran {} ticks", rt.ticks_run);
+    return rt.player_projection_failed || rt.provider_validation_failed ? 1 : 0;
     return 0;
 }
 
