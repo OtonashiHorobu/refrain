@@ -17,6 +17,7 @@
 #include <refrain/builtin/image.hpp>
 #include <refrain/contracts/abi.hpp>
 #include <refrain/contracts/services/runtime.hpp>
+#include <refrain/core/banner.hpp>
 #include <refrain/core/config.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/core/log.hpp>
@@ -42,6 +43,7 @@
 #include <refrain/mod/rfmod.hpp>
 #include <refrain/mod/startup_content.hpp>
 #include <refrain/net/download.hpp>
+#include <refrain/platform/process.hpp>
 #include <refrain/server/content_reload_inputs.hpp>
 #include <refrain/server/eula.hpp>
 #include <refrain/server/game_data.hpp>
@@ -55,6 +57,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdio>
 #include <filesystem>
 #include <iostream>
 #include <optional>
@@ -236,6 +239,10 @@ struct default_config_file {
 constexpr std::array<default_config_file, 8> k_default_config_files{{
     {.name = "refrain.toml",
      .text = "# Refrain host configuration.\n"
+             "\n"
+             "# Startup banner on an interactive terminal: auto, always or "
+             "never.\n"
+             "banner = \"auto\"\n"
              "\n"
              "## Console and file log level: trace, debug, info, warn, error "
              "or off.\n"
@@ -503,6 +510,11 @@ int main(int argc, char **argv) {
                    "empty; default: config)");
     std::string log_level{"info"};
     app.add_option("--log-level", log_level, "Console and file log level");
+    std::string banner_option{"auto"};
+    app.add_option("--banner", banner_option,
+                   "Startup banner policy: auto (interactive terminal only), "
+                   "always or never")
+        ->check(CLI::IsMember({"auto", "always", "never"}));
     // Crash reporting is on by default: the database lives in `crash/` under
     // the instance directory and the handler is discovered next to the
     // executable. `--crash-dir` overrides the location; an empty handler path
@@ -919,7 +931,9 @@ int main(int argc, char **argv) {
     // CLI --log-level wins; otherwise refrain.toml [logging].level is read
     // before the full store exists so early startup logs already honor it.
     std::string effective_log_level{log_level};
-    if (app.get_option("--log-level")->count() == 0) {
+    std::string config_banner{};
+    bool config_banner_present{false};
+    if (!config_dir.empty()) {
         const auto path{std::filesystem::path{config_dir} / "refrain.toml"};
         if (std::filesystem::exists(path)) {
             auto host_config{
@@ -929,8 +943,14 @@ int main(int argc, char **argv) {
                              host_config.error().message);
                 return 1;
             }
-            effective_log_level =
-                host_config->get_string("logging.level", log_level);
+            if (app.get_option("--log-level")->count() == 0) {
+                effective_log_level =
+                    host_config->get_string("logging.level", log_level);
+            }
+            if (host_config->contains("banner")) {
+                config_banner = host_config->get_string("banner", "auto");
+                config_banner_present = true;
+            }
         }
     }
     // File logging is always on: a rotating sink writes `logs/refrain.log`
@@ -971,6 +991,47 @@ int main(int argc, char **argv) {
             refrain::log::shutdown();
         }
     } shutdown_guard_instance{};
+
+    // Banner policy is CLI > refrain.toml > auto. An invalid value in the host
+    // configuration fails startup instead of silently falling back to auto.
+    auto banner_mode{refrain::core::banner::mode::automatic};
+    if (app.get_option("--banner")->count() > 0) {
+        const auto parsed{refrain::core::banner::parse_mode(banner_option)};
+        if (!parsed) {
+            fmt::println(stderr,
+                         "refrain-server: --banner must be auto, always or "
+                         "never");
+            return 2;
+        }
+        banner_mode = *parsed;
+    } else if (config_banner_present) {
+        const auto parsed{refrain::core::banner::parse_mode(config_banner)};
+        if (!parsed) {
+            return report_fatal(refrain::make_error(
+                refrain::error_code::invalid_argument,
+                fmt::format("refrain-server: banner in '{}' must be auto, "
+                            "always or never, got '{}'",
+                            (std::filesystem::path{config_dir} / "refrain.toml")
+                                .string(),
+                            config_banner)));
+        }
+        banner_mode = *parsed;
+    }
+    // The banner goes straight to stdout, never through the logger or file
+    // sink, and only when this process is actually starting a server.
+    if (starts_runtime &&
+        (banner_mode == refrain::core::banner::mode::always ||
+         (banner_mode == refrain::core::banner::mode::automatic &&
+          refrain::platform::stdout_is_terminal()))) {
+        const auto rendered{refrain::core::banner::render(
+            {.terminal_width = refrain::platform::stdout_terminal_width(),
+             .utf8 = refrain::platform::stdout_supports_utf8(),
+             .version = refrain::version::string()})};
+        if (!rendered.empty()) {
+            fmt::print(stdout, "{}", rendered);
+            std::fflush(stdout);
+        }
+    }
 
     log_cli.info("starting {} with mod profile {} (build {})",
                  refrain::version::string(), refrain::version::mod_profile,

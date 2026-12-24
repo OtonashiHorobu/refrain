@@ -14,7 +14,9 @@
 
 #include <dbghelp.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <charconv>
 #include <cstddef>
 #include <cstdio>
@@ -50,6 +52,46 @@ using minidump_write_dump_fn = BOOL(WINAPI *)(
     const PMINIDUMP_USER_STREAM_INFORMATION,
     const PMINIDUMP_CALLBACK_INFORMATION);
 minidump_write_dump_fn g_minidump_write_dump{nullptr};
+
+/// Parse a positive `COLUMNS` override, capped to a sane terminal width.
+[[nodiscard]] auto env_columns() noexcept -> std::size_t {
+    const char *value{std::getenv("COLUMNS")};
+    if (value == nullptr || *value == '\0') {
+        return 0;
+    }
+    std::size_t columns{0};
+    for (const char *cursor{value}; *cursor != '\0'; ++cursor) {
+        if (*cursor < '0' || *cursor > '9') {
+            return 0;
+        }
+        const auto digit{static_cast<std::size_t>(*cursor - '0')};
+        if (columns > (1000U - digit) / 10U) {
+            return 0;
+        }
+        columns = columns * 10U + digit;
+    }
+    return columns;
+}
+
+[[nodiscard]] auto locale_is_utf8(std::string_view value) noexcept -> bool {
+    std::string lowered{value};
+    std::transform(lowered.begin(), lowered.end(), lowered.begin(),
+                   [](unsigned char character) {
+                       return static_cast<char>(std::tolower(character));
+                   });
+    return lowered.find("utf-8") != std::string::npos ||
+           lowered.find("utf8") != std::string::npos;
+}
+
+[[nodiscard]] auto env_utf8_locale() noexcept -> bool {
+    for (const char *name : {"LC_ALL", "LC_CTYPE", "LANG"}) {
+        const char *value{std::getenv(name)};
+        if (value != nullptr && *value != '\0') {
+            return locale_is_utf8(value);
+        }
+    }
+    return false;
+}
 
 [[nodiscard]] auto append_text(wchar_t *out, std::size_t capacity,
                                std::size_t at, const wchar_t *text) noexcept
@@ -390,6 +432,36 @@ auto unset_environment_variable(std::string_view name) -> status {
 
 auto stderr_is_terminal() noexcept -> bool {
     return ::_isatty(::_fileno(stderr)) != 0;
+}
+
+auto stdout_is_terminal() noexcept -> bool {
+    return ::_isatty(::_fileno(stdout)) != 0;
+}
+
+auto stdout_terminal_width() noexcept -> std::size_t {
+    if (!stdout_is_terminal()) {
+        return 0;
+    }
+    const HANDLE output{::GetStdHandle(STD_OUTPUT_HANDLE)};
+    CONSOLE_SCREEN_BUFFER_INFO info{};
+    if (output != INVALID_HANDLE_VALUE &&
+        ::GetConsoleScreenBufferInfo(output, &info) &&
+        info.srWindow.Right >= info.srWindow.Left) {
+        const auto columns{static_cast<std::size_t>(info.srWindow.Right -
+                                                    info.srWindow.Left + 1)};
+        if (columns > 0) {
+            return columns;
+        }
+    }
+    const auto columns{env_columns()};
+    return columns != 0 ? columns : 80U;
+}
+
+auto stdout_supports_utf8() noexcept -> bool {
+    if (stdout_is_terminal() && ::GetConsoleOutputCP() == CP_UTF8) {
+        return true;
+    }
+    return env_utf8_locale();
 }
 
 auto set_stderr_binary_mode() noexcept -> bool {

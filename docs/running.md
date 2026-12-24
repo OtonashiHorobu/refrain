@@ -201,6 +201,7 @@ or TOML file:
 | Compression threshold | 256 | `compression_threshold` in `network.toml` |
 | Teleport confirmation | vanilla | `teleport_confirmation` in `network.toml` (`vanilla` or `hardened`) |
 | Log file | `./logs/refrain.log` (rotating, 16 MiB, 4 files) | none; the file sink is always attached |
+| Startup banner | `auto` (interactive terminal only) | `banner` in `refrain.toml`, `--banner` |
 | Crash database | `./crash` | `--crash-dir` |
 
 The first start writes `config/refrain.toml`, `config/network.toml`,
@@ -255,6 +256,7 @@ only ends console input and does not stop the tick loop.
 | `--cmd-file <file>` | commands executed at tick 0 |
 | `--hash-every <n>` | log the deterministic state hash every n ticks |
 | `--log-level <level>` | console and file log level |
+| `--banner <mode>` | startup banner policy: `auto`, `always` or `never` |
 | `--crash-dir <dir>` | local crash database directory (default: `crash`) |
 | `--watchdog-timeout-ms <n>` | warn when a tick stalls longer than n milliseconds |
 | `--autosave-interval-ticks <n>` | flush dirty chunks every n ticks, 0 disables |
@@ -332,8 +334,13 @@ keeping one.
 The server logs the build's mod profile and build id at startup:
 
 ```
-[main/info] [cli]: starting Refrain 0.1.0-alpha [main@abc1234] with mod profile vanilla (build 0123456789abcdef)
+[main/info] [cli]: starting Refrain 0.1.0-alpha [mc 26.3] [git main:abc1234] [gcc 16.2.1] with mod profile vanilla (build 0123456789abcdef)
 ```
+
+The version segment names the target game version, the build's git branch and
+commit when both are present, and the build compiler; a non-release build adds
+`[debug]`. `refrain-server --version` and `refrain-tools --version` print the
+same string.
 
 A gamepack or `mods.lock` that pins a mod this binary was not built with fails
 before any world is opened, naming the profile and the missing mod. Rebuild
@@ -364,7 +371,20 @@ config/
 Precedence, high to low: CLI overrides, user TOML, imported properties, code
 defaults. A missing file is an empty layer. The console log level comes from
 `--log-level`; when the flag is absent it is read from `[logging].level` in
-`refrain.toml` before the logger starts. `network.toml` example:
+`refrain.toml` before the logger starts. The top-level `banner` key in
+`refrain.toml` is written by the first start with `banner = "auto"` before any
+table:
+
+```toml
+banner = "auto"
+
+[logging]
+level = "info"
+```
+
+`--banner` overrides `banner`; an invalid value is a usage error (exit 2) on
+the command line and a startup `invalid_argument` error in the configuration
+file. `network.toml` example:
 
 ```toml
 bind_host = "0.0.0.0"
@@ -1219,6 +1239,22 @@ redirected stream wants the escape sequences in that stream:
 REFRAIN_COLOR=always ./refrain-server ... 2> server.log   # escapes in the file
 NO_COLOR=1 ./refrain-server ...                           # plain auto output
 ```
+
+### Startup banner
+
+An accepted start prints a plain monochrome banner to stdout before the startup
+summary: a half-block katakana `リフレイン` wordmark, a wide-tracked `REFRAIN`
+line and the same version string as `--version`. It contains no ANSI colour or
+escape sequences and no decorative frame. A terminal without UTF-8 gets a
+plain ASCII wordmark, and a terminal narrower than the banner gets a compact
+one-line form instead of wrapping.
+
+The banner goes straight to stdout and never enters the logger, the
+`logs/refrain.log` file or `refrain-tools`. `banner = "auto"` prints it only
+when stdout is an interactive terminal, so redirected and piped output stays
+plain; `banner = "always"` prints it even when redirected, and
+`banner = "never"` suppresses it. `--check` and `--dump-gamepack` never print
+it, even with `always`.
 
 ### Crash reporting
 

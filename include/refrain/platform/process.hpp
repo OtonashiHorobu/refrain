@@ -6,6 +6,7 @@
 
 #include <refrain/core/error.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 
@@ -101,6 +102,30 @@ set_fallback_dump_directory(std::string_view utf8_directory) noexcept -> bool;
 /// side-effect free probe that never fails: POSIX asks
 /// `isatty(STDERR_FILENO)`, Windows asks `_isatty(_fileno(stderr))`.
 [[nodiscard]] auto stderr_is_terminal() noexcept -> bool;
+
+/// True when standard output is attached to an interactive terminal.
+///
+/// The startup banner uses this to keep redirected stdout plain in `auto`
+/// mode. POSIX asks `isatty(STDOUT_FILENO)`, Windows asks
+/// `_isatty(_fileno(stdout))`.
+[[nodiscard]] auto stdout_is_terminal() noexcept -> bool;
+
+/// Usable width of standard output in columns, or 0 when no width is known.
+///
+/// POSIX asks `ioctl(STDOUT_FILENO, TIOCGWINSZ)` and falls back to `COLUMNS`
+/// and 80 on a terminal; Windows asks `GetConsoleScreenBufferInfo` and falls
+/// back to `COLUMNS` and 80 on a console. A redirected stream returns 0 so
+/// callers pick a non-wrapping fallback instead of assuming a width.
+[[nodiscard]] auto stdout_terminal_width() noexcept -> std::size_t;
+
+/// True when standard output can display the UTF-8 half-block banner.
+///
+/// POSIX checks the UTF-8 locale environment (`LC_ALL`, `LC_CTYPE`, `LANG`)
+/// without calling `setlocale`, keeping the process locale untouched. Windows
+/// checks the console output code page (CP_UTF8) and, for redirected output,
+/// the UTF-8 locale environment. When the capability is unknown the answer is
+/// false, so the plain ASCII wordmark is used instead of mojibake.
+[[nodiscard]] auto stdout_supports_utf8() noexcept -> bool;
 
 /// Put standard error into byte-exact mode for a redirected ANSI capture.
 ///

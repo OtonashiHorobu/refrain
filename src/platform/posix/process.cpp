@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cerrno>
 #include <cstddef>
 #include <cstdlib>
@@ -20,6 +21,7 @@
 
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/ioctl.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -52,6 +54,49 @@ struct handler_state {
 handler_state &state() noexcept {
     static handler_state instance{};
     return instance;
+}
+
+/// Parse a positive `COLUMNS` override, capped to a sane terminal width.
+[[nodiscard]] auto env_columns() noexcept -> std::size_t {
+    const char *value{std::getenv("COLUMNS")};
+    if (value == nullptr || *value == '\0') {
+        return 0;
+    }
+    std::size_t columns{0};
+    for (const char *cursor{value}; *cursor != '\0'; ++cursor) {
+        if (*cursor < '0' || *cursor > '9') {
+            return 0;
+        }
+        const auto digit{static_cast<std::size_t>(*cursor - '0')};
+        if (columns > (1000U - digit) / 10U) {
+            return 0;
+        }
+        columns = columns * 10U + digit;
+    }
+    return columns;
+}
+
+[[nodiscard]] auto locale_is_utf8(std::string_view value) noexcept -> bool {
+    std::string lowered{value};
+    std::transform(lowered.begin(), lowered.end(), lowered.begin(),
+                   [](unsigned char character) {
+                       return static_cast<char>(std::tolower(character));
+                   });
+    return lowered.find("utf-8") != std::string::npos ||
+           lowered.find("utf8") != std::string::npos;
+}
+
+/// The first set locale variable wins, matching the C library's precedence.
+/// The process locale is never changed, so this only reports what the caller's
+/// environment declares.
+[[nodiscard]] auto env_utf8_locale() noexcept -> bool {
+    for (const char *name : {"LC_ALL", "LC_CTYPE", "LANG"}) {
+        const char *value{std::getenv(name)};
+        if (value != nullptr && *value != '\0') {
+            return locale_is_utf8(value);
+        }
+    }
+    return false;
 }
 
 [[nodiscard]] auto to_kind(int signal_number) noexcept -> fault_kind {
@@ -339,6 +384,24 @@ auto unset_environment_variable(std::string_view name) -> status {
 auto stderr_is_terminal() noexcept -> bool {
     return ::isatty(STDERR_FILENO) != 0;
 }
+
+auto stdout_is_terminal() noexcept -> bool {
+    return ::isatty(STDOUT_FILENO) != 0;
+}
+
+auto stdout_terminal_width() noexcept -> std::size_t {
+    if (!stdout_is_terminal()) {
+        return 0;
+    }
+    struct winsize window{};
+    if (::ioctl(STDOUT_FILENO, TIOCGWINSZ, &window) == 0 && window.ws_col > 0) {
+        return window.ws_col;
+    }
+    const auto columns{env_columns()};
+    return columns != 0 ? columns : 80U;
+}
+
+auto stdout_supports_utf8() noexcept -> bool { return env_utf8_locale(); }
 
 auto set_stderr_binary_mode() noexcept -> bool {
     // POSIX streams do not translate line endings, so a redirected ANSI
