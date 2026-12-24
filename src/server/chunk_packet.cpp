@@ -11,10 +11,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -162,6 +165,18 @@ struct encoded_section {
     std::vector<std::uint64_t> biome_words{};
 };
 
+/// Generation-stamped reverse lookup from a vanilla state id to its index in
+/// one section's local palette. Reused across sections without clearing.
+struct palette_slot {
+    std::uint32_t generation{0};
+    std::uint32_t index{0};
+};
+
+struct encode_tables_view {
+    std::shared_ptr<const std::vector<chunk_state_encoding>> states{};
+    std::uint32_t max_vanilla_id{0};
+};
+
 struct light_data {
     std::vector<std::uint64_t> sky_mask{};
     std::vector<std::uint64_t> block_mask{};
@@ -305,42 +320,103 @@ void write_light_data(std::vector<std::byte> &packet, const light_data &light) {
     return 0;
 }
 
-[[nodiscard]] auto encode_section(const sim::block_registry *registry,
-                                  const data::vanilla_tables *tables,
-                                  const net::registry_catalog *catalog,
-                                  const sim::section &section)
-    -> result<encoded_section> {
+/// Resolve the dense encoding table for the source's registry and content
+/// tables. The registry assigns state ids in append-only order, so an existing
+/// snapshot stays valid while new ids are appended; a different registry or
+/// table container rebuilds the snapshot from scratch.
+[[nodiscard]] auto acquire_encode_tables(const chunk_packet_source &source)
+    -> encode_tables_view {
+    const auto *registry{source.world == nullptr ? nullptr
+                                                 : source.world->registry()};
+    const auto *tables{source.tables};
+    if (registry == nullptr || tables == nullptr) {
+        return {};
+    }
+    static std::mutex init_mutex{};
+    std::shared_ptr<chunk_encode_table> table{};
+    {
+        const std::lock_guard lock{init_mutex};
+        table = source.encode_table;
+        if (table == nullptr) {
+            table = std::make_shared<chunk_encode_table>();
+            source.encode_table = table;
+        }
+    }
+    const auto current_size{registry->size()};
+    const std::unique_lock lock{table->mutex};
+    const bool rebuild{table->registry != registry || table->tables != tables};
+    if (rebuild || table->built_states < current_size) {
+        auto next{std::make_shared<std::vector<chunk_state_encoding>>()};
+        if (!rebuild) {
+            const auto previous{table->states.load(std::memory_order_acquire)};
+            next->assign(previous->begin(),
+                         previous->begin() +
+                             std::min(previous->size(), table->built_states));
+        }
+        next->resize(current_size);
+        auto max_id{rebuild ? 0U : table->max_vanilla_id};
+        for (auto id{rebuild ? std::size_t{0} : table->built_states};
+             id < current_size; ++id) {
+            const auto key{registry->key(static_cast<sim::block_state_id>(id))};
+            const auto vanilla{vanilla_state_id(tables, key)};
+            (*next)[id] = chunk_state_encoding{
+                .vanilla_id = vanilla,
+                .fluid = is_fluid(key),
+            };
+            max_id = std::max(max_id, vanilla);
+        }
+        table->registry = registry;
+        table->tables = tables;
+        table->built_states = current_size;
+        table->max_vanilla_id = max_id;
+        std::shared_ptr<const std::vector<chunk_state_encoding>> published{
+            std::move(next)};
+        table->states.store(std::move(published), std::memory_order_release);
+    }
+    return encode_tables_view{
+        .states = table->states.load(std::memory_order_acquire),
+        .max_vanilla_id = table->max_vanilla_id,
+    };
+}
+
+[[nodiscard]] auto
+encoding_for(const std::vector<chunk_state_encoding> &encodings,
+             sim::block_state_id state) noexcept -> chunk_state_encoding {
+    return state < encodings.size() ? encodings[state] : chunk_state_encoding{};
+}
+
+[[nodiscard]] auto encode_section(
+    const std::vector<chunk_state_encoding> &encodings,
+    const data::vanilla_tables *tables, const net::registry_catalog *catalog,
+    const sim::section &section, std::vector<palette_slot> &palette_slots,
+    std::uint32_t palette_generation) -> result<encoded_section> {
     encoded_section encoded{};
     if (section.uniform) {
-        const auto key{registry == nullptr ? std::string_view{}
-                                           : registry->key(section.value)};
-        const auto vanilla_id{vanilla_state_id(tables, key)};
-        encoded.non_empty = vanilla_id == 0 ? 0 : 4096;
-        encoded.fluids = is_fluid(key) ? 4096 : 0;
-        encoded.block_palette.push_back(vanilla_id);
+        const auto encoding{encoding_for(encodings, section.value)};
+        encoded.non_empty = encoding.vanilla_id == 0 ? 0 : 4096;
+        encoded.fluids = encoding.fluid ? 4096 : 0;
+        encoded.block_palette.push_back(encoding.vanilla_id);
     } else {
-        std::map<std::uint32_t, std::uint32_t> palette_index{};
         std::vector<std::uint32_t> vanilla{};
         vanilla.reserve(section_entries);
         for (std::size_t index{0}; index < section_entries; ++index) {
-            const auto state{block_state(section, index)};
-            const auto key{registry == nullptr ? std::string_view{}
-                                               : registry->key(state)};
-            const auto vanilla_id{vanilla_state_id(tables, key)};
-            vanilla.push_back(vanilla_id);
-            if (vanilla_id != 0) {
+            const auto encoding{
+                encoding_for(encodings, block_state(section, index))};
+            vanilla.push_back(encoding.vanilla_id);
+            if (encoding.vanilla_id != 0) {
                 ++encoded.non_empty;
             }
-            if (is_fluid(key)) {
+            if (encoding.fluid) {
                 ++encoded.fluids;
             }
         }
 
         for (const auto id : vanilla) {
-            if (!palette_index.contains(id)) {
-                const auto next{
-                    static_cast<std::uint32_t>(palette_index.size())};
-                palette_index.emplace(id, next);
+            auto &slot{palette_slots[id]};
+            if (slot.generation != palette_generation) {
+                slot.generation = palette_generation;
+                slot.index =
+                    static_cast<std::uint32_t>(encoded.block_palette.size());
                 encoded.block_palette.push_back(id);
             }
         }
@@ -362,7 +438,7 @@ void write_light_data(std::vector<std::byte> &packet, const light_data &light) {
             for (std::size_t index{0}; index < section_entries; ++index) {
                 const auto value = encoded.block_global
                                        ? vanilla[index]
-                                       : palette_index[vanilla[index]];
+                                       : palette_slots[vanilla[index]].index;
                 encoded.block_words[index / per_word] |=
                     static_cast<std::uint64_t>(value)
                     << ((index % per_word) * encoded.block_bits);
@@ -510,6 +586,11 @@ void write_light_data(std::vector<std::byte> &packet, const light_data &light) {
 
 } // namespace
 
+auto prepare_chunk_encode_tables(const chunk_packet_source &source)
+    -> std::size_t {
+    return acquire_encode_tables(source).states->size();
+}
+
 auto encode_full_chunk(const chunk_packet_source &source, sim::chunk_pos pos)
     -> result<std::vector<std::byte>> {
     if (source.world == nullptr) {
@@ -521,7 +602,10 @@ auto encode_full_chunk(const chunk_packet_source &source, sim::chunk_pos pos)
         return std::unexpected{std::move(loaded.error())};
     }
     const auto &chunk{**loaded};
-    const auto *registry{source.world->registry()};
+    const auto view{acquire_encode_tables(source)};
+    std::vector<palette_slot> palette_slots(
+        static_cast<std::size_t>(view.max_vanilla_id) + 1);
+    std::uint32_t palette_generation{0};
 
     std::map<std::int32_t, const sim::section *> sections{};
     for (const auto &section : chunk.sections) {
@@ -573,8 +657,13 @@ auto encode_full_chunk(const chunk_packet_source &source, sim::chunk_pos pos)
         encoded_section encoded{};
         const auto found{sections.find(y)};
         if (found != sections.end()) {
-            auto result{encode_section(registry, source.tables,
-                                       source.registries, *found->second)};
+            if (++palette_generation == 0) {
+                std::ranges::fill(palette_slots, palette_slot{});
+                palette_generation = 1;
+            }
+            auto result{encode_section(*view.states, source.tables,
+                                       source.registries, *found->second,
+                                       palette_slots, palette_generation)};
             if (!result) {
                 return std::unexpected{std::move(result.error())};
             }
@@ -682,13 +771,11 @@ auto encode_block_update(const chunk_packet_source &source,
         return std::unexpected{make_error(error_code::invalid_argument,
                                           "chunk source has no world")};
     }
-    const auto *registry{source.world->registry()};
-    const auto key{registry == nullptr ? std::string_view{}
-                                       : registry->key(change.new_state)};
+    const auto view{acquire_encode_tables(source)};
     play_cb::block_update update{
         .position =
             pack_block_position(change.pos.x, change.pos.y, change.pos.z),
-        .state = vanilla_state_id(source.tables, key),
+        .state = encoding_for(*view.states, change.new_state).vanilla_id,
     };
     return encode_packet(play_cb::block_update::packet_id, update,
                          play_cb::encode_block_update);
