@@ -109,7 +109,8 @@ template <typename Fn> void guarded_void(Fn &&fn) noexcept {
     try {
         std::forward<Fn>(fn)();
     } catch (...) {
-        // Best effort: the entry point is documented as never throwing.
+        // cleanup-only: the public crash-reporter entry point is documented as
+        // never throwing; diagnostics may allocate and cannot be retried here.
     }
 }
 
@@ -459,6 +460,8 @@ void rollback_failed_initialize() noexcept {
         current.enabled.store(false, std::memory_order_release);
         current.initialized.store(false, std::memory_order_release);
     } catch (...) {
+        // cleanup-only: rolling back a half-initialized crash handler is best
+        // effort inside a noexcept entry point; no safe sink remains to log to.
     }
 }
 

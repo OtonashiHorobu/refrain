@@ -4,6 +4,7 @@
 
 #include <refrain/app/host_context.hpp>
 
+#include <refrain/core/exception_diagnostic.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/core/log.hpp>
 #include <refrain/core/memory.hpp>
@@ -34,6 +35,9 @@ namespace host_kernel = refrain::host::kernel;
 namespace file_api = refrain::platform::file;
 
 constexpr std::uint64_t max_alignment{4096};
+constexpr refrain::log::logger log_host{"host"};
+constexpr refrain::core::exception_diagnostic g_callback_exceptions{
+    log_host, "native host callback"};
 
 struct allocation_header {
     void *base;
@@ -55,6 +59,10 @@ host_context::host_context(refrain::mod::host &owner,
                            std::function<std::int64_t()> tick,
                            const refrain::core::config::store *config)
     : owner_{owner}, tick_{std::move(tick)}, config_{config} {}
+
+auto host_context::contained_exceptions() const noexcept -> std::uint64_t {
+    return contained_exceptions_.load(std::memory_order_relaxed);
+}
 
 namespace {
 thread_local std::string config_string_buffer;
@@ -540,18 +548,26 @@ auto host_context::job_submit(std::uint32_t priority,
     auto state{std::make_shared<job_state>()};
     const auto handle{next_job_++};
     job_states_.emplace(handle, state);
+    auto *exceptions{&contained_exceptions_};
     try {
         static_cast<void>(jobs_->submit(
             static_cast<refrain::core::jobs::priority>(priority),
-            [state, callback, userdata] {
+            [state, callback, userdata, exceptions] {
                 try {
                     if (!state->cancelled.load(std::memory_order_acquire)) {
                         callback(userdata);
                     }
                 } catch (...) {
-                    // A native callback must not take down the worker.
+                    // A native callback must not take down the worker; convert
+                    // its failure into a typed job status for job_wait().
+                    exceptions->fetch_add(1, std::memory_order_relaxed);
+                    g_callback_exceptions.record();
+                    state->promise.set_value(std::unexpected{
+                        refrain::make_error(refrain::error_code::unknown,
+                                            "native job callback threw")});
+                    return;
                 }
-                state->promise.set_value();
+                state->promise.set_value(refrain::status_ok());
             }));
     } catch (...) {
         job_states_.erase(handle);
@@ -586,7 +602,7 @@ auto host_context::job_wait(host_kernel::job handle) -> refrain::status {
     state->future.wait();
     std::scoped_lock lock{kernel_mutex_};
     job_states_.erase(handle.raw());
-    return refrain::status_ok();
+    return state->future.get();
 }
 
 auto host_context::event_subscribe(std::uint64_t event_type,
@@ -633,7 +649,10 @@ void host_context::event_publish(std::uint64_t event_type, void *payload,
         try {
             state.callback(state.userdata, payload, size);
         } catch (...) {
-            // A native callback must not take down the publisher.
+            // A native callback must not take down the publisher; record the
+            // failure and keep delivering to the remaining subscribers.
+            ++contained_exceptions_;
+            g_callback_exceptions.record();
         }
     }
 }

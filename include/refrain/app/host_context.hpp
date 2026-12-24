@@ -42,6 +42,10 @@ class host_context final : public refrain::host::context,
                           std::function<std::int64_t()> tick = {},
                           const refrain::core::config::store *config = nullptr);
 
+    /// Number of unexpected exceptions thrown by native callbacks and
+    /// contained at the host boundary. Diagnostic only.
+    [[nodiscard]] auto contained_exceptions() const noexcept -> std::uint64_t;
+
     host_context(const host_context &) = delete;
     auto operator=(const host_context &) -> host_context & = delete;
     host_context(host_context &&) = delete;
@@ -147,8 +151,8 @@ class host_context final : public refrain::host::context,
     std::uint64_t next_handle_{1};
 
     struct job_state {
-        std::promise<void> promise;
-        std::shared_future<void> future;
+        std::promise<refrain::status> promise;
+        std::shared_future<refrain::status> future;
         std::atomic<bool> cancelled{false};
         job_state() : future{promise.get_future().share()} {}
     };
@@ -163,6 +167,7 @@ class host_context final : public refrain::host::context,
     std::uint64_t next_job_{1};
     std::map<std::uint64_t, event_state> events_{};
     std::uint64_t next_subscription_{1};
+    std::atomic<std::uint64_t> contained_exceptions_{0};
 };
 
 } // namespace refrain::app

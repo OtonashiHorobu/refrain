@@ -7,6 +7,7 @@
 #include <refrain/core/error.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <utility>
@@ -58,6 +59,10 @@ class async_runtime {
 
     /// False for a moved-from runtime and for one that was stopped.
     [[nodiscard]] auto valid() const noexcept -> bool;
+
+    /// Number of unexpected exceptions thrown by posted tasks and contained
+    /// at the worker boundary. Diagnostic only; never affects task scheduling.
+    [[nodiscard]] auto failed_tasks() const noexcept -> std::uint64_t;
 
     /// Queue `task` for execution on the io_context. Never blocks the caller.
     /// A no-op for an invalid/stopped runtime. Asio may throw `std::bad_alloc`

@@ -229,7 +229,8 @@ void apply_console_level_locked(level lvl) noexcept {
         try {
             g_console_sink->set_level(to_spdlog(lvl));
         } catch (...) {
-            // Level changes must never propagate.
+            // cleanup-only: level changes must never propagate out of the
+            // logging subsystem, which cannot log its own sink failure.
         }
     }
 }
@@ -247,7 +248,8 @@ void rollback_failed_init_locked() noexcept {
         g_initialized.store(false, std::memory_order_release);
         spdlog::shutdown();
     } catch (...) {
-        // best effort: init() must never throw
+        // cleanup-only: init() is exception-free and the sink rollback is best
+        // effort; logging the rollback would recurse into the failing sink.
     }
 }
 
@@ -258,6 +260,8 @@ void rollback_failed_init() noexcept {
         const std::lock_guard lock{g_mutex};
         rollback_failed_init_locked();
     } catch (...) {
+        // cleanup-only: the rollback barrier runs while unwinding init();
+        // logging its own lock failure would recurse into the logging path.
     }
 }
 
@@ -473,7 +477,8 @@ void shutdown() noexcept {
         const std::unique_lock names_lock{g_thread_names_mutex};
         g_thread_names.clear();
     } catch (...) {
-        // shutdown must never throw
+        // cleanup-only: shutdown must never throw; clearing the thread-name
+        // registry is best effort before the sinks are released.
     }
 }
 
@@ -504,6 +509,8 @@ void set_level(level lvl) noexcept {
         const std::lock_guard lock{g_mutex};
         apply_console_level_locked(lvl);
     } catch (...) {
+        // cleanup-only: setting the console level must never throw out of the
+        // logging subsystem, which cannot log its own lock failure.
     }
 }
 
@@ -530,7 +537,8 @@ void set_thread_name(std::string_view name) noexcept {
             (void)platform::set_current_thread_name(name);
         }
     } catch (...) {
-        // Naming must never propagate (it runs on thread startup paths).
+        // cleanup-only: naming must never propagate from thread startup paths;
+        // a platform that refuses the naming call still keeps the log label.
     }
 }
 
@@ -550,7 +558,8 @@ void write(level lvl, std::string_view module,
         }
         logger->log(to_spdlog(lvl), "[{}]: {}", module, message);
     } catch (...) {
-        // logging failures must never propagate
+        // cleanup-only: logging failures must never propagate, and this path
+        // cannot emit a diagnostic through the sink that just failed.
     }
 }
 
@@ -570,7 +579,8 @@ void write(level lvl, std::string_view message) noexcept {
         }
         logger->log(to_spdlog(lvl), "{}", message);
     } catch (...) {
-        // logging failures must never propagate
+        // cleanup-only: logging failures must never propagate, and this path
+        // cannot emit a diagnostic through the sink that just failed.
     }
 }
 

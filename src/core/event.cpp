@@ -186,6 +186,7 @@ void bus::publish_raw(event_type type, const void *event) {
     const auto ids_before{next_id_};
     ++publish_depth_;
     std::exception_ptr failure{};
+    std::size_t failed_listeners{0};
     for (std::size_t index{}; index < count && index < listeners_.size();
          ++index) {
         const auto &current{listeners_[index]};
@@ -205,12 +206,20 @@ void bus::publish_raw(event_type type, const void *event) {
         try {
             callback(event);
         } catch (...) {
+            ++failed_listeners;
             if (!failure) {
                 failure = std::current_exception();
                 log_event.error(
                     "listener {} threw while handling event type {}", id, type);
             }
         }
+    }
+    if (failed_listeners > 1) {
+        // One summary line per publish reports the listeners hidden behind
+        // the first failure without logging every failing listener on a hot
+        // bus.
+        log_event.error("{} listeners threw while handling event type {}",
+                        failed_listeners, type);
     }
     finish_publish();
     if (publish_depth_ == 0 && next_id_ != ids_before) {

@@ -206,6 +206,8 @@ class reclaim_guard {
             std::error_code error;
             std::filesystem::remove_all(std::filesystem::path{path_}, error);
         } catch (...) {
+            // cleanup-only: release() runs from the destructor and a noexcept
+            // move assignment; a failed removal leaves only an inert directory.
         }
     }
 
@@ -392,6 +394,8 @@ void store_lock::release() noexcept {
         error.clear();
         std::filesystem::remove(std::filesystem::path{path_}, error);
     } catch (...) {
+        // cleanup-only: the destructor releases both lock files on a
+        // best-effort basis; a throw there cannot be reported to the caller.
     }
 }
 

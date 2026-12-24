@@ -4,6 +4,7 @@
 
 #include <refrain/core/async.hpp>
 
+#include <refrain/core/exception_diagnostic.hpp>
 #include <refrain/core/log.hpp>
 
 #include <asio/executor_work_guard.hpp>
@@ -12,6 +13,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <expected>
 #include <memory>
@@ -49,12 +51,15 @@ struct worker_scope {
 /// still throw: `io_context::run()` propagates handler exceptions, so they are
 /// contained here at the thread boundary (the jobs pool does the same) instead
 /// of terminating the process or killing the event loop.
-auto drain(asio::io_context &context) noexcept -> void {
+auto drain(asio::io_context &context,
+           exception_diagnostic &failed_tasks) noexcept -> void {
     while (!context.stopped()) {
         try {
             (void)context.run();
         } catch (...) {
-            // The exception belongs to one task; keep the loop alive.
+            // A posted task's exception must not kill the event loop; record
+            // it with a bounded diagnostic so the fault stays visible.
+            failed_tasks.record();
         }
     }
 }
@@ -92,9 +97,11 @@ struct async_runtime::impl {
                     log::set_thread_name(std::string_view{
                         name, static_cast<std::size_t>(written.out - name)});
                     worker_scope scope{this};
-                    drain(context);
+                    drain(context, failed_tasks);
                 });
             } catch (...) {
+                // boundary: thread creation failure becomes false so open()
+                // reports it as an out_of_memory value instead of terminating.
                 return false;
             }
         }
@@ -111,9 +118,9 @@ struct async_runtime::impl {
             try {
                 thread.join();
             } catch (...) {
-                // A failed join leaves a worker that would still reference
-                // this runtime after teardown. Detaching it would turn that
-                // into a use-after-free, so fail fast instead.
+                // cleanup-only: a failed join leaves a worker that would still
+                // reference this runtime after teardown; detaching would turn
+                // that into a use-after-free, so fail fast after logging.
                 log_async.critical(
                     "failed to join an async runtime worker thread");
                 std::terminate();
@@ -154,6 +161,7 @@ struct async_runtime::impl {
     asio::io_context context{};
     work_guard_type work;
     std::vector<std::thread> threads{};
+    exception_diagnostic failed_tasks{log_async, "posted async task"};
     std::atomic<bool> stopped{false};
     std::mutex stop_mutex{};
 };
@@ -217,6 +225,10 @@ auto async_runtime::valid() const noexcept -> bool {
     return impl_ != nullptr && impl_->valid();
 }
 
+auto async_runtime::failed_tasks() const noexcept -> std::uint64_t {
+    return impl_ != nullptr ? impl_->failed_tasks.count() : 0;
+}
+
 void async_runtime::post(std::function<void()> task) {
     if (impl_ == nullptr || !impl_->valid() || !task) {
         return;
@@ -231,7 +243,7 @@ auto async_runtime::run() -> void {
     if (impl_ == nullptr) {
         return;
     }
-    drain(impl_->context);
+    drain(impl_->context, impl_->failed_tasks);
 }
 
 void async_runtime::stop() noexcept {
@@ -242,6 +254,8 @@ void async_runtime::stop() noexcept {
         try {
             impl_->stop();
         } catch (...) {
+            // cleanup-only: the public stop() is noexcept and called from the
+            // destructor; the join barrier already logged its failure.
         }
     }
 }

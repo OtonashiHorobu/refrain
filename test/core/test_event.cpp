@@ -4,9 +4,16 @@
 
 #include <refrain/core/event.hpp>
 
+#include <refrain/core/log.hpp>
+#include <refrain/platform/process.hpp>
+
 #include <boost/ut.hpp>
 
+#include <chrono>
 #include <cstddef>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -233,6 +240,48 @@ boost::ut::suite event_suite = [] {
         expect(before == std::size_t{1});
         expect(after == std::size_t{1});
         bus.clear();
+    };
+
+    "event/multiple throwing listeners report one bounded summary"_test = [] {
+        namespace fs = std::filesystem;
+        refrain::log::shutdown();
+        const auto directory{
+            fs::temp_directory_path() /
+            ("refrain-event-" +
+             std::to_string(refrain::platform::process_id()) + "-" +
+             std::to_string(
+                 std::chrono::steady_clock::now().time_since_epoch().count()))};
+        fs::create_directories(directory);
+        const auto log_path{directory / "event.log"};
+        refrain::log::config cfg{};
+        cfg.console_level = refrain::log::level::off;
+        cfg.file_path = log_path.string();
+        cfg.file_level = refrain::log::level::error;
+        expect(static_cast<bool>(refrain::log::init(cfg)));
+
+        ev::bus bus{};
+        std::size_t survivors{0};
+        (void)bus.subscribe<ping>([](const ping &) { throw 7; });
+        (void)bus.subscribe<ping>([](const ping &) { throw 9; });
+        (void)bus.subscribe<ping>([&survivors](const ping &) { ++survivors; });
+        bool caught{false};
+        try {
+            bus.publish(ping{.value = 1});
+        } catch (const int &) {
+            caught = true;
+        }
+        refrain::log::shutdown();
+
+        expect(caught);
+        expect(survivors == std::size_t{1});
+        std::ifstream input{log_path};
+        std::ostringstream buffer;
+        buffer << input.rdbuf();
+        const auto text{buffer.str()};
+        expect(text.find("2 listeners threw while handling event type") !=
+               std::string::npos)
+            << text;
+        fs::remove_all(directory);
     };
 
     "event/removals are purged after a throwing listener"_test = [] {

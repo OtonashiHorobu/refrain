@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <functional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -1111,6 +1112,39 @@ namespace world = refrain::world;
             runtime->tick();
             expect(observed == 1);
             expect(runtime->ticks() == 2);
+        }
+        std::error_code error;
+        fs::remove_all(directory, error);
+    };
+
+    "sim/throwing listeners and timers are contained and counted"_test = [] {
+        const auto directory{scratch_directory()};
+        {
+            auto store{make_store(directory)};
+            expect(store.has_value());
+            if (!store) {
+                return;
+            }
+            auto runtime{refrain::sim::world::open(directory.string())};
+            expect(runtime.has_value());
+            if (!runtime) {
+                return;
+            }
+            (void)runtime->events()
+                .subscribe<refrain::services::sim::tick_event>(
+                    [](const refrain::services::sim::tick_event &) {
+                        throw std::runtime_error{"tick listener failure"};
+                    });
+            bool follow_up_ran{false};
+            runtime->schedule_after(
+                0, [] { throw std::runtime_error{"timer failure"}; });
+            runtime->schedule_after(0,
+                                    [&follow_up_ran] { follow_up_ran = true; });
+
+            runtime->tick();
+            expect(follow_up_ran);
+            expect(runtime->ticks() == 1);
+            expect(runtime->contained_exceptions() == 2);
         }
         std::error_code error;
         fs::remove_all(directory, error);

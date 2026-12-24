@@ -4,6 +4,7 @@
 
 #include <refrain/core/log.hpp>
 
+#include <refrain/core/exception_diagnostic.hpp>
 #include <refrain/platform/process.hpp>
 
 #include <boost/ut.hpp>
@@ -831,6 +832,47 @@ class environment_guard {
             expect(text.find("\x1b[") == std::string::npos) << text;
         }
     };
+
+    "log/exception diagnostic reports only the first and periodic failures"_test =
+        [] {
+            refrain::core::exception_diagnostic diagnostic{
+                refrain::log::logger{"test"}, "diagnostic probe", 64};
+            refrain::log::shutdown();
+            const auto directory{scratch_directory()};
+            const auto err_path{directory / "diagnostic.txt"};
+            {
+                const fd_redirect capture_err{STDERR_FILENO, err_path};
+                refrain::log::config cfg{};
+                cfg.console_level = refrain::log::level::error;
+                cfg.console_color = refrain::log::color_mode::never;
+                expect(static_cast<bool>(refrain::log::init(cfg)));
+                for (std::size_t index{0}; index < 130; ++index) {
+                    diagnostic.record();
+                }
+                refrain::log::shutdown();
+            }
+            expect(diagnostic.count() == std::size_t{130});
+            const auto text{read_text(err_path)};
+            expect(
+                count_occurrences(
+                    text,
+                    "contained an unexpected exception in diagnostic probe") ==
+                1)
+                << text;
+            expect(
+                count_occurrences(
+                    text,
+                    "contained 64 unexpected exceptions in diagnostic probe") ==
+                1)
+                << text;
+            expect(count_occurrences(text,
+                                     "contained 128 unexpected "
+                                     "exceptions in diagnostic probe") == 1)
+                << text;
+            expect(count_occurrences(text, "contained") == 3) << text;
+            std::error_code error;
+            fs::remove_all(directory, error);
+        };
 #endif
 };
 

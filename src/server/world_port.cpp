@@ -5,6 +5,8 @@
 #include <refrain/server/world_port.hpp>
 
 #include <refrain/core/error.hpp>
+#include <refrain/core/exception_diagnostic.hpp>
+#include <refrain/core/log.hpp>
 #include <refrain/kernel/service_registry.hpp>
 #include <refrain/server/world_bootstrap.hpp>
 
@@ -29,6 +31,9 @@ namespace {
 constexpr std::string_view first_party_world{"refrain.world.vanilla"};
 constexpr std::string_view first_party_sim{"refrain.sim.vanilla"};
 constexpr std::string_view first_party_storage{"refrain.storage.rwf"};
+constexpr refrain::log::logger log_world{"world"};
+constexpr refrain::core::exception_diagnostic g_listener_exceptions{
+    log_world, "world state listener"};
 
 } // namespace
 
@@ -444,7 +449,9 @@ class direct_world_port final : public world_port {
                         .new_state = change.new_state,
                     });
                 } catch (...) {
-                    // A listener failure must not roll back applied changes.
+                    // A listener failure must not roll back applied changes;
+                    // record it with a bounded diagnostic instead.
+                    g_listener_exceptions.record();
                 }
             }
         }

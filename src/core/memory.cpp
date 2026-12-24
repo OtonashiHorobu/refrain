@@ -71,6 +71,8 @@ class mimalloc_resource final : public std::pmr::memory_resource {
         try {
             return new mimalloc_resource{};
         } catch (...) {
+            // cleanup-only: mimalloc initialisation is best effort;
+            // default_resource() promises a non-null fallback resource.
             return std::pmr::new_delete_resource();
         }
     }()};
@@ -152,7 +154,8 @@ void try_deallocate(std::pmr::memory_resource &upstream, void *pointer,
     try {
         upstream.deallocate(pointer, bytes, alignment);
     } catch (...) {
-        // Deallocation must not escape a noexcept path.
+        // cleanup-only: deallocation must not escape a noexcept path, and the
+        // caller has no error channel while releasing a block.
     }
 }
 

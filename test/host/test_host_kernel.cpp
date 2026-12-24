@@ -14,6 +14,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 
 namespace {
@@ -34,6 +35,10 @@ void job_callback(void *userdata) {
     ++g_job_calls;
 }
 
+void throwing_job_callback(void *) {
+    throw std::runtime_error{"job callback failure"};
+}
+
 struct event_sink {
     std::atomic<int> calls{0};
     std::string payload{};
@@ -44,6 +49,10 @@ void event_callback(void *userdata, void *payload, std::uint64_t size) {
     ++sink->calls;
     sink->payload.assign(static_cast<const char *>(payload),
                          static_cast<std::size_t>(size));
+}
+
+void throwing_event_callback(void *, void *, std::uint64_t) {
+    throw std::runtime_error{"event callback failure"};
 }
 
 const suite host_kernel_tests = [] {
@@ -116,6 +125,40 @@ const suite host_kernel_tests = [] {
         expect(null_callback.error() ==
                refrain::host::kernel::kernel_error::invalid_argument);
     };
+
+    "host/kernel a throwing job callback fails job_wait"_test = [] {
+        mod::host owner{};
+        app::host_context context{owner};
+        const auto api{host::make_kernel_provider(context)};
+
+        const auto job{api.job_submit(1, &throwing_job_callback, nullptr)};
+        expect(job.has_value());
+        if (job) {
+            const auto waited{api.job_wait(*job)};
+            expect(!waited.has_value());
+            expect(waited.error() ==
+                   refrain::host::kernel::kernel_error::internal);
+        }
+        expect(context.contained_exceptions() == 1);
+    };
+
+    "host/kernel a throwing event callback does not stop later subscribers"_test =
+        [] {
+            mod::host owner{};
+            app::host_context context{owner};
+            const auto api{host::make_kernel_provider(context)};
+
+            event_sink sink{};
+            expect(api.event_subscribe(7, &throwing_event_callback, nullptr)
+                       .has_value());
+            expect(api.event_subscribe(7, &event_callback, &sink).has_value());
+
+            const std::array<char, 3> payload{'a', 'b', 'c'};
+            api.event_publish(7, const_cast<char *>(payload.data()),
+                              payload.size());
+            expect(sink.calls.load() == 1);
+            expect(context.contained_exceptions() == 1);
+        };
 };
 
 } // namespace
