@@ -219,8 +219,10 @@ enum class layer : std::uint8_t { fallback, user, override };
 
 /// Host-owned configuration store composed of one TOML file per namespace.
 ///
-/// The store is not thread-safe. Views it returns are immutable snapshots and
-/// may be read from other threads; a write rebuilds the affected snapshot.
+/// Operations on a store are synchronised so `module()` may run concurrently
+/// with `load_all()`, `reload()` or writes without observing partial updates.
+/// Views are immutable snapshots and may be read from other threads without
+/// holding a store lock, including across reloads.
 class store {
   public:
     store();

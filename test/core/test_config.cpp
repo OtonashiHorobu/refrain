@@ -3,11 +3,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
 #include <refrain/core/config.hpp>
+#include <refrain/core/io.hpp>
 
 #include <boost/ut.hpp>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -17,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -713,6 +716,192 @@ name = "x"
         std::error_code error;
         std::filesystem::remove_all(dir, error);
     };
+
+    "config/store keeps views immutable across writes and reloads"_test = [] {
+        const auto dir{make_temp_dir()};
+        const auto path{(dir / "network.toml").string()};
+        write_text_file(path, "port = 25565\nmotd = \"alpha\"\n");
+        config::store store;
+        expect(
+            static_cast<bool>(store.mount({.name = "network", .path = path})));
+        expect(static_cast<bool>(store.load_all()));
+
+        const auto first{store.module("network")};
+        const auto second{store.module("network")};
+        expect(static_cast<bool>(first) && static_cast<bool>(second));
+        if (!first || !second) {
+            return;
+        }
+        expect(first->get_int64("port", 0) == 25565);
+        expect(second->get_int64("port", 0) == 25565);
+
+        expect(static_cast<bool>(store.set_int64("network", "port", 25566)));
+        const auto after_write{store.module("network")};
+        expect(static_cast<bool>(after_write));
+        if (after_write) {
+            expect(after_write->get_int64("port", 0) == 25566);
+        }
+        expect(first->get_int64("port", 0) == 25565);
+        expect(second->get_int64("port", 0) == 25565);
+
+        expect(static_cast<bool>(refrain::core::io::atomic_write_text(
+            path, "port = 25567\nmotd = \"beta\"\n")));
+        expect(static_cast<bool>(store.reload("network")));
+        const auto after_reload{store.module("network")};
+        expect(static_cast<bool>(after_reload));
+        if (after_reload) {
+            expect(after_reload->get_int64("port", 0) == 25567);
+            expect(after_reload->get_string("motd", "") == "beta");
+        }
+        expect(first->get_string("motd", "") == "alpha");
+        expect(second->get_string("motd", "") == "alpha");
+        expect(first->get_int64("port", 0) == 25565);
+
+        std::error_code error;
+        std::filesystem::remove_all(dir, error);
+    };
+
+    "config/store lazily publishes a stable snapshot under concurrent reads"_test =
+        [] {
+            const auto dir{make_temp_dir()};
+            const auto path{(dir / "network.toml").string()};
+            write_text_file(path, "port = 25565\n");
+            config::store store;
+            expect(static_cast<bool>(
+                store.mount({.name = "network", .path = path})));
+
+            constexpr auto reader_count{4};
+            constexpr auto iterations{200};
+            std::atomic<bool> consistent{true};
+            std::vector<std::jthread> readers;
+            for (auto index = 0; index < reader_count; ++index) {
+                readers.emplace_back([&] {
+                    for (auto iteration = 0; iteration < iterations;
+                         ++iteration) {
+                        const auto network{store.module("network")};
+                        if (!network || !network->valid() ||
+                            network->name() != "network" ||
+                            network->contains("port")) {
+                            consistent.store(false);
+                            break;
+                        }
+                    }
+                });
+            }
+            readers.clear();
+            expect(consistent.load());
+            expect(static_cast<bool>(store.load_all()));
+            const auto loaded{store.module("network")};
+            expect(static_cast<bool>(loaded));
+            if (loaded) {
+                expect(loaded->get_int64("port", 0) == 25565);
+            }
+
+            std::error_code error;
+            std::filesystem::remove_all(dir, error);
+        };
+
+    "config/store publishes consistent snapshots under concurrent reads and reloads"_test =
+        [] {
+            const auto dir{make_temp_dir()};
+            const auto network_path{(dir / "network.toml").string()};
+            const auto world_path{(dir / "world.toml").string()};
+            expect(static_cast<bool>(refrain::core::io::atomic_write_text(
+                network_path, "port = 25565\nmotd = \"alpha\"\n")));
+            expect(static_cast<bool>(refrain::core::io::atomic_write_text(
+                world_path, "version = 0\n")));
+
+            config::store store;
+            expect(static_cast<bool>(
+                store.mount({.name = "network", .path = network_path})));
+            expect(static_cast<bool>(
+                store.mount({.name = "world", .path = world_path})));
+
+            constexpr auto reader_count{4};
+            constexpr auto reader_iterations{250};
+            constexpr auto reloader_iterations{100};
+            std::atomic<bool> consistent{true};
+            std::atomic<bool> done{false};
+            std::vector<std::jthread> workers;
+
+            for (auto index = 0; index < reader_count; ++index) {
+                workers.emplace_back([&] {
+                    for (auto iteration = 0; iteration < reader_iterations;
+                         ++iteration) {
+                        const auto network{store.module("network")};
+                        const auto world{store.module("world")};
+                        if (!network || !world ||
+                            network->name() != "network" ||
+                            world->name() != "world") {
+                            consistent.store(false);
+                            break;
+                        }
+                        const auto port{network->get_int64("port", -1)};
+                        const auto motd{network->get_string("motd", "")};
+                        const auto network_intact{
+                            (port == -1 && motd.empty()) ||
+                            (port == 25565 && motd == "alpha") ||
+                            (port == 25566 && motd == "beta")};
+                        const auto version{world->get_int64("version", -1)};
+                        const auto world_intact{version == -1 ||
+                                                (version >= 0 && version <= 2)};
+                        const auto names{store.names()};
+                        const auto mounted_path{store.path("network")};
+                        if (!network_intact || !world_intact ||
+                            names != (std::vector<std::string>{"network",
+                                                               "world"}) ||
+                            !mounted_path || *mounted_path != network_path) {
+                            consistent.store(false);
+                            break;
+                        }
+                        (void)store.dirty("network");
+                    }
+                });
+            }
+
+            workers.emplace_back([&] {
+                for (auto iteration = 0; iteration < reloader_iterations;
+                     ++iteration) {
+                    const auto text{iteration % 2 == 0
+                                        ? "port = 25565\nmotd = \"alpha\"\n"
+                                        : "port = 25566\nmotd = \"beta\"\n"};
+                    if (!refrain::core::io::atomic_write_text(network_path,
+                                                              text)) {
+                        consistent.store(false);
+                        break;
+                    }
+                    const auto status{iteration % 3 == 0
+                                          ? store.load_all()
+                                          : store.reload("network")};
+                    if (!status) {
+                        consistent.store(false);
+                        break;
+                    }
+                }
+                done.store(true);
+            });
+
+            workers.emplace_back([&] {
+                auto iteration = 0;
+                while (!done.load()) {
+                    auto status{store.set_int64("world", "version",
+                                                iteration % 3,
+                                                config::layer::override)};
+                    if (!status) {
+                        consistent.store(false);
+                        break;
+                    }
+                    ++iteration;
+                }
+            });
+
+            workers.clear();
+            expect(consistent.load());
+            expect(done.load());
+
+            std::error_code error;
+            std::filesystem::remove_all(dir, error);
+        };
 };
 
 } // namespace
