@@ -97,7 +97,10 @@ wiring, chunk streaming and the command bridge. Each submod registers through
 reversible effects; its registrations return handles that the activation
 unwinds in reverse order when it stops, so a stopped or reloaded submod leaves
 no live listener, tick hook, schedule, provider slot, command or session
-observer behind.
+observer behind. Provider slots hold immutable snapshots: a network I/O thread
+keeps the snapshot it loaded while a reload publishes or clears the slot, so a
+reader never observes a callable being replaced. Stopping chunk streaming
+releases the viewport tickets it pinned before detaching the streamer.
 
 A provider replacement at an epoch commit stops the affected submods and their
 dependents in reverse activation order, unwinds their effects, then re-applies

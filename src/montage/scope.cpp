@@ -858,21 +858,41 @@ auto scope::dispatch_matching(registration_kind kind, std::string_view key,
     if (auto checked{check_affinity()}; !checked) {
         return checked;
     }
+    // A tick phase normally has one hook. Find that hook without building a
+    // vector or sorting so the per-tick dispatch stays allocation-free; only a
+    // phase with several hooks needs the ordered list.
+    const effect_entry *single{nullptr};
+    std::size_t matches{0};
+    for (const auto &entry : effects_) {
+        if (entry.active && entry.kind == kind && entry.key == key &&
+            entry.handler) {
+            if (matches == 0) {
+                single = &entry;
+            }
+            ++matches;
+        }
+    }
+    if (matches == 0) {
+        return refrain::status_ok();
+    }
+    if (matches == 1) {
+        dispatch_handler handler{single->handler};
+        return handler(payload, {});
+    }
     struct hook_ref {
         std::uint64_t id{0};
         int priority{0};
         std::size_t declaration_index{0};
-        dispatch_handler handler{};
     };
     std::vector<hook_ref> hooks{};
+    hooks.reserve(matches);
     for (const auto &entry : effects_) {
         if (entry.active && entry.kind == kind && entry.key == key &&
             entry.handler) {
             hooks.push_back(
                 hook_ref{.id = entry.id,
                          .priority = entry.priority,
-                         .declaration_index = entry.declaration_index,
-                         .handler = entry.handler});
+                         .declaration_index = entry.declaration_index});
         }
     }
     std::sort(hooks.begin(), hooks.end(),
@@ -882,11 +902,13 @@ auto scope::dispatch_matching(registration_kind kind, std::string_view key,
                   }
                   return lhs.declaration_index < rhs.declaration_index;
               });
-    const auto still_active{[this](std::uint64_t id) {
-        return std::any_of(effects_.begin(), effects_.end(),
-                           [id](const effect_entry &entry) {
-                               return entry.id == id && entry.active;
-                           });
+    const auto handler_for{[this](std::uint64_t id) -> dispatch_handler {
+        for (const auto &entry : effects_) {
+            if (entry.id == id && entry.active && entry.handler) {
+                return entry.handler;
+            }
+        }
+        return {};
     }};
     auto aggregate{
         [](refrain::status lhs, refrain::status rhs) -> refrain::status {
@@ -902,10 +924,11 @@ auto scope::dispatch_matching(registration_kind kind, std::string_view key,
         }};
     refrain::status result{refrain::status_ok()};
     for (const auto &hook : hooks) {
-        if (!still_active(hook.id)) {
+        auto handler{handler_for(hook.id)};
+        if (!handler) {
             continue;
         }
-        auto called{hook.handler(payload, {})};
+        auto called{handler(payload, {})};
         result = aggregate(std::move(result), std::move(called));
     }
     return result;

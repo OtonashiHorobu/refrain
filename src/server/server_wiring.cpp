@@ -56,31 +56,27 @@ add_session_observer(montage::scope &frame, std::string_view key, int priority,
                                        priority, std::move(handler), owner));
 }
 
-/// Install one value into a wiring slot and register the effect that restores
-/// the previous value when the activation stops. The slot is written before
-/// the effect handle returns so call sites see it as soon as apply succeeds.
+/// Install one value into a provider slot and register the effect that
+/// restores the previous snapshot when the activation stops. The new snapshot
+/// is published before the effect handle returns so call sites see it as soon
+/// as apply succeeds; a reader that already loaded the previous snapshot keeps
+/// it alive until its call completes.
 template <typename Slot>
-[[nodiscard]] auto install_slot(montage::scope &frame, Slot &slot, Slot value,
-                                montage::registration_kind kind,
-                                std::string_view key, std::string_view owner)
-    -> status {
-    struct restore_state {
-        Slot *slot{nullptr};
-        Slot previous{};
-    };
-    auto state{std::make_shared<restore_state>(
-        restore_state{.slot = &slot, .previous = std::move(slot)})};
-    slot = std::move(value);
+[[nodiscard]] auto
+install_provider_slot(montage::scope &frame, provider_slot<Slot> &slot,
+                      Slot value, montage::registration_kind kind,
+                      std::string_view key, std::string_view owner) -> status {
+    auto previous{slot.load()};
     auto registered{frame.effect(
-        [state]() -> status {
-            *state->slot = std::move(state->previous);
+        [&slot, previous]() -> status {
+            slot.restore(previous);
             return status_ok();
         },
         kind, key, owner)};
     if (!registered) {
-        *state->slot = std::move(state->previous);
         return std::unexpected{*registered.failure()};
     }
+    slot.publish(std::move(value));
     return retain_effect(frame, std::move(registered));
 }
 
@@ -210,10 +206,11 @@ auto mount_builtin_server_submods(composition_scope &composed,
             if (!provider) {
                 return status_ok();
             }
-            return install_slot(frame, wiring.status, provider,
-                                montage::registration_kind::provider_slot,
-                                builtin_server_submod::session_status_service,
-                                builtin_server_submod::status);
+            return install_provider_slot(
+                frame, wiring.status, provider,
+                montage::registration_kind::provider_slot,
+                builtin_server_submod::session_status_service,
+                builtin_server_submod::status);
         };
         if (auto mounted{composed.mount_builtin(montage::submod_descriptor{
                 .id = std::string{builtin_server_submod::status},
@@ -232,21 +229,21 @@ auto mount_builtin_server_submods(composition_scope &composed,
                       encoder = providers.encode_tab](
                          montage::scope &frame, std::string_view) -> status {
             if (provider) {
-                auto installed{
-                    install_slot(frame, wiring.tab, provider,
-                                 montage::registration_kind::provider_slot,
-                                 builtin_server_submod::session_tab_service,
-                                 builtin_server_submod::tab)};
+                auto installed{install_provider_slot(
+                    frame, wiring.tab, provider,
+                    montage::registration_kind::provider_slot,
+                    builtin_server_submod::session_tab_service,
+                    builtin_server_submod::tab)};
                 if (!installed) {
                     return installed;
                 }
             }
             if (encoder) {
-                auto installed{
-                    install_slot(frame, wiring.encode_tab, encoder,
-                                 montage::registration_kind::provider_slot,
-                                 "refrain:net.protocol.tab_codec",
-                                 builtin_server_submod::tab)};
+                auto installed{install_provider_slot(
+                    frame, wiring.encode_tab, encoder,
+                    montage::registration_kind::provider_slot,
+                    "refrain:net.protocol.tab_codec",
+                    builtin_server_submod::tab)};
                 if (!installed) {
                     return installed;
                 }
@@ -396,10 +393,11 @@ auto mount_builtin_server_submods(composition_scope &composed,
             if (!has_bridge(bridge)) {
                 return status_ok();
             }
-            return install_slot(frame, wiring.commands, bridge,
-                                montage::registration_kind::provider_slot,
-                                server_wiring_events::command_bridge,
-                                builtin_server_submod::commands);
+            return install_provider_slot(
+                frame, wiring.commands, bridge,
+                montage::registration_kind::provider_slot,
+                server_wiring_events::command_bridge,
+                builtin_server_submod::commands);
         };
         if (auto mounted{composed.mount_builtin(montage::submod_descriptor{
                 .id = std::string{builtin_server_submod::commands},

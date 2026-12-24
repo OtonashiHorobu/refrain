@@ -1020,6 +1020,79 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
             expect(unknown.errors.front().code == error_code::not_found);
         }
     };
+
+    "quarantining an active activation still unwinds its effects on stop"_test =
+        [] {
+            service_registry registry;
+            scope root{registry};
+            activation_manager manager{root};
+            bool disposed{false};
+            auto registered{manager.register_submod(submod_descriptor{
+                .id = "com.example.q",
+                .mod_id = "com.example.q",
+                .apply = [&disposed](scope &s, std::string_view) -> status {
+                    auto effect{s.effect(
+                        [&disposed]() -> status {
+                            disposed = true;
+                            return status_ok();
+                        },
+                        registration_kind::command, "q", "com.example.q")};
+                    if (!effect) {
+                        return std::unexpected{*effect.failure()};
+                    }
+                    return s.retain(std::move(effect));
+                }})};
+            expect(registered.has_value());
+            if (!registered) {
+                return;
+            }
+            auto *activation{*registered};
+            expect(manager.activate().has_value());
+            expect(root.effect_snapshot().size() == 1U);
+            activation->quarantine("operator quarantine");
+            expect(activation->state() == activation_state::quarantined);
+            expect(!disposed);
+            const auto report{manager.stop("com.example.q")};
+            expect(report.ok());
+            expect(disposed);
+            expect(root.effect_snapshot().empty());
+            expect(activation->state() == activation_state::quarantined);
+        };
+
+    "manager destruction unwinds an activation quarantined while active"_test =
+        [] {
+            bool disposed{false};
+            {
+                service_registry registry;
+                scope root{registry};
+                activation_manager manager{root};
+                auto registered{manager.register_submod(submod_descriptor{
+                    .id = "com.example.q2",
+                    .mod_id = "com.example.q2",
+                    .apply = [&disposed](scope &s, std::string_view) -> status {
+                        auto effect{s.effect(
+                            [&disposed]() -> status {
+                                disposed = true;
+                                return status_ok();
+                            },
+                            registration_kind::command, "q2",
+                            "com.example.q2")};
+                        if (!effect) {
+                            return std::unexpected{*effect.failure()};
+                        }
+                        return s.retain(std::move(effect));
+                    }})};
+                expect(registered.has_value());
+                if (!registered) {
+                    return;
+                }
+                expect(manager.activate().has_value());
+                (*registered)->quarantine("operator quarantine");
+                expect((*registered)->state() == activation_state::quarantined);
+                expect(!disposed);
+            }
+            expect(disposed);
+        };
 };
 
 } // namespace

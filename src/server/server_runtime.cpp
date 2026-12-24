@@ -294,7 +294,6 @@ struct runtime_context {
     refrain::server::server_wiring wiring{};
     std::int32_t spawn_chunk_x{};
     std::int32_t spawn_chunk_z{};
-    std::unique_ptr<refrain::net::server> listener{};
     net::world_state_snapshot published_world_state{};
     bool have_published_weather{};
     std::optional<refrain::server::inventory_sync> inventory{};
@@ -311,6 +310,10 @@ struct runtime_context {
     std::int64_t ticks_run{};
     bool player_projection_failed{};
     bool provider_validation_failed{};
+    // Declared last so a destruction path that skipped the explicit shutdown
+    // still stops the network listener and drains its lifecycle events before
+    // the composition scope that owns the session observers goes away.
+    std::unique_ptr<refrain::net::server> listener{};
 };
 
 [[nodiscard]] auto resolve_startup_configuration(
@@ -1091,30 +1094,34 @@ void configure_network_base(
     rt.network_inputs.commands.tree =
         [&wiring](const net::player_identity &identity)
         -> std::shared_ptr<const net::command_tree> {
-        if (!wiring.commands.tree) {
+        const auto bridge{wiring.commands.load()};
+        if (bridge == nullptr || !bridge->tree) {
             return nullptr;
         }
-        return wiring.commands.tree(identity);
+        return bridge->tree(identity);
     };
     rt.network_inputs.commands.execute =
         [&wiring](const net::player_identity &identity,
                   std::string_view input) -> net::command_feedback {
-        if (!wiring.commands.execute) {
+        const auto bridge{wiring.commands.load()};
+        if (bridge == nullptr || !bridge->execute) {
             return {};
         }
-        return wiring.commands.execute(identity, input);
+        return bridge->execute(identity, input);
     };
     rt.network_inputs.commands.suggest =
         [&wiring](const net::player_identity &identity, std::string_view input,
                   std::int32_t cursor) -> net::suggestion_result {
-        if (!wiring.commands.suggest) {
+        const auto bridge{wiring.commands.load()};
+        if (bridge == nullptr || !bridge->suggest) {
             return {};
         }
-        return wiring.commands.suggest(identity, input, cursor);
+        return bridge->suggest(identity, input, cursor);
     };
     rt.network_inputs.commands.revision = [&wiring]() -> std::uint64_t {
-        return wiring.commands.revision ? wiring.commands.revision()
-                                        : std::uint64_t{0};
+        const auto bridge{wiring.commands.load()};
+        return bridge != nullptr && bridge->revision ? bridge->revision()
+                                                     : std::uint64_t{0};
     };
     rt.network_inputs.policy.hardcore = rt.projection->level.hardcore;
     rt.network_inputs.policy.difficulty =
@@ -1157,8 +1164,8 @@ void configure_network_base(
     rt.network_inputs.status =
         [&wiring, network_view](
             const net::status_request_context &context) -> net::status_info {
-        if (wiring.status) {
-            return wiring.status(context);
+        if (const auto provider{wiring.status.load()}; provider != nullptr) {
+            return (*provider)(context);
         }
         net::status_info info{};
         info.description =
@@ -1172,22 +1179,24 @@ void configure_network_base(
     if (options.tab) {
         rt.network_inputs.tab =
             [&wiring](const net::player_identity &identity) -> net::tab_view {
-            if (!wiring.tab) {
+            const auto provider{wiring.tab.load()};
+            if (provider == nullptr) {
                 return {};
             }
-            return wiring.tab(identity);
+            return (*provider)(identity);
         };
     }
     if (options.encode_tab) {
         rt.network_inputs.encode_tab = [&wiring](std::string_view header,
                                                  std::string_view footer)
             -> refrain::result<std::vector<std::byte>> {
-            if (!wiring.encode_tab) {
+            const auto encoder{wiring.encode_tab.load()};
+            if (encoder == nullptr) {
                 return std::unexpected{
                     refrain::make_error(refrain::error_code::not_initialized,
                                         "tab encoder is not mounted")};
             }
-            return wiring.encode_tab(header, footer);
+            return (*encoder)(header, footer);
         };
     }
     rt.spawn_chunk_x =
@@ -1828,7 +1837,7 @@ void configure_chunk_streaming_wiring(
         }
         return status_ok();
     };
-    rt.wiring.detach_chunks = [&rt]() { rt.chunks.detach(); };
+    rt.wiring.detach_chunks = [&rt, &world]() { rt.chunks.detach(world); };
     rt.wiring.tick_chunks = [&rt, &world](std::uint64_t tick_start_ns) {
         rt.chunks.tick(world, *rt.players, rt.views, tick_start_ns);
         rt.chunks.broadcast_updates(world);
@@ -2307,6 +2316,15 @@ finish_tick([[maybe_unused]] runtime_context &rt,
     return false;
 }
 
+void stop_listener_and_composition(runtime_context &rt) {
+    if (rt.listener) {
+        rt.listener->stop();
+        rt.listener.reset();
+    }
+    rt.active_listener = nullptr;
+    rt.composed.reset();
+}
+
 auto shutdown_runtime([[maybe_unused]] runtime_context &rt,
                       [[maybe_unused]] const server_run_options &options,
                       [[maybe_unused]] const server_service_handles &services,
@@ -2322,15 +2340,11 @@ auto shutdown_runtime([[maybe_unused]] runtime_context &rt,
     if (rt.mining) {
         rt.mining->clear();
     }
-    if (rt.listener) {
-        rt.listener->stop();
-        rt.listener.reset();
-    }
-    rt.active_listener = nullptr;
-    // The composition scope unwinds every built-in submod in reverse
-    // activation order, restoring each wiring slot and detaching the chunk
-    // streamer before the world and maintenance services are torn down.
-    rt.composed.reset();
+    // Stop the listener first so its lifecycle drain can dispatch through the
+    // still-active composition, then unwind every built-in submod in reverse
+    // activation order before the world and maintenance services are torn
+    // down.
+    stop_listener_and_composition(rt);
     // Shutdown order: the world writer first, then the content queue worker
     // (so no unlink overlaps store teardown), and only then the final flush.
     rt.maintenance.stop();
@@ -2424,18 +2438,22 @@ auto run_server(const server_run_options &options,
     if (auto mounted{
             mount_builtin_chunk_streaming_submod(*rt.composed, rt.wiring)};
         !mounted) {
+        stop_listener_and_composition(rt);
         return report_error(mounted.error());
     }
     if (auto activated{rt.composed->activate()}; !activated) {
+        stop_listener_and_composition(rt);
         return report_error(activated.error());
     }
     define_world_state_publisher(rt, options, services, world);
     if (auto code{
             initialize_inventory_and_maintenance(rt, options, services, world)};
         code != 0) {
+        stop_listener_and_composition(rt);
         return code;
     }
     if (auto code{start_console(rt, options, services, world)}; code != 0) {
+        stop_listener_and_composition(rt);
         return code;
     }
     start_watchdog(rt, options, services, world);

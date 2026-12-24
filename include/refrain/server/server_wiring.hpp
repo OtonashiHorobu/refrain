@@ -7,10 +7,13 @@
 #include <refrain/core/error.hpp>
 #include <refrain/net/server.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace refrain::app {
 class composition_scope;
@@ -79,20 +82,54 @@ struct builtin_server_providers {
 
 /// Reversible registration surface of the built-in server wiring.
 ///
-/// The provider slots are written by submod effects and restored when the
-/// activation stops; call sites read the slot on every call, so a stopped
+/// The provider slots hold an immutable snapshot published by submod effects
+/// and restored when the activation stops. Network I/O threads load a snapshot
+/// and call it after releasing the slot, so a concurrent stop or provider
+/// rebuild never mutates a callable another thread is executing and a stopped
 /// activation leaves no live provider behind. The callbacks are the
 /// runtime-owned bodies the effect handlers invoke; a submod handler reads the
 /// callback when it runs, so the runtime may install its callbacks before or
 /// after mounting as long as they are set before the first dispatch.
 ///
 /// `wiring` must outlive the composition scope mounted over it.
+template <typename T> class provider_slot {
+  public:
+    provider_slot() = default;
+    provider_slot(const provider_slot &) = delete;
+    auto operator=(const provider_slot &) -> provider_slot & = delete;
+    provider_slot(provider_slot &&) = delete;
+    auto operator=(provider_slot &&) -> provider_slot & = delete;
+
+    /// The current immutable callable, or null when the slot is empty.
+    [[nodiscard]] auto load() const noexcept -> std::shared_ptr<const T> {
+        return value_.load(std::memory_order_acquire);
+    }
+
+    [[nodiscard]] auto empty() const noexcept -> bool {
+        return load() == nullptr;
+    }
+
+    /// Publish a new snapshot; readers keep the snapshot they loaded.
+    void publish(T value) {
+        value_.store(std::make_shared<const T>(std::move(value)),
+                     std::memory_order_release);
+    }
+
+    /// Restore a previous snapshot, including the empty state.
+    void restore(std::shared_ptr<const T> previous) noexcept {
+        value_.store(std::move(previous), std::memory_order_release);
+    }
+
+  private:
+    std::atomic<std::shared_ptr<const T>> value_{};
+};
+
 struct server_wiring {
     /// Provider slots installed by the status, tab and command-bridge submods.
-    net::status_provider status{};
-    net::tab_provider tab{};
-    net::tab_encoder encode_tab{};
-    net::command_bridge commands{};
+    provider_slot<net::status_provider> status{};
+    provider_slot<net::tab_provider> tab{};
+    provider_slot<net::tab_encoder> encode_tab{};
+    provider_slot<net::command_bridge> commands{};
 
     /// Console command and session lifecycle observers.
     std::function<void(std::string_view)> console{};

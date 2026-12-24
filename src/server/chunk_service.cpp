@@ -109,7 +109,15 @@ void chunk_service::attach(play_gateway &gateway, chunk_packet_source source,
     }
 }
 
-void chunk_service::detach() {
+void chunk_service::detach(world_port &world) {
+    for (const auto &pos : view_tickets_) {
+        if (auto released{world.remove_ticket(pos)}; !released) {
+            log_chunk_gen.debug(
+                "failed to release the ticket for chunk ({}, {}): {}", pos.x,
+                pos.z, released.error().message);
+        }
+    }
+    view_tickets_.clear();
     streamer_.reset();
     gateway_ = nullptr;
     source_ = {};

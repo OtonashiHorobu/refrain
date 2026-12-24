@@ -3,6 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
 #include <refrain/app/composition_scope.hpp>
+#include <refrain/contracts/services/session_status.hpp>
+#include <refrain/mod/provider_cache.hpp>
 #include <refrain/server/server_wiring.hpp>
 
 #include <montage/activation.hpp>
@@ -12,12 +14,14 @@
 #include <boost/ut.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -33,6 +37,31 @@ using namespace refrain::kernel;
 using namespace refrain::server;
 using namespace montage;
 using app::composition_scope;
+
+struct fake_status_provider {
+    std::string description{};
+    std::uint32_t max_players{20};
+};
+
+auto fake_status(void *self,
+                 const refrain_services_session_status_status_request *,
+                 refrain_services_session_status_status_view *view)
+    -> std::uint8_t {
+    const auto *provider{static_cast<const fake_status_provider *>(self)};
+    view->description = refrain::contracts::to_borrowed(
+        std::string_view{provider->description});
+    view->online_players = 2;
+    view->max_players = provider->max_players;
+    return 1;
+}
+
+const refrain_services_session_status_vtable fake_status_vtable{
+    .struct_size = REFRAIN_SERVICES_SESSION_STATUS_VTABLE_SIZE,
+    .abi_major = REFRAIN_SERVICES_SESSION_STATUS_ABI_MAJOR,
+    .abi_minor = REFRAIN_SERVICES_SESSION_STATUS_ABI_MINOR,
+    .abi_patch = REFRAIN_SERVICES_SESSION_STATUS_ABI_PATCH,
+    .status = &fake_status,
+};
 
 [[nodiscard]] auto install_provider(service_registry &registry,
                                     std::string_view service,
@@ -230,16 +259,29 @@ suite<"server/server-wiring"> server_wiring_tests = [] {
                                         "commands:network.command-bridge"));
 
             // Direct registration slots are live.
-            expect(wiring.status != nullptr);
-            expect(wiring.tab != nullptr);
-            expect(wiring.encode_tab != nullptr);
-            expect(wiring.commands.tree != nullptr);
+            expect(!wiring.status.empty());
+            expect(!wiring.tab.empty());
+            expect(!wiring.encode_tab.empty());
+            expect(!wiring.commands.empty());
             const net::status_request_context status_context{.online_players =
                                                                  3};
-            expect(wiring.status(status_context).description == "Wired MOTD");
-            expect(wiring.status(status_context).online_players == 3);
-            expect(wiring.tab(identity(7)).header == "head");
-            expect(wiring.commands.revision() == 7U);
+            const auto status_provider{wiring.status.load()};
+            expect(status_provider != nullptr);
+            if (status_provider != nullptr) {
+                expect((*status_provider)(status_context).description ==
+                       "Wired MOTD");
+                expect((*status_provider)(status_context).online_players == 3);
+            }
+            const auto tab_provider{wiring.tab.load()};
+            expect(tab_provider != nullptr);
+            if (tab_provider != nullptr) {
+                expect((*tab_provider)(identity(7)).header == "head");
+            }
+            const auto bridge_snapshot{wiring.commands.load()};
+            expect(bridge_snapshot != nullptr);
+            if (bridge_snapshot != nullptr) {
+                expect(bridge_snapshot->revision() == 7U);
+            }
 
             log.clear();
             expect(composed.root()
@@ -263,8 +305,12 @@ suite<"server/server-wiring"> server_wiring_tests = [] {
                                                    "broadcast.leave:7",
                                                    "external.leave:7"});
 
-            expect(wiring.commands.execute(player, "say hi").handled);
-            expect(log.back() == "command:say hi");
+            const auto command_bridge{wiring.commands.load()};
+            expect(command_bridge != nullptr);
+            if (command_bridge != nullptr) {
+                expect(command_bridge->execute(player, "say hi").handled);
+                expect(log.back() == "command:say hi");
+            }
 
             log.clear();
             expect(composed.root()
@@ -368,13 +414,10 @@ suite<"server/server-wiring"> server_wiring_tests = [] {
                 const auto stopped{composed.activations().stop(id)};
                 expect(stopped.ok());
             }
-            expect(wiring.status == nullptr);
-            expect(wiring.tab == nullptr);
-            expect(wiring.encode_tab == nullptr);
-            expect(wiring.commands.tree == nullptr);
-            expect(wiring.commands.execute == nullptr);
-            expect(wiring.commands.suggest == nullptr);
-            expect(wiring.commands.revision == nullptr);
+            expect(wiring.status.empty());
+            expect(wiring.tab.empty());
+            expect(wiring.encode_tab.empty());
+            expect(wiring.commands.empty());
             expect(!has_owner(composed, builtin_server_submod::status));
             expect(!has_owner(composed, builtin_server_submod::tab));
             expect(!has_owner(composed, builtin_server_submod::commands));
@@ -457,14 +500,14 @@ suite<"server/server-wiring"> server_wiring_tests = [] {
                            .has_value());
                 expect(composed.activate().has_value());
                 expect(attach_calls == 1);
-                expect(wiring.status != nullptr);
+                expect(!wiring.status.empty());
                 expect(wiring.attach_chunks != nullptr);
             }
             expect(detach_calls == 1);
-            expect(wiring.status == nullptr);
-            expect(wiring.tab == nullptr);
-            expect(wiring.encode_tab == nullptr);
-            expect(wiring.commands.tree == nullptr);
+            expect(wiring.status.empty());
+            expect(wiring.tab.empty());
+            expect(wiring.encode_tab.empty());
+            expect(wiring.commands.empty());
         };
 
     "unloading a probe submod drops its listener, tick hook and schedule"_test =
@@ -713,4 +756,155 @@ suite<"server/server-wiring"> server_wiring_tests = [] {
                                  "listener:com.example.provider:provider") !=
                    std::string::npos);
         };
+
+    "a replaced status provider is exposed through wiring while concurrent "
+    "submod reloads read immutable snapshots"_test = [] {
+        fake_status_provider first{"status one", 20};
+        fake_status_provider second{"status two", 40};
+        mod::provider_api first_api{
+            .vtable = &fake_status_vtable,
+            .self = &first,
+            .abi_major = 1,
+        };
+        mod::provider_api second_api{
+            .vtable = &fake_status_vtable,
+            .self = &second,
+            .abi_major = 1,
+        };
+        service_registry registry;
+        const auto stage =
+            [&registry](mod::provider_api &api,
+                        std::string_view provider_id) -> std::uint64_t {
+            auto serial{registry.add_staged_provider(
+                provider_info{.service = std::string{"refrain:session.status"},
+                              .id = std::string{provider_id},
+                              .version = std::string{"1.0.0"},
+                              .instance = &api,
+                              .source = "test"})};
+            expect(serial.has_value());
+            if (!serial) {
+                return 0;
+            }
+            expect(
+                registry.stage_active(*serial, "refrain:session.status", "main")
+                    .has_value());
+            expect(registry.commit_epoch().has_value());
+            auto generation{
+                registry.generation("refrain:session.status", "main")};
+            expect(generation.has_value());
+            return generation.value_or(0);
+        };
+        expect(stage(first_api, "status@1") == 1U);
+
+        composition_scope composed{registry};
+        expect(composed.root()
+                   .bind_current("refrain:session.status",
+                                 contracts::composition_kind::instanced, "main",
+                                 "^1.0.0")
+                   .has_value());
+        server_wiring wiring{};
+        auto cache{std::make_shared<mod::provider_cache>(
+            registry, "refrain:session.status", "main")};
+        builtin_server_providers providers{};
+        providers.status =
+            [cache](const net::status_request_context &) -> net::status_info {
+            net::status_info info{};
+            const auto table{cache->current()};
+            if (table == nullptr) {
+                info.description = "no provider";
+                return info;
+            }
+            const services::session_status::provider provider{
+                *static_cast<const refrain_services_session_status_vtable *>(
+                    table->vtable),
+                table->self};
+            auto request{services::session_status::make_status_request()};
+            auto view{services::session_status::make_status_view()};
+            if (provider.status(request, view)) {
+                info.description =
+                    std::string{contracts::as_string_view(view.description)};
+                info.online_players =
+                    static_cast<std::int32_t>(view.online_players);
+                info.max_players = static_cast<std::int32_t>(view.max_players);
+            }
+            return info;
+        };
+        providers.tab = [](const net::player_identity &) {
+            return net::tab_view{.header = "tab", .footer = "foot"};
+        };
+        providers.encode_tab =
+            [](std::string_view,
+               std::string_view) -> result<std::vector<std::byte>> {
+            return std::vector<std::byte>{};
+        };
+        providers.status_instance = "main";
+        net::command_bridge bridge{};
+        bridge.execute = [](const net::player_identity &, std::string_view) {
+            return net::command_feedback{.handled = true};
+        };
+        bridge.revision = []() -> std::uint64_t { return 1ULL; };
+        providers.commands = bridge;
+        expect(mount_builtin_server_submods(composed, wiring, providers)
+                   .has_value());
+        expect(composed.activate().has_value());
+        const auto read_status = [&wiring]() -> net::status_info {
+            const auto provider{wiring.status.load()};
+            if (provider == nullptr) {
+                return {};
+            }
+            return (*provider)(
+                net::status_request_context{.online_players = 1});
+        };
+        expect(read_status().description == "status one");
+        expect(read_status().max_players == 20);
+
+        expect(stage(second_api, "status@2") == 2U);
+        const auto report{composed.commit_epoch(registry.epoch())};
+        expect(report.published);
+        expect(cache->refresh());
+        expect(read_status().description == "status two");
+        expect(read_status().max_players == 40);
+
+        // Concurrent status/tab/command reads run while the corresponding
+        // submods are stopped and re-applied. Each reader holds its own
+        // immutable snapshot, so a replacement or stop never races the call.
+        std::atomic<bool> done{false};
+        std::atomic<bool> bad{false};
+        std::thread reader{[&] {
+            while (!done.load(std::memory_order_acquire)) {
+                if (const auto provider{wiring.status.load()};
+                    provider != nullptr) {
+                    const auto info{(*provider)(net::status_request_context{})};
+                    if (info.description != "status one" &&
+                        info.description != "status two") {
+                        bad.store(true, std::memory_order_relaxed);
+                    }
+                }
+                if (const auto tab{wiring.tab.load()}; tab != nullptr) {
+                    if ((*tab)(identity(1)).header != "tab") {
+                        bad.store(true, std::memory_order_relaxed);
+                    }
+                }
+                if (const auto commands{wiring.commands.load()};
+                    commands != nullptr && commands->execute) {
+                    if (!commands->execute(identity(1), "say hi").handled) {
+                        bad.store(true, std::memory_order_relaxed);
+                    }
+                }
+            }
+        }};
+        for (int round{0}; round < 64; ++round) {
+            for (const auto id :
+                 {builtin_server_submod::status, builtin_server_submod::tab,
+                  builtin_server_submod::commands}) {
+                const auto stopped{composed.activations().stop(id)};
+                expect(stopped.ok());
+                expect(composed.activate().has_value());
+            }
+        }
+        done.store(true, std::memory_order_release);
+        reader.join();
+        expect(!bad.load(std::memory_order_relaxed));
+        expect(read_status().description == "status two");
+    };
 };

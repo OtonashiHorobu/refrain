@@ -123,13 +123,19 @@ auto activation::apply_impl(std::string_view config) -> refrain::status {
 
 auto activation::stop() -> disposal_report {
     if (state_ == activation_state::stopped ||
-        state_ == activation_state::quarantined) {
+        (state_ == activation_state::quarantined && effect_ids_.empty())) {
         return {};
     }
+    const bool was_quarantined{state_ == activation_state::quarantined};
     set_state(activation_state::stopping);
     auto report{owner_.unwind_ids(effect_ids_)};
     effect_ids_.clear();
-    if (!report.ok()) {
+    if (was_quarantined) {
+        // A quarantined activation stays quarantined even after its remaining
+        // effects are unwound; a retry or explicit operator action owns the
+        // next state transition.
+        set_state(activation_state::quarantined);
+    } else if (!report.ok()) {
         // The remaining effects already unwound; leaving the failed one
         // attributed to this activation lets a retry rebuild it from scratch.
         quarantine(report.errors.front().message);
@@ -527,11 +533,13 @@ auto activation_manager::stop(std::string_view id) -> disposal_report {
     }
     auto &item{**it};
     const auto previous{item.state()};
-    if (previous == activation_state::stopped ||
-        previous == activation_state::quarantined) {
+    if (previous == activation_state::stopped) {
         return report;
     }
     report = item.stop();
+    if (previous == activation_state::quarantined) {
+        return report;
+    }
     if (report.ok()) {
         record(item, activation_state::stopped, "unloaded");
     } else {
