@@ -275,8 +275,8 @@ struct runtime_context {
     std::string content_reload_unavailable_reason{};
     std::optional<refrain::app::mod_management> mods_management{};
     std::shared_ptr<refrain::server::command_environment> command_environment{};
-    std::uint32_t initial_permission_revision{};
-    std::uint32_t published_permission_revision{};
+    std::uint64_t initial_permission_revision{};
+    std::uint64_t published_permission_revision{};
     std::unique_ptr<refrain::session::player_store> player_store{};
     std::optional<refrain::session::play_session> players{};
     refrain::session::chunk_tracker views{};
