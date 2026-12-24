@@ -430,7 +430,8 @@ namespace world = refrain::world;
             if (pending.size() != 1U) {
                 return;
             }
-            expect(pending[0].revision == 1U);
+            const auto first_revision{pending[0].revision};
+            expect(first_revision > 0U);
             expect(runtime->set_block({0, 2, 3}, stone).has_value());
 
             auto written{runtime->write_pending(pending)};
@@ -446,7 +447,7 @@ namespace world = refrain::world;
             if (still_dirty.size() != 1U) {
                 return;
             }
-            expect(still_dirty[0].revision == 2U);
+            expect(still_dirty[0].revision > first_revision);
             auto second{runtime->write_pending(still_dirty)};
             expect(second.has_value());
             if (!second) {

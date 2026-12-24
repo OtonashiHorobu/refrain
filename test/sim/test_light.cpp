@@ -8,6 +8,11 @@
 // The fixtures are synthetic flat worlds (stone below y=64, air above) with
 // explicit block overrides; no game data is involved.
 
+#include <refrain/core/error.hpp>
+#include <refrain/server/chunk_streamer.hpp>
+#include <refrain/server/play_gateway.hpp>
+#include <refrain/server/world_port.hpp>
+#include <refrain/session/chunk_tracker.hpp>
 #include <refrain/sim/world.hpp>
 #include <refrain/world/model.hpp>
 #include <refrain/world/store.hpp>
@@ -38,6 +43,8 @@ using namespace boost::ut::literals;
 
 namespace sim = refrain::sim;
 namespace storage = refrain::storage;
+namespace server = refrain::server;
+namespace session = refrain::session;
 namespace world = refrain::world;
 
 constexpr std::int32_t fixture_y_pos{-4};
@@ -389,6 +396,53 @@ constexpr block_override torch_at(std::int32_t x, std::int32_t y,
     }
     return chunk;
 }
+
+/// Minimal gateway that records the chunk batches a streamer sends.
+class light_cache_gateway final : public server::play_gateway {
+  public:
+    [[nodiscard]] auto available() const -> bool override { return true; }
+    void send_raw(std::uint64_t, std::span<const std::byte>) override {}
+    [[nodiscard]] auto active_connections() const
+        -> std::vector<std::uint64_t> override {
+        return active;
+    }
+    [[nodiscard]] auto backlog(std::uint64_t) const -> std::size_t override {
+        return 0;
+    }
+    void send_chunk_batch(std::uint64_t connection, std::int32_t, std::int32_t,
+                          std::span<const std::vector<std::byte>> packets,
+                          bool) override {
+        for (const auto &packet : packets) {
+            sent.push_back(packet);
+        }
+        static_cast<void>(connection);
+    }
+    void send_forget_chunk(std::uint64_t, std::int32_t, std::int32_t) override {
+    }
+    [[nodiscard]] auto take_creative_slots()
+        -> std::vector<refrain::net::creative_slot_event> override {
+        return {};
+    }
+    [[nodiscard]] auto take_container_closes()
+        -> std::vector<refrain::net::container_close_event> override {
+        return {};
+    }
+    [[nodiscard]] auto take_container_clicks()
+        -> std::vector<refrain::net::container_click_event> override {
+        return {};
+    }
+    void send_container_content(std::uint64_t, std::int32_t, std::int32_t,
+                                std::span<const refrain::net::item_stack>,
+                                const refrain::net::item_stack &) override {}
+    void send_container_set_slot(std::uint64_t, std::int32_t, std::int32_t,
+                                 std::int16_t,
+                                 const refrain::net::item_stack &) override {}
+    void send_cursor_item(std::uint64_t,
+                          const refrain::net::item_stack &) override {}
+
+    std::vector<std::uint64_t> active{1};
+    std::vector<std::vector<std::byte>> sent{};
+};
 
 } // namespace
 
@@ -1600,4 +1654,228 @@ suite<"sim/light"> light_tests = [] {
                 sim::block_light_property{.emission = 3, .dampening = 2});
             expect(changed.fingerprint() != first.fingerprint());
         };
+
+    "a light-only propagation advances the revision so an older pending "
+    "snapshot cannot clear the newer dirty state"_test = [] {
+        world_fixture fixture{};
+        const auto left{world::chunk_pos{0, 0}};
+        const auto right{world::chunk_pos{1, 0}};
+        const std::array<block_override, 1> left_overrides{{
+            torch_at(15, 64, 8),
+        }};
+        const std::array<block_override, 0> right_overrides{};
+        const std::array<std::pair<world::chunk_pos, storage::chunk>, 2>
+            columns{{{left, make_column(left_overrides)},
+                     {right, make_column(right_overrides)}}};
+        write_columns(fixture, columns);
+        std::vector<std::byte> final_bytes{};
+        {
+            auto world{open_world(fixture)};
+            expect(world.has_value());
+            if (!world) {
+                return;
+            }
+            expect(world->ensure_chunk(left).has_value());
+            expect(world->ensure_chunk(right).has_value());
+            expect(eq(static_cast<int>(block_light(*world, 16, 64, 8)), 13));
+            expect(world->flush().has_value());
+
+            // A block edit gives the background writer an in-flight snapshot
+            // of the right column to complete after a light-only change.
+            const auto glass{world->registry().intern("minecraft:glass")};
+            expect(
+                world->set_block(sim::block_pos{19, 64, 3}, glass).has_value());
+            auto pending{world->snapshot_pending()};
+            const auto pending_entry{std::find_if(
+                pending.begin(), pending.end(),
+                [&right](const auto &entry) { return entry.pos == right; })};
+            expect(pending_entry != pending.end());
+            if (pending_entry == pending.end()) {
+                return;
+            }
+            const auto pending_revision{pending_entry->revision};
+            const auto before_relight{light_bytes_of(*world, right)};
+            auto *column{world->find_chunk(right)};
+            expect(column != nullptr);
+            if (column == nullptr) {
+                return;
+            }
+
+            // Re-evaluating the border cell's light changes the right column's
+            // arrays without any block edit to it. A partial drain leaves the
+            // arrays stale and the column dirty.
+            world->light().block_changed(sim::block_pos{16, 64, 8});
+            expect(world->light().run(3) == std::size_t{3});
+            expect(world->light().pending());
+            expect(!column->storage.light_correct);
+            expect(column->revision > pending_revision);
+            expect(light_bytes_of(*world, right) != before_relight);
+
+            // The older snapshot finishes late. Its revision is stale, so it
+            // must not clear the dirty flag set by the propagation.
+            auto written{world->write_pending(pending)};
+            expect(written.has_value());
+            if (!written) {
+                return;
+            }
+            const auto written_entry{std::find_if(
+                written->begin(), written->end(),
+                [&right](const auto &entry) { return entry.pos == right; })};
+            expect(written_entry != written->end());
+            if (written_entry == written->end()) {
+                return;
+            }
+            expect(written_entry->revision == pending_revision);
+            world->mark_clean(*written);
+            expect(column->dirty);
+            expect(column->revision > pending_revision);
+
+            // The corrected drain restores complete arrays; the next snapshot
+            // carries them and is the one that cleans the column.
+            for (auto attempts{0}; attempts < 64 && world->light().pending();
+                 ++attempts) {
+                expect(world->light().run() > std::size_t{0});
+            }
+            expect(!world->light().pending());
+            expect(column->storage.light_correct);
+            expect(light_bytes_of(*world, right) == before_relight);
+            final_bytes = light_bytes_of(*world, right);
+            auto corrected{world->snapshot_pending()};
+            const auto found{std::find_if(
+                corrected.begin(), corrected.end(),
+                [&right](const auto &entry) { return entry.pos == right; })};
+            expect(found != corrected.end());
+            if (found == corrected.end()) {
+                return;
+            }
+            expect(found->revision == column->revision);
+            auto saved{world->write_pending(corrected)};
+            expect(saved.has_value());
+            if (!saved) {
+                return;
+            }
+            world->mark_clean(*saved);
+            expect(world->snapshot_pending().empty());
+        }
+        auto stored{read_stored_column(fixture, right)};
+        expect(stored.has_value());
+        if (!stored) {
+            return;
+        }
+        expect(stored->light_correct);
+        expect(light_bytes_of_record(*stored) == final_bytes);
+        auto reopened{open_world(fixture)};
+        expect(reopened.has_value());
+        if (!reopened) {
+            return;
+        }
+        reopened->light().reset_stats();
+        expect(reopened->ensure_chunk(right).has_value());
+        expect(eq(reopened->light().stats().columns_trusted, std::uint64_t{1}));
+        expect(eq(static_cast<int>(block_light(*reopened, 16, 64, 8)), 13));
+        expect(light_bytes_of(*reopened, right) == final_bytes);
+    };
+
+    "a light-only table change invalidates cached chunk packets and survives "
+    "save and reload"_test = [] {
+        world_fixture fixture{};
+        const auto pos{world::chunk_pos{0, 0}};
+        const std::array<block_override, 1> overrides{{
+            torch_at(8, 64, 8),
+        }};
+        const auto make_dimmer = [] {
+            auto table{make_light_table()};
+            table.insert("minecraft:torch", sim::block_light_property{
+                                                .emission = 7, .dampening = 0});
+            return table;
+        };
+        {
+            auto created{
+                world::world_store::create(fixture.directory.string())};
+            expect(created.has_value());
+            if (!created) {
+                return;
+            }
+            fixture.store.emplace(std::move(*created));
+            auto world{open_world(fixture)};
+            expect(world.has_value());
+            if (!world) {
+                return;
+            }
+            expect(
+                world->insert_chunk(pos, make_column(overrides)).has_value());
+            expect(world->flush().has_value());
+            expect(eq(static_cast<int>(block_light(*world, 9, 64, 8)), 13));
+            auto *column{world->find_chunk(pos)};
+            expect(column != nullptr);
+            if (column == nullptr) {
+                return;
+            }
+            const auto initial_revision{column->revision};
+            const auto initial_light{light_bytes_of(*world, pos)};
+
+            auto port{server::make_borrowed_world_port(*world)};
+            const server::chunk_packet_source source{.world = port.get()};
+            light_cache_gateway gateway{};
+            session::chunk_tracker views{};
+            server::chunk_streamer streamer{gateway, source};
+            // Encode the column's light arrays as the body, so the bytes a
+            // client receives show whether the cached body was replaced.
+            streamer.set_encoder(
+                [](const server::chunk_packet_source &src, sim::chunk_pos at)
+                    -> refrain::result<std::vector<std::byte>> {
+                    auto loaded{src.world->chunk_load(at)};
+                    if (!loaded) {
+                        return std::unexpected{loaded.error()};
+                    }
+                    return light_bytes_of_record((*loaded)->storage);
+                });
+            static_cast<void>(views.update(1, 0, 0, 0));
+            streamer.tick(views);
+            expect(eq(streamer.cache_misses(), std::uint64_t{1}));
+            expect(eq(streamer.cache_hits(), std::uint64_t{0}));
+            expect(gateway.sent.size() == 1U);
+            if (gateway.sent.size() != 1U) {
+                return;
+            }
+            expect(gateway.sent.front() == initial_light);
+
+            // Installing a dimmer light table changes light arrays without
+            // editing any block.
+            world->set_block_light_table(make_dimmer());
+            expect(column->revision > initial_revision);
+            expect(eq(static_cast<int>(block_light(*world, 9, 64, 8)), 6));
+            const auto updated_light{light_bytes_of(*world, pos)};
+            expect(updated_light != initial_light);
+
+            // A joining player must receive the new body, never the cached one.
+            gateway.active = {1, 2};
+            static_cast<void>(views.update(2, 0, 0, 0));
+            streamer.tick(views);
+            expect(eq(streamer.cache_misses(), std::uint64_t{2}));
+            expect(eq(streamer.cache_hits(), std::uint64_t{0}));
+            expect(gateway.sent.size() == 2U);
+            if (gateway.sent.size() != 2U) {
+                return;
+            }
+            expect(gateway.sent.back() == updated_light);
+            expect(world->flush().has_value());
+        }
+        auto stored{read_stored_column(fixture, pos)};
+        expect(stored.has_value());
+        if (!stored) {
+            return;
+        }
+        expect(stored->light_correct);
+        auto reopened{sim::world::open(fixture.directory.string())};
+        expect(reopened.has_value());
+        if (!reopened) {
+            return;
+        }
+        reopened->set_block_light_table(make_dimmer());
+        reopened->light().reset_stats();
+        expect(reopened->ensure_chunk(pos).has_value());
+        expect(eq(reopened->light().stats().columns_trusted, std::uint64_t{1}));
+        expect(eq(static_cast<int>(block_light(*reopened, 9, 64, 8)), 6));
+    };
 };

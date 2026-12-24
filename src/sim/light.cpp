@@ -518,6 +518,15 @@ struct light_engine::impl {
             .pos = pos, .section_y = static_cast<std::int8_t>(section_y)});
     }
 
+    /// Dirty `column` for light and advance its revision. Detached snapshots
+    /// and cached chunk packets key on the revision, so a snapshot taken before
+    /// this change cannot clear the dirty flag set here and a packet encoded
+    /// before the change is invalidated.
+    void touch_light_column(chunk &column) noexcept {
+        column.dirty = true;
+        ++column.revision;
+    }
+
     /// Record that a light write or edit made `pos`'s stored arrays stale. The
     /// column must not claim correctness until a drain finishes the update,
     /// and it must be saved again so the record the store holds reflects the
@@ -526,7 +535,7 @@ struct light_engine::impl {
     void mark_light_dirty(const chunk_pos &pos) {
         if (auto *column{find_column(pos.x, pos.z)}; column != nullptr) {
             column->record->storage.light_correct = false;
-            column->record->dirty = true;
+            touch_light_column(*column->record);
         }
         dirty_columns_.insert(pos);
     }
@@ -545,7 +554,7 @@ struct light_engine::impl {
                 auto &column{*found->second.record};
                 column.storage.light_correct = true;
                 column.storage.light_table = light_table_fingerprint_;
-                column.dirty = true;
+                touch_light_column(column);
             }
         }
         dirty_columns_.clear();
@@ -1319,7 +1328,7 @@ void light_engine::reload_properties() {
         static_cast<void>(pos);
         if (column.record != nullptr) {
             column.record->storage.light_correct = false;
-            column.record->dirty = true;
+            impl_->touch_light_column(*column.record);
         }
     }
     impl_->dirty_columns_.clear();
@@ -1394,11 +1403,17 @@ void light_engine::column_loaded(chunk &column) {
         ++impl_->columns_trusted_;
         return;
     }
+    const bool had_layers{!column.storage.light_sections.empty()};
     if (!impl_->reset_layers(state)) {
         impl_->dirty_columns_.erase(column.pos);
         impl_->rebuild_section_lookup(state);
         column.storage.light_correct = true;
         column.storage.light_table = impl_->light_table_fingerprint_;
+        // Dropping stored layers from a column with no block sections changes
+        // its light arrays, so it needs the same revision bump as a relight.
+        if (had_layers) {
+            impl_->touch_light_column(column);
+        }
         return;
     }
     impl_->rebuild_section_lookup(state);
@@ -1417,7 +1432,7 @@ void light_engine::column_loaded(chunk &column) {
     column.storage.light_table = impl_->light_table_fingerprint_;
     // The arrays changed from what the store holds, so the record has to be
     // written again even when no block was edited.
-    column.dirty = true;
+    impl_->touch_light_column(column);
 }
 
 void light_engine::column_unloaded(const chunk_pos &pos) {
