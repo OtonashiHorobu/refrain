@@ -4,10 +4,10 @@
 
 #pragma once
 
+#include <montage/effect.hpp>
 #include <refrain/contracts/abi.hpp>
 #include <refrain/core/error.hpp>
 #include <refrain/core/semver.hpp>
-#include <refrain/kernel/effect.hpp>
 #include <refrain/kernel/service_registry.hpp>
 
 #include <chrono>
@@ -23,7 +23,7 @@
 #include <utility>
 #include <vector>
 
-namespace refrain::kernel {
+namespace montage {
 
 /// Thread and determinism domain a scope is bound to. Registration, activation,
 /// epoch commit and dispatch happen on the owner thread; the affinity thread is
@@ -35,7 +35,7 @@ struct affinity {
     std::uint64_t determinism_domain{0};
 
     [[nodiscard]] static auto current(std::uint64_t domain = 0) noexcept
-        -> affinity {
+        -> montage::affinity {
         return affinity{.thread = std::this_thread::get_id(),
                         .determinism_domain = domain};
     }
@@ -47,8 +47,8 @@ struct affinity {
 };
 
 [[nodiscard]] auto parse_composition_mode(std::string_view text)
-    -> result<contracts::composition_kind>;
-[[nodiscard]] auto to_string(contracts::composition_kind mode) noexcept
+    -> refrain::result<refrain::contracts::composition_kind>;
+[[nodiscard]] auto to_string(refrain::contracts::composition_kind mode) noexcept
     -> std::string_view;
 
 /// One cached service resolution. A binding is produced at activation time
@@ -58,9 +58,10 @@ struct affinity {
 struct service_binding {
     std::string service{};
     std::string instance{};
-    provider_handle handle{};
-    core::semver version{};
-    contracts::composition_kind mode{contracts::composition_kind::exclusive};
+    refrain::kernel::provider_handle handle{};
+    refrain::core::semver version{};
+    refrain::contracts::composition_kind mode{
+        refrain::contracts::composition_kind::exclusive};
 
     [[nodiscard]] auto generation() const noexcept -> std::uint64_t {
         return handle.generation;
@@ -78,9 +79,11 @@ struct dispatch_payload {
     bool cancelled{false};
 };
 
-using dispatch_handler = std::function<
-    auto(dispatch_payload &, std::function<status()> next)->status>;
-using command_handler = std::function<auto(std::string_view)->status>;
+using dispatch_handler =
+    std::function<auto(dispatch_payload &,
+                       std::function<refrain::status()> next)
+                      ->refrain::status>;
+using command_handler = std::function<auto(std::string_view)->refrain::status>;
 
 /// One reversible registration recorded by a scope, in insertion order.
 struct effect_entry {
@@ -147,7 +150,7 @@ class scope {
   public:
     /// Construct a root scope over `registry`. `registry` must outlive the
     /// scope; it is the existing binary boundary and is never modified here.
-    explicit scope(const service_registry &registry,
+    explicit scope(const refrain::kernel::service_registry &registry,
                    affinity aff = affinity::current());
     ~scope();
 
@@ -167,38 +170,39 @@ class scope {
         -> std::span<const std::unique_ptr<scope>> {
         return children_;
     }
-    [[nodiscard]] auto affinity() const noexcept -> kernel::affinity {
+    [[nodiscard]] auto affinity() const noexcept -> montage::affinity {
         return affinity_;
     }
-    [[nodiscard]] auto registry() const noexcept -> const service_registry & {
+    [[nodiscard]] auto registry() const noexcept
+        -> const refrain::kernel::service_registry & {
         return registry_;
     }
 
     /// Check that the caller is on the scope's affinity thread and in its
     /// determinism domain.
-    [[nodiscard]] auto check_affinity() const -> status;
+    [[nodiscard]] auto check_affinity() const -> refrain::status;
 
     /// Derive a child scope. By default the child inherits bindings and
     /// affinity; `override_affinity` must match the determinism domain.
     [[nodiscard]] auto
     child(std::string_view name,
-          std::optional<kernel::affinity> override_affinity = std::nullopt)
-        -> result<scope *>;
+          std::optional<montage::affinity> override_affinity = std::nullopt)
+        -> refrain::result<scope *>;
 
     /// Derive a child scope that never falls back to the parent for `service`.
     /// The child can bind its own slot for that key; while unbound, resolution
     /// fails with `not_found` (no parent lookup).
     [[nodiscard]] auto
     isolate(std::string_view service,
-            std::optional<kernel::affinity> override_affinity = std::nullopt)
-        -> result<scope *>;
+            std::optional<montage::affinity> override_affinity = std::nullopt)
+        -> refrain::result<scope *>;
 
     [[nodiscard]] auto is_isolated(std::string_view service) const -> bool;
 
     /// Record one cached binding locally. The caller is responsible for
     /// validating the handle against the service registry; `bind` rejects
     /// handles that are already stale.
-    [[nodiscard]] auto bind(service_binding binding) -> status;
+    [[nodiscard]] auto bind(service_binding binding) -> refrain::status;
 
     /// Resolve `service`/`instance` against the registry, verify `range` and
     /// `mode`, and cache the resulting binding in this scope.
@@ -206,24 +210,24 @@ class scope {
     /// epoch commit, updating the cached handles and versions. A slot that is
     /// no longer active keeps its generation zero so dependent activations
     /// detect the loss.
-    [[nodiscard]] auto refresh_bindings() -> status;
+    [[nodiscard]] auto refresh_bindings() -> refrain::status;
 
-    [[nodiscard]] auto bind_current(std::string_view service,
-                                    contracts::composition_kind mode =
-                                        contracts::composition_kind::exclusive,
-                                    std::string_view instance = {},
-                                    std::string_view range = {})
-        -> result<service_binding>;
+    [[nodiscard]] auto
+    bind_current(std::string_view service,
+                 refrain::contracts::composition_kind mode =
+                     refrain::contracts::composition_kind::exclusive,
+                 std::string_view instance = {}, std::string_view range = {})
+        -> refrain::result<service_binding>;
 
     /// Resolve through the scope chain, stopping at an isolated key without
     /// falling back to the parent. Checks the cached handle for staleness and
     /// validates the SemVer range and composition mode.
-    [[nodiscard]] auto resolve(std::string_view service,
-                               std::string_view range = {},
-                               contracts::composition_kind mode =
-                                   contracts::composition_kind::exclusive,
-                               std::string_view instance = {}) const
-        -> result<service_binding>;
+    [[nodiscard]] auto
+    resolve(std::string_view service, std::string_view range = {},
+            refrain::contracts::composition_kind mode =
+                refrain::contracts::composition_kind::exclusive,
+            std::string_view instance = {}) const
+        -> refrain::result<service_binding>;
 
     /// Expose an activation's cached requirement vector to `apply(scope, cfg)`.
     /// `binding(index)` is an O(1) lookup with no string or hash traversal.
@@ -231,7 +235,7 @@ class scope {
     set_cached_bindings(std::span<const service_binding> bindings) noexcept;
     void clear_cached_bindings() noexcept;
     [[nodiscard]] auto binding(std::size_t index) const
-        -> result<service_binding>;
+        -> refrain::result<service_binding>;
 
     // --- reversible registration APIs ---------------------------------------
 
@@ -248,7 +252,7 @@ class scope {
     /// registers into a single composite effect. Releasing the returned
     /// registration unwinds the whole frame LIFO.
     [[nodiscard]] auto
-    effect(std::function<auto(scope &)->status> setup,
+    effect(std::function<auto(scope &)->refrain::status> setup,
            registration_kind kind = registration_kind::listener,
            std::string_view key = {}, std::string_view owner = {})
         -> registration;
@@ -290,7 +294,8 @@ class scope {
 
     /// Dispatch a registered console command by key.
     [[nodiscard]] auto dispatch_command(std::string_view key,
-                                        std::string_view line) -> status;
+                                        std::string_view line)
+        -> refrain::status;
 
     /// Dispatch listeners on `event` in deterministic order: priority
     /// descending, then `(owner, declaration index)` ascending. `emit` runs all
@@ -299,17 +304,18 @@ class scope {
     /// payload through every handler; `parallel` runs read-only handlers in
     /// listener order and merges their results in that same order.
     [[nodiscard]] auto dispatch(std::string_view event, dispatch_mode mode,
-                                dispatch_payload payload = {}) -> status;
+                                dispatch_payload payload = {})
+        -> refrain::status;
 
     /// Accept a registration created by this scope only; refuse cross-scope
     /// transfer with `invalid_argument` and release the transferred handle.
-    [[nodiscard]] auto adopt(registration &&handle) -> status;
+    [[nodiscard]] auto adopt(registration &&handle) -> refrain::status;
 
     /// Hand ownership of one active effect to the scope's effect frame (used
     /// by activation `apply` callbacks). The returned registration is disarmed
     /// without running its disposer; the effect is unwound when the scope or
     /// activation stops.
-    [[nodiscard]] auto retain(registration &&handle) -> status;
+    [[nodiscard]] auto retain(registration &&handle) -> refrain::status;
 
     [[nodiscard]] auto effect_watermark() const noexcept -> std::size_t {
         return effects_.size();
@@ -326,7 +332,7 @@ class scope {
     [[nodiscard]] auto unwind_all() -> disposal_report;
 
     [[nodiscard]] auto unwind_report() const noexcept
-        -> const kernel::disposal_report & {
+        -> const disposal_report & {
         return disposal_report_;
     }
 
@@ -346,12 +352,13 @@ class scope {
     friend class registration;
     friend class effect_frame;
 
-    [[nodiscard]] auto release_effect(std::uint64_t id) -> status;
-    [[nodiscard]] auto release_effect_if_active(std::uint64_t id) -> status;
+    [[nodiscard]] auto release_effect(std::uint64_t id) -> refrain::status;
+    [[nodiscard]] auto release_effect_if_active(std::uint64_t id)
+        -> refrain::status;
     [[nodiscard]] auto unwind_matching(
         const std::function<auto(const effect_entry &)->bool> &match)
         -> disposal_report;
-    void record_callback_failure(error_code code,
+    void record_callback_failure(refrain::error_code code,
                                  std::string_view message) noexcept;
     [[nodiscard]] auto
     install_effect(registration_kind kind, std::string key,
@@ -362,26 +369,26 @@ class scope {
     [[nodiscard]] auto find_binding(std::string_view service,
                                     std::string_view instance) const
         -> const service_binding *;
-    [[nodiscard]] auto validate_binding(const service_binding &binding,
-                                        std::string_view range,
-                                        contracts::composition_kind mode) const
-        -> status;
+    [[nodiscard]] auto
+    validate_binding(const service_binding &binding, std::string_view range,
+                     refrain::contracts::composition_kind mode) const
+        -> refrain::status;
     [[nodiscard]] static auto normalize_instance(std::string_view instance)
         -> std::string_view;
 
     std::string name_{};
     const scope *parent_{nullptr};
-    kernel::affinity affinity_{};
-    const service_registry &registry_;
+    montage::affinity affinity_{};
+    const refrain::kernel::service_registry &registry_;
     std::vector<std::unique_ptr<scope>> children_{};
     std::vector<std::string> isolated_{};
     std::vector<service_binding> bindings_{};
     std::vector<effect_entry> effects_{};
-    kernel::disposal_report disposal_report_{};
+    disposal_report disposal_report_{};
     std::vector<std::string> disposal_trace_{};
     std::span<const service_binding> cached_bindings_{};
     std::uint64_t next_effect_id_{1};
     std::size_t next_declaration_index_{0};
 };
 
-} // namespace refrain::kernel
+} // namespace montage

@@ -4,8 +4,8 @@
 
 #pragma once
 
-#include <refrain/kernel/activation.hpp>
-#include <refrain/kernel/scope.hpp>
+#include <montage/activation.hpp>
+#include <montage/scope.hpp>
 #include <refrain/mod/host.hpp>
 
 #include <span>
@@ -20,8 +20,8 @@ namespace refrain::app {
 class composition_scope {
   public:
     explicit composition_scope(
-        const kernel::service_registry &registry,
-        kernel::affinity aff = kernel::affinity::current());
+        const refrain::kernel::service_registry &registry,
+        montage::affinity aff = montage::affinity::current());
 
     composition_scope(const composition_scope &) = delete;
     auto operator=(const composition_scope &) -> composition_scope & = delete;
@@ -32,7 +32,7 @@ class composition_scope {
     /// the reversible registrations it creates on the scope.
     [[nodiscard]] auto mount_builtin(std::string_view id,
                                      std::string_view mod_id,
-                                     kernel::submod_descriptor::apply_fn apply)
+                                     montage::submod_descriptor::apply_fn apply)
         -> status;
 
     /// Mount every external loaded mod as one default submod activation with
@@ -44,23 +44,23 @@ class composition_scope {
     /// Mount parsed submod descriptors directly (for example those read from
     /// an external mod's `[submods]` manifest table).
     [[nodiscard]] auto
-    mount_submods(std::span<const kernel::submod_descriptor> descriptors)
+    mount_submods(std::span<const montage::submod_descriptor> descriptors)
         -> status;
 
     [[nodiscard]] auto activate() -> status;
     [[nodiscard]] auto commit_epoch(std::uint64_t epoch)
-        -> kernel::epoch_report;
+        -> montage::epoch_report;
     [[nodiscard]] auto retry_quarantined() -> status;
     [[nodiscard]] auto snapshot() const -> std::string;
 
-    [[nodiscard]] auto root() noexcept -> kernel::scope & { return root_; }
-    [[nodiscard]] auto activations() noexcept -> kernel::activation_manager & {
+    [[nodiscard]] auto root() noexcept -> montage::scope & { return root_; }
+    [[nodiscard]] auto activations() noexcept -> montage::activation_manager & {
         return activations_;
     }
 
   private:
-    kernel::scope root_;
-    kernel::activation_manager activations_;
+    montage::scope root_;
+    montage::activation_manager activations_;
 };
 
 } // namespace refrain::app

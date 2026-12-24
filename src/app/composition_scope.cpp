@@ -14,15 +14,14 @@
 
 namespace refrain::app {
 
-composition_scope::composition_scope(const kernel::service_registry &registry,
-                                     kernel::affinity aff)
+composition_scope::composition_scope(
+    const refrain::kernel::service_registry &registry, montage::affinity aff)
     : root_{registry, aff}, activations_{root_} {}
 
-auto composition_scope::mount_builtin(std::string_view id,
-                                      std::string_view mod_id,
-                                      kernel::submod_descriptor::apply_fn apply)
-    -> status {
-    kernel::submod_descriptor descriptor{
+auto composition_scope::mount_builtin(
+    std::string_view id, std::string_view mod_id,
+    montage::submod_descriptor::apply_fn apply) -> status {
+    montage::submod_descriptor descriptor{
         .id = std::string{id},
         .mod_id = std::string{mod_id},
         .apply = std::move(apply),
@@ -40,7 +39,7 @@ auto composition_scope::mount_external_mods(
         if (!mod.external) {
             continue;
         }
-        kernel::submod_descriptor descriptor{
+        montage::submod_descriptor descriptor{
             .id = mod.id,
             .mod_id = mod.id,
         };
@@ -49,7 +48,7 @@ auto composition_scope::mount_external_mods(
             services.insert(slot.service);
         }
         descriptor.provides.assign(services.begin(), services.end());
-        descriptor.apply = [](kernel::scope &, std::string_view) -> status {
+        descriptor.apply = [](montage::scope &, std::string_view) -> status {
             // The loader already activated the mod's provider slots; the
             // activation owns the reversible registration frame around them.
             return status_ok();
@@ -63,7 +62,7 @@ auto composition_scope::mount_external_mods(
 }
 
 auto composition_scope::mount_submods(
-    std::span<const kernel::submod_descriptor> descriptors) -> status {
+    std::span<const montage::submod_descriptor> descriptors) -> status {
     for (const auto &descriptor : descriptors) {
         auto registered{activations_.register_submod(descriptor)};
         if (!registered) {
@@ -76,7 +75,7 @@ auto composition_scope::mount_submods(
 auto composition_scope::activate() -> status { return activations_.activate(); }
 
 auto composition_scope::commit_epoch(std::uint64_t epoch)
-    -> kernel::epoch_report {
+    -> montage::epoch_report {
     return activations_.commit_epoch(epoch);
 }
 

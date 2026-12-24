@@ -10,6 +10,7 @@ definitions and gameplay modules can evolve independently.
 |---|---|---|
 | Platform | `include/refrain/platform`, `src/platform` | files, memory mapping, threads, processes, dynamic loading |
 | Kernel | `include/refrain/core`, `include/refrain/kernel`, `src/core`, `src/kernel` | errors, logging, time, memory, jobs, events, configuration, I/O, async, service registry, crash reporting |
+| Montage | `include/montage`, `src/montage` | composition runtime: scopes, reversible effects, submod descriptors and activation under the `montage` namespace |
 | Contracts | `sdk/idl`, `sdk/generated` | RIDL service contracts, generated C ABI and C++ wrappers |
 | Data | `include/refrain/data`, `src/data` | datapacks, registries, resource store, content-addressed store, cook artifacts |
 | World | `include/refrain/world`, `src/world` | RWF world storage, chunk codec, Anvil import and export |

@@ -4,9 +4,9 @@
 
 #pragma once
 
+#include <montage/scope.hpp>
+#include <montage/submod.hpp>
 #include <refrain/core/error.hpp>
-#include <refrain/kernel/scope.hpp>
-#include <refrain/kernel/submod.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -17,7 +17,7 @@
 #include <string_view>
 #include <vector>
 
-namespace refrain::kernel {
+namespace montage {
 
 /// Lifecycle state of one activation. Pending waits for required services;
 /// rebuilding and stopping are transient states during an epoch commit;
@@ -46,7 +46,7 @@ struct epoch_report {
     std::vector<std::string> stopped{};
     std::vector<std::string> reapplied{};
     std::vector<std::string> quarantined{};
-    std::vector<error> errors{};
+    std::vector<refrain::error> errors{};
     /// True only when every affected activation applied and a new generation
     /// was published. A failed apply leaves the previous generation intact.
     bool published{false};
@@ -94,7 +94,7 @@ class activation {
         return bindings_;
     }
     [[nodiscard]] auto last_error() const noexcept
-        -> const std::optional<error> & {
+        -> const std::optional<refrain::error> & {
         return last_error_;
     }
     [[nodiscard]] auto effect_ids() const noexcept
@@ -105,12 +105,12 @@ class activation {
     /// Resolve every required service and cache the handles. Missing required
     /// services return `not_found` and leave the activation pending; an
     /// incompatible provider version returns `version_mismatch`.
-    [[nodiscard]] auto prepare() -> status;
+    [[nodiscard]] auto prepare() -> refrain::status;
 
     /// Call the descriptor's synchronous apply with the cached bindings
     /// visible on `owner_`. On failure any effects created by apply are
     /// unwound LIFO and no new generation is published.
-    [[nodiscard]] auto apply_impl(std::string_view config) -> status;
+    [[nodiscard]] auto apply_impl(std::string_view config) -> refrain::status;
 
     /// Unwind this activation's effects LIFO and transition to stopped.
     [[nodiscard]] auto stop() -> disposal_report;
@@ -127,7 +127,7 @@ class activation {
     activation_state state_{activation_state::pending};
     std::uint64_t generation_{0};
     std::vector<std::uint64_t> effect_ids_{};
-    std::optional<error> last_error_{};
+    std::optional<refrain::error> last_error_{};
 };
 
 /// Owns the activation graph for one scope and commits epoch-driven rebuilds at
@@ -149,16 +149,16 @@ class activation_manager {
     /// `(id, declaration index)`) are rejected.
     [[nodiscard]] auto register_submod(submod_descriptor descriptor,
                                        std::string_view config = {})
-        -> result<activation *>;
+        -> refrain::result<activation *>;
 
     /// Initial activation in deterministic topological order. Required
     /// services that are not active yet leave their activation `pending` and
     /// are reported with `not_found` (or `version_mismatch`). Already-active
     /// activations are untouched.
-    [[nodiscard]] auto activate() -> status;
+    [[nodiscard]] auto activate() -> refrain::status;
 
     /// Retry only pending activations after their providers appear.
-    [[nodiscard]] auto activate_pending() -> status;
+    [[nodiscard]] auto activate_pending() -> refrain::status;
 
     /// Commit one epoch: detect injected provider slot changes, stop every
     /// transitively dependent activation in reverse topological order, unwind
@@ -169,7 +169,7 @@ class activation_manager {
 
     /// Retry quarantined activations. A failed re-apply keeps the activation
     /// quarantined and does not publish a generation.
-    [[nodiscard]] auto retry_quarantined() -> status;
+    [[nodiscard]] auto retry_quarantined() -> refrain::status;
 
     /// Deterministic topological order of all registered activations.
     [[nodiscard]] auto order() const -> std::vector<std::string>;
@@ -197,13 +197,13 @@ class activation_manager {
 
   private:
     [[nodiscard]] auto topological_order() const
-        -> result<std::vector<std::size_t>>;
+        -> refrain::result<std::vector<std::size_t>>;
     [[nodiscard]] auto affected_by_epoch() const
-        -> result<std::vector<std::size_t>>;
+        -> refrain::result<std::vector<std::size_t>>;
     void record(activation &item, activation_state state,
                 std::string_view detail);
     [[nodiscard]] auto run_apply(activation &item, bool quarantine_on_failure)
-        -> status;
+        -> refrain::status;
 
     scope &root_;
     std::vector<std::unique_ptr<activation>> activations_{};
@@ -211,4 +211,4 @@ class activation_manager {
     epoch_report last_report_{};
 };
 
-} // namespace refrain::kernel
+} // namespace montage

@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-namespace refrain::kernel {
+namespace montage {
 
 class scope;
 
@@ -49,20 +49,20 @@ enum class dispatch_mode : std::uint8_t {
 
 [[nodiscard]] auto to_string(dispatch_mode mode) noexcept -> std::string_view;
 
-using disposer_fn = std::function<auto()->status>;
+using disposer_fn = std::function<auto()->refrain::status>;
 
 /// Failures collected while unwinding a scope or an activation. A failing
 /// disposer is recorded and the remaining disposers still run in LIFO order.
 struct disposal_report {
-    std::vector<error> errors{};
+    std::vector<refrain::error> errors{};
     std::size_t executed{0};
 
     [[nodiscard]] auto ok() const noexcept -> bool { return errors.empty(); }
 
     /// First failure as a status, or success when every disposer succeeded.
-    [[nodiscard]] auto result() const -> status {
+    [[nodiscard]] auto result() const -> refrain::status {
         if (errors.empty()) {
-            return status_ok();
+            return refrain::status_ok();
         }
         return std::unexpected{errors.front()};
     }
@@ -113,7 +113,7 @@ class registration {
     }
 
     [[nodiscard]] auto failure() const noexcept
-        -> const std::optional<error> & {
+        -> const std::optional<refrain::error> & {
         return error_;
     }
 
@@ -126,7 +126,7 @@ class registration {
     /// Dispose the effect early. Returns `stale` when the registration was
     /// already released, `permission_denied` when called off the owning
     /// thread, or the disposer's failure.
-    [[nodiscard]] auto release() -> status;
+    [[nodiscard]] auto release() -> refrain::status;
 
   private:
     friend class scope;
@@ -134,13 +134,14 @@ class registration {
     registration(scope *owner, std::uint64_t id) noexcept
         : owner_{owner}, id_{id} {}
 
-    static auto failed_registration(error failure) noexcept -> registration;
+    static auto failed_registration(refrain::error failure) noexcept
+        -> registration;
     void release_noexcept() noexcept;
 
     scope *owner_{nullptr};
     std::uint64_t id_{0};
     bool released_{false};
-    std::optional<error> error_{};
+    std::optional<refrain::error> error_{};
 };
 
-} // namespace refrain::kernel
+} // namespace montage

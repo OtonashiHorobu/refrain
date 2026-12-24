@@ -4,9 +4,9 @@
 
 #pragma once
 
+#include <montage/scope.hpp>
 #include <refrain/contracts/abi.hpp>
 #include <refrain/core/error.hpp>
-#include <refrain/kernel/scope.hpp>
 
 #include <cstddef>
 #include <functional>
@@ -14,7 +14,7 @@
 #include <string_view>
 #include <vector>
 
-namespace refrain::kernel {
+namespace montage {
 
 /// One required service key of a submod descriptor. The version range is a
 /// SemVer 2.0.0 range evaluated against the active provider's version; `mode`
@@ -23,7 +23,8 @@ namespace refrain::kernel {
 struct service_requirement {
     std::string service{};
     std::string version_range{};
-    contracts::composition_kind mode{contracts::composition_kind::exclusive};
+    refrain::contracts::composition_kind mode{
+        refrain::contracts::composition_kind::exclusive};
     std::string instance{};
     bool optional{false};
 
@@ -48,7 +49,7 @@ struct submod_descriptor {
     std::size_t declaration_index{0};
     /// Synchronous apply registered by the mod or built-in subsystem.
     using apply_fn =
-        std::function<auto(scope &, std::string_view config)->status>;
+        std::function<auto(scope &, std::string_view config)->refrain::status>;
     apply_fn apply{};
 };
 
@@ -63,12 +64,13 @@ default_submod_descriptor(std::string_view mod_id,
 /// parseable SemVer ranges, no duplicate required `(service, instance)` and no
 /// duplicate provided service keys.
 [[nodiscard]] auto
-validate_submod_descriptor(const submod_descriptor &descriptor) -> status;
+validate_submod_descriptor(const submod_descriptor &descriptor)
+    -> refrain::status;
 
 /// Parse a service requirement of the form
 /// `<service>[@<semver-range>][#<instance>][|<composition-mode>]`, where the
 /// mode is one of `exclusive`, `instanced`, `chain`, `registry` or `sealed`.
 [[nodiscard]] auto parse_service_requirement(std::string_view text)
-    -> result<service_requirement>;
+    -> refrain::result<service_requirement>;
 
-} // namespace refrain::kernel
+} // namespace montage

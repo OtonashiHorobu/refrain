@@ -1565,11 +1565,11 @@ auto run_server(const server_run_options &options,
     const auto &composition_services{options.mod_host != nullptr
                                          ? options.mod_host->services()
                                          : standalone_services};
-    refrain::app::composition_scope composed{
-        composition_services, refrain::kernel::affinity::current(1)};
+    refrain::app::composition_scope composed{composition_services,
+                                             montage::affinity::current(1)};
     auto mounted_console{composed.mount_builtin(
         "refrain.server.vanilla:console", "refrain.server.vanilla",
-        [&commands, &composed_tick](refrain::kernel::scope &s,
+        [&commands, &composed_tick](montage::scope &s,
                                     std::string_view) -> refrain::status {
             auto registered{s.register_command(
                 "console",

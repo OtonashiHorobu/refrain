@@ -2,10 +2,10 @@
 //
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
-#include <refrain/kernel/submod.hpp>
+#include <montage/submod.hpp>
 
+#include <montage/scope.hpp>
 #include <refrain/core/semver.hpp>
-#include <refrain/kernel/scope.hpp>
 
 #include <algorithm>
 #include <set>
@@ -14,7 +14,7 @@
 
 #include <fmt/format.h>
 
-namespace refrain::kernel {
+namespace montage {
 
 auto service_requirement::key() const -> std::string {
     const auto effective{instance.empty() ? std::string_view{"default"}
@@ -70,46 +70,47 @@ auto default_submod_descriptor(std::string_view mod_id,
     };
 }
 
-auto validate_submod_descriptor(const submod_descriptor &descriptor) -> status {
+auto validate_submod_descriptor(const submod_descriptor &descriptor)
+    -> refrain::status {
     if (descriptor.id.empty() || descriptor.mod_id.empty()) {
         return std::unexpected{
-            make_error(error_code::invalid_argument,
-                       "submod: descriptor needs an id and a mod id")};
+            refrain::make_error(refrain::error_code::invalid_argument,
+                                "submod: descriptor needs an id and a mod id")};
     }
     // A submod id is `<mod_id>[:<local-name>]`; the mod id names the package
     // that declared it, never a submod version or signature.
     if (!descriptor.id.starts_with(descriptor.mod_id)) {
-        return std::unexpected{make_error(
-            error_code::invalid_argument,
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::invalid_argument,
             fmt::format("submod: id '{}' is not declared by mod '{}'",
                         descriptor.id, descriptor.mod_id))};
     }
     if (descriptor.id.size() > descriptor.mod_id.size() &&
         descriptor.id[descriptor.mod_id.size()] != ':') {
-        return std::unexpected{make_error(
-            error_code::invalid_argument,
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::invalid_argument,
             fmt::format("submod: id '{}' has an invalid local name separator",
                         descriptor.id))};
     }
     std::set<std::string> required_keys{};
     for (const auto &requirement : descriptor.required) {
         if (!is_valid_service_key(requirement.service)) {
-            return std::unexpected{
-                make_error(error_code::invalid_argument,
-                           fmt::format("submod '{}': invalid service key '{}'",
-                                       descriptor.id, requirement.service))};
+            return std::unexpected{refrain::make_error(
+                refrain::error_code::invalid_argument,
+                fmt::format("submod '{}': invalid service key '{}'",
+                            descriptor.id, requirement.service))};
         }
         if (!requirement.version_range.empty() &&
-            !core::parse_range(requirement.version_range)) {
-            return std::unexpected{make_error(
-                error_code::parse_error,
+            !refrain::core::parse_range(requirement.version_range)) {
+            return std::unexpected{refrain::make_error(
+                refrain::error_code::parse_error,
                 fmt::format("submod '{}': invalid SemVer range '{}' for '{}'",
                             descriptor.id, requirement.version_range,
                             requirement.service))};
         }
         if (!required_keys.insert(requirement.key()).second) {
-            return std::unexpected{make_error(
-                error_code::already_exists,
+            return std::unexpected{refrain::make_error(
+                refrain::error_code::already_exists,
                 fmt::format("submod '{}': duplicate required service '{}'",
                             descriptor.id, requirement.key()))};
         }
@@ -117,23 +118,23 @@ auto validate_submod_descriptor(const submod_descriptor &descriptor) -> status {
     std::set<std::string> provided{};
     for (const auto &service : descriptor.provides) {
         if (!is_valid_service_key(service)) {
-            return std::unexpected{make_error(
-                error_code::invalid_argument,
+            return std::unexpected{refrain::make_error(
+                refrain::error_code::invalid_argument,
                 fmt::format("submod '{}': invalid provided service key '{}'",
                             descriptor.id, service))};
         }
         if (!provided.insert(service).second) {
-            return std::unexpected{make_error(
-                error_code::already_exists,
+            return std::unexpected{refrain::make_error(
+                refrain::error_code::already_exists,
                 fmt::format("submod '{}': duplicate provided service '{}'",
                             descriptor.id, service))};
         }
     }
-    return status_ok();
+    return refrain::status_ok();
 }
 
 auto parse_service_requirement(std::string_view text)
-    -> result<service_requirement> {
+    -> refrain::result<service_requirement> {
     service_requirement requirement{};
     auto remainder{text};
     if (const auto bar{remainder.rfind('|')}; bar != std::string_view::npos) {
@@ -161,4 +162,4 @@ auto parse_service_requirement(std::string_view text)
     return requirement;
 }
 
-} // namespace refrain::kernel
+} // namespace montage

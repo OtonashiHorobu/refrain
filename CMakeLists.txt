@@ -359,9 +359,9 @@ refrain_add_library(
     src/core/io.cpp
     src/core/async.cpp
     src/kernel/service_registry.cpp
-    src/kernel/scope.cpp
-    src/kernel/submod.cpp
-    src/kernel/activation.cpp
+    src/montage/scope.cpp
+    src/montage/submod.cpp
+    src/montage/activation.cpp
     src/kernel/crash.cpp
     "${CMAKE_BINARY_DIR}/generated/version.cpp")
 
@@ -1073,7 +1073,8 @@ install(TARGETS refrain-tools RUNTIME DESTINATION bin)
 if(REFRAIN_BUILD_SERVER)
     install(TARGETS refrain-server RUNTIME DESTINATION bin)
 endif()
-install(DIRECTORY include/refrain DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(DIRECTORY include/refrain include/montage
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 # Generated C/C++ contract headers are part of the SDK; their internal include
 # roots (`refrain/contracts/...`) merge into the include directory.
 install(DIRECTORY sdk/generated/c/refrain
