@@ -88,6 +88,43 @@ const suite text_utils_tests = [] {
         expect(floor_mod(7, 0) == 7);
     };
 
+    "floor_mod stays defined at signed limits"_test = [] {
+        // Constant evaluation rejects signed overflow and division by min/-1,
+        // so these assertions pin the absence of undefined behaviour as well
+        // as the Java-compatible results.
+        static_assert(floor_div(std::numeric_limits<std::int32_t>::min(),
+                                std::int32_t{-1}) ==
+                      std::numeric_limits<std::int32_t>::min());
+        static_assert(floor_mod(std::numeric_limits<std::int32_t>::min(),
+                                std::int32_t{-1}) == 0);
+        static_assert(floor_mod(std::numeric_limits<std::int32_t>::min(),
+                                std::int32_t{3}) == 1);
+        static_assert(floor_mod(std::numeric_limits<std::int32_t>::max(),
+                                std::int32_t{-2}) == -1);
+        static_assert(floor_mod(std::numeric_limits<std::int32_t>::min(),
+                                std::int32_t{0}) ==
+                      std::numeric_limits<std::int32_t>::min());
+        static_assert(floor_mod(std::numeric_limits<std::int64_t>::min(),
+                                std::int64_t{-1}) == 0);
+        static_assert(floor_mod(std::numeric_limits<std::int64_t>::min(),
+                                std::int64_t{3}) == 1);
+        static_assert(floor_mod(std::numeric_limits<std::int64_t>::max(),
+                                std::int64_t{-2}) == -1);
+
+        constexpr auto min32{std::numeric_limits<std::int32_t>::min()};
+        constexpr auto max32{std::numeric_limits<std::int32_t>::max()};
+        expect(floor_mod(min32, std::int32_t{-1}) == 0);
+        expect(floor_mod(min32, std::int32_t{3}) == 1);
+        expect(floor_mod(max32, std::int32_t{-2}) == -1);
+        expect(floor_mod(min32, std::int32_t{0}) == min32);
+
+        constexpr auto min64{std::numeric_limits<std::int64_t>::min()};
+        constexpr auto max64{std::numeric_limits<std::int64_t>::max()};
+        expect(floor_mod(min64, std::int64_t{-1}) == 0);
+        expect(floor_mod(min64, std::int64_t{3}) == 1);
+        expect(floor_mod(max64, std::int64_t{-2}) == -1);
+    };
+
     "is_valid_utf8 rejects malformed sequences"_test = [] {
         // Valid: ASCII, embedded NUL, 2/3/4-byte boundaries and maximal code
         // point.

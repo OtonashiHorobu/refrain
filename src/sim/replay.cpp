@@ -17,7 +17,6 @@
 #include <vector>
 
 namespace refrain::sim {
-namespace {} // namespace
 
 auto parse_replay_script(std::string_view text)
     -> result<std::vector<replay_step>> {

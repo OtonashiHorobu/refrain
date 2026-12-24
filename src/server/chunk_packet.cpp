@@ -510,7 +510,6 @@ void write_light_data(std::vector<std::byte> &packet, const light_data &light) {
 
 } // namespace
 
-namespace {} // namespace
 auto encode_full_chunk(const chunk_packet_source &source, sim::chunk_pos pos)
     -> result<std::vector<std::byte>> {
     if (source.world == nullptr) {
