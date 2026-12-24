@@ -933,6 +933,7 @@ int main(int argc, char **argv) {
     std::string effective_log_level{log_level};
     std::string config_banner{};
     bool config_banner_present{false};
+    std::string config_banner_error{};
     if (!config_dir.empty()) {
         const auto path{std::filesystem::path{config_dir} / "refrain.toml"};
         if (std::filesystem::exists(path)) {
@@ -947,8 +948,21 @@ int main(int argc, char **argv) {
                 effective_log_level =
                     host_config->get_string("logging.level", log_level);
             }
-            if (host_config->contains("banner")) {
-                config_banner = host_config->get_string("banner", "auto");
+            const auto parsed_banner{
+                refrain::core::banner::parse_config(*host_config)};
+            if (parsed_banner.status ==
+                refrain::core::banner::config_status::valid) {
+                config_banner = parsed_banner.text;
+                config_banner_present = true;
+            } else if (parsed_banner.status ==
+                       refrain::core::banner::config_status::wrong_type) {
+                config_banner_error = fmt::format(
+                    "refrain-server: banner in '{}' must be a string: auto, "
+                    "always or never",
+                    path.string());
+            } else if (parsed_banner.status ==
+                       refrain::core::banner::config_status::invalid_value) {
+                config_banner = parsed_banner.text;
                 config_banner_present = true;
             }
         }
@@ -994,6 +1008,10 @@ int main(int argc, char **argv) {
 
     // Banner policy is CLI > refrain.toml > auto. An invalid value in the host
     // configuration fails startup instead of silently falling back to auto.
+    if (!config_banner_error.empty()) {
+        return report_fatal(refrain::make_error(
+            refrain::error_code::invalid_argument, config_banner_error));
+    }
     auto banner_mode{refrain::core::banner::mode::automatic};
     if (app.get_option("--banner")->count() > 0) {
         const auto parsed{refrain::core::banner::parse_mode(banner_option)};

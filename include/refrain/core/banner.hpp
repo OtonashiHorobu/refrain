@@ -4,12 +4,15 @@
 
 #pragma once
 
+#include <refrain/core/config.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace refrain::core::banner {
 
@@ -30,6 +33,43 @@ enum class mode : unsigned char { automatic, always, never };
         return mode::never;
     }
     return std::nullopt;
+}
+
+/// Outcome of reading the top-level `banner` key from a host configuration.
+enum class config_status : unsigned char {
+    missing,
+    valid,
+    wrong_type,
+    invalid_value,
+};
+
+struct config_result {
+    config_status status{config_status::missing};
+    mode value{mode::automatic};
+    std::string text{};
+};
+
+/// Reject a non-string `banner` rather than letting get_string() fall back to
+/// "auto", so a misconfigured host fails startup with invalid_argument.
+[[nodiscard]] inline auto parse_config(const config::document &document)
+    -> config_result {
+    constexpr std::array<std::string_view, 1> path{"banner"};
+    const auto kind{document.kind_at(path)};
+    if (kind == config::value_kind::missing) {
+        return {};
+    }
+    if (kind != config::value_kind::string) {
+        return {.status = config_status::wrong_type};
+    }
+    std::string text{document.get_string("banner", "auto")};
+    const auto parsed{parse_mode(text)};
+    if (!parsed) {
+        return {.status = config_status::invalid_value,
+                .text = std::move(text)};
+    }
+    return {.status = config_status::valid,
+            .value = *parsed,
+            .text = std::move(text)};
 }
 
 /// Display columns of one line. The wordmark uses space, ASCII and U+2580..2588

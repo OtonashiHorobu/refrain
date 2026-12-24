@@ -57,6 +57,45 @@ using namespace boost::ut;
         expect(!refrain::core::banner::parse_mode("tty").has_value());
     };
 
+    "non-string banner configuration is rejected instead of defaulting"_test =
+        [] {
+            namespace banner = refrain::core::banner;
+            using status = banner::config_status;
+            for (const std::string_view text :
+                 {"banner = 42", "banner = true", "[banner]",
+                  "banner = [\"auto\"]"}) {
+                auto document{refrain::core::config::document::parse_text(
+                    text, "<test>")};
+                expect(document.has_value());
+                if (document) {
+                    expect(banner::parse_config(*document).status ==
+                           status::wrong_type);
+                }
+            }
+            auto missing{refrain::core::config::document::parse_text(
+                "[logging]\nlevel = \"info\"\n", "<test>")};
+            expect(missing.has_value());
+            if (missing) {
+                expect(banner::parse_config(*missing).status ==
+                       status::missing);
+            }
+            auto valid{refrain::core::config::document::parse_text(
+                "banner = \"always\"\n", "<test>")};
+            expect(valid.has_value());
+            if (valid) {
+                const auto parsed{banner::parse_config(*valid)};
+                expect(parsed.status == status::valid);
+                expect(parsed.value == banner::mode::always);
+            }
+            auto invalid{refrain::core::config::document::parse_text(
+                "banner = \"bogus\"\n", "<test>")};
+            expect(invalid.has_value());
+            if (invalid) {
+                expect(banner::parse_config(*invalid).status ==
+                       status::invalid_value);
+            }
+        };
+
     "banner body stays within 64 columns"_test = [] {
         expect(refrain::core::banner::body_width() <= 64U);
         expect(refrain::core::banner::line_columns(

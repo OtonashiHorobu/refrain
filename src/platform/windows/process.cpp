@@ -458,8 +458,8 @@ auto stdout_terminal_width() noexcept -> std::size_t {
 }
 
 auto stdout_supports_utf8() noexcept -> bool {
-    if (stdout_is_terminal() && ::GetConsoleOutputCP() == CP_UTF8) {
-        return true;
+    if (stdout_is_terminal()) {
+        return ::GetConsoleOutputCP() == CP_UTF8;
     }
     return env_utf8_locale();
 }

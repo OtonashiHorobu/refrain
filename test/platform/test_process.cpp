@@ -481,6 +481,10 @@ suite<"platform/process"> process_tests = [] {
     };
 
     "platform/process: stdout UTF-8 capability follows the locale"_test = [] {
+        // On a real console the output code page decides UTF-8 support.
+        if (refrain::platform::stdout_is_terminal()) {
+            return;
+        }
         const char *saved{std::getenv("LC_ALL")};
         const std::string previous{saved == nullptr ? "" : saved};
         expect(refrain::platform::set_environment_variable("LC_ALL", "C")
@@ -498,6 +502,32 @@ suite<"platform/process"> process_tests = [] {
                     .has_value());
         }
     };
+
+    "platform/process: Windows console code page overrides the UTF-8 locale"_test =
+        [] {
+            if (!refrain::platform::stdout_is_terminal()) {
+                return;
+            }
+            const char *saved{std::getenv("LC_ALL")};
+            const std::string previous{saved == nullptr ? "" : saved};
+            const UINT saved_cp{::GetConsoleOutputCP()};
+            expect(
+                refrain::platform::set_environment_variable("LC_ALL", "C.UTF-8")
+                    .has_value());
+            expect(::SetConsoleOutputCP(1252) != 0);
+            expect(!refrain::platform::stdout_supports_utf8());
+            expect(::SetConsoleOutputCP(CP_UTF8) != 0);
+            expect(refrain::platform::stdout_supports_utf8());
+            (void)::SetConsoleOutputCP(saved_cp);
+            if (previous.empty()) {
+                expect(refrain::platform::unset_environment_variable("LC_ALL")
+                           .has_value());
+            } else {
+                expect(refrain::platform::set_environment_variable("LC_ALL",
+                                                                   previous)
+                           .has_value());
+            }
+        };
 #endif
 };
 

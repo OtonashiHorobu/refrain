@@ -292,7 +292,7 @@ class RefrainConan(ConanFile):
         if not commit:
             self.output.warning(
                 "refrain: could not detect the git commit; the version string "
-                "will omit [branch@commit] (crash symbolication relies on it)"
+                "will omit [git branch:commit] (crash symbolication relies on it)"
             )
 
         # Git version metadata must be cache variables (FORCE) rather than
