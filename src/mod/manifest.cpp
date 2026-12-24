@@ -4,9 +4,9 @@
 
 #include <refrain/mod/manifest.hpp>
 
+#include <montage/submod.hpp>
 #include <refrain/core/config.hpp>
 #include <refrain/core/semver.hpp>
-#include <refrain/kernel/submod.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1062,7 +1062,7 @@ auto format_manifest_common(const manifest_common &common) -> std::string {
 /// indices are deterministic.
 [[nodiscard]] auto parse_submods(const config::document &doc,
                                  std::string_view mod_id,
-                                 std::vector<kernel::submod_descriptor> &out)
+                                 std::vector<montage::submod_descriptor> &out)
     -> status {
     constexpr std::array<std::string_view, 1> root_path{"submods"};
     if (doc.kind_at(root_path) == config::value_kind::missing) {
@@ -1085,7 +1085,7 @@ auto format_manifest_common(const manifest_common &common) -> std::string {
                 fail(error_code::parse_error,
                      fmt::format("mod: [submods.'{}'] must be a table", name))};
         }
-        kernel::submod_descriptor descriptor{};
+        montage::submod_descriptor descriptor{};
         descriptor.mod_id = std::string{mod_id};
         descriptor.id = name.starts_with(prefix) ? name : prefix + name;
         descriptor.declaration_index = declaration_index++;
@@ -1131,7 +1131,7 @@ auto format_manifest_common(const manifest_common &common) -> std::string {
                                     "table",
                                     name, service))};
                 }
-                kernel::service_requirement requirement{.service = service};
+                montage::service_requirement requirement{.service = service};
                 const std::array<std::string_view, 5> version_path{
                     "submods", name, "requires", service, "version"};
                 if (doc.contains_at(version_path)) {
@@ -1148,7 +1148,7 @@ auto format_manifest_common(const manifest_common &common) -> std::string {
                     if (!mode_text) {
                         return std::unexpected{std::move(mode_text.error())};
                     }
-                    auto mode{kernel::parse_composition_mode(*mode_text)};
+                    auto mode{montage::parse_composition_mode(*mode_text)};
                     if (!mode) {
                         return std::unexpected{std::move(mode.error())};
                     }
@@ -1175,13 +1175,13 @@ auto format_manifest_common(const manifest_common &common) -> std::string {
                 descriptor.required.push_back(std::move(requirement));
             }
         }
-        if (auto checked{kernel::validate_submod_descriptor(descriptor)};
+        if (auto checked{montage::validate_submod_descriptor(descriptor)};
             !checked) {
             return std::unexpected{std::move(checked.error())};
         }
         const auto duplicate{
             std::find_if(out.begin(), out.end(),
-                         [&](const kernel::submod_descriptor &other) {
+                         [&](const montage::submod_descriptor &other) {
                              return other.id == descriptor.id;
                          })};
         if (duplicate != out.end()) {

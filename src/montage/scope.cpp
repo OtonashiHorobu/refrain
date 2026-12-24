@@ -2,7 +2,7 @@
 //
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
-#include <refrain/kernel/scope.hpp>
+#include <montage/scope.hpp>
 
 #include <refrain/core/semver.hpp>
 
@@ -14,7 +14,7 @@
 
 #include <fmt/format.h>
 
-namespace refrain::kernel {
+namespace montage {
 
 auto to_string(registration_kind kind) noexcept -> std::string_view {
     switch (kind) {
@@ -54,25 +54,26 @@ auto to_string(dispatch_mode mode) noexcept -> std::string_view {
     return "unknown";
 }
 
-auto to_string(contracts::composition_kind mode) noexcept -> std::string_view {
+auto to_string(refrain::contracts::composition_kind mode) noexcept
+    -> std::string_view {
     switch (mode) {
-    case contracts::composition_kind::exclusive:
+    case refrain::contracts::composition_kind::exclusive:
         return "exclusive";
-    case contracts::composition_kind::instanced:
+    case refrain::contracts::composition_kind::instanced:
         return "instanced";
-    case contracts::composition_kind::chain:
+    case refrain::contracts::composition_kind::chain:
         return "chain";
-    case contracts::composition_kind::registry:
+    case refrain::contracts::composition_kind::registry:
         return "registry";
-    case contracts::composition_kind::sealed:
+    case refrain::contracts::composition_kind::sealed:
         return "sealed";
     }
     return "unknown";
 }
 
 auto parse_composition_mode(std::string_view text)
-    -> result<contracts::composition_kind> {
-    using mode = contracts::composition_kind;
+    -> refrain::result<refrain::contracts::composition_kind> {
+    using mode = refrain::contracts::composition_kind;
     if (text == "exclusive") {
         return mode::exclusive;
     }
@@ -88,9 +89,9 @@ auto parse_composition_mode(std::string_view text)
     if (text == "sealed") {
         return mode::sealed;
     }
-    return std::unexpected{
-        make_error(error_code::invalid_argument,
-                   fmt::format("scope: unknown composition mode '{}'", text))};
+    return std::unexpected{refrain::make_error(
+        refrain::error_code::invalid_argument,
+        fmt::format("scope: unknown composition mode '{}'", text))};
 }
 
 auto service_binding::key() const -> std::string {
@@ -99,16 +100,16 @@ auto service_binding::key() const -> std::string {
     return fmt::format("{}#{}", service, effective);
 }
 
-auto registration::release() -> status {
+auto registration::release() -> refrain::status {
     if (owner_ == nullptr) {
         if (released_) {
-            return std::unexpected{
-                make_error(error_code::stale, "scope: registration is stale")};
+            return std::unexpected{refrain::make_error(
+                refrain::error_code::stale, "scope: registration is stale")};
         }
         if (error_) {
             return std::unexpected{*error_};
         }
-        return status_ok();
+        return refrain::status_ok();
     }
     // Refuse a cross-thread disposal before disarming the handle, so the
     // owner can retry once back on its affinity thread.
@@ -119,8 +120,8 @@ auto registration::release() -> status {
     const auto id{std::exchange(id_, 0)};
     released_ = true;
     if (id == 0) {
-        return std::unexpected{
-            make_error(error_code::stale, "scope: registration is stale")};
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::stale, "scope: registration is stale")};
     }
     return owner->release_effect(id);
 }
@@ -131,12 +132,14 @@ void registration::release_noexcept() noexcept {
     } catch (...) {
         if (owner_ != nullptr) {
             owner_->record_callback_failure(
-                error_code::unknown, "disposer threw during destruction");
+                refrain::error_code::unknown,
+                "disposer threw during destruction");
         }
     }
 }
 
-auto registration::failed_registration(error failure) noexcept -> registration {
+auto registration::failed_registration(refrain::error failure) noexcept
+    -> registration {
     registration result{};
     result.error_ = std::move(failure);
     return result;
@@ -150,7 +153,7 @@ effect_frame::~effect_frame() noexcept {
         try {
             (void)unwind();
         } catch (...) {
-            owner_.record_callback_failure(error_code::unknown,
+            owner_.record_callback_failure(refrain::error_code::unknown,
                                            "effect frame unwind threw");
         }
     }
@@ -172,7 +175,8 @@ auto effect_frame::unwind() -> disposal_report {
     return report;
 }
 
-scope::scope(const service_registry &registry, kernel::affinity aff)
+scope::scope(const refrain::kernel::service_registry &registry,
+             montage::affinity aff)
     : affinity_{aff}, registry_{registry} {}
 
 scope::~scope() {
@@ -182,7 +186,7 @@ scope::~scope() {
         children_.clear();
         (void)unwind_all();
     } catch (...) {
-        record_callback_failure(error_code::unknown,
+        record_callback_failure(refrain::error_code::unknown,
                                 "scope destruction unwind threw");
     }
 }
@@ -195,42 +199,44 @@ auto scope::root() const noexcept -> const scope & {
     return *current;
 }
 
-auto scope::check_affinity() const -> status {
+auto scope::check_affinity() const -> refrain::status {
     if (std::this_thread::get_id() != affinity_.thread) {
-        return std::unexpected{
-            make_error(error_code::permission_denied,
-                       "scope: operation is bound to its affinity thread")};
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::permission_denied,
+            "scope: operation is bound to its affinity thread")};
     }
-    return status_ok();
+    return refrain::status_ok();
 }
 
-void scope::record_callback_failure(error_code code,
+void scope::record_callback_failure(refrain::error_code code,
                                     std::string_view message) noexcept {
     try {
-        disposal_report_.errors.push_back(error{code, std::string{message}});
+        disposal_report_.errors.push_back(
+            refrain::error{code, std::string{message}});
     } catch (...) {
         // A destructor cannot propagate a failure to record a failure.
     }
 }
 
 auto scope::child(std::string_view name,
-                  std::optional<kernel::affinity> override_affinity)
-    -> result<scope *> {
+                  std::optional<montage::affinity> override_affinity)
+    -> refrain::result<scope *> {
     if (auto checked{check_affinity()}; !checked) {
         return std::unexpected{std::move(checked.error())};
     }
     if (name.empty()) {
-        return std::unexpected{make_error(error_code::invalid_argument,
-                                          "scope: child name is empty")};
+        return std::unexpected{
+            refrain::make_error(refrain::error_code::invalid_argument,
+                                "scope: child name is empty")};
     }
     const auto aff{override_affinity.value_or(affinity_)};
     if (aff.determinism_domain != affinity_.determinism_domain) {
-        return std::unexpected{
-            make_error(error_code::invalid_argument,
-                       fmt::format("scope '{}': determinism domain {} differs "
-                                   "from parent domain {}",
-                                   name, aff.determinism_domain,
-                                   affinity_.determinism_domain))};
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::invalid_argument,
+            fmt::format("scope '{}': determinism domain {} differs "
+                        "from parent domain {}",
+                        name, aff.determinism_domain,
+                        affinity_.determinism_domain))};
     }
     auto created{std::make_unique<scope>(registry_, aff)};
     created->name_ = std::string{name};
@@ -241,12 +247,12 @@ auto scope::child(std::string_view name,
 }
 
 auto scope::isolate(std::string_view service,
-                    std::optional<kernel::affinity> override_affinity)
-    -> result<scope *> {
+                    std::optional<montage::affinity> override_affinity)
+    -> refrain::result<scope *> {
     if (service.empty()) {
         return std::unexpected{
-            make_error(error_code::invalid_argument,
-                       "scope: isolated service key is empty")};
+            refrain::make_error(refrain::error_code::invalid_argument,
+                                "scope: isolated service key is empty")};
     }
     auto created{child(fmt::format("isolate:{}", service), override_affinity)};
     if (!created) {
@@ -262,7 +268,9 @@ auto scope::is_isolated(std::string_view service) const -> bool {
 }
 
 auto scope::normalize_instance(std::string_view instance) -> std::string_view {
-    return instance.empty() ? service_registry::default_instance : instance;
+    return instance.empty()
+               ? refrain::kernel::service_registry::default_instance
+               : instance;
 }
 
 auto scope::find_binding(std::string_view service,
@@ -288,63 +296,64 @@ auto scope::find_binding(std::string_view service,
 
 auto scope::validate_binding(const service_binding &binding,
                              std::string_view range,
-                             contracts::composition_kind mode) const -> status {
+                             refrain::contracts::composition_kind mode) const
+    -> refrain::status {
     if (auto checked{registry_.validate(binding.handle)}; !checked) {
         return checked;
     }
     if (binding.mode != mode) {
-        return std::unexpected{make_error(
-            error_code::invalid_argument,
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::invalid_argument,
             fmt::format("scope: service '{}' is bound with composition '{}', "
                         "expected '{}'",
                         binding.service, to_string(binding.mode),
                         to_string(mode)))};
     }
     if (!range.empty()) {
-        auto parsed{core::parse_range(range)};
+        auto parsed{refrain::core::parse_range(range)};
         if (!parsed) {
             return std::unexpected{std::move(parsed.error())};
         }
-        if (!core::satisfies(binding.version, *parsed)) {
-            return std::unexpected{make_error(
-                error_code::version_mismatch,
+        if (!refrain::core::satisfies(binding.version, *parsed)) {
+            return std::unexpected{refrain::make_error(
+                refrain::error_code::version_mismatch,
                 fmt::format("scope: provider '{}' for '{}' is version {} which "
                             "does not satisfy '{}'",
                             binding.handle.provider.id, binding.service,
                             binding.version.text(), range))};
         }
     }
-    return status_ok();
+    return refrain::status_ok();
 }
 
-auto scope::bind(service_binding binding) -> status {
+auto scope::bind(service_binding binding) -> refrain::status {
     if (auto checked{check_affinity()}; !checked) {
         return checked;
     }
     if (binding.service.empty()) {
         return std::unexpected{
-            make_error(error_code::invalid_argument,
-                       "scope: cannot bind an empty service key")};
+            refrain::make_error(refrain::error_code::invalid_argument,
+                                "scope: cannot bind an empty service key")};
     }
     if (auto checked{registry_.validate(binding.handle)}; !checked) {
-        return std::unexpected{
-            make_error(error_code::stale,
-                       fmt::format("scope: binding for '{}' is stale: {}",
-                                   binding.key(), checked.error().message))};
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::stale,
+            fmt::format("scope: binding for '{}' is stale: {}", binding.key(),
+                        checked.error().message))};
     }
     const auto wanted{normalize_instance(binding.instance)};
     for (auto &existing : bindings_) {
         if (existing.service == binding.service &&
             normalize_instance(existing.instance) == wanted) {
             existing = std::move(binding);
-            return status_ok();
+            return refrain::status_ok();
         }
     }
     bindings_.push_back(std::move(binding));
-    return status_ok();
+    return refrain::status_ok();
 }
 
-auto scope::refresh_bindings() -> status {
+auto scope::refresh_bindings() -> refrain::status {
     if (auto checked{check_affinity()}; !checked) {
         return checked;
     }
@@ -354,7 +363,7 @@ auto scope::refresh_bindings() -> status {
             binding.handle.generation = 0;
             continue;
         }
-        auto version{core::semver::parse(queried->provider.version)};
+        auto version{refrain::core::semver::parse(queried->provider.version)};
         if (!version) {
             binding.handle.generation = 0;
             continue;
@@ -362,29 +371,30 @@ auto scope::refresh_bindings() -> status {
         binding.handle = std::move(*queried);
         binding.version = std::move(*version);
     }
-    return status_ok();
+    return refrain::status_ok();
 }
 
 auto scope::bind_current(std::string_view service,
-                         contracts::composition_kind mode,
+                         refrain::contracts::composition_kind mode,
                          std::string_view instance, std::string_view range)
-    -> result<service_binding> {
+    -> refrain::result<service_binding> {
     if (auto checked{check_affinity()}; !checked) {
         return std::unexpected{std::move(checked.error())};
     }
     auto queried{registry_.query(service, instance)};
     if (!queried) {
-        return std::unexpected{make_error(
-            queried.error().code == error_code::stale ? error_code::stale
-                                                      : error_code::not_found,
+        return std::unexpected{refrain::make_error(
+            queried.error().code == refrain::error_code::stale
+                ? refrain::error_code::stale
+                : refrain::error_code::not_found,
             fmt::format("scope: missing provider for '{}' instance '{}': {}",
                         service, normalize_instance(instance),
                         queried.error().message))};
     }
-    auto version{core::semver::parse(queried->provider.version)};
+    auto version{refrain::core::semver::parse(queried->provider.version)};
     if (!version) {
-        return std::unexpected{make_error(
-            error_code::version_mismatch,
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::version_mismatch,
             fmt::format(
                 "scope: provider '{}' for '{}' has invalid version '{}'",
                 queried->provider.id, service, queried->provider.version))};
@@ -405,13 +415,13 @@ auto scope::bind_current(std::string_view service,
 }
 
 auto scope::resolve(std::string_view service, std::string_view range,
-                    contracts::composition_kind mode,
+                    refrain::contracts::composition_kind mode,
                     std::string_view instance) const
-    -> result<service_binding> {
+    -> refrain::result<service_binding> {
     const auto *found{find_binding(service, instance)};
     if (found == nullptr) {
-        return std::unexpected{make_error(
-            error_code::not_found,
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::not_found,
             fmt::format(
                 "scope: no active provider bound for '{}' instance '{}'",
                 service, normalize_instance(instance)))};
@@ -429,31 +439,32 @@ void scope::set_cached_bindings(
 
 void scope::clear_cached_bindings() noexcept { cached_bindings_ = {}; }
 
-auto scope::binding(std::size_t index) const -> result<service_binding> {
+auto scope::binding(std::size_t index) const
+    -> refrain::result<service_binding> {
     if (index >= cached_bindings_.size()) {
-        return std::unexpected{
-            make_error(error_code::not_found,
-                       fmt::format("scope: cached binding index {} is out of "
-                                   "range",
-                                   index))};
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::not_found,
+            fmt::format("scope: cached binding index {} is out of "
+                        "range",
+                        index))};
     }
     return cached_bindings_[index];
 }
 
-auto scope::release_effect(std::uint64_t id) -> status {
+auto scope::release_effect(std::uint64_t id) -> refrain::status {
     if (auto checked{check_affinity()}; !checked) {
         return checked;
     }
     return release_effect_if_active(id);
 }
 
-auto scope::release_effect_if_active(std::uint64_t id) -> status {
+auto scope::release_effect_if_active(std::uint64_t id) -> refrain::status {
     const auto it{std::find_if(
         effects_.begin(), effects_.end(),
         [id](const effect_entry &entry) { return entry.id == id; })};
     if (it == effects_.end() || !it->active) {
-        return std::unexpected{
-            make_error(error_code::stale, "scope: effect is already released")};
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::stale, "scope: effect is already released")};
     }
     it->active = false;
     try {
@@ -463,25 +474,25 @@ auto scope::release_effect_if_active(std::uint64_t id) -> status {
         // The disposer still has to run even when tracing cannot grow.
     }
     if (it->disposer) {
-        status disposed{status_ok()};
+        refrain::status disposed{refrain::status_ok()};
         try {
             disposed = it->disposer();
         } catch (...) {
-            disposed = std::unexpected{
-                make_error(error_code::unknown, "disposer threw")};
+            disposed = std::unexpected{refrain::make_error(
+                refrain::error_code::unknown, "disposer threw")};
         }
         if (!disposed) {
             try {
                 disposal_report_.errors.push_back(std::move(disposed.error()));
                 return std::unexpected{disposal_report_.errors.back()};
             } catch (...) {
-                return std::unexpected{
-                    make_error(error_code::unknown, "disposer threw")};
+                return std::unexpected{refrain::make_error(
+                    refrain::error_code::unknown, "disposer threw")};
             }
         }
     }
     ++disposal_report_.executed;
-    return status_ok();
+    return refrain::status_ok();
 }
 
 auto scope::install_effect(registration_kind kind, std::string key,
@@ -511,8 +522,8 @@ auto scope::install_effect(registration_kind kind, std::string key,
         });
         return registration{this, id};
     } catch (...) {
-        return registration::failed_registration(
-            make_error(error_code::unknown, "scope: failed to record effect"));
+        return registration::failed_registration(refrain::make_error(
+            refrain::error_code::unknown, "scope: failed to record effect"));
     }
 }
 
@@ -523,19 +534,20 @@ auto scope::effect(disposer_fn disposer, registration_kind kind,
                           0, std::string{owner}, std::move(disposer));
 }
 
-auto scope::effect(std::function<auto(scope &)->status> setup,
+auto scope::effect(std::function<auto(scope &)->refrain::status> setup,
                    registration_kind kind, std::string_view key,
                    std::string_view owner) -> registration {
     if (auto checked{check_affinity()}; !checked) {
         return registration::failed_registration(std::move(checked.error()));
     }
     effect_frame frame{*this};
-    status prepared{status_ok()};
+    refrain::status prepared{refrain::status_ok()};
     try {
         prepared = setup(*this);
     } catch (...) {
-        prepared = std::unexpected{make_error(
-            error_code::unknown, "scope: effect setup threw an exception")};
+        prepared = std::unexpected{
+            refrain::make_error(refrain::error_code::unknown,
+                                "scope: effect setup threw an exception")};
     }
     if (!prepared) {
         (void)frame.unwind();
@@ -550,7 +562,8 @@ auto scope::effect(std::function<auto(scope &)->status> setup,
             for (auto it{owned.rbegin()}; it != owned.rend(); ++it) {
                 auto disposed{release_effect_if_active(*it)};
                 // A child explicitly released during setup is not a failure.
-                if (!disposed && disposed.error().code == error_code::stale) {
+                if (!disposed &&
+                    disposed.error().code == refrain::error_code::stale) {
                     continue;
                 }
                 if (!disposed) {
@@ -570,8 +583,9 @@ auto scope::effect(std::function<auto(scope &)->status> setup,
 auto scope::register_command(std::string_view key, command_handler handler,
                              std::string_view owner) -> registration {
     if (key.empty()) {
-        return registration::failed_registration(make_error(
-            error_code::invalid_argument, "scope: command key is empty"));
+        return registration::failed_registration(
+            refrain::make_error(refrain::error_code::invalid_argument,
+                                "scope: command key is empty"));
     }
     return install_effect(registration_kind::command, std::string{key}, {}, {},
                           dispatch_mode::emit, 0, std::string{owner}, {}, {},
@@ -582,8 +596,9 @@ auto scope::register_listener(std::string_view event, dispatch_mode mode,
                               int priority, dispatch_handler handler,
                               std::string_view owner) -> registration {
     if (event.empty()) {
-        return registration::failed_registration(make_error(
-            error_code::invalid_argument, "scope: event key is empty"));
+        return registration::failed_registration(
+            refrain::make_error(refrain::error_code::invalid_argument,
+                                "scope: event key is empty"));
     }
     const auto key{std::string{event}};
     return install_effect(registration_kind::listener, key, {}, {}, mode,
@@ -594,8 +609,9 @@ auto scope::register_tick_hook(std::string_view phase, int priority,
                                dispatch_handler handler, std::string_view owner)
     -> registration {
     if (phase.empty()) {
-        return registration::failed_registration(make_error(
-            error_code::invalid_argument, "scope: tick phase is empty"));
+        return registration::failed_registration(
+            refrain::make_error(refrain::error_code::invalid_argument,
+                                "scope: tick phase is empty"));
     }
     return install_effect(registration_kind::tick_hook, std::string{phase}, {},
                           {}, dispatch_mode::emit, priority, std::string{owner},
@@ -607,9 +623,9 @@ auto scope::register_schedule(std::string_view key,
                               dispatch_handler handler, std::string_view owner)
     -> registration {
     if (key.empty() || period.count() <= 0) {
-        return registration::failed_registration(
-            make_error(error_code::invalid_argument,
-                       "scope: schedule needs a key and a positive period"));
+        return registration::failed_registration(refrain::make_error(
+            refrain::error_code::invalid_argument,
+            "scope: schedule needs a key and a positive period"));
     }
     return install_effect(registration_kind::schedule, std::string{key}, {},
                           fmt::format("{}ms", period.count()),
@@ -635,16 +651,16 @@ auto scope::register_provider_slot(std::string_view service,
     }
     const auto slot{binding.key()};
     auto disposer{[this, previous, service = binding.service,
-                   wanted = std::string{wanted}]() -> status {
+                   wanted = std::string{wanted}]() -> refrain::status {
         if (previous) {
             for (auto &existing : bindings_) {
                 if (existing.service == service &&
                     normalize_instance(existing.instance) == wanted) {
                     existing = *previous;
-                    return status_ok();
+                    return refrain::status_ok();
                 }
             }
-            return status_ok();
+            return refrain::status_ok();
         }
         bindings_.erase(std::remove_if(bindings_.begin(), bindings_.end(),
                                        [&](const service_binding &existing) {
@@ -654,7 +670,7 @@ auto scope::register_provider_slot(std::string_view service,
                                                       wanted;
                                        }),
                         bindings_.end());
-        return status_ok();
+        return refrain::status_ok();
     }};
     return install_effect(registration_kind::provider_slot,
                           std::string{service}, std::string{instance}, {},
@@ -667,8 +683,8 @@ auto scope::register_registry_entry(std::string_view registry_key,
                                     std::string_view payload,
                                     std::string_view owner) -> registration {
     if (registry_key.empty() || entry_key.empty()) {
-        return registration::failed_registration(make_error(
-            error_code::invalid_argument,
+        return registration::failed_registration(refrain::make_error(
+            refrain::error_code::invalid_argument,
             "scope: registry entry needs a registry and an entry key"));
     }
     return install_effect(registration_kind::registry_entry,
@@ -681,8 +697,9 @@ auto scope::register_session_observer(std::string_view key, int priority,
                                       dispatch_handler handler,
                                       std::string_view owner) -> registration {
     if (key.empty()) {
-        return registration::failed_registration(make_error(
-            error_code::invalid_argument, "scope: observer key is empty"));
+        return registration::failed_registration(
+            refrain::make_error(refrain::error_code::invalid_argument,
+                                "scope: observer key is empty"));
     }
     return install_effect(registration_kind::session_observer, std::string{key},
                           {}, {}, dispatch_mode::emit, priority,
@@ -693,8 +710,9 @@ auto scope::register_script_export(std::string_view key,
                                    std::string_view payload,
                                    std::string_view owner) -> registration {
     if (key.empty()) {
-        return registration::failed_registration(make_error(
-            error_code::invalid_argument, "scope: export key is empty"));
+        return registration::failed_registration(
+            refrain::make_error(refrain::error_code::invalid_argument,
+                                "scope: export key is empty"));
     }
     return install_effect(registration_kind::script_export, std::string{key},
                           {}, std::string{payload}, dispatch_mode::emit, 0,
@@ -702,7 +720,7 @@ auto scope::register_script_export(std::string_view key,
 }
 
 auto scope::dispatch_command(std::string_view key, std::string_view line)
-    -> status {
+    -> refrain::status {
     if (auto checked{check_affinity()}; !checked) {
         return checked;
     }
@@ -717,13 +735,13 @@ auto scope::dispatch_command(std::string_view key, std::string_view line)
     if (found) {
         return found(line);
     }
-    return std::unexpected{make_error(
-        error_code::not_found,
+    return std::unexpected{refrain::make_error(
+        refrain::error_code::not_found,
         fmt::format("scope: no command registered under '{}'", key))};
 }
 
 auto scope::dispatch(std::string_view event, dispatch_mode mode,
-                     dispatch_payload payload) -> status {
+                     dispatch_payload payload) -> refrain::status {
     if (auto checked{check_affinity()}; !checked) {
         return checked;
     }
@@ -757,18 +775,19 @@ auto scope::dispatch(std::string_view event, dispatch_mode mode,
                                return entry.id == id && entry.active;
                            });
     }};
-    auto aggregate{[](status lhs, status rhs) -> status {
-        if (!lhs) {
-            auto combined{std::move(lhs.error())};
-            if (rhs) {
+    auto aggregate{
+        [](refrain::status lhs, refrain::status rhs) -> refrain::status {
+            if (!lhs) {
+                auto combined{std::move(lhs.error())};
+                if (rhs) {
+                    return std::unexpected{std::move(combined)};
+                }
+                combined.message += "; " + rhs.error().message;
                 return std::unexpected{std::move(combined)};
             }
-            combined.message += "; " + rhs.error().message;
-            return std::unexpected{std::move(combined)};
-        }
-        return rhs;
-    }};
-    status result{status_ok()};
+            return rhs;
+        }};
+    refrain::status result{refrain::status_ok()};
     switch (mode) {
     case dispatch_mode::emit:
     case dispatch_mode::parallel:
@@ -793,10 +812,10 @@ auto scope::dispatch(std::string_view event, dispatch_mode mode,
                 return called;
             }
             if (payload.cancelled) {
-                return status_ok();
+                return refrain::status_ok();
             }
         }
-        return status_ok();
+        return refrain::status_ok();
     case dispatch_mode::pipeline:
         for (const auto &listener : listeners) {
             if (!still_active(listener.id)) {
@@ -807,18 +826,18 @@ auto scope::dispatch(std::string_view event, dispatch_mode mode,
                 return called;
             }
         }
-        return status_ok();
+        return refrain::status_ok();
     case dispatch_mode::around: {
         if (listeners.size() > max_around_depth) {
-            return std::unexpected{make_error(
-                error_code::unsupported,
+            return std::unexpected{refrain::make_error(
+                refrain::error_code::unsupported,
                 fmt::format("scope: around chain depth {} exceeds limit {}",
                             listeners.size(), max_around_depth))};
         }
-        std::function<status(std::size_t)> next =
-            [&](std::size_t index) -> status {
+        std::function<refrain::status(std::size_t)> next =
+            [&](std::size_t index) -> refrain::status {
             if (index >= listeners.size()) {
-                return status_ok();
+                return refrain::status_ok();
             }
             if (!still_active(listeners[index].id)) {
                 return next(index + 1);
@@ -832,40 +851,40 @@ auto scope::dispatch(std::string_view event, dispatch_mode mode,
     return result;
 }
 
-auto scope::adopt(registration &&handle) -> status {
+auto scope::adopt(registration &&handle) -> refrain::status {
     if (auto checked{check_affinity()}; !checked) {
         return checked;
     }
     if (handle.owner() != this) {
         auto error{handle.release()};
         (void)error;
-        return std::unexpected{
-            make_error(error_code::invalid_argument,
-                       "scope: registration belongs to another scope")};
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::invalid_argument,
+            "scope: registration belongs to another scope")};
     }
     if (handle.failed()) {
         return std::unexpected{*handle.failure()};
     }
     // The handle already lives in this scope's effect table; transferring
     // ownership to another `registration` variable does not re-run it.
-    return status_ok();
+    return refrain::status_ok();
 }
 
-auto scope::retain(registration &&handle) -> status {
+auto scope::retain(registration &&handle) -> refrain::status {
     if (auto checked{check_affinity()}; !checked) {
         (void)handle.release();
         return checked;
     }
     if (handle.owner() != this || !handle.valid() || handle.failed()) {
-        return std::unexpected{
-            make_error(error_code::invalid_argument,
-                       "scope: cannot retain a registration from another "
-                       "scope or a failed registration")};
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::invalid_argument,
+            "scope: cannot retain a registration from another "
+            "scope or a failed registration")};
     }
     handle.owner_ = nullptr;
     handle.id_ = 0;
     handle.released_ = false;
-    return status_ok();
+    return refrain::status_ok();
 }
 
 auto scope::unwind_matching(
@@ -891,12 +910,12 @@ auto scope::unwind_matching(
             // Dispose even when the deterministic trace cannot grow.
         }
         if (entry.disposer) {
-            status disposed{status_ok()};
+            refrain::status disposed{refrain::status_ok()};
             try {
                 disposed = entry.disposer();
             } catch (...) {
-                disposed = std::unexpected{
-                    make_error(error_code::unknown, "disposer threw")};
+                disposed = std::unexpected{refrain::make_error(
+                    refrain::error_code::unknown, "disposer threw")};
             }
             if (!disposed) {
                 report.errors.push_back(std::move(disposed.error()));
@@ -958,4 +977,4 @@ auto scope::effect_snapshot(bool include_payload) const
     return out;
 }
 
-} // namespace refrain::kernel
+} // namespace montage

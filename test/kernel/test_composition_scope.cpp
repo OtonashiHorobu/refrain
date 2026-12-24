@@ -2,11 +2,11 @@
 //
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
+#include <montage/activation.hpp>
+#include <montage/scope.hpp>
+#include <montage/submod.hpp>
 #include <refrain/app/composition_scope.hpp>
 #include <refrain/core/config.hpp>
-#include <refrain/kernel/activation.hpp>
-#include <refrain/kernel/scope.hpp>
-#include <refrain/kernel/submod.hpp>
 #include <refrain/mod/manifest.hpp>
 
 #include <boost/ut.hpp>
@@ -27,6 +27,7 @@ namespace {
 using namespace boost::ut;
 using namespace refrain;
 using namespace refrain::kernel;
+using namespace montage;
 
 template <typename T>
 [[nodiscard]] auto code_of(const result<T> &value) -> error_code {
@@ -113,7 +114,7 @@ install_provider(service_registry &registry, std::string_view service,
                                .instance = std::string{instance}};
 }
 
-suite<"kernel/composition-scope"> composition_scope_tests = [] {
+suite<"montage/composition-scope"> composition_scope_tests = [] {
     "root and child scopes inherit bindings and allow local overrides"_test =
         [] {
             service_registry registry;
@@ -534,7 +535,7 @@ suite<"kernel/composition-scope"> composition_scope_tests = [] {
             expect(bare.has_value());
             if (bare) {
                 expect(bare->submods.empty());
-                expect(kernel::default_submod_descriptor(bare->common.id).id ==
+                expect(montage::default_submod_descriptor(bare->common.id).id ==
                        "com.example.demo");
             }
             const auto declared{

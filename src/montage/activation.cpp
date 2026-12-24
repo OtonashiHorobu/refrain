@@ -2,7 +2,7 @@
 //
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
-#include <refrain/kernel/activation.hpp>
+#include <montage/activation.hpp>
 
 #include <algorithm>
 #include <map>
@@ -12,7 +12,7 @@
 
 #include <fmt/format.h>
 
-namespace refrain::kernel {
+namespace montage {
 
 auto to_string(activation_state state) noexcept -> std::string_view {
     switch (state) {
@@ -51,10 +51,10 @@ activation_manager::~activation_manager() {
     }
 }
 
-auto activation::prepare() -> status {
+auto activation::prepare() -> refrain::status {
     if (!descriptor_.apply) {
-        return std::unexpected{make_error(
-            error_code::not_initialized,
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::not_initialized,
             fmt::format("submod '{}': no synchronous apply registered",
                         descriptor_.id))};
     }
@@ -69,14 +69,15 @@ auto activation::prepare() -> status {
                     .service = requirement.service,
                     .instance =
                         requirement.instance.empty()
-                            ? std::string{service_registry::default_instance}
+                            ? std::string{refrain::kernel::service_registry::
+                                              default_instance}
                             : requirement.instance,
                     .mode = requirement.mode});
                 continue;
             }
             last_error_ = std::move(resolved.error());
             set_state(activation_state::pending);
-            return std::unexpected{make_error(
+            return std::unexpected{refrain::make_error(
                 last_error_->code,
                 fmt::format("submod '{}' requires '{}': {}", descriptor_.id,
                             requirement.key(), last_error_->message))};
@@ -84,31 +85,31 @@ auto activation::prepare() -> status {
         bindings_.push_back(std::move(*resolved));
     }
     last_error_.reset();
-    return status_ok();
+    return refrain::status_ok();
 }
 
-auto activation::apply_impl(std::string_view config) -> status {
+auto activation::apply_impl(std::string_view config) -> refrain::status {
     config_ = std::string{config};
     effect_frame frame{owner_};
     owner_.set_cached_bindings(bindings_);
-    status applied{status_ok()};
+    refrain::status applied{refrain::status_ok()};
     try {
         applied = descriptor_.apply(owner_, config_);
     } catch (...) {
-        applied = std::unexpected{
-            make_error(error_code::unknown,
-                       fmt::format("submod '{}': apply threw an exception",
-                                   descriptor_.id))};
+        applied = std::unexpected{refrain::make_error(
+            refrain::error_code::unknown,
+            fmt::format("submod '{}': apply threw an exception",
+                        descriptor_.id))};
     }
     owner_.clear_cached_bindings();
     if (!applied) {
         (void)frame.unwind();
         effect_ids_.clear();
         last_error_ = applied.error();
-        return std::unexpected{
-            make_error(applied.error().code,
-                       fmt::format("submod '{}': apply failed: {}",
-                                   descriptor_.id, applied.error().message))};
+        return std::unexpected{refrain::make_error(
+            applied.error().code,
+            fmt::format("submod '{}': apply failed: {}", descriptor_.id,
+                        applied.error().message))};
     }
     frame.capture_ids();
     frame.dismiss();
@@ -117,7 +118,7 @@ auto activation::apply_impl(std::string_view config) -> status {
     // A new generation is published only after apply succeeded.
     ++generation_;
     state_ = activation_state::active;
-    return status_ok();
+    return refrain::status_ok();
 }
 
 auto activation::stop() -> disposal_report {
@@ -132,13 +133,14 @@ void activation::set_state(activation_state state) noexcept { state_ = state; }
 
 void activation::quarantine(std::string_view reason) {
     state_ = activation_state::quarantined;
-    last_error_ = make_error(error_code::mod_error,
-                             fmt::format("{}: {}", descriptor_.id, reason));
+    last_error_ =
+        refrain::make_error(refrain::error_code::mod_error,
+                            fmt::format("{}: {}", descriptor_.id, reason));
 }
 
 auto activation_manager::register_submod(submod_descriptor descriptor,
                                          std::string_view config)
-    -> result<activation *> {
+    -> refrain::result<activation *> {
     if (auto checked{root_.check_affinity()}; !checked) {
         return std::unexpected{std::move(checked.error())};
     }
@@ -151,10 +153,10 @@ auto activation_manager::register_submod(submod_descriptor descriptor,
                          return existing->id() == descriptor.id;
                      })};
     if (duplicate != activations_.end()) {
-        return std::unexpected{
-            make_error(error_code::already_exists,
-                       fmt::format("activation: submod '{}' declared twice",
-                                   descriptor.id))};
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::already_exists,
+            fmt::format("activation: submod '{}' declared twice",
+                        descriptor.id))};
     }
     const auto declaration_index{descriptor.declaration_index};
     auto created{std::make_unique<activation>(std::move(descriptor), root_,
@@ -174,7 +176,7 @@ void activation_manager::record(activation &item, activation_state state,
 }
 
 auto activation_manager::topological_order() const
-    -> result<std::vector<std::size_t>> {
+    -> refrain::result<std::vector<std::size_t>> {
     const auto count{activations_.size()};
     std::vector<std::set<std::size_t>> incoming(count);
     std::vector<std::set<std::size_t>> outgoing(count);
@@ -224,10 +226,10 @@ auto activation_manager::topological_order() const
                 remaining += activations_[index]->id();
             }
         }
-        return std::unexpected{
-            make_error(error_code::invalid_argument,
-                       fmt::format("activation: cyclic submod requirements: {}",
-                                   remaining))};
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::invalid_argument,
+            fmt::format("activation: cyclic submod requirements: {}",
+                        remaining))};
     }
     return order;
 }
@@ -259,7 +261,7 @@ auto activation_manager::find(std::string_view id) const noexcept
 }
 
 auto activation_manager::run_apply(activation &item, bool quarantine_on_failure)
-    -> status {
+    -> refrain::status {
     item.set_state(activation_state::rebuilding);
     record(item, activation_state::rebuilding, "resolving requirements");
     if (auto prepared{item.prepare()}; !prepared) {
@@ -286,10 +288,10 @@ auto activation_manager::run_apply(activation &item, bool quarantine_on_failure)
     }
     record(item, activation_state::active,
            fmt::format("generation {}", item.generation()));
-    return status_ok();
+    return refrain::status_ok();
 }
 
-auto activation_manager::activate() -> status {
+auto activation_manager::activate() -> refrain::status {
     if (auto checked{root_.check_affinity()}; !checked) {
         return checked;
     }
@@ -297,7 +299,7 @@ auto activation_manager::activate() -> status {
     if (!ordered) {
         return std::unexpected{std::move(ordered.error())};
     }
-    status first{status_ok()};
+    refrain::status first{refrain::status_ok()};
     for (const auto index : *ordered) {
         auto &item{*activations_[index]};
         if (item.state() == activation_state::active ||
@@ -312,7 +314,7 @@ auto activation_manager::activate() -> status {
     return first;
 }
 
-auto activation_manager::activate_pending() -> status {
+auto activation_manager::activate_pending() -> refrain::status {
     if (auto checked{root_.check_affinity()}; !checked) {
         return checked;
     }
@@ -320,7 +322,7 @@ auto activation_manager::activate_pending() -> status {
     if (!ordered) {
         return std::unexpected{std::move(ordered.error())};
     }
-    status first{status_ok()};
+    refrain::status first{refrain::status_ok()};
     for (const auto index : *ordered) {
         auto &item{*activations_[index]};
         if (item.state() != activation_state::pending) {
@@ -335,7 +337,7 @@ auto activation_manager::activate_pending() -> status {
 }
 
 auto activation_manager::affected_by_epoch() const
-    -> result<std::vector<std::size_t>> {
+    -> refrain::result<std::vector<std::size_t>> {
     auto ordered{topological_order()};
     if (!ordered) {
         return std::unexpected{std::move(ordered.error())};
@@ -461,7 +463,7 @@ auto activation_manager::commit_epoch(std::uint64_t epoch) -> epoch_report {
     return last_report_;
 }
 
-auto activation_manager::retry_quarantined() -> status {
+auto activation_manager::retry_quarantined() -> refrain::status {
     if (auto checked{root_.check_affinity()}; !checked) {
         return checked;
     }
@@ -469,7 +471,7 @@ auto activation_manager::retry_quarantined() -> status {
     if (!ordered) {
         return std::unexpected{std::move(ordered.error())};
     }
-    status first{status_ok()};
+    refrain::status first{refrain::status_ok()};
     for (const auto index : *ordered) {
         auto &item{*activations_[index]};
         if (item.state() != activation_state::quarantined) {
@@ -512,4 +514,4 @@ auto activation_manager::order_snapshot() const -> std::string {
     return out;
 }
 
-} // namespace refrain::kernel
+} // namespace montage
