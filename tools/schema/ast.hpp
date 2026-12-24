@@ -164,6 +164,11 @@ struct declaration {
     std::vector<field_decl> callback_parameters;
     type_ref callback_return;
     bool callback_has_return{false};
+
+    // event metadata (`declaration_kind::event` only). Empty means the
+    // default `emit`; sema validates the mode name.
+    std::string event_dispatch;
+    source_location event_dispatch_location;
 };
 
 /// One parsed `.rsc`/`.ridl` file.

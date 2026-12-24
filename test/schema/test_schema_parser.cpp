@@ -323,6 +323,61 @@ struct block { #[max(10)] x: u32; }
                std::string::npos);
     };
 
+    // RIDL events accept `dispatch = <mode>;` metadata; every mode is parsed
+    // as an identifier and the concrete mode validation lives in sema.
+    "schema/parser reads event dispatch metadata for each mode"_test = [] {
+        for (const auto *mode :
+             {"emit", "decide", "around", "pipeline", "parallel"}) {
+            diagnostics sink;
+            const auto source{std::string{"module refrain::services::events;\n"
+                                          "version 1.0.0;\n"
+                                          "event probe {\n    dispatch = "} +
+                              mode + ";\n    i64 tick;\n}\n"};
+            const auto unit{refrain::schema::parse_schema(
+                {dialect::ridl, "events.ridl"}, source, sink)};
+            expect(sink.empty());
+            expect(unit.has_value());
+            if (!unit || unit->declarations.size() != 1U) {
+                continue;
+            }
+            expect(unit->declarations[0].event_dispatch == mode);
+            expect(unit->declarations[0].fields.size() == 1U);
+        }
+
+        diagnostics default_sink;
+        const auto default_unit{refrain::schema::parse_schema(
+            {dialect::ridl, "default.ridl"},
+            "module refrain::services::events;\nversion 1.0.0;\n"
+            "event probe { i64 tick; }\n",
+            default_sink)};
+        expect(default_sink.empty());
+        expect(default_unit.has_value());
+        if (default_unit) {
+            expect(default_unit->declarations[0].event_dispatch.empty());
+        }
+
+        diagnostics duplicate_sink;
+        const auto duplicate{refrain::schema::parse_schema(
+            {dialect::ridl, "duplicate.ridl"},
+            "module refrain::services::events;\nversion 1.0.0;\n"
+            "event probe {\n    dispatch = emit;\n    dispatch = decide;\n"
+            "    i64 tick;\n}\n",
+            duplicate_sink)};
+        expect(!duplicate.has_value());
+        expect(duplicate_sink.format().find(
+                   "duplicate event metadata 'dispatch'") != std::string::npos);
+
+        diagnostics missing_value_sink;
+        const auto missing_value{refrain::schema::parse_schema(
+            {dialect::ridl, "missing.ridl"},
+            "module refrain::services::events;\nversion 1.0.0;\n"
+            "event probe {\n    dispatch = 3;\n    i64 tick;\n}\n",
+            missing_value_sink)};
+        expect(!missing_value.has_value());
+        expect(missing_value_sink.format().find("expected a dispatch mode") !=
+               std::string::npos);
+    };
+
     // Diagnostic storage is capped: a pathological schema must not make the
     // tool retain an unbounded number of entries, but the dropped errors still
     // have to be counted in the formatted summary.

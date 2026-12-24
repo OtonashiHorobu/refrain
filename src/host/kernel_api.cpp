@@ -131,12 +131,47 @@ auto host_event_unsubscribe(void *self,
                          to_kernel_error(removed.error().code));
 }
 
+auto host_event_subscribe_mode(void *self, std::uint64_t event_type,
+                               std::uint32_t mode,
+                               refrain_host_kernel_event_callback callback,
+                               void *userdata,
+                               refrain_host_kernel_handle_subscription *out)
+    -> refrain_status {
+    if (self == nullptr || callback == nullptr || out == nullptr) {
+        return static_cast<refrain_status>(
+            host_kernel::kernel_error::invalid_argument);
+    }
+    auto handle{context_of(self)->event_subscribe_mode(
+        event_type, mode, static_cast<host_kernel::event_callback>(callback),
+        userdata)};
+    if (!handle) {
+        return static_cast<refrain_status>(
+            to_kernel_error(handle.error().code));
+    }
+    *out = handle->raw();
+    return REFRAIN_STATUS_OK;
+}
+
 void host_event_publish(void *self, std::uint64_t event_type, void *payload,
                         std::uint64_t size) {
     if (self == nullptr) {
         return;
     }
     context_of(self)->event_publish(event_type, payload, size);
+}
+
+auto host_event_publish_mode(void *self, std::uint64_t event_type,
+                             std::uint32_t mode, void *payload,
+                             std::uint64_t size) -> refrain_status {
+    if (self == nullptr) {
+        return static_cast<refrain_status>(
+            host_kernel::kernel_error::invalid_argument);
+    }
+    auto published{
+        context_of(self)->event_publish_mode(event_type, mode, payload, size)};
+    return published ? REFRAIN_STATUS_OK
+                     : static_cast<refrain_status>(
+                           to_kernel_error(published.error().code));
 }
 
 } // namespace
@@ -153,6 +188,8 @@ auto kernel_vtable() noexcept -> const refrain_host_kernel_vtable & {
         .event_subscribe = &host_event_subscribe,
         .event_unsubscribe = &host_event_unsubscribe,
         .event_publish = &host_event_publish,
+        .event_subscribe_mode = &host_event_subscribe_mode,
+        .event_publish_mode = &host_event_publish_mode,
     };
     return table;
 }

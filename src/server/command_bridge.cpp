@@ -158,49 +158,82 @@ void bind_permissions(std::shared_ptr<command_environment> environment,
     }
     const refrain::permissions::client client{vtable, self};
     command_environment *const raw{environment.get()};
-    environment->permission_query =
-        [client, raw](const command::source &source,
-                      std::string_view node) -> command::permission_decision {
+    if (environment->permission_subscription != 0) {
+        environment->hooks.unsubscribe(environment->permission_subscription);
+        environment->permission_subscription = 0;
+    }
+    const auto decide =
+        [raw, client](const refrain::services::hooks::permission_check &event)
+        -> refrain::contracts::event_decision {
         // The subject and its strings must outlive the provider call: the ABI
         // borrows them, so the uuid is owned here rather than in the branch
         // that resolves it.
         std::string uuid_text{};
         refrain::permissions::subject who{};
-        if (!source.identity().player) {
+        if (event.player == 0) {
             // The server console holds every node; the resolver answers that
             // itself, but building the subject here keeps the command module
             // free of the policy.
             who = refrain::permissions::subject::console();
         } else {
-            const auto uuid{raw->uuid_for(source.identity().key)};
+            const auto uuid{raw->uuid_for(event.source_key)};
             if (!uuid.has_value()) {
                 // A source the bridge never saw join has no canonical profile
                 // uuid, so the provider cannot identify it. The declared
                 // op-level fallback decides.
-                return command::permission_decision::not_handled;
+                return refrain::contracts::event_decision{.decided = false};
             }
             uuid_text = *uuid;
-            who = refrain::permissions::subject::player(
-                uuid_text, source.name(),
-                static_cast<std::uint32_t>(source.permission()));
+            who = refrain::permissions::subject::player(uuid_text, event.name,
+                                                        event.op_level);
         }
-        const auto is_player{source.identity().player};
-        const auto player_world{
-            is_player ? raw->world_for(source.identity().key) : std::string{}};
+        const auto is_player{event.player != 0};
+        const auto player_world{is_player ? raw->world_for(event.source_key)
+                                          : std::string{}};
         const auto player_gamemode{
-            is_player ? raw->gamemode_name(source.identity().key)
-                      : std::string{}};
+            is_player ? raw->gamemode_name(event.source_key) : std::string{}};
         const refrain::permissions::context query_context{
             .world = player_world, .gamemode = player_gamemode, .extra = {}};
-        switch (client.query(who, node, query_context)) {
+        switch (client.query(who, event.node, query_context)) {
         case refrain::permissions::permission_result::allowed:
-            return command::permission_decision::allowed;
+            return refrain::contracts::event_decision{
+                .decided = true, .outcome = refrain::status_ok()};
         case refrain::permissions::permission_result::denied:
-            return command::permission_decision::denied;
+            return refrain::contracts::event_decision{
+                .decided = true,
+                .outcome = std::unexpected{
+                    refrain::make_error(refrain::error_code::permission_denied,
+                                        "permission denied")}};
         case refrain::permissions::permission_result::not_handled:
             break;
         }
-        return command::permission_decision::not_handled;
+        return refrain::contracts::event_decision{.decided = false};
+    };
+    environment->permission_subscription =
+        environment->hooks
+            .subscribe<refrain::services::hooks::permission_check>(
+                decide, refrain::core::events::event_priority::normal,
+                "refrain:permissions", 0);
+    environment->permission_query =
+        [raw](const command::source &source,
+              std::string_view node) -> command::permission_decision {
+        refrain::services::hooks::permission_check event{};
+        event.source_key = source.identity().key;
+        event.player =
+            source.identity().player ? std::uint8_t{1} : std::uint8_t{0};
+        event.op_level = static_cast<std::uint32_t>(source.permission());
+        event.name = source.name();
+        event.node = node;
+        auto decision{refrain::services::hooks::event_dispatch::decide(
+            event, raw->hooks)};
+        if (!decision) {
+            return command::permission_decision::denied;
+        }
+        if (!decision->decided) {
+            return command::permission_decision::not_handled;
+        }
+        return decision->outcome ? command::permission_decision::allowed
+                                 : command::permission_decision::denied;
     };
     environment->permission_revision = [client] { return client.revision(); };
 }
@@ -1053,44 +1086,78 @@ auto make_command_bridge(std::shared_ptr<command_environment> environment)
     };
     bridge.execute = [environment](const net::player_identity &identity,
                                    std::string_view input) {
-        auto source{make_source(environment, identity)};
-        auto result{environment->dispatcher.execute(input, source)};
-        if (!result) {
-            // A command hidden by the permission filter answers with the node
-            // the subject is missing instead of a generic parse error, so a
-            // player learns why a command does not work for them.
-            const auto command_name{first_word(input)};
-            const auto permission{
-                environment->dispatcher.permission_of(command_name)};
-            if (!permission.node.empty()) {
-                const auto decision{
-                    environment->query_permission(source, permission.node)};
-                const auto denied{
-                    decision == command::permission_decision::denied ||
-                    (decision == command::permission_decision::not_handled &&
-                     !source.has_permission(permission.fallback))};
-                if (denied) {
-                    return net::command_feedback{
-                        .handled = true,
-                        .success = false,
-                        .message = fmt::format(
-                            "You do not have permission to run /{} (requires "
-                            "the '{}' permission)",
-                            command_name, permission.node),
-                    };
+        const auto run = [environment, &identity](
+                             std::string_view line) -> net::command_feedback {
+            auto source{make_source(environment, identity)};
+            auto result{environment->dispatcher.execute(line, source)};
+            if (!result) {
+                // A command hidden by the permission filter answers with the
+                // node the subject is missing instead of a generic parse
+                // error, so a player learns why a command does not work for
+                // them.
+                const auto command_name{first_word(line)};
+                const auto permission{
+                    environment->dispatcher.permission_of(command_name)};
+                if (!permission.node.empty()) {
+                    const auto decision{
+                        environment->query_permission(source, permission.node)};
+                    const auto denied{
+                        decision == command::permission_decision::denied ||
+                        (decision ==
+                             command::permission_decision::not_handled &&
+                         !source.has_permission(permission.fallback))};
+                    if (denied) {
+                        return net::command_feedback{
+                            .handled = true,
+                            .success = false,
+                            .message = fmt::format(
+                                "You do not have permission to run /{} "
+                                "(requires the '{}' permission)",
+                                command_name, permission.node),
+                        };
+                    }
                 }
+                return net::command_feedback{
+                    .handled = true,
+                    .success = false,
+                    .message = result.error().message,
+                };
             }
             return net::command_feedback{
                 .handled = true,
+                .success = result->success,
+                .message = {},
+            };
+        };
+        refrain::services::hooks::command_intercept event{};
+        event.connection = identity.connection;
+        event.command = input;
+        net::command_feedback feedback{};
+        const auto terminal = [&]() -> refrain::status {
+            feedback = run(event.command);
+            event.handled =
+                feedback.handled ? std::uint8_t{1} : std::uint8_t{0};
+            event.success =
+                feedback.success ? std::uint8_t{1} : std::uint8_t{0};
+            event.message = feedback.message;
+            return refrain::status_ok();
+        };
+        auto dispatched{refrain::services::hooks::event_dispatch::around(
+            event, environment->hooks, terminal)};
+        if (!dispatched) {
+            return net::command_feedback{
+                .handled = true,
                 .success = false,
-                .message = result.error().message,
+                .message = dispatched.error().message,
             };
         }
-        return net::command_feedback{
-            .handled = true,
-            .success = result->success,
-            .message = {},
-        };
+        feedback.handled = event.handled != 0;
+        feedback.success = event.success != 0;
+        if (!event.message.empty()) {
+            std::string message{event.message};
+            feedback.message = std::move(message);
+        }
+        return feedback;
     };
     bridge.suggest = [environment](const net::player_identity &identity,
                                    std::string_view input,

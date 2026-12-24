@@ -750,6 +750,7 @@ auto scope::dispatch(std::string_view event, dispatch_mode mode,
     struct listener_ref {
         std::uint64_t id{0};
         int priority{0};
+        std::string owner{};
         std::size_t declaration_index{0};
         dispatch_handler handler{};
     };
@@ -760,6 +761,7 @@ auto scope::dispatch(std::string_view event, dispatch_mode mode,
             listeners.push_back(
                 listener_ref{.id = entry.id,
                              .priority = entry.priority,
+                             .owner = entry.owner,
                              .declaration_index = entry.declaration_index,
                              .handler = entry.handler});
         }
@@ -769,38 +771,49 @@ auto scope::dispatch(std::string_view event, dispatch_mode mode,
                   if (lhs.priority != rhs.priority) {
                       return lhs.priority > rhs.priority;
                   }
+                  if (lhs.owner != rhs.owner) {
+                      return lhs.owner < rhs.owner;
+                  }
                   return lhs.declaration_index < rhs.declaration_index;
               });
+    if (listeners.size() > max_listeners_per_dispatch_) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::unsupported,
+            fmt::format("scope: {} listeners on '{}' exceed the budget of {}",
+                        listeners.size(), event, max_listeners_per_dispatch_))};
+    }
     const auto still_active{[this](std::uint64_t id) {
         return std::any_of(effects_.begin(), effects_.end(),
                            [id](const effect_entry &entry) {
                                return entry.id == id && entry.active;
                            });
     }};
+    const auto invoke{
+        [](const dispatch_handler &handler, dispatch_payload &input,
+           std::function<refrain::status()> next) -> refrain::status {
+            try {
+                return handler(input, std::move(next));
+            } catch (...) {
+                // boundary: a throwing scope handler becomes a typed error
+                // value instead of crossing the dispatch boundary.
+                return std::unexpected{refrain::make_error(
+                    refrain::error_code::unknown,
+                    "scope: dispatch handler threw an exception")};
+            }
+        }};
     auto aggregate{
         [](refrain::status lhs, refrain::status rhs) -> refrain::status {
-            if (!lhs) {
-                auto combined{std::move(lhs.error())};
-                if (rhs) {
-                    return std::unexpected{std::move(combined)};
-                }
-                combined.message += "; " + rhs.error().message;
-                return std::unexpected{std::move(combined)};
-            }
-            return rhs;
+            return refrain::core::events::aggregate_status(std::move(lhs),
+                                                           std::move(rhs));
         }};
     refrain::status result{refrain::status_ok()};
     switch (mode) {
     case dispatch_mode::emit:
-    case dispatch_mode::parallel:
-        // `parallel` handlers are pure read-only computations executed in
-        // listener order on the affinity thread and merged in that order, so
-        // no worker completion order can affect state or the result.
         for (const auto &listener : listeners) {
             if (!still_active(listener.id)) {
                 continue;
             }
-            auto called{listener.handler(payload, {})};
+            auto called{invoke(listener.handler, payload, {})};
             result = aggregate(std::move(result), std::move(called));
         }
         return result;
@@ -809,7 +822,7 @@ auto scope::dispatch(std::string_view event, dispatch_mode mode,
             if (!still_active(listener.id)) {
                 continue;
             }
-            auto called{listener.handler(payload, {})};
+            auto called{invoke(listener.handler, payload, {})};
             if (!called) {
                 return called;
             }
@@ -823,34 +836,148 @@ auto scope::dispatch(std::string_view event, dispatch_mode mode,
             if (!still_active(listener.id)) {
                 continue;
             }
-            auto called{listener.handler(payload, {})};
+            auto called{invoke(listener.handler, payload, {})};
             if (!called) {
                 return called;
             }
         }
         return refrain::status_ok();
     case dispatch_mode::around: {
-        if (listeners.size() > max_around_depth) {
+        if (listeners.size() > around_depth_limit_) {
             return std::unexpected{refrain::make_error(
                 refrain::error_code::unsupported,
                 fmt::format("scope: around chain depth {} exceeds limit {}",
-                            listeners.size(), max_around_depth))};
+                            listeners.size(), around_depth_limit_))};
         }
-        std::function<refrain::status(std::size_t)> next =
-            [&](std::size_t index) -> refrain::status {
+        std::function<refrain::status(std::size_t, std::size_t)> next =
+            [&](std::size_t index, std::size_t depth) -> refrain::status {
+            while (index < listeners.size() &&
+                   !still_active(listeners[index].id)) {
+                ++index;
+            }
             if (index >= listeners.size()) {
                 return refrain::status_ok();
             }
-            if (!still_active(listeners[index].id)) {
-                return next(index + 1);
-            }
-            return listeners[index].handler(
-                payload, [&, index] { return next(index + 1); });
+            const std::function<refrain::status()> continuation{
+                [&, index, depth]() -> refrain::status {
+                    if (depth >= around_depth_limit_) {
+                        return std::unexpected{refrain::make_error(
+                            refrain::error_code::unsupported,
+                            fmt::format("scope: around nesting exceeds limit "
+                                        "{}",
+                                        around_depth_limit_))};
+                    }
+                    return next(index + 1, depth + 1);
+                }};
+            return invoke(listeners[index].handler, payload, continuation);
         };
-        return next(0);
+        return next(0, 0);
+    }
+    case dispatch_mode::parallel: {
+        // Read-only handlers run on the job pool. Each task gets its own
+        // payload snapshot and writes its status slot by listener index;
+        // merging walks the slots in listener order so worker completion order
+        // never affects the result.
+        std::vector<listener_ref> active{};
+        active.reserve(listeners.size());
+        for (auto &listener : listeners) {
+            if (still_active(listener.id)) {
+                active.push_back(std::move(listener));
+            }
+        }
+        if (active.empty()) {
+            return refrain::status_ok();
+        }
+        std::vector<refrain::status> results(active.size(),
+                                             refrain::status_ok());
+        refrain::core::events::dispatch_parallel_tasks(
+            active.size(), job_executor_, [&](std::size_t index) {
+                dispatch_payload local{payload};
+                try {
+                    results[index] = active[index].handler(
+                        local, std::function<refrain::status()>{});
+                } catch (...) {
+                    // boundary: a parallel scope handler exception becomes an
+                    // error value merged in listener order.
+                    results[index] = std::unexpected{refrain::make_error(
+                        refrain::error_code::unknown,
+                        "scope: dispatch handler threw an exception")};
+                }
+            });
+        for (auto &called : results) {
+            result = aggregate(std::move(result), std::move(called));
+        }
+        return result;
     }
     }
     return result;
+}
+
+auto scope::dispatch_pipeline(std::string_view event, dispatch_payload payload)
+    -> refrain::result<dispatch_payload> {
+    if (auto checked{check_affinity()}; !checked) {
+        return std::unexpected{std::move(checked.error())};
+    }
+    struct listener_ref {
+        std::uint64_t id{0};
+        int priority{0};
+        std::string owner{};
+        std::size_t declaration_index{0};
+        dispatch_handler handler{};
+    };
+    std::vector<listener_ref> listeners{};
+    for (const auto &entry : effects_) {
+        if (entry.active && entry.kind == registration_kind::listener &&
+            entry.key == event && entry.mode == dispatch_mode::pipeline &&
+            entry.handler) {
+            listeners.push_back(
+                listener_ref{.id = entry.id,
+                             .priority = entry.priority,
+                             .owner = entry.owner,
+                             .declaration_index = entry.declaration_index,
+                             .handler = entry.handler});
+        }
+    }
+    std::sort(listeners.begin(), listeners.end(),
+              [](const listener_ref &lhs, const listener_ref &rhs) {
+                  if (lhs.priority != rhs.priority) {
+                      return lhs.priority > rhs.priority;
+                  }
+                  if (lhs.owner != rhs.owner) {
+                      return lhs.owner < rhs.owner;
+                  }
+                  return lhs.declaration_index < rhs.declaration_index;
+              });
+    if (listeners.size() > max_listeners_per_dispatch_) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::unsupported,
+            fmt::format("scope: {} listeners on '{}' exceed the budget of {}",
+                        listeners.size(), event, max_listeners_per_dispatch_))};
+    }
+    const auto still_active{[this](std::uint64_t id) {
+        return std::any_of(effects_.begin(), effects_.end(),
+                           [id](const effect_entry &entry) {
+                               return entry.id == id && entry.active;
+                           });
+    }};
+    for (const auto &listener : listeners) {
+        if (!still_active(listener.id)) {
+            continue;
+        }
+        try {
+            auto called{listener.handler(payload, {})};
+            if (!called) {
+                return std::unexpected{std::move(called.error())};
+            }
+        } catch (...) {
+            // boundary: a throwing pipeline handler becomes a typed error
+            // value while the caller keeps the previous value.
+            return std::unexpected{refrain::make_error(
+                refrain::error_code::unknown,
+                "scope: dispatch handler threw an exception")};
+        }
+    }
+    return payload;
 }
 
 auto scope::dispatch_matching(registration_kind kind, std::string_view key,
@@ -877,11 +1004,26 @@ auto scope::dispatch_matching(registration_kind kind, std::string_view key,
     }
     if (matches == 1) {
         dispatch_handler handler{single->handler};
-        return handler(payload, {});
+        try {
+            return handler(payload, {});
+        } catch (...) {
+            // boundary: a throwing hook becomes a typed error value instead of
+            // crossing the dispatch boundary.
+            return std::unexpected{refrain::make_error(
+                refrain::error_code::unknown,
+                "scope: dispatch handler threw an exception")};
+        }
+    }
+    if (matches > max_listeners_per_dispatch_) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::unsupported,
+            fmt::format("scope: {} hooks on '{}' exceed the budget of {}",
+                        matches, key, max_listeners_per_dispatch_))};
     }
     struct hook_ref {
         std::uint64_t id{0};
         int priority{0};
+        std::string owner{};
         std::size_t declaration_index{0};
     };
     std::vector<hook_ref> hooks{};
@@ -892,6 +1034,7 @@ auto scope::dispatch_matching(registration_kind kind, std::string_view key,
             hooks.push_back(
                 hook_ref{.id = entry.id,
                          .priority = entry.priority,
+                         .owner = entry.owner,
                          .declaration_index = entry.declaration_index});
         }
     }
@@ -899,6 +1042,9 @@ auto scope::dispatch_matching(registration_kind kind, std::string_view key,
               [](const hook_ref &lhs, const hook_ref &rhs) {
                   if (lhs.priority != rhs.priority) {
                       return lhs.priority > rhs.priority;
+                  }
+                  if (lhs.owner != rhs.owner) {
+                      return lhs.owner < rhs.owner;
                   }
                   return lhs.declaration_index < rhs.declaration_index;
               });
@@ -912,15 +1058,8 @@ auto scope::dispatch_matching(registration_kind kind, std::string_view key,
     }};
     auto aggregate{
         [](refrain::status lhs, refrain::status rhs) -> refrain::status {
-            if (!lhs) {
-                auto combined{std::move(lhs.error())};
-                if (rhs) {
-                    return std::unexpected{std::move(combined)};
-                }
-                combined.message += "; " + rhs.error().message;
-                return std::unexpected{std::move(combined)};
-            }
-            return rhs;
+            return refrain::core::events::aggregate_status(std::move(lhs),
+                                                           std::move(rhs));
         }};
     refrain::status result{refrain::status_ok()};
     for (const auto &hook : hooks) {
@@ -928,7 +1067,16 @@ auto scope::dispatch_matching(registration_kind kind, std::string_view key,
         if (!handler) {
             continue;
         }
-        auto called{handler(payload, {})};
+        refrain::status called{refrain::status_ok()};
+        try {
+            called = handler(payload, {});
+        } catch (...) {
+            // boundary: a throwing hook becomes a typed error value and later
+            // hooks still run.
+            called = std::unexpected{refrain::make_error(
+                refrain::error_code::unknown,
+                "scope: dispatch handler threw an exception")};
+        }
         result = aggregate(std::move(result), std::move(called));
     }
     return result;
@@ -951,6 +1099,18 @@ auto scope::dispatch_schedule(std::string_view key, dispatch_payload payload)
     -> refrain::status {
     return dispatch_matching(registration_kind::schedule, key,
                              std::move(payload));
+}
+
+void scope::set_job_executor(refrain::core::jobs::executor *executor) noexcept {
+    job_executor_ = executor;
+}
+
+void scope::set_max_listeners_per_dispatch(std::size_t max) noexcept {
+    max_listeners_per_dispatch_ = max;
+}
+
+void scope::set_max_around_depth(std::size_t max) noexcept {
+    around_depth_limit_ = max;
 }
 
 auto scope::adopt(registration &&handle) -> refrain::status {

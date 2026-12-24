@@ -26,12 +26,15 @@
 
 #include <refrain/core/event.hpp>
 
+#include <refrain/core/jobs.hpp>
 #include <refrain/core/log.hpp>
 
 #include <algorithm>
 #include <cstddef>
 #include <exception>
+#include <fmt/format.h>
 #include <functional>
+#include <string>
 #include <utility>
 
 namespace refrain::core::events {
@@ -250,6 +253,301 @@ void bus::finish_publish() noexcept {
 
 void bus::post_raw(std::function<void()> fn) {
     deferred_.push_back(std::move(fn));
+}
+
+namespace {
+
+[[nodiscard]] auto listener_exception_error() -> error {
+    return make_error(error_code::unknown, "event listener threw an exception");
+}
+
+[[nodiscard]] auto listener_budget_error(std::size_t count, std::size_t budget)
+    -> status {
+    return std::unexpected{make_error(
+        error_code::unsupported,
+        fmt::format("event dispatch: {} listeners exceed the budget of {}",
+                    count, budget))};
+}
+
+[[nodiscard]] auto fallback_job_pool() -> jobs::executor & {
+    // A small process-wide pool for embeddings and tests that do not attach
+    // their own executor. Two workers are enough to observe out-of-order
+    // completion while keeping idle thread cost bounded.
+    static jobs::executor pool{2};
+    return pool;
+}
+
+} // namespace
+
+auto aggregate_status(status aggregate, status next) -> status {
+    if (!aggregate) {
+        auto combined{std::move(aggregate.error())};
+        if (next) {
+            return std::unexpected{std::move(combined)};
+        }
+        combined.message += "; ";
+        combined.message += next.error().message;
+        return std::unexpected{std::move(combined)};
+    }
+    return next;
+}
+
+void dispatch_parallel_tasks(std::size_t count, jobs::executor *executor,
+                             const std::function<void(std::size_t)> &task) {
+    if (count == 0) {
+        return;
+    }
+    auto &pool{executor != nullptr ? *executor : fallback_job_pool()};
+    pool.parallel_for(count, 1, task);
+}
+
+void typed_bus::unsubscribe(subscription_id id) {
+    const auto found{
+        std::find_if(listeners_.begin(), listeners_.end(),
+                     [id](const entry &current) { return current.id == id; })};
+    if (found == listeners_.end()) {
+        return;
+    }
+    listeners_.erase(found);
+}
+
+void typed_bus::clear() noexcept { listeners_.clear(); }
+
+void typed_bus::set_max_listeners_per_dispatch(std::size_t max) noexcept {
+    max_listeners_per_dispatch_ = max;
+}
+
+void typed_bus::set_max_around_depth(std::size_t max) noexcept {
+    max_around_depth_ = max;
+}
+
+void typed_bus::set_job_executor(jobs::executor *executor) noexcept {
+    job_executor_ = executor;
+}
+
+auto typed_bus::listener_count(event_type type) const noexcept -> std::size_t {
+    auto count{std::size_t{}};
+    for (const auto &current : listeners_) {
+        if (current.alive && current.type == type) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+auto typed_bus::subscribers() const noexcept -> std::size_t {
+    return listeners_.size();
+}
+
+auto typed_bus::entry_active(subscription_id id) const noexcept -> bool {
+    return std::any_of(listeners_.begin(), listeners_.end(),
+                       [id](const entry &current) {
+                           return current.id == id && current.alive;
+                       });
+}
+
+auto typed_bus::snapshot(event_type type, dispatch_mode mode)
+    -> std::vector<entry> {
+    std::vector<entry> entries{};
+    for (const auto &current : listeners_) {
+        if (current.alive && current.type == type && current.mode == mode) {
+            entries.push_back(current);
+        }
+    }
+    // Priority descending, then the registration key `(submod_id,
+    // declaration_index)` ascending, with the subscription id as a stable
+    // final tie-break for legacy in-order registrations.
+    std::sort(entries.begin(), entries.end(),
+              [](const entry &lhs, const entry &rhs) {
+                  if (lhs.priority != rhs.priority) {
+                      return static_cast<std::int32_t>(lhs.priority) >
+                             static_cast<std::int32_t>(rhs.priority);
+                  }
+                  if (lhs.submod_id != rhs.submod_id) {
+                      return lhs.submod_id < rhs.submod_id;
+                  }
+                  if (lhs.declaration_index != rhs.declaration_index) {
+                      return lhs.declaration_index < rhs.declaration_index;
+                  }
+                  return lhs.id < rhs.id;
+              });
+    return entries;
+}
+
+auto typed_bus::dispatch_status_erased(event_type type, dispatch_mode expected,
+                                       const void *event, bool parallel)
+    -> status {
+    auto entries{snapshot(type, expected)};
+    if (entries.size() > max_listeners_per_dispatch_) {
+        return listener_budget_error(entries.size(),
+                                     max_listeners_per_dispatch_);
+    }
+    if (entries.empty()) {
+        return status_ok();
+    }
+    if (parallel) {
+        // Filter removals on the owner thread before handing the immutable
+        // snapshot to workers; the merge index is the surviving snapshot
+        // order, never worker completion order.
+        std::vector<entry> active{};
+        active.reserve(entries.size());
+        for (auto &item : entries) {
+            if (entry_active(item.id)) {
+                active.push_back(std::move(item));
+            }
+        }
+        if (active.empty()) {
+            return status_ok();
+        }
+        std::vector<status> results(active.size(), status_ok());
+        dispatch_parallel_tasks(
+            active.size(), job_executor_, [&](std::size_t index) {
+                if (!active[index].status_fn) {
+                    return;
+                }
+                try {
+                    results[index] = active[index].status_fn(event);
+                } catch (...) {
+                    // boundary: a parallel listener exception becomes an error
+                    // value merged in listener order.
+                    results[index] =
+                        std::unexpected{listener_exception_error()};
+                }
+            });
+        auto aggregate{status_ok()};
+        for (auto &result : results) {
+            aggregate =
+                aggregate_status(std::move(aggregate), std::move(result));
+        }
+        return aggregate;
+    }
+    auto aggregate{status_ok()};
+    for (const auto &item : entries) {
+        if (!entry_active(item.id) || !item.status_fn) {
+            continue;
+        }
+        status called{status_ok()};
+        try {
+            called = item.status_fn(event);
+        } catch (...) {
+            // boundary: a listener exception becomes an error value and later
+            // listeners still run.
+            called = std::unexpected{listener_exception_error()};
+        }
+        aggregate = aggregate_status(std::move(aggregate), std::move(called));
+    }
+    return aggregate;
+}
+
+auto typed_bus::dispatch_decide_erased(event_type type, const void *event)
+    -> result<contracts::event_decision> {
+    auto entries{snapshot(type, dispatch_mode::decide)};
+    if (entries.size() > max_listeners_per_dispatch_) {
+        return std::unexpected{
+            listener_budget_error(entries.size(), max_listeners_per_dispatch_)
+                .error()};
+    }
+    for (const auto &item : entries) {
+        if (!entry_active(item.id) || !item.decide_fn) {
+            continue;
+        }
+        result<contracts::event_decision> decision{
+            std::unexpected{listener_exception_error()}};
+        try {
+            decision = item.decide_fn(event);
+        } catch (...) {
+            // boundary: a decide listener exception fails the dispatch closed
+            // instead of crossing the dispatch boundary.
+            return std::unexpected{listener_exception_error()};
+        }
+        if (!decision) {
+            return std::unexpected{std::move(decision.error())};
+        }
+        if (decision->decided) {
+            return decision;
+        }
+    }
+    return contracts::event_decision{.decided = false};
+}
+
+auto typed_bus::dispatch_around_erased(event_type type, void *request,
+                                       const std::function<status()> &terminal)
+    -> status {
+    auto entries{snapshot(type, dispatch_mode::around)};
+    if (entries.size() > max_listeners_per_dispatch_) {
+        return listener_budget_error(entries.size(),
+                                     max_listeners_per_dispatch_);
+    }
+    if (entries.size() > max_around_depth_) {
+        return std::unexpected{make_error(
+            error_code::unsupported,
+            fmt::format("event dispatch: around chain depth {} exceeds the "
+                        "limit of {}",
+                        entries.size(), max_around_depth_))};
+    }
+    std::function<status(std::size_t, std::size_t)> invoke =
+        [&](std::size_t index, std::size_t depth) -> status {
+        while (index < entries.size() && !entry_active(entries[index].id)) {
+            ++index;
+        }
+        if (index >= entries.size()) {
+            return terminal ? terminal() : status_ok();
+        }
+        const next_fn next{[&, index, depth]() -> status {
+            if (depth >= max_around_depth_) {
+                return std::unexpected{make_error(
+                    error_code::unsupported,
+                    fmt::format("event dispatch: around nesting exceeds the "
+                                "limit of {}",
+                                max_around_depth_))};
+            }
+            return invoke(index + 1, depth + 1);
+        }};
+        if (!entries[index].around_fn) {
+            return next();
+        }
+        try {
+            return entries[index].around_fn(request, next);
+        } catch (...) {
+            // boundary: an around listener exception becomes an error value
+            // returned to its caller in the middleware chain.
+            return std::unexpected{listener_exception_error()};
+        }
+    };
+    return invoke(0, 0);
+}
+
+auto typed_bus::dispatch_pipeline_erased(event_type type, const void *input,
+                                         void *output, std::size_t size,
+                                         void (*copy)(void *, const void *))
+    -> status {
+    auto entries{snapshot(type, dispatch_mode::pipeline)};
+    if (entries.size() > max_listeners_per_dispatch_) {
+        return listener_budget_error(entries.size(),
+                                     max_listeners_per_dispatch_);
+    }
+    std::vector<std::byte> current(size);
+    copy(current.data(), input);
+    for (const auto &item : entries) {
+        if (!entry_active(item.id) || !item.pipeline_fn) {
+            continue;
+        }
+        std::vector<std::byte> next(size);
+        status called{status_ok()};
+        try {
+            called = item.pipeline_fn(current.data(), next.data());
+        } catch (...) {
+            // boundary: a pipeline listener exception becomes an error value
+            // and stops the value chain without propagating.
+            called = std::unexpected{listener_exception_error()};
+        }
+        if (!called) {
+            return called;
+        }
+        current.swap(next);
+    }
+    copy(output, current.data());
+    return status_ok();
 }
 
 } // namespace refrain::core::events

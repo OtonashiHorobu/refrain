@@ -89,6 +89,45 @@ Events are declared at module scope. Their fields are limited to scalars,
 exactly one `slice<scalar>` field. The generator emits a deterministic layout,
 a stable string id and a trait specialization used for compile-time checks.
 
+An event body may declare its dispatch mode as metadata:
+
+```ridl
+event permission_check {
+    dispatch = decide;
+    u64 source_key;
+    string node;
+}
+```
+
+The mode is `emit` (the default), `decide`, `around`, `pipeline` or
+`parallel`, and is orthogonal to `#[batch]` and `#[cancellable]`:
+
+| Mode | Listener signature | Semantics |
+|---|---|---|
+| `emit` | `status(const Event &)` | every listener runs in order; failures aggregate in listener order |
+| `decide` | `result<event_decision>(const Event &)` | the first non-empty decision wins; remaining listeners do not run |
+| `around` | `status(Event &, next_fn)` | middleware around `next`; not calling `next` short-circuits; nesting is capped (default 16) |
+| `pipeline` | `result<Event>(const Event &)` | each listener receives the previous value and returns the next; the final value is returned |
+| `parallel` | `status(const Event &)` | read-only listeners run on the job pool; results merge in listener order |
+
+Listeners are ordered by priority descending, then by the registration key
+`(submod_id, declaration_index)` ascending. A listener added during a dispatch
+receives the next dispatch; a listener removed during a dispatch is skipped
+immediately. Dispatch never throws across the boundary: listener exceptions
+become error values and failures aggregate in order. The default listener
+budget is 1024 per dispatch (`typed_bus::set_max_listeners_per_dispatch`) and
+the default `around` depth is 16 (`set_max_around_depth`).
+
+The generator emits each event's declared mode into the C ABI
+(`_DISPATCH` as a `REFRAIN_EVENT_DISPATCH_*` code and `_DISPATCH_NAME`), the
+C++ `event_traits<T>::dispatch` / `dispatch_code` / `dispatch_name` fields, and
+five `event_dispatch` functions (`emit`, `decide`, `around`, `pipeline`,
+`parallel`) constrained to the declared mode, so calling the wrong mode's
+function does not compile. The generated `sdk/generated/event_catalog.txt` and
+the `events` table in `sdk/generated/cpp/refrain/metadata.hpp` list every event
+with its mode; the host kernel's `event_subscribe_mode` and
+`event_publish_mode` entries validate the requested mode against that catalog.
+
 The module C header also carries the payload struct a subscriber casts to, its
 `_SIZE`, and a stable `_TYPE` that the host kernel's `event_subscribe` accepts;
 the existing `_ID` stays for the C++ side. A payload is a borrowed notification
@@ -243,6 +282,12 @@ manifest follow SemVer 2.0.0: a breaking change bumps the major, an added
 vtable slot or an appended struct field bumps the minor, and a fix bumps the
 patch. A version never decreases, and a released number is never reused for
 different content.
+
+Changing the dispatch mode of an existing event is a breaking contract change:
+the generator compares the event catalog being written with the committed
+catalog and refuses a mode change until the declaring module's major version
+advances. Adding a new event, including with a non-emit mode, is additive and
+does not require a major bump.
 
 New services also start at `1.0.0`. The emitted ABI major is the contract
 major. Every provider table starts with the 4 x `uint32_t` ABI header

@@ -355,7 +355,11 @@ class parser_impl {
         advance(); // keyword
         decl.name = expect_identifier("type name").text;
         expect(token_kind::l_brace, "'{' after type name");
-        decl.fields = parse_fields();
+        if (kind == declaration_kind::event && kind_ == dialect::ridl) {
+            parse_event_body(decl);
+        } else {
+            decl.fields = parse_fields();
+        }
         expect(token_kind::r_brace, "'}' closing the type");
         consume(token_kind::semicolon);
         return decl;
@@ -387,32 +391,83 @@ class parser_impl {
         return decl;
     }
 
+    /// `event <name> { dispatch = emit|decide|around|pipeline|parallel; ... }`.
+    /// The metadata line is orthogonal to the `#[batch]`/`#[cancellable]`
+    /// attributes on the declaration and may appear anywhere in the body.
+    void parse_event_body(declaration &decl) {
+        while (!at(token_kind::r_brace) && !at(token_kind::end_of_file)) {
+            const auto line{current_.line};
+            const auto column{current_.column};
+            if (at_identifier("dispatch")) {
+                parse_event_dispatch(decl);
+            } else {
+                decl.fields.push_back(parse_field());
+            }
+            if (current_.line == line && current_.column == column) {
+                advance(); // defensive: guarantee loop progress
+            }
+        }
+    }
+
+    void parse_event_dispatch(declaration &decl) {
+        const auto key_location{location()};
+        advance(); // 'dispatch'
+        expect(token_kind::equals, "'=' after 'dispatch'");
+        if (at(token_kind::identifier)) {
+            const auto value{current_.text};
+            advance();
+            if (!decl.event_dispatch.empty()) {
+                diagnostics_.error(key_location,
+                                   "duplicate event metadata 'dispatch'");
+            } else {
+                decl.event_dispatch = value;
+                decl.event_dispatch_location = key_location;
+            }
+        } else {
+            error_here("expected a dispatch mode (emit, decide, around, "
+                       "pipeline or parallel)");
+            if (!at(token_kind::r_brace) && !at(token_kind::end_of_file)) {
+                advance();
+            }
+        }
+        expect(token_kind::semicolon, "';' after event metadata");
+    }
+
+    [[nodiscard]] auto parse_field() -> field_decl {
+        const auto line{current_.line};
+        const auto column{current_.column};
+        auto documentation{parse_documentation()};
+        auto attributes{parse_attributes()};
+        field_decl field;
+        field.location = location();
+        field.documentation = std::move(documentation);
+        field.attributes = std::move(attributes);
+        if (kind_ == dialect::rsc) {
+            // RSC data syntax is `name: type`.
+            field.name = expect_identifier("field name").text;
+            expect(token_kind::colon, "':' after the RSC field name");
+            field.type = parse_type();
+        } else {
+            // RIDL contract syntax is `type name`.
+            field.type = parse_type();
+            field.name = expect_identifier("field name").text;
+        }
+        if (consume(token_kind::equals)) {
+            field.default_value = parse_value_text();
+        }
+        expect(token_kind::semicolon, "';' after the field");
+        if (current_.line == line && current_.column == column) {
+            advance(); // defensive: guarantee loop progress
+        }
+        return field;
+    }
+
     [[nodiscard]] auto parse_fields() -> std::vector<field_decl> {
         auto fields{std::vector<field_decl>{}};
         while (!at(token_kind::r_brace) && !at(token_kind::end_of_file)) {
             const auto line{current_.line};
             const auto column{current_.column};
-            auto documentation{parse_documentation()};
-            auto attributes{parse_attributes()};
-            field_decl field;
-            field.location = location();
-            field.documentation = std::move(documentation);
-            field.attributes = std::move(attributes);
-            if (kind_ == dialect::rsc) {
-                // RSC data syntax is `name: type`.
-                field.name = expect_identifier("field name").text;
-                expect(token_kind::colon, "':' after the RSC field name");
-                field.type = parse_type();
-            } else {
-                // RIDL contract syntax is `type name`.
-                field.type = parse_type();
-                field.name = expect_identifier("field name").text;
-            }
-            if (consume(token_kind::equals)) {
-                field.default_value = parse_value_text();
-            }
-            expect(token_kind::semicolon, "';' after the field");
-            fields.push_back(std::move(field));
+            fields.push_back(parse_field());
             if (current_.line == line && current_.column == column) {
                 advance(); // defensive: guarantee loop progress
             }

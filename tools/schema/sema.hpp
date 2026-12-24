@@ -201,6 +201,22 @@ enum class schedule_phase_kind : std::uint8_t {
     post_tick,
 };
 
+/// Dispatch semantics of a RIDL `event` declaration (`dispatch = ...`).
+enum class event_dispatch_kind : std::uint8_t {
+    emit,
+    decide,
+    around,
+    pipeline,
+    parallel,
+};
+
+[[nodiscard]] auto event_dispatch_name(event_dispatch_kind kind) noexcept
+    -> std::string_view;
+
+/// Parse one lowercase dispatch mode name; nullopt for an unknown spelling.
+[[nodiscard]] auto parse_event_dispatch(std::string_view text) noexcept
+    -> std::optional<event_dispatch_kind>;
+
 struct method_model {
     std::string name;
     std::string documentation;
@@ -283,6 +299,7 @@ struct decl_model {
     // Event metadata (`declaration_kind::event` only).
     bool event_batch{false};
     bool event_cancellable{false};
+    event_dispatch_kind event_dispatch{event_dispatch_kind::emit};
 };
 
 struct module_model {

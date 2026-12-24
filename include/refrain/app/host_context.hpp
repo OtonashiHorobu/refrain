@@ -133,10 +133,19 @@ class host_context final : public refrain::host::context,
                     void *userdata)
         -> refrain::result<refrain::host::kernel::subscription> override;
     [[nodiscard]] auto
+    event_subscribe_mode(std::uint64_t event_type, std::uint32_t mode,
+                         refrain::host::kernel::event_callback callback,
+                         void *userdata)
+        -> refrain::result<refrain::host::kernel::subscription> override;
+    [[nodiscard]] auto
     event_unsubscribe(refrain::host::kernel::subscription handle)
         -> refrain::status override;
     void event_publish(std::uint64_t event_type, void *payload,
                        std::uint64_t size) override;
+    [[nodiscard]] auto event_publish_mode(std::uint64_t event_type,
+                                          std::uint32_t mode, void *payload,
+                                          std::uint64_t size)
+        -> refrain::status override;
 
   private:
     struct file_entry {

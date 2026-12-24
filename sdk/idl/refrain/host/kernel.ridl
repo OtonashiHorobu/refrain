@@ -12,7 +12,7 @@
 // only for the duration of the callback.
 
 module refrain::host::kernel;
-version 1.0.0;
+version 1.1.0;
 
 import refrain::core;
 
@@ -39,7 +39,7 @@ callback event_callback = fn(opaque_ptr userdata, opaque_ptr payload, u64 size)
 handle<job>;
 handle<subscription>;
 
-service kernel : 1.0.0 {
+service kernel : 1.1.0 {
     side = both;
     thread = any;
     composition = sealed;
@@ -76,4 +76,20 @@ service kernel : 1.0.0 {
     /// pointer is borrowed for the duration of the call.
     #[thread(any)]
     fn event_publish(u64 event_type, opaque_ptr payload, u64 size) -> void;
+
+    /// Subscribe with the event's declared dispatch mode (the numeric value
+    /// carried by `<EVENT>_DISPATCH` in the generated C header). The host
+    /// validates the event type against the generated contract catalog and
+    /// rejects a mode that differs from the declaration.
+    #[thread(any)] #[can_fail]
+    fn event_subscribe_mode(u64 event_type, u32 mode, event_callback callback,
+                            opaque_ptr userdata) -> result<subscription, kernel_error>;
+
+    /// Publish with the event's declared dispatch mode. The host rejects an
+    /// unknown event type or a mode that differs from the contract
+    /// declaration; callback failures are contained and never unwind into the
+    /// publisher.
+    #[thread(any)] #[can_fail]
+    fn event_publish_mode(u64 event_type, u32 mode, opaque_ptr payload,
+                          u64 size) -> result<void, kernel_error>;
 }

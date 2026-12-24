@@ -4,6 +4,8 @@
 
 #include <refrain/net/server.hpp>
 
+#include <refrain/contracts/services/hooks.hpp>
+#include <refrain/core/event.hpp>
 #include <refrain/core/log.hpp>
 #include <refrain/core/time.hpp>
 #include <refrain/data/nbt.hpp>
@@ -360,6 +362,7 @@ struct server::impl {
     respawn_handler respawn_hook{};
     std::function<bool(std::uint64_t)> respawn_request_hook{};
     std::function<void(const view_distance_event &)> view_distance_hook{};
+    refrain::core::events::typed_bus *hook_events{nullptr};
     transport_factory make_transport{};
     std::shared_ptr<protocol_codec> protocol{};
     std::mutex command_cache_mutex{};
@@ -539,6 +542,8 @@ struct server::impl {
     /// Encode the current world clock body; empty when the clock is unknown.
     [[nodiscard]] auto encode_world_time_body() const -> std::vector<std::byte>;
     void send_commands(std::uint64_t id);
+    void deliver_movement(const movement_event &event);
+    void deliver_teleport(const teleport_confirm_event &event);
     void send_tab_list(std::uint64_t id);
     void set_game_mode(std::uint64_t id, game_mode mode);
     void teleport_player(std::uint64_t id, double x, double y, double z,
@@ -966,6 +971,22 @@ void server::impl::handle(std::uint64_t id, std::span<const std::byte> body) {
     if (!packet_id) {
         reject(id, "malformed or unexpected packet");
         return;
+    }
+    if (hook_events != nullptr) {
+        refrain::services::hooks::packet_filter filter{};
+        filter.connection = id;
+        filter.packet_id = *packet_id;
+        filter.payload_size = static_cast<std::uint64_t>(body.size());
+        auto decision{refrain::services::hooks::event_dispatch::decide(
+            filter, *hook_events)};
+        if (!decision) {
+            reject(id, decision.error().message);
+            return;
+        }
+        if (decision->decided && !decision->outcome) {
+            reject(id, decision->outcome.error().message);
+            return;
+        }
     }
 
     if (state == connection_state::handshake) {
@@ -2418,6 +2439,66 @@ void server::impl::execute_chat_command(std::uint64_t id,
     }
 }
 
+void server::impl::deliver_movement(const movement_event &event) {
+    if (hook_events != nullptr &&
+        hook_events->listener_count(
+            refrain::core::events::type_of<
+                refrain::services::hooks::movement_transform>()) > 0) {
+        refrain::services::hooks::movement_transform request{};
+        request.connection = event.connection;
+        request.x = event.x;
+        request.y = event.y;
+        request.z = event.z;
+        request.yaw = event.yaw;
+        request.pitch = event.pitch;
+        request.on_ground = event.on_ground;
+        auto transformed{refrain::services::hooks::event_dispatch::pipeline(
+            request, *hook_events)};
+        if (!transformed) {
+            log_net.warn("movement transform pipeline failed for connection "
+                         "{}: {}",
+                         event.connection, transformed.error().message);
+        }
+        return;
+    }
+    if (movement_hook) {
+        movement_hook(event);
+    }
+}
+
+void server::impl::deliver_teleport(const teleport_confirm_event &event) {
+    if (hook_events != nullptr &&
+        hook_events->listener_count(
+            refrain::core::events::type_of<
+                refrain::services::hooks::teleport_transform>()) > 0) {
+        refrain::services::hooks::teleport_transform request{};
+        request.connection = event.connection;
+        request.x = event.x;
+        request.y = event.y;
+        request.z = event.z;
+        request.yaw = event.yaw;
+        request.pitch = event.pitch;
+        request.reported_x = event.reported_x;
+        request.reported_y = event.reported_y;
+        request.reported_z = event.reported_z;
+        request.reported_yaw = event.reported_yaw;
+        request.reported_pitch = event.reported_pitch;
+        request.hardened =
+            event.mode == teleport_confirmation_mode::hardened ? 1U : 0U;
+        auto transformed{refrain::services::hooks::event_dispatch::pipeline(
+            request, *hook_events)};
+        if (!transformed) {
+            log_net.warn("teleport transform pipeline failed for connection "
+                         "{}: {}",
+                         event.connection, transformed.error().message);
+        }
+        return;
+    }
+    if (teleport_confirm_hook) {
+        teleport_confirm_hook(event);
+    }
+}
+
 void server::impl::send_system_chat(std::uint64_t id, std::string_view text) {
     play_cb::system_chat packet{};
     packet.content.text = std::string{text};
@@ -3151,9 +3232,7 @@ auto server::impl::handle_play_movement(std::uint64_t id,
             close(id);
             return true;
         }
-        if (teleport_confirm_hook) {
-            teleport_confirm_hook(event);
-        }
+        deliver_teleport(event);
         return true;
     }
     case play_sb::keep_alive::packet_id: {
@@ -3202,16 +3281,13 @@ auto server::impl::handle_play_movement(std::uint64_t id,
             yaw = data.yaw;
             pitch = data.pitch;
         }
-        if (movement_hook) {
-            movement_hook(
-                movement_event{.connection = id,
-                               .x = packet.x,
-                               .y = packet.y,
-                               .z = packet.z,
-                               .yaw = yaw,
-                               .pitch = pitch,
-                               .on_ground = (packet.flags & 1U) != 0});
-        }
+        deliver_movement(movement_event{.connection = id,
+                                        .x = packet.x,
+                                        .y = packet.y,
+                                        .z = packet.z,
+                                        .yaw = yaw,
+                                        .pitch = pitch,
+                                        .on_ground = (packet.flags & 1U) != 0});
         return true;
     }
     case play_sb::move_player_pos_rot::packet_id: {
@@ -3239,16 +3315,13 @@ auto server::impl::handle_play_movement(std::uint64_t id,
             data.pitch = packet.x_rot;
             data.on_ground = (packet.flags & 1U) != 0;
         }
-        if (movement_hook) {
-            movement_hook(
-                movement_event{.connection = id,
-                               .x = packet.x,
-                               .y = packet.y,
-                               .z = packet.z,
-                               .yaw = packet.y_rot,
-                               .pitch = packet.x_rot,
-                               .on_ground = (packet.flags & 1U) != 0});
-        }
+        deliver_movement(movement_event{.connection = id,
+                                        .x = packet.x,
+                                        .y = packet.y,
+                                        .z = packet.z,
+                                        .yaw = packet.y_rot,
+                                        .pitch = packet.x_rot,
+                                        .on_ground = (packet.flags & 1U) != 0});
         return true;
     }
     case play_sb::move_player_rot::packet_id: {
@@ -3280,9 +3353,7 @@ auto server::impl::handle_play_movement(std::uint64_t id,
                                    .pitch = data.pitch,
                                    .on_ground = data.on_ground};
         }
-        if (movement_hook) {
-            movement_hook(event);
-        }
+        deliver_movement(event);
         return true;
     }
     case play_sb::move_player_status_only::packet_id: {
@@ -3312,9 +3383,7 @@ auto server::impl::handle_play_movement(std::uint64_t id,
                                    .pitch = data.pitch,
                                    .on_ground = data.on_ground};
         }
-        if (movement_hook) {
-            movement_hook(event);
-        }
+        deliver_movement(event);
         return true;
     }
     default:
@@ -4620,6 +4689,7 @@ auto server::start(server_inputs inputs, core::config::view view)
     state->view_distance_hook = std::move(inputs.view_distance);
     state->make_transport = std::move(inputs.make_transport);
     state->protocol = std::move(inputs.protocol);
+    state->hook_events = inputs.hook_events;
     state->verify_session = std::move(inputs.verify_session);
     state->config = std::move(config);
     if (state->config.online_mode) {

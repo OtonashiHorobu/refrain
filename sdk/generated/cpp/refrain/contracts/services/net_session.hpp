@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 609b48b50eecda7f
+// Schema hash: 90a5149292037aec
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_NET_SESSION_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_NET_SESSION_HPP
@@ -21,6 +21,8 @@
 #include <string>
 #include <string_view>
 #include <refrain/contracts/event.hpp>
+#include <refrain/core/event.hpp>
+#include <functional>
 #include <refrain/core/error.hpp>
 #include <refrain/core/schedule.hpp>
 
@@ -60,6 +62,8 @@ static_assert(offsetof(menu_opened, container) == 16);
 inline constexpr std::string_view menu_opened_id =
     "refrain:event/refrain/services/net_session/menu_opened";
 inline constexpr std::uint64_t menu_opened_type = REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_OPENED_TYPE;
+inline constexpr ::refrain::contracts::event_dispatch_mode menu_opened_dispatch =
+    ::refrain::contracts::event_dispatch_mode::emit;
 
 /// A menu closed.
 struct menu_closed {
@@ -74,6 +78,8 @@ static_assert(offsetof(menu_closed, connection) == 8);
 inline constexpr std::string_view menu_closed_id =
     "refrain:event/refrain/services/net_session/menu_closed";
 inline constexpr std::uint64_t menu_closed_type = REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_CLOSED_TYPE;
+inline constexpr ::refrain::contracts::event_dispatch_mode menu_closed_dispatch =
+    ::refrain::contracts::event_dispatch_mode::emit;
 
 /// One slot of an open menu changed.
 struct menu_slot_changed {
@@ -92,6 +98,8 @@ static_assert(offsetof(menu_slot_changed, item) == 16);
 inline constexpr std::string_view menu_slot_changed_id =
     "refrain:event/refrain/services/net_session/menu_slot_changed";
 inline constexpr std::uint64_t menu_slot_changed_type = REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_SLOT_CHANGED_TYPE;
+inline constexpr ::refrain::contracts::event_dispatch_mode menu_slot_changed_dispatch =
+    ::refrain::contracts::event_dispatch_mode::emit;
 
 /// A mouse click was applied to an open menu.
 struct menu_clicked {
@@ -120,6 +128,8 @@ static_assert(offsetof(menu_clicked, carried_item) == 48);
 inline constexpr std::string_view menu_clicked_id =
     "refrain:event/refrain/services/net_session/menu_clicked";
 inline constexpr std::uint64_t menu_clicked_type = REFRAIN_SERVICES_NET_SESSION_EVENT_MENU_CLICKED_TYPE;
+inline constexpr ::refrain::contracts::event_dispatch_mode menu_clicked_dispatch =
+    ::refrain::contracts::event_dispatch_mode::emit;
 
 using session_profile = ::refrain_services_net_session_session_profile;
 /// Zero-initialized `session_profile` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
@@ -261,6 +271,10 @@ template <> struct event_traits<::refrain::services::net_session::menu_opened> {
         ::refrain::services::net_session::menu_opened_id;
     static constexpr bool batch = false;
     static constexpr bool cancellable = false;
+    static constexpr ::refrain::contracts::event_dispatch_mode dispatch =
+        ::refrain::contracts::event_dispatch_mode::emit;
+    static constexpr std::uint32_t dispatch_code = 0u;
+    static constexpr std::string_view dispatch_name = "emit";
 };
 
 template <> struct event_traits<::refrain::services::net_session::menu_closed> {
@@ -269,6 +283,10 @@ template <> struct event_traits<::refrain::services::net_session::menu_closed> {
         ::refrain::services::net_session::menu_closed_id;
     static constexpr bool batch = false;
     static constexpr bool cancellable = false;
+    static constexpr ::refrain::contracts::event_dispatch_mode dispatch =
+        ::refrain::contracts::event_dispatch_mode::emit;
+    static constexpr std::uint32_t dispatch_code = 0u;
+    static constexpr std::string_view dispatch_name = "emit";
 };
 
 template <> struct event_traits<::refrain::services::net_session::menu_slot_changed> {
@@ -277,6 +295,10 @@ template <> struct event_traits<::refrain::services::net_session::menu_slot_chan
         ::refrain::services::net_session::menu_slot_changed_id;
     static constexpr bool batch = false;
     static constexpr bool cancellable = false;
+    static constexpr ::refrain::contracts::event_dispatch_mode dispatch =
+        ::refrain::contracts::event_dispatch_mode::emit;
+    static constexpr std::uint32_t dispatch_code = 0u;
+    static constexpr std::string_view dispatch_name = "emit";
 };
 
 template <> struct event_traits<::refrain::services::net_session::menu_clicked> {
@@ -285,8 +307,186 @@ template <> struct event_traits<::refrain::services::net_session::menu_clicked> 
         ::refrain::services::net_session::menu_clicked_id;
     static constexpr bool batch = false;
     static constexpr bool cancellable = false;
+    static constexpr ::refrain::contracts::event_dispatch_mode dispatch =
+        ::refrain::contracts::event_dispatch_mode::emit;
+    static constexpr std::uint32_t dispatch_code = 0u;
+    static constexpr std::string_view dispatch_name = "emit";
 };
 
 } // namespace refrain::contracts
+
+namespace refrain::services::net_session {
+namespace event_dispatch {
+
+/// Dispatch one `menu_opened` with its declared `emit` mode. Calling a dispatch function for another mode is a compile-time error.
+template <typename DispatchEvent = menu_opened>
+[[nodiscard]] inline auto emit(const menu_opened &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::emit)
+{
+    return target.dispatch_emit<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = menu_opened>
+[[nodiscard]] inline auto decide(const menu_opened &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::result<::refrain::contracts::event_decision>
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::decide)
+{
+    return target.dispatch_decide<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = menu_opened>
+[[nodiscard]] inline auto around(menu_opened &event, ::refrain::core::events::typed_bus &target,
+    const std::function<::refrain::status()> &terminal = {})
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::around)
+{
+    return target.dispatch_around<DispatchEvent>(event, terminal);
+}
+
+template <typename DispatchEvent = menu_opened>
+[[nodiscard]] inline auto pipeline(const menu_opened &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::result<menu_opened>
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::pipeline)
+{
+    return target.dispatch_pipeline<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = menu_opened>
+[[nodiscard]] inline auto parallel(const menu_opened &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::parallel)
+{
+    return target.dispatch_parallel<DispatchEvent>(event);
+}
+
+/// Dispatch one `menu_closed` with its declared `emit` mode. Calling a dispatch function for another mode is a compile-time error.
+template <typename DispatchEvent = menu_closed>
+[[nodiscard]] inline auto emit(const menu_closed &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::emit)
+{
+    return target.dispatch_emit<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = menu_closed>
+[[nodiscard]] inline auto decide(const menu_closed &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::result<::refrain::contracts::event_decision>
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::decide)
+{
+    return target.dispatch_decide<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = menu_closed>
+[[nodiscard]] inline auto around(menu_closed &event, ::refrain::core::events::typed_bus &target,
+    const std::function<::refrain::status()> &terminal = {})
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::around)
+{
+    return target.dispatch_around<DispatchEvent>(event, terminal);
+}
+
+template <typename DispatchEvent = menu_closed>
+[[nodiscard]] inline auto pipeline(const menu_closed &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::result<menu_closed>
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::pipeline)
+{
+    return target.dispatch_pipeline<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = menu_closed>
+[[nodiscard]] inline auto parallel(const menu_closed &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::parallel)
+{
+    return target.dispatch_parallel<DispatchEvent>(event);
+}
+
+/// Dispatch one `menu_slot_changed` with its declared `emit` mode. Calling a dispatch function for another mode is a compile-time error.
+template <typename DispatchEvent = menu_slot_changed>
+[[nodiscard]] inline auto emit(const menu_slot_changed &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::emit)
+{
+    return target.dispatch_emit<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = menu_slot_changed>
+[[nodiscard]] inline auto decide(const menu_slot_changed &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::result<::refrain::contracts::event_decision>
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::decide)
+{
+    return target.dispatch_decide<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = menu_slot_changed>
+[[nodiscard]] inline auto around(menu_slot_changed &event, ::refrain::core::events::typed_bus &target,
+    const std::function<::refrain::status()> &terminal = {})
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::around)
+{
+    return target.dispatch_around<DispatchEvent>(event, terminal);
+}
+
+template <typename DispatchEvent = menu_slot_changed>
+[[nodiscard]] inline auto pipeline(const menu_slot_changed &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::result<menu_slot_changed>
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::pipeline)
+{
+    return target.dispatch_pipeline<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = menu_slot_changed>
+[[nodiscard]] inline auto parallel(const menu_slot_changed &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::parallel)
+{
+    return target.dispatch_parallel<DispatchEvent>(event);
+}
+
+/// Dispatch one `menu_clicked` with its declared `emit` mode. Calling a dispatch function for another mode is a compile-time error.
+template <typename DispatchEvent = menu_clicked>
+[[nodiscard]] inline auto emit(const menu_clicked &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::emit)
+{
+    return target.dispatch_emit<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = menu_clicked>
+[[nodiscard]] inline auto decide(const menu_clicked &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::result<::refrain::contracts::event_decision>
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::decide)
+{
+    return target.dispatch_decide<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = menu_clicked>
+[[nodiscard]] inline auto around(menu_clicked &event, ::refrain::core::events::typed_bus &target,
+    const std::function<::refrain::status()> &terminal = {})
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::around)
+{
+    return target.dispatch_around<DispatchEvent>(event, terminal);
+}
+
+template <typename DispatchEvent = menu_clicked>
+[[nodiscard]] inline auto pipeline(const menu_clicked &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::result<menu_clicked>
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::pipeline)
+{
+    return target.dispatch_pipeline<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = menu_clicked>
+[[nodiscard]] inline auto parallel(const menu_clicked &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::parallel)
+{
+    return target.dispatch_parallel<DispatchEvent>(event);
+}
+
+} // namespace event_dispatch
+} // namespace refrain::services::net_session
 
 #endif // REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_NET_SESSION_HPP

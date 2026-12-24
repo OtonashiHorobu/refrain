@@ -5,7 +5,9 @@
 #pragma once
 
 #include <refrain/command/dispatcher.hpp>
+#include <refrain/contracts/services/hooks.hpp>
 #include <refrain/contracts/services/permissions_abi.h>
+#include <refrain/core/event.hpp>
 #include <refrain/core/hash.hpp>
 #include <refrain/net/server.hpp>
 #include <refrain/server/permissions_admin.hpp>
@@ -95,6 +97,16 @@ struct command_environment {
     std::function<refrain::command::permission_decision(
         const refrain::command::source &, std::string_view node)>
         permission_query{};
+
+    /// Typed event bus shared by the server's extension hooks: the permission
+    /// decision, command interception, packet filter and transform pipelines.
+    /// Registration owns the listener key `(submod_id, declaration index)`
+    /// through the typed bus.
+    refrain::core::events::typed_bus hooks{};
+
+    /// Subscription of the permission provider's decide listener in `hooks`;
+    /// zero when no provider is bound.
+    refrain::core::events::subscription_id permission_subscription{0};
 
     /// Monotonic policy revision of that provider, used to key the tree cache
     /// and to resend command trees after a policy change. Empty when no

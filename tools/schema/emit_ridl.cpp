@@ -253,6 +253,16 @@ struct ridl_context {
     return core::hash::fnv1a_64(id);
 }
 
+[[nodiscard]] auto event_dispatch_cpp(const decl_model &decl) noexcept
+    -> std::string_view {
+    return event_dispatch_name(decl.event_dispatch);
+}
+
+[[nodiscard]] auto event_dispatch_upper(const decl_model &decl) noexcept
+    -> std::string {
+    return std::string{emit::upper(event_dispatch_cpp(decl))};
+}
+
 /// C typedef that carries one `slice<scalar>` event field. Events do not reuse
 /// the contract-struct slice helpers because their elements are bare scalars
 /// with no named declaration to spell.
@@ -349,6 +359,10 @@ struct ridl_context {
                 emit::escape_text(event_id_text(program, module_index, decl)));
     writer.line("#define {}_TYPE ((uint64_t)0x{:016x}ULL)", upper,
                 event_type_of(event_id_text(program, module_index, decl)));
+    writer.line("#define {}_DISPATCH REFRAIN_EVENT_DISPATCH_{}", upper,
+                event_dispatch_upper(decl));
+    writer.line("#define {}_DISPATCH_NAME \"{}\"", upper,
+                event_dispatch_cpp(decl));
     writer.blank();
     return writer.take();
 }
@@ -397,6 +411,11 @@ struct ridl_context {
         "_EVENT_" + emit::upper(decl.name)};
     writer.line("inline constexpr std::uint64_t {}_type = {}_TYPE;", decl.name,
                 event_macro);
+    writer.line("inline constexpr ::refrain::contracts::event_dispatch_mode "
+                "{}_dispatch =",
+                decl.name);
+    writer.line("    ::refrain::contracts::event_dispatch_mode::{};",
+                event_dispatch_cpp(decl));
     writer.blank();
     return writer.take();
 }
@@ -431,10 +450,120 @@ struct ridl_context {
                     decl.event_batch ? "true" : "false");
         writer.line("    static constexpr bool cancellable = {};",
                     decl.event_cancellable ? "true" : "false");
+        writer.line("    static constexpr ::refrain::contracts::"
+                    "event_dispatch_mode dispatch =");
+        writer.line("        ::refrain::contracts::event_dispatch_mode::{};",
+                    event_dispatch_cpp(decl));
+        writer.line("    static constexpr std::uint32_t dispatch_code = {}u;",
+                    static_cast<std::uint32_t>(decl.event_dispatch));
+        writer.line("    static constexpr std::string_view dispatch_name = "
+                    "\"{}\";",
+                    event_dispatch_cpp(decl));
         writer.line("}};");
         writer.blank();
     }
     writer.line("}} // namespace refrain::contracts");
+    writer.blank();
+    return writer.take();
+}
+
+/// Per-event typed dispatch functions. Every mode has its own function with a
+/// `requires` clause against the event's declared dispatch mode, so calling a
+/// dispatch function for another mode fails to compile.
+[[nodiscard]] auto emit_event_dispatch_api(const model &program,
+                                           std::uint32_t module_index)
+    -> std::string {
+    const auto &module{program.modules[module_index]};
+    const auto has_events{
+        std::ranges::any_of(module.declarations, [](const decl_model &decl) {
+            return decl.kind == declaration_kind::event;
+        })};
+    if (!has_events) {
+        return {};
+    }
+    code_writer writer;
+    writer.line("namespace {} {{", emit::cpp_namespace(module.name));
+    writer.line("namespace event_dispatch {{");
+    writer.blank();
+    for (const auto &decl : module.declarations) {
+        if (decl.kind != declaration_kind::event) {
+            continue;
+        }
+        const auto name{decl.name};
+        const auto mode{"::refrain::contracts::event_dispatch_mode::"};
+        const auto guard_for = [&](std::string_view function_mode) {
+            return std::string{
+                       "    requires (::refrain::contracts::event_traits<"
+                       "DispatchEvent>::dispatch == "} +
+                   mode + std::string{function_mode} + ")\n";
+        };
+        writer.raw(emit::doc_block(
+            std::format("Dispatch one `{}` with its declared `{}` mode. "
+                        "Calling a dispatch function for another mode is a "
+                        "compile-time error.",
+                        name, event_dispatch_cpp(decl)),
+            "/// "));
+        writer.line("template <typename DispatchEvent = {}>", name);
+        writer.line("[[nodiscard]] inline auto emit(const {} &event, "
+                    "::refrain::core::events::typed_bus &target)",
+                    name);
+        writer.line("    -> ::refrain::status");
+        writer.raw(guard_for("emit"));
+        writer.line("{{");
+        writer.line("    return target.dispatch_emit<DispatchEvent>"
+                    "(event);");
+        writer.line("}}");
+        writer.blank();
+        writer.line("template <typename DispatchEvent = {}>", name);
+        writer.line("[[nodiscard]] inline auto decide(const {} &event, "
+                    "::refrain::core::events::typed_bus &target)",
+                    name);
+        writer.line("    -> ::refrain::result<::refrain::contracts::"
+                    "event_decision>");
+        writer.raw(guard_for("decide"));
+        writer.line("{{");
+        writer.line("    return target.dispatch_decide<"
+                    "DispatchEvent>(event);");
+        writer.line("}}");
+        writer.blank();
+        writer.line("template <typename DispatchEvent = {}>", name);
+        writer.line("[[nodiscard]] inline auto around({} &event, "
+                    "::refrain::core::events::typed_bus &target,",
+                    name);
+        writer.line("    const std::function<::refrain::status()> &terminal = "
+                    "{{}})");
+        writer.line("    -> ::refrain::status");
+        writer.raw(guard_for("around"));
+        writer.line("{{");
+        writer.line("    return target.dispatch_around<"
+                    "DispatchEvent>(event, terminal);");
+        writer.line("}}");
+        writer.blank();
+        writer.line("template <typename DispatchEvent = {}>", name);
+        writer.line("[[nodiscard]] inline auto pipeline(const {} &event, "
+                    "::refrain::core::events::typed_bus &target)",
+                    name);
+        writer.line("    -> ::refrain::result<{}>", name);
+        writer.raw(guard_for("pipeline"));
+        writer.line("{{");
+        writer.line("    return target.dispatch_pipeline<"
+                    "DispatchEvent>(event);");
+        writer.line("}}");
+        writer.blank();
+        writer.line("template <typename DispatchEvent = {}>", name);
+        writer.line("[[nodiscard]] inline auto parallel(const {} &event, "
+                    "::refrain::core::events::typed_bus &target)",
+                    name);
+        writer.line("    -> ::refrain::status");
+        writer.raw(guard_for("parallel"));
+        writer.line("{{");
+        writer.line("    return target.dispatch_parallel<"
+                    "DispatchEvent>(event);");
+        writer.line("}}");
+        writer.blank();
+    }
+    writer.line("}} // namespace event_dispatch");
+    writer.line("}} // namespace {}", emit::cpp_namespace(module.name));
     writer.blank();
     return writer.take();
 }
@@ -1424,6 +1553,13 @@ void emit_service_query_slot(code_writer &writer, const decl_model &decl) {
     writer.line("#define {}", guard);
     writer.blank();
     writer.line("#include <refrain/contracts/abi.h>");
+    const auto has_events{
+        std::ranges::any_of(module.declarations, [](const decl_model &decl) {
+            return decl.kind == declaration_kind::event;
+        })};
+    if (has_events) {
+        writer.line("#include <refrain/contracts/event_dispatch.h>");
+    }
     for (const auto dependency : module_dependencies(program, module_index)) {
         writer.line("#include {}",
                     emit::c_abi_include(module_name(program, dependency)));
@@ -1693,6 +1829,8 @@ void emit_service_query_slot(code_writer &writer, const decl_model &decl) {
         })};
     if (has_events) {
         writer.line("#include <refrain/contracts/event.hpp>");
+        writer.line("#include <refrain/core/event.hpp>");
+        writer.line("#include <functional>");
     }
     writer.line("#include <refrain/core/error.hpp>");
     writer.line("#include <refrain/core/schedule.hpp>");
@@ -1903,6 +2041,7 @@ void emit_service_query_slot(code_writer &writer, const decl_model &decl) {
     writer.line("}} // namespace {}", emit::cpp_namespace(module.name));
     writer.blank();
     writer.raw(emit_event_traits(program, module_index));
+    writer.raw(emit_event_dispatch_api(program, module_index));
     writer.line("#endif // {}", guard);
     return writer.take();
 }
@@ -1988,6 +2127,70 @@ auto emit_ridl(const model &program, std::string_view schema_hash)
             "#endif // REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_HPP");
         files.push_back(emit::generated_file{emit::cpp_aggregate_header_path(),
                                              cpp_aggregate.take()});
+    }
+
+    bool has_any_event{false};
+    std::string catalog{
+        "# Refrain event catalog v1\n"
+        "# Format: id|module|type|dispatch|module_version|batch|"
+        "cancellable|payload_size\n"};
+    for (const auto &module : program.modules) {
+        if (module.kind != dialect::ridl) {
+            continue;
+        }
+        for (const auto &decl : module.declarations) {
+            if (decl.kind != declaration_kind::event) {
+                continue;
+            }
+            has_any_event = true;
+            const auto id{event_id_text(
+                program,
+                static_cast<std::uint32_t>(&module - program.modules.data()),
+                decl)};
+            catalog += id;
+            catalog += "|";
+            catalog += module.name;
+            catalog += "|0x";
+            catalog += std::format("{:016x}", event_type_of(id));
+            catalog += "|";
+            catalog += event_dispatch_cpp(decl);
+            catalog += "|";
+            catalog += module.version;
+            catalog += "|";
+            catalog += decl.event_batch ? "1" : "0";
+            catalog += "|";
+            catalog += decl.event_cancellable ? "1" : "0";
+            catalog += "|";
+            catalog += std::to_string(decl.abi_size);
+            catalog += "\n";
+        }
+    }
+    if (has_any_event) {
+        code_writer dispatch_header;
+        dispatch_header.raw(emit::banner(schema_hash));
+        dispatch_header.line(
+            "#ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_EVENT_DISPATCH_H");
+        dispatch_header.line(
+            "#define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_EVENT_DISPATCH_H");
+        dispatch_header.blank();
+        dispatch_header.line(
+            "// Stable event dispatch mode codes carried by the generated C");
+        dispatch_header.line(
+            "// event metadata and validated by the host kernel bridge.");
+        dispatch_header.line("#define REFRAIN_EVENT_DISPATCH_EMIT 0u");
+        dispatch_header.line("#define REFRAIN_EVENT_DISPATCH_DECIDE 1u");
+        dispatch_header.line("#define REFRAIN_EVENT_DISPATCH_AROUND 2u");
+        dispatch_header.line("#define REFRAIN_EVENT_DISPATCH_PIPELINE 3u");
+        dispatch_header.line("#define REFRAIN_EVENT_DISPATCH_PARALLEL 4u");
+        dispatch_header.line("#define REFRAIN_EVENT_DISPATCH_COUNT 5u");
+        dispatch_header.blank();
+        dispatch_header.line(
+            "#endif // "
+            "REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_EVENT_DISPATCH_H");
+        files.push_back(emit::generated_file{
+            "c/refrain/contracts/event_dispatch.h", dispatch_header.take()});
+        files.push_back(
+            emit::generated_file{"event_catalog.txt", std::move(catalog)});
     }
 
     std::sort(
@@ -2217,6 +2420,18 @@ auto emit_metadata(const model &program, std::string_view schema_hash)
     writer.line("    std::uint32_t method_count;");
     writer.line("}};");
     writer.blank();
+    writer.line("struct event_entry {{");
+    writer.line("    std::string_view id;");
+    writer.line("    std::string_view module;");
+    writer.line("    std::uint64_t type;");
+    writer.line("    std::uint32_t dispatch;");
+    writer.line("    std::string_view dispatch_name;");
+    writer.line("    bool batch;");
+    writer.line("    bool cancellable;");
+    writer.line("    std::uint32_t payload_size;");
+    writer.line("    std::string_view module_version;");
+    writer.line("}};");
+    writer.blank();
 
     const auto type_id = [&](const auto &self,
                              const resolved_type &type) -> std::string {
@@ -2349,6 +2564,60 @@ auto emit_metadata(const model &program, std::string_view schema_hash)
         writer.line("{}", entry);
     }
     writer.line("}};");
+    writer.blank();
+
+    std::vector<std::string> event_entries{};
+    for (std::uint32_t module_index = 0; module_index < program.modules.size();
+         ++module_index) {
+        const auto &module{program.modules[module_index]};
+        if (module.kind != dialect::ridl) {
+            continue;
+        }
+        for (const auto &decl : module.declarations) {
+            if (decl.kind != declaration_kind::event) {
+                continue;
+            }
+            const auto id{event_id_text(program, module_index, decl)};
+            event_entries.push_back(std::format(
+                "    event_entry{{\"{}\", \"{}\", 0x{:016x}ULL, {}, \"{}\", "
+                "{}, {}, {}, \"{}\"}},",
+                emit::escape_text(id), emit::escape_text(module.name),
+                event_type_of(id),
+                static_cast<std::uint32_t>(decl.event_dispatch),
+                emit::escape_text(event_dispatch_cpp(decl)),
+                decl.event_batch ? "true" : "false",
+                decl.event_cancellable ? "true" : "false", decl.abi_size,
+                emit::escape_text(module.version)));
+        }
+    }
+    writer.line("inline constexpr std::array<event_entry, {}> events{{",
+                event_entries.size());
+    for (const auto &entry : event_entries) {
+        writer.line("{}", entry);
+    }
+    writer.line("}};");
+    writer.blank();
+    writer.line("[[nodiscard]] inline constexpr auto event_by_type("
+                "std::uint64_t type) noexcept");
+    writer.line("    -> const event_entry * {{");
+    writer.line("    for (const auto &entry : events) {{");
+    writer.line("        if (entry.type == type) {{");
+    writer.line("            return &entry;");
+    writer.line("        }}");
+    writer.line("    }}");
+    writer.line("    return nullptr;");
+    writer.line("}}");
+    writer.blank();
+    writer.line("[[nodiscard]] inline constexpr auto event_by_id("
+                "std::string_view id) noexcept");
+    writer.line("    -> const event_entry * {{");
+    writer.line("    for (const auto &entry : events) {{");
+    writer.line("        if (entry.id == id) {{");
+    writer.line("            return &entry;");
+    writer.line("        }}");
+    writer.line("    }}");
+    writer.line("    return nullptr;");
+    writer.line("}}");
     writer.blank();
 
     std::vector<std::string> contract_entries{};

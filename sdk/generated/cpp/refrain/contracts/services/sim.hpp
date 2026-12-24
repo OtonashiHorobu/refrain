@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 609b48b50eecda7f
+// Schema hash: 90a5149292037aec
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_SIM_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_SIM_HPP
@@ -23,6 +23,8 @@
 #include <refrain/contracts/core.hpp>
 #include <refrain/contracts/services/storage.hpp>
 #include <refrain/contracts/event.hpp>
+#include <refrain/core/event.hpp>
+#include <functional>
 #include <refrain/core/error.hpp>
 #include <refrain/core/schedule.hpp>
 
@@ -56,6 +58,8 @@ static_assert(offsetof(tick_event, tick) == 0);
 inline constexpr std::string_view tick_event_id =
     "refrain:event/refrain/services/sim/tick_event";
 inline constexpr std::uint64_t tick_event_type = REFRAIN_SERVICES_SIM_EVENT_TICK_EVENT_TYPE;
+inline constexpr ::refrain::contracts::event_dispatch_mode tick_event_dispatch =
+    ::refrain::contracts::event_dispatch_mode::emit;
 
 /// One block mutation that changed the world, published once per applied
 /// position in ascending position order.
@@ -77,6 +81,8 @@ static_assert(offsetof(block_changed, new_state) == 16);
 inline constexpr std::string_view block_changed_id =
     "refrain:event/refrain/services/sim/block_changed";
 inline constexpr std::uint64_t block_changed_type = REFRAIN_SERVICES_SIM_EVENT_BLOCK_CHANGED_TYPE;
+inline constexpr ::refrain::contracts::event_dispatch_mode block_changed_dispatch =
+    ::refrain::contracts::event_dispatch_mode::emit;
 
 /// An entity was added to the world.
 struct entity_spawned {
@@ -99,6 +105,8 @@ static_assert(offsetof(entity_spawned, z) == 40);
 inline constexpr std::string_view entity_spawned_id =
     "refrain:event/refrain/services/sim/entity_spawned";
 inline constexpr std::uint64_t entity_spawned_type = REFRAIN_SERVICES_SIM_EVENT_ENTITY_SPAWNED_TYPE;
+inline constexpr ::refrain::contracts::event_dispatch_mode entity_spawned_dispatch =
+    ::refrain::contracts::event_dispatch_mode::emit;
 
 /// An entity was removed from the world.
 struct entity_removed {
@@ -112,6 +120,8 @@ static_assert(offsetof(entity_removed, id) == 0);
 inline constexpr std::string_view entity_removed_id =
     "refrain:event/refrain/services/sim/entity_removed";
 inline constexpr std::uint64_t entity_removed_type = REFRAIN_SERVICES_SIM_EVENT_ENTITY_REMOVED_TYPE;
+inline constexpr ::refrain::contracts::event_dispatch_mode entity_removed_dispatch =
+    ::refrain::contracts::event_dispatch_mode::emit;
 
 using sim_config = ::refrain_services_sim_sim_config;
 /// Zero-initialized `sim_config` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
@@ -387,6 +397,10 @@ template <> struct event_traits<::refrain::services::sim::tick_event> {
         ::refrain::services::sim::tick_event_id;
     static constexpr bool batch = false;
     static constexpr bool cancellable = false;
+    static constexpr ::refrain::contracts::event_dispatch_mode dispatch =
+        ::refrain::contracts::event_dispatch_mode::emit;
+    static constexpr std::uint32_t dispatch_code = 0u;
+    static constexpr std::string_view dispatch_name = "emit";
 };
 
 template <> struct event_traits<::refrain::services::sim::block_changed> {
@@ -395,6 +409,10 @@ template <> struct event_traits<::refrain::services::sim::block_changed> {
         ::refrain::services::sim::block_changed_id;
     static constexpr bool batch = false;
     static constexpr bool cancellable = false;
+    static constexpr ::refrain::contracts::event_dispatch_mode dispatch =
+        ::refrain::contracts::event_dispatch_mode::emit;
+    static constexpr std::uint32_t dispatch_code = 0u;
+    static constexpr std::string_view dispatch_name = "emit";
 };
 
 template <> struct event_traits<::refrain::services::sim::entity_spawned> {
@@ -403,6 +421,10 @@ template <> struct event_traits<::refrain::services::sim::entity_spawned> {
         ::refrain::services::sim::entity_spawned_id;
     static constexpr bool batch = false;
     static constexpr bool cancellable = false;
+    static constexpr ::refrain::contracts::event_dispatch_mode dispatch =
+        ::refrain::contracts::event_dispatch_mode::emit;
+    static constexpr std::uint32_t dispatch_code = 0u;
+    static constexpr std::string_view dispatch_name = "emit";
 };
 
 template <> struct event_traits<::refrain::services::sim::entity_removed> {
@@ -411,8 +433,186 @@ template <> struct event_traits<::refrain::services::sim::entity_removed> {
         ::refrain::services::sim::entity_removed_id;
     static constexpr bool batch = false;
     static constexpr bool cancellable = false;
+    static constexpr ::refrain::contracts::event_dispatch_mode dispatch =
+        ::refrain::contracts::event_dispatch_mode::emit;
+    static constexpr std::uint32_t dispatch_code = 0u;
+    static constexpr std::string_view dispatch_name = "emit";
 };
 
 } // namespace refrain::contracts
+
+namespace refrain::services::sim {
+namespace event_dispatch {
+
+/// Dispatch one `tick_event` with its declared `emit` mode. Calling a dispatch function for another mode is a compile-time error.
+template <typename DispatchEvent = tick_event>
+[[nodiscard]] inline auto emit(const tick_event &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::emit)
+{
+    return target.dispatch_emit<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = tick_event>
+[[nodiscard]] inline auto decide(const tick_event &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::result<::refrain::contracts::event_decision>
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::decide)
+{
+    return target.dispatch_decide<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = tick_event>
+[[nodiscard]] inline auto around(tick_event &event, ::refrain::core::events::typed_bus &target,
+    const std::function<::refrain::status()> &terminal = {})
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::around)
+{
+    return target.dispatch_around<DispatchEvent>(event, terminal);
+}
+
+template <typename DispatchEvent = tick_event>
+[[nodiscard]] inline auto pipeline(const tick_event &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::result<tick_event>
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::pipeline)
+{
+    return target.dispatch_pipeline<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = tick_event>
+[[nodiscard]] inline auto parallel(const tick_event &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::parallel)
+{
+    return target.dispatch_parallel<DispatchEvent>(event);
+}
+
+/// Dispatch one `block_changed` with its declared `emit` mode. Calling a dispatch function for another mode is a compile-time error.
+template <typename DispatchEvent = block_changed>
+[[nodiscard]] inline auto emit(const block_changed &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::emit)
+{
+    return target.dispatch_emit<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = block_changed>
+[[nodiscard]] inline auto decide(const block_changed &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::result<::refrain::contracts::event_decision>
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::decide)
+{
+    return target.dispatch_decide<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = block_changed>
+[[nodiscard]] inline auto around(block_changed &event, ::refrain::core::events::typed_bus &target,
+    const std::function<::refrain::status()> &terminal = {})
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::around)
+{
+    return target.dispatch_around<DispatchEvent>(event, terminal);
+}
+
+template <typename DispatchEvent = block_changed>
+[[nodiscard]] inline auto pipeline(const block_changed &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::result<block_changed>
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::pipeline)
+{
+    return target.dispatch_pipeline<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = block_changed>
+[[nodiscard]] inline auto parallel(const block_changed &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::parallel)
+{
+    return target.dispatch_parallel<DispatchEvent>(event);
+}
+
+/// Dispatch one `entity_spawned` with its declared `emit` mode. Calling a dispatch function for another mode is a compile-time error.
+template <typename DispatchEvent = entity_spawned>
+[[nodiscard]] inline auto emit(const entity_spawned &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::emit)
+{
+    return target.dispatch_emit<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = entity_spawned>
+[[nodiscard]] inline auto decide(const entity_spawned &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::result<::refrain::contracts::event_decision>
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::decide)
+{
+    return target.dispatch_decide<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = entity_spawned>
+[[nodiscard]] inline auto around(entity_spawned &event, ::refrain::core::events::typed_bus &target,
+    const std::function<::refrain::status()> &terminal = {})
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::around)
+{
+    return target.dispatch_around<DispatchEvent>(event, terminal);
+}
+
+template <typename DispatchEvent = entity_spawned>
+[[nodiscard]] inline auto pipeline(const entity_spawned &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::result<entity_spawned>
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::pipeline)
+{
+    return target.dispatch_pipeline<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = entity_spawned>
+[[nodiscard]] inline auto parallel(const entity_spawned &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::parallel)
+{
+    return target.dispatch_parallel<DispatchEvent>(event);
+}
+
+/// Dispatch one `entity_removed` with its declared `emit` mode. Calling a dispatch function for another mode is a compile-time error.
+template <typename DispatchEvent = entity_removed>
+[[nodiscard]] inline auto emit(const entity_removed &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::emit)
+{
+    return target.dispatch_emit<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = entity_removed>
+[[nodiscard]] inline auto decide(const entity_removed &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::result<::refrain::contracts::event_decision>
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::decide)
+{
+    return target.dispatch_decide<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = entity_removed>
+[[nodiscard]] inline auto around(entity_removed &event, ::refrain::core::events::typed_bus &target,
+    const std::function<::refrain::status()> &terminal = {})
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::around)
+{
+    return target.dispatch_around<DispatchEvent>(event, terminal);
+}
+
+template <typename DispatchEvent = entity_removed>
+[[nodiscard]] inline auto pipeline(const entity_removed &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::result<entity_removed>
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::pipeline)
+{
+    return target.dispatch_pipeline<DispatchEvent>(event);
+}
+
+template <typename DispatchEvent = entity_removed>
+[[nodiscard]] inline auto parallel(const entity_removed &event, ::refrain::core::events::typed_bus &target)
+    -> ::refrain::status
+    requires (::refrain::contracts::event_traits<DispatchEvent>::dispatch == ::refrain::contracts::event_dispatch_mode::parallel)
+{
+    return target.dispatch_parallel<DispatchEvent>(event);
+}
+
+} // namespace event_dispatch
+} // namespace refrain::services::sim
 
 #endif // REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_SIM_HPP
