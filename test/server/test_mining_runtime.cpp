@@ -47,6 +47,7 @@ namespace {
 using boost::ut::expect;
 using boost::ut::suite;
 using namespace boost::ut::literals;
+using boost::ut::operators::operator/;
 
 namespace config = refrain::core::config;
 namespace net = refrain::net;
@@ -199,8 +200,9 @@ struct direct_handles {
 } // namespace
 
 suite<"server/mining-runtime"> mining_runtime_tests = [] {
-    "server/a break in the tick loop writes air and publishes the block "
-    "update"_test = [] {
+    boost::ut::tag("slow") /
+        "server/a break in the tick loop writes air and publishes the block "
+        "update"_test = [] {
         test_support::scratch_directory directory{};
         const auto world_path{directory.path() / "world"};
         if (!create_flat_world(world_path)) {

@@ -126,10 +126,9 @@ if [[ -n "$RUN_ENV" ]]; then
     set -u
 fi
 
-say "[5/11] unit tests (ctest + binary)"
+say "[5/11] unit tests (parallel ctest)"
 ctest --test-dir "$(dirname "$BIN_DIR")" --output-on-failure \
-    || die "ctest unit tests failed"
-"$BIN_DIR/refrain-tests" || die "refrain-tests failed"
+    --parallel "${REFRAIN_CTEST_JOBS:-4}" || die "ctest unit tests failed"
 
 say "[6/11] schema codegen drift check"
 python3 scripts/check_format_versions.py || die "format-version guard failed"

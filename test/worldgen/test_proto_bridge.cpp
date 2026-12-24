@@ -387,7 +387,8 @@ suite<"worldgen/proto-bridge"> proto_bridge_tests = [] {
         }
     };
 
-    "the converted column round trips through the store"_test = [] {
+    boost::ut::tag("slow") /
+        "the converted column round trips through the store"_test = [] {
         auto states = make_registry();
         worldgen::proto_chunk source{states, 0, 0, -64, 384};
         const auto stone = *states.find("minecraft:stone");

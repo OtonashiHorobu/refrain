@@ -177,7 +177,8 @@ auto compare_tile_with_reference(chunk_pos origin, jint tile_size,
 } // namespace
 
 suite<"worldgen/tile-decoration"> tile_decoration_tests = [] {
-    "the production tile reproduces the reference mode on the probed chunk"_test =
+    boost::ut::tag("slow") /
+        "the production tile reproduces the reference mode on the probed chunk"_test =
         [] {
             if (!refrain::test_support::vanilla_data().available) {
                 return;
@@ -229,7 +230,8 @@ suite<"worldgen/tile-decoration"> tile_decoration_tests = [] {
                 << differences;
         };
 
-    "a three-by-three tile matches the reference mode chunk for chunk"_test =
+    boost::ut::tag("slow") /
+        "a three-by-three tile matches the reference mode chunk for chunk"_test =
         [] {
             if (!refrain::test_support::vanilla_data().available) {
                 return;
@@ -245,7 +247,8 @@ suite<"worldgen/tile-decoration"> tile_decoration_tests = [] {
                 << differences;
         };
 
-    "a tile computes each decorated chunk's own biome plan"_test = [] {
+    boost::ut::tag("slow") /
+        "a tile computes each decorated chunk's own biome plan"_test = [] {
         if (!refrain::test_support::vanilla_data().available) {
             return;
         }
@@ -264,7 +267,8 @@ suite<"worldgen/tile-decoration"> tile_decoration_tests = [] {
             << differences;
     };
 
-    "a tile places structures like the reference mode"_test = [] {
+    boost::ut::tag("slow") /
+        "a tile places structures like the reference mode"_test = [] {
         if (!refrain::test_support::vanilla_data().available) {
             return;
         }
@@ -302,7 +306,8 @@ suite<"worldgen/tile-decoration"> tile_decoration_tests = [] {
         expect(differences == 0U) << "structure blocks differ: " << differences;
     };
 
-    "a tile batch serves exactly the requested rectangle"_test = [] {
+    boost::ut::tag("slow") /
+        "a tile batch serves exactly the requested rectangle"_test = [] {
         if (!refrain::test_support::vanilla_data().available) {
             return;
         }
@@ -339,7 +344,8 @@ suite<"worldgen/tile-decoration"> tile_decoration_tests = [] {
         }
     };
 
-    "large tiles keep every far-ring attachment"_test = [] {
+    boost::ut::tag("slow") /
+        "large tiles keep every far-ring attachment"_test = [] {
         if (!refrain::test_support::vanilla_data().available) {
             return;
         }

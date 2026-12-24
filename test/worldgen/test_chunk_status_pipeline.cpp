@@ -289,38 +289,43 @@ void expect_same_chunk(const proto_chunk &pipeline,
 }
 
 suite<"worldgen/chunk-status-pipeline"> chunk_status_pipeline_tests = [] {
-    "a pipeline chunk reproduces the reference single-chunk content"_test = [] {
-        if (!refrain::test_support::vanilla_data().available) {
-            return;
-        }
-        auto pipeline = create_pipeline(8, fixed_biome);
-        auto reference = create_reference({}, fixed_biome);
-        expect(pipeline.has_value())
-            << (pipeline ? "" : pipeline.error().message);
-        expect(reference.has_value())
-            << (reference ? "" : reference.error().message);
-        if (!pipeline || !reference) {
-            return;
-        }
-        // The probe chunk is the border-decoration regression chunk: the
-        // target-only production mode differs from the reference mode there.
-        constexpr chunk_pos probe{.x = 5, .z = 5};
-        auto served = (*pipeline)->generate_chunk(probe);
-        expect(served.has_value()) << (served ? "" : served.error().message);
-        if (!served) {
-            return;
-        }
-        expect((*served)->status() == chunk_status::full);
-        auto expected = (*reference)->generate(probe);
-        expect(expected.has_value())
-            << (expected ? "" : expected.error().message);
-        if (!expected) {
-            return;
-        }
-        expect_same_chunk(**served, **expected, "fixed biome");
-    };
+    boost::ut::tag("slow") /
+        "a pipeline chunk reproduces the reference single-chunk content"_test =
+        [] {
+            if (!refrain::test_support::vanilla_data().available) {
+                return;
+            }
+            auto pipeline = create_pipeline(8, fixed_biome);
+            auto reference = create_reference({}, fixed_biome);
+            expect(pipeline.has_value())
+                << (pipeline ? "" : pipeline.error().message);
+            expect(reference.has_value())
+                << (reference ? "" : reference.error().message);
+            if (!pipeline || !reference) {
+                return;
+            }
+            // The probe chunk is the border-decoration regression chunk: the
+            // target-only production mode differs from the reference mode
+            // there.
+            constexpr chunk_pos probe{.x = 5, .z = 5};
+            auto served = (*pipeline)->generate_chunk(probe);
+            expect(served.has_value())
+                << (served ? "" : served.error().message);
+            if (!served) {
+                return;
+            }
+            expect((*served)->status() == chunk_status::full);
+            auto expected = (*reference)->generate(probe);
+            expect(expected.has_value())
+                << (expected ? "" : expected.error().message);
+            if (!expected) {
+                return;
+            }
+            expect_same_chunk(**served, **expected, "fixed biome");
+        };
 
-    "the pipeline matches the reference with the dimension biome source"_test =
+    boost::ut::tag("slow") /
+        "the pipeline matches the reference with the dimension biome source"_test =
         [] {
             if (!refrain::test_support::vanilla_data().available) {
                 return;
@@ -350,7 +355,8 @@ suite<"worldgen/chunk-status-pipeline"> chunk_status_pipeline_tests = [] {
             expect_same_chunk(**served, **expected, "natural biomes");
         };
 
-    "the pipeline places structures like the reference mode"_test = [] {
+    boost::ut::tag("slow") /
+        "the pipeline places structures like the reference mode"_test = [] {
         if (!refrain::test_support::vanilla_data().available) {
             return;
         }
@@ -410,7 +416,8 @@ suite<"worldgen/chunk-status-pipeline"> chunk_status_pipeline_tests = [] {
             << "no probe chunk carried a structure start or reference";
     };
 
-    "a shared cache keeps the neighbour writes the later chunk reads"_test =
+    boost::ut::tag("slow") /
+        "a shared cache keeps the neighbour writes the later chunk reads"_test =
         [] {
             if (!refrain::test_support::vanilla_data().available) {
                 return;
@@ -483,40 +490,45 @@ suite<"worldgen/chunk-status-pipeline"> chunk_status_pipeline_tests = [] {
                 << "the neighbour's decoration did not reach the cached chunk";
         };
 
-    "a repeated request hits the cache without changing the chunk"_test = [] {
-        if (!refrain::test_support::vanilla_data().available) {
-            return;
-        }
-        auto pipeline = create_pipeline(8, fixed_biome);
-        expect(pipeline.has_value())
-            << (pipeline ? "" : pipeline.error().message);
-        if (!pipeline) {
-            return;
-        }
-        auto &generator = **pipeline;
-        constexpr chunk_pos probe{.x = 0, .z = 0};
-        auto first = generator.generate_chunk(probe);
-        expect(first.has_value()) << (first ? "" : first.error().message);
-        if (!first) {
-            return;
-        }
-        const auto first_stats = generator.cache_stats();
-        const auto first_digest =
-            chunk_digest(**first, generator.biome_names());
-        auto second = generator.generate_chunk(probe);
-        expect(second.has_value()) << (second ? "" : second.error().message);
-        if (!second) {
-            return;
-        }
-        const auto second_stats = generator.cache_stats();
-        expect(chunk_digest(**second, generator.biome_names()) == first_digest);
-        expect(second_stats.entries == first_stats.entries)
-            << "a repeated request added cache entries";
-        expect(second_stats.hits > first_stats.hits)
-            << "a repeated request did not hit the cache";
-    };
+    boost::ut::tag("slow") /
+        "a repeated request hits the cache without changing the chunk"_test =
+        [] {
+            if (!refrain::test_support::vanilla_data().available) {
+                return;
+            }
+            auto pipeline = create_pipeline(8, fixed_biome);
+            expect(pipeline.has_value())
+                << (pipeline ? "" : pipeline.error().message);
+            if (!pipeline) {
+                return;
+            }
+            auto &generator = **pipeline;
+            constexpr chunk_pos probe{.x = 0, .z = 0};
+            auto first = generator.generate_chunk(probe);
+            expect(first.has_value()) << (first ? "" : first.error().message);
+            if (!first) {
+                return;
+            }
+            const auto first_stats = generator.cache_stats();
+            const auto first_digest =
+                chunk_digest(**first, generator.biome_names());
+            auto second = generator.generate_chunk(probe);
+            expect(second.has_value())
+                << (second ? "" : second.error().message);
+            if (!second) {
+                return;
+            }
+            const auto second_stats = generator.cache_stats();
+            expect(chunk_digest(**second, generator.biome_names()) ==
+                   first_digest);
+            expect(second_stats.entries == first_stats.entries)
+                << "a repeated request added cache entries";
+            expect(second_stats.hits > first_stats.hits)
+                << "a repeated request did not hit the cache";
+        };
 
-    "the pipeline area is identical at one and eight workers"_test = [] {
+    boost::ut::tag("slow") /
+        "the pipeline area is identical at one and eight workers"_test = [] {
         if (!refrain::test_support::vanilla_data().available) {
             return;
         }
@@ -553,7 +565,8 @@ suite<"worldgen/chunk-status-pipeline"> chunk_status_pipeline_tests = [] {
         }
     };
 
-    "the pipeline ignores the configured tile edge"_test = [] {
+    boost::ut::tag("slow") /
+        "the pipeline ignores the configured tile edge"_test = [] {
         if (!refrain::test_support::vanilla_data().available) {
             return;
         }
@@ -583,7 +596,8 @@ suite<"worldgen/chunk-status-pipeline"> chunk_status_pipeline_tests = [] {
         expect(digests[1] == digests[2]);
     };
 
-    "the pipeline advances the configured target status"_test = [] {
+    boost::ut::tag("slow") /
+        "the pipeline advances the configured target status"_test = [] {
         if (!refrain::test_support::vanilla_data().available) {
             return;
         }

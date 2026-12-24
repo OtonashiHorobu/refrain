@@ -890,8 +890,6 @@ endif()
 # --- tests -----------------------------------------------------------------
 if(REFRAIN_BUILD_TESTS)
     enable_testing()
-    file(GLOB_RECURSE REFRAIN_TEST_SOURCES CONFIGURE_DEPENDS
-         "${PROJECT_SOURCE_DIR}/test/*.cpp")
     # External native mod fixture: a real shared library the loader test can
     # open. It is built as part of the test target's dependency graph.
     add_library(refrain-test-external-mod MODULE
@@ -918,42 +916,148 @@ if(REFRAIN_BUILD_TESTS)
                           INTERPROCEDURAL_OPTIMIZATION FALSE
                           LIBRARY_OUTPUT_DIRECTORY
                           "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/modules")
-    add_executable(refrain-tests ${REFRAIN_TEST_SOURCES})
-    add_dependencies(refrain-tests refrain-test-external-mod
-                     refrain-test-dynamic-mod)
-    target_include_directories(refrain-tests PRIVATE
-                               "${PROJECT_SOURCE_DIR}/test"
-                               "${PROJECT_SOURCE_DIR}/src")
-    target_link_libraries(refrain-tests PRIVATE refrain-app refrain-kernel
-                                              refrain-schema refrain-contracts
-                                              refrain-archive refrain-data
-                                              refrain-world refrain-sim
-                                              refrain-command refrain-permissions
-                                              refrain-net refrain-protocol
-                                              refrain-session refrain-worldgen
-                                              refrain-builtin
-                                              refrain-mod-host refrain-host
-                                              refrain-first-party-mods
-                                              refrain-script-wasm
-                                              refrain-script-loaders libzip::zip
-                                              LZ4::lz4_static
-                                              xxHash::xxhash Boost::ut glaze::glaze
-                                              EnTT::EnTT zstd::libzstd_static
-                                              # the vendored-package test calls
-                                              # <zlib.h> directly
-                                              ZLIB::ZLIB)
-    target_compile_definitions(refrain-tests PRIVATE
-                               REFRAIN_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
-                               REFRAIN_MOD_HAS_DYNAMIC=$<BOOL:${REFRAIN_MOD_HAS_DYNAMIC}>
-                               REFRAIN_TEST_EXTERNAL_MOD="$<TARGET_FILE:refrain-test-external-mod>"
-                               REFRAIN_TEST_DYNAMIC_MOD="$<TARGET_FILE:refrain-test-dynamic-mod>")
+    set(REFRAIN_TEST_COMMON_INCLUDES
+        "${PROJECT_SOURCE_DIR}/test"
+        "${PROJECT_SOURCE_DIR}/src")
+    set(REFRAIN_TEST_COMMON_LIBS
+        refrain-app refrain-kernel refrain-schema refrain-contracts
+        refrain-archive refrain-data refrain-world refrain-sim
+        refrain-command refrain-permissions refrain-net refrain-protocol
+        refrain-session refrain-worldgen refrain-builtin refrain-mod-host
+        refrain-host refrain-first-party-mods refrain-script-wasm
+        refrain-script-loaders libzip::zip LZ4::lz4_static xxHash::xxhash
+        Boost::ut glaze::glaze EnTT::EnTT zstd::libzstd_static
+        # the vendored-package test calls <zlib.h> directly
+        ZLIB::ZLIB)
     if(REFRAIN_WITH_MIMALLOC)
         # Tests assert the global operator new/delete override is live via
         # mi_is_in_heap_region(), so they need the mimalloc headers/lib too.
-        target_link_libraries(refrain-tests PRIVATE mimalloc-static)
+        list(APPEND REFRAIN_TEST_COMMON_LIBS mimalloc-static)
     endif()
-    refrain_apply_warnings(refrain-tests)
-    add_test(NAME refrain-tests COMMAND refrain-tests)
+    set(REFRAIN_TEST_COMMON_DEFS
+        REFRAIN_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+        REFRAIN_MOD_HAS_DYNAMIC=$<BOOL:${REFRAIN_MOD_HAS_DYNAMIC}>
+        REFRAIN_TEST_EXTERNAL_MOD="$<TARGET_FILE:refrain-test-external-mod>"
+        REFRAIN_TEST_DYNAMIC_MOD="$<TARGET_FILE:refrain-test-dynamic-mod>")
+    function(refrain_configure_test_target target)
+        target_include_directories(${target} PRIVATE ${REFRAIN_TEST_COMMON_INCLUDES})
+        target_compile_definitions(${target} PRIVATE ${REFRAIN_TEST_COMMON_DEFS})
+        target_link_libraries(${target} PRIVATE ${REFRAIN_TEST_COMMON_LIBS})
+        refrain_apply_warnings(${target})
+    endfunction()
+    function(refrain_test_sources_in_dir out_var dir)
+        file(GLOB_RECURSE sources CONFIGURE_DEPENDS
+             "${PROJECT_SOURCE_DIR}/test/${dir}/*.cpp")
+        set(${out_var} ${sources} PARENT_SCOPE)
+    endfunction()
+    # Every source file is compiled exactly once into an object library. The
+    # groups are balanced by measured wall time so parallel CTest finishes
+    # close to the slowest single group rather than the sum of all suites.
+    function(refrain_add_test_group name)
+        if(NOT ARGN)
+            message(FATAL_ERROR "empty test group: ${name}")
+        endif()
+        set(object_target "refrain-test-objects-${name}")
+        add_library(${object_target} OBJECT ${ARGN})
+        refrain_configure_test_target(${object_target})
+        # Every test translation unit must see the same Boost.UT runner
+        # specialization before any suite registers itself.
+        if(MSVC)
+            target_compile_options(${object_target} PRIVATE
+                                   "/FI${PROJECT_SOURCE_DIR}/test/support/test_profile.hpp")
+        else()
+            target_compile_options(${object_target} PRIVATE -include
+                                   "${PROJECT_SOURCE_DIR}/test/support/test_profile.hpp")
+        endif()
+        set_property(GLOBAL APPEND PROPERTY REFRAIN_TEST_GROUP_NAMES "${name}")
+    endfunction()
+    refrain_add_test_group(main "${PROJECT_SOURCE_DIR}/test/main.cpp")
+    refrain_test_sources_in_dir(worldgen_sources worldgen)
+    refrain_test_sources_in_dir(server_sources server)
+    refrain_test_sources_in_dir(mod_sources mod)
+    refrain_test_sources_in_dir(net_sources net)
+    refrain_test_sources_in_dir(data_sources data)
+    refrain_test_sources_in_dir(sim_sources sim)
+    refrain_test_sources_in_dir(core_sources core)
+    refrain_test_sources_in_dir(world_sources world)
+    refrain_test_sources_in_dir(schema_sources schema)
+    refrain_test_sources_in_dir(permissions_sources permissions)
+    refrain_test_sources_in_dir(platform_sources platform)
+    refrain_test_sources_in_dir(command_sources command)
+    refrain_test_sources_in_dir(host_sources host)
+    refrain_test_sources_in_dir(app_sources app)
+    refrain_test_sources_in_dir(reflect_sources reflect)
+    refrain_test_sources_in_dir(kernel_sources kernel)
+    refrain_test_sources_in_dir(session_sources session)
+    refrain_test_sources_in_dir(script_sources script)
+    refrain_test_sources_in_dir(fixtures_sources fixtures)
+    refrain_test_sources_in_dir(support_sources support)
+    refrain_test_sources_in_dir(protocol_sources protocol)
+    refrain_test_sources_in_dir(contracts_sources contracts)
+    refrain_test_sources_in_dir(archive_sources archive)
+    set(misc_sources ${schema_sources} ${permissions_sources}
+        ${platform_sources} ${command_sources} ${host_sources} ${app_sources}
+        ${reflect_sources} ${kernel_sources} ${session_sources}
+        ${script_sources} ${fixtures_sources} ${support_sources}
+        ${protocol_sources} ${contracts_sources} ${archive_sources})
+    # The content-backed reload suites and the heaviest world generation files
+    # dominate wall time, so each sits in its own group and can overlap with
+    # the others under `ctest --parallel`.
+    set(reload_chunk_sources
+        "${PROJECT_SOURCE_DIR}/test/server/test_chunk_generation_reload.cpp")
+    set(reload_spawn_sources
+        "${PROJECT_SOURCE_DIR}/test/server/test_spawn_generation_reload.cpp")
+    list(REMOVE_ITEM server_sources ${reload_chunk_sources}
+         ${reload_spawn_sources})
+    set(worldgen_tile_sources
+        "${PROJECT_SOURCE_DIR}/test/worldgen/test_tile_decoration.cpp")
+    list(REMOVE_ITEM worldgen_sources ${worldgen_tile_sources})
+    set(worldgen_generator_sources
+        "${PROJECT_SOURCE_DIR}/test/worldgen/test_chunk_generator.cpp"
+        "${PROJECT_SOURCE_DIR}/test/worldgen/test_generation_data.cpp"
+        "${PROJECT_SOURCE_DIR}/test/worldgen/test_chunk_status_pipeline.cpp"
+        "${PROJECT_SOURCE_DIR}/test/worldgen/test_feature_coverage.cpp"
+        "${PROJECT_SOURCE_DIR}/test/worldgen/test_biome_ties.cpp"
+        "${PROJECT_SOURCE_DIR}/test/worldgen/test_proto_bridge.cpp")
+    list(REMOVE_ITEM worldgen_sources ${worldgen_generator_sources})
+    set(worldgen_parallel_sources
+        "${PROJECT_SOURCE_DIR}/test/worldgen/test_parallel_generation.cpp")
+    list(REMOVE_ITEM worldgen_sources ${worldgen_parallel_sources})
+    refrain_add_test_group(server-reload-chunk ${reload_chunk_sources})
+    refrain_add_test_group(server-reload-spawn ${reload_spawn_sources})
+    refrain_add_test_group(worldgen-tile ${worldgen_tile_sources})
+    refrain_add_test_group(worldgen-generator ${worldgen_generator_sources})
+    refrain_add_test_group(worldgen-parallel ${worldgen_parallel_sources})
+    refrain_add_test_group(worldgen-rest ${worldgen_sources})
+    refrain_add_test_group(server ${server_sources})
+    refrain_add_test_group(mod ${mod_sources})
+    refrain_add_test_group(net ${net_sources})
+    refrain_add_test_group(data ${data_sources})
+    refrain_add_test_group(sim-core ${sim_sources} ${core_sources})
+    refrain_add_test_group(world ${world_sources})
+    refrain_add_test_group(misc ${misc_sources})
+    get_property(REFRAIN_TEST_GROUP_NAMES GLOBAL PROPERTY REFRAIN_TEST_GROUP_NAMES)
+    set(REFRAIN_TEST_ALL_OBJECTS "$<TARGET_OBJECTS:refrain-test-objects-main>")
+    foreach(group IN LISTS REFRAIN_TEST_GROUP_NAMES)
+        if(group STREQUAL "main")
+            continue()
+        endif()
+        add_executable(refrain-tests-${group}
+                       $<TARGET_OBJECTS:refrain-test-objects-${group}>
+                       $<TARGET_OBJECTS:refrain-test-objects-main>)
+        refrain_configure_test_target(refrain-tests-${group})
+        add_dependencies(refrain-tests-${group} refrain-test-external-mod
+                         refrain-test-dynamic-mod)
+        add_test(NAME refrain-tests-${group} COMMAND refrain-tests-${group})
+        list(APPEND REFRAIN_TEST_ALL_OBJECTS
+             "$<TARGET_OBJECTS:refrain-test-objects-${group}>")
+    endforeach()
+    # Keep the historical single-process binary for direct invocations,
+    # coverage, repeat runs and debug configurations.
+    add_executable(refrain-tests ${REFRAIN_TEST_ALL_OBJECTS})
+    refrain_configure_test_target(refrain-tests)
+    add_dependencies(refrain-tests refrain-test-external-mod
+                     refrain-test-dynamic-mod)
 endif()
 
 # --- benchmarks ------------------------------------------------------------

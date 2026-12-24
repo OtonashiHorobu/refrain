@@ -143,6 +143,14 @@ say "building and running on $HOST"
 # instead of assuming the path.
 ssh "${SSH_OPTS[@]}" "$HOST" bash -s <<REMOTE
 set -euo pipefail
+# If this host also serves distcc compiles, stop the worker first: flock holds
+# a shared lock on the benchmark lock file for the daemon's whole lifetime and
+# its children inherit it, so stopping the unit drains in-flight compiles
+# before the exclusive benchmark lock is taken, and prevents new ones.
+if systemctl --user list-unit-files refrain-distccd.service >/dev/null 2>&1; then
+    systemctl --user stop refrain-distccd.service >/dev/null 2>&1 || true
+    trap 'systemctl --user start refrain-distccd.service >/dev/null 2>&1 || true' EXIT
+fi
 # One benchmark at a time on this host: two concurrent builds both skew the
 # numbers and fight for the cores. The lock is on the host, so it covers
 # lanes on different machines as well.
@@ -160,6 +168,12 @@ busy="\$(awk -v l="\$load" -v c="\$cores" 'BEGIN { printf "%d", (l * 100) / c }'
 echo "remote load \$load on \$cores cores (\$busy%)"
 if [ "\$busy" -gt 25 ]; then
     echo "warning: the host is busy; treat these numbers as indicative only" >&2
+fi
+if pgrep -x 'cc1plus|cc1|ninja|distccd|refrain-tests' >/dev/null 2>&1; then
+    echo "error: compile or test processes survived the exclusive benchmark lock" >&2
+    if [ "${REQUIRE_REMOTE}" = "1" ]; then
+        exit 1
+    fi
 fi
 cd "\$HOME/${REMOTE_DIR}"
 export PATH="\$HOME/.venvs/conan/bin:\$PATH"

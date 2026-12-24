@@ -41,6 +41,7 @@ namespace {
 using boost::ut::expect;
 using boost::ut::suite;
 using namespace boost::ut::literals;
+using boost::ut::operators::operator/;
 
 namespace command = refrain::command;
 namespace config = refrain::core::config;
@@ -255,7 +256,8 @@ void run_server(client_fixture &fixture, harness &state, Body body) {
 } // namespace
 
 const suite command_bridge_net_tests = [] {
-    "commands/tp sends the teleport packet and moves the player record"_test =
+    boost::ut::tag("slow") /
+        "commands/tp sends the teleport packet and moves the player record"_test =
         [] {
             auto fixture{make_client_fixture("tp")};
             expect(fixture.has_value());
