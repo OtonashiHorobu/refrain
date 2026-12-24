@@ -71,6 +71,16 @@ void set_accept_failures(int count, int error_value) noexcept {
     state.error_value.store(error_value, std::memory_order_relaxed);
     state.pending_failures.store(count, std::memory_order_relaxed);
     state.armed.store(count > 0, std::memory_order_release);
+    if (count == 0) {
+        state.attempts.store(0, std::memory_order_release);
+        state.backoff_waits.store(0, std::memory_order_release);
+    }
+}
+
+void queue_accept_failures(int count, int error_value) noexcept {
+    auto &state{accept_fault_control_state()};
+    state.error_value.store(error_value, std::memory_order_relaxed);
+    state.pending_failures.store(count, std::memory_order_relaxed);
 }
 
 [[nodiscard]] auto accept_attempt_count() noexcept -> std::uint64_t {
