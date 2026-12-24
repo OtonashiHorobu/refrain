@@ -10,6 +10,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
+#include <exception>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -158,4 +159,87 @@ boost::ut::suite async_tests = [] {
         }
         moved.stop();
     };
+
+    "async/self-stop task leaves the runtime joinable at destruction"_test =
+        [] {
+            auto opened = async_runtime::open(2);
+            expect(opened.has_value());
+            if (!opened) {
+                return;
+            }
+
+            std::atomic<bool> valid_after_self_stop{false};
+            std::atomic<bool> self_stop_done{false};
+            std::atomic<bool> follow_up_ran{false};
+            std::mutex mutex;
+            std::condition_variable cv;
+
+            {
+                auto runtime = std::move(*opened);
+                runtime.post([&] {
+                    runtime.stop();
+                    valid_after_self_stop.store(runtime.valid(),
+                                                std::memory_order_release);
+                    self_stop_done.store(true, std::memory_order_release);
+                    std::lock_guard lock{mutex};
+                    cv.notify_one();
+                });
+                {
+                    std::unique_lock lock{mutex};
+                    expect(cv.wait_for(lock, kWaitTimeout, [&] {
+                        return self_stop_done.load(std::memory_order_acquire);
+                    }));
+                }
+                // The worker refused to stop its own runtime instead of
+                // detaching itself: the context stays live and every worker
+                // stays joinable.
+                expect(valid_after_self_stop.load(std::memory_order_acquire));
+                expect(runtime.valid());
+
+                runtime.post([&] {
+                    follow_up_ran.store(true, std::memory_order_release);
+                    std::lock_guard lock{mutex};
+                    cv.notify_one();
+                });
+                {
+                    std::unique_lock lock{mutex};
+                    expect(cv.wait_for(lock, kWaitTimeout, [&] {
+                        return follow_up_ran.load(std::memory_order_acquire);
+                    }));
+                }
+                expect(follow_up_ran.load(std::memory_order_acquire));
+            }
+        };
+
+    "async/owner stop racing with worker self-stop does not deadlock"_test =
+        [] {
+            auto opened = async_runtime::open(4);
+            expect(opened.has_value());
+            if (!opened) {
+                return;
+            }
+            auto runtime = std::move(*opened);
+
+            for (std::size_t index{0}; index < 32; ++index) {
+                runtime.post([&] { runtime.stop(); });
+            }
+
+            std::atomic<bool> owner_done{false};
+            std::thread owner{[&] {
+                runtime.stop();
+                owner_done.store(true, std::memory_order_release);
+            }};
+            const auto deadline{std::chrono::steady_clock::now() +
+                                kWaitTimeout};
+            while (!owner_done.load(std::memory_order_acquire) &&
+                   std::chrono::steady_clock::now() < deadline) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            }
+            if (!owner_done.load(std::memory_order_acquire)) {
+                expect(false) << "owner stop deadlocked with worker self-stop";
+                std::terminate();
+            }
+            owner.join();
+            expect(!runtime.valid());
+        };
 };

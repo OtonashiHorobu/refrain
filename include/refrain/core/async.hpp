@@ -26,12 +26,14 @@ namespace refrain::core {
 ///
 /// Thread-safety: `post()` and `run()` may be called concurrently from any
 /// thread; `stop()` is idempotent and may race with them. Two rules:
-/// (1) `stop()` must never be called from a task that the runtime itself is
-/// executing (it has to join the worker threads), and a task must not destroy
-/// the runtime it runs on; (2) a caller-side thread blocked in `run()` must be
-/// joined before the runtime is destroyed - `stop()` unblocks it, but the
-/// destructor only joins the runtime-owned worker threads. The destructor
-/// itself must not race with another member call.
+/// (1) a worker cannot join itself, so `stop()` refuses to stop the runtime
+/// when called from one of its worker threads and leaves the runtime valid and
+/// joinable by an owner thread; a task must never destroy the runtime it runs
+/// on (the destructor terminates rather than freeing state still in use);
+/// (2) a caller-side thread blocked in `run()` must be joined before the
+/// runtime is destroyed - `stop()` unblocks it, but the destructor only joins
+/// the runtime-owned worker threads. The destructor itself must not race with
+/// another member call.
 class async_runtime {
   public:
     /// Create a runtime driven by `worker_threads` background threads.
@@ -70,8 +72,9 @@ class async_runtime {
     auto run() -> void;
 
     /// Stop the io_context and join every runtime-owned thread. Pending tasks
-    /// are dropped. Idempotent; safe to call from any thread except a runtime
-    /// task (see the class comment).
+    /// are dropped. Idempotent; on a runtime worker thread it is a no-op that
+    /// leaves the runtime valid for an owner thread to stop and join (see the
+    /// class comment).
     void stop() noexcept;
 
   private:
