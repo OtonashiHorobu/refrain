@@ -972,7 +972,10 @@ void server::impl::handle(std::uint64_t id, std::span<const std::byte> body) {
         reject(id, "malformed or unexpected packet");
         return;
     }
-    if (hook_events != nullptr) {
+    if (hook_events != nullptr &&
+        hook_events->listener_count(refrain::core::events::type_of<
+                                    refrain::services::hooks::packet_filter>()) >
+            0) {
         refrain::services::hooks::packet_filter filter{};
         filter.connection = id;
         filter.packet_id = *packet_id;
