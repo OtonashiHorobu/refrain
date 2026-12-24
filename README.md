@@ -4,6 +4,29 @@
   <img src="docs/assets/refrain-banner.png" alt="リフレイン — Refrain" width="800">
 </p>
 
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2f6f44?style=for-the-badge&logo=opensourceinitiative&logoColor=white" alt="License: MIT"></a>
+  <a href="docs/building.md"><img src="https://img.shields.io/badge/C%2B%2B-26-00599c?style=for-the-badge&logo=cplusplus&logoColor=white" alt="C++26"></a>
+  <img src="https://img.shields.io/badge/Minecraft-26.3-3c8527?style=for-the-badge" alt="Minecraft 26.3">
+  <img src="https://img.shields.io/badge/Protocol-777-3c8527?style=for-the-badge" alt="Protocol 777">
+  <img src="https://img.shields.io/badge/DataVersion-5023-3c8527?style=for-the-badge" alt="DataVersion 5023">
+</p>
+
+<p align="center">
+  <a href="https://github.com/OtonashiHorobu/refrain/actions/workflows/linux-build.yml"><img src="https://github.com/OtonashiHorobu/refrain/actions/workflows/linux-build.yml/badge.svg?branch=main" alt="linux-build"></a>
+  <a href="https://github.com/OtonashiHorobu/refrain/actions/workflows/msvc-build.yml"><img src="https://github.com/OtonashiHorobu/refrain/actions/workflows/msvc-build.yml/badge.svg?branch=main" alt="msvc-build"></a>
+  <a href="https://github.com/OtonashiHorobu/refrain/actions/workflows/mingw-build.yml"><img src="https://github.com/OtonashiHorobu/refrain/actions/workflows/mingw-build.yml/badge.svg?branch=main" alt="mingw-build"></a>
+  <a href="https://github.com/OtonashiHorobu/refrain/actions/workflows/codeql.yml"><img src="https://github.com/OtonashiHorobu/refrain/actions/workflows/codeql.yml/badge.svg?branch=main" alt="CodeQL"></a>
+</p>
+
+<p align="center">
+  <a href="#status">Status</a> · <a href="#quickstart">Quickstart</a> · <a href="#features">Features</a> · <a href="#requirements">Requirements</a> · <a href="#documentation">Documentation</a> · <a href="#license">License</a>
+</p>
+
 Refrain is a server implementation of Minecraft Java Edition 26.3 (protocol 777,
 DataVersion 5023), written in C++26. It is a headless dedicated server: it loads,
 generates and stores worlds, runs a deterministic 20 Hz simulation, and speaks
