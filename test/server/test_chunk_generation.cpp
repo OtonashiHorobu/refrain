@@ -45,6 +45,7 @@ namespace {
 using boost::ut::expect;
 using boost::ut::suite;
 using namespace boost::ut::literals;
+using boost::ut::operators::operator/;
 
 namespace world = refrain::world;
 namespace worldgen = refrain::worldgen;
@@ -187,7 +188,10 @@ compare_across_edges(worldgen::chunk_generator &left,
 } // namespace
 
 suite<"server/chunk-generation"> chunk_generation_tests = [] {
-    "server/chunk tile edge keeps terrain and fixed-biome content identical"_test =
+    // Slow tests are tagged "slow" so they can be skipped with refrain-tests
+    // '!slow'.
+    boost::ut::tag("slow") /
+        "server/chunk tile edge keeps terrain and fixed-biome content identical"_test =
         [] {
             if (!test_support::vanilla_data().available) {
                 return;
@@ -237,28 +241,32 @@ suite<"server/chunk-generation"> chunk_generation_tests = [] {
             }
         };
 
-    "server/chunk tile path is identical at one and eight workers"_test = [] {
-        if (!test_support::vanilla_data().available) {
-            return;
-        }
-        // The production path generates whole tiles. A tile never shares state
-        // with another tile, so the worker that happens to run one cannot
-        // change the chunks it serves. This is the worker-count independence
-        // the experimental per-chunk path does not have yet.
-        auto serial{create_generator(2)};
-        auto parallel{create_generator(2)};
-        expect(serial.has_value());
-        expect(parallel.has_value());
-        if (!serial || !parallel) {
-            return;
-        }
-        const auto differences{
-            compare_worker_counts(**serial, **parallel, 2, 4, 4)};
-        expect(differences == 0U) << "the tile path changed " << differences
-                                  << " block(s) between one and eight workers";
-    };
+    boost::ut::tag("slow") /
+        "server/chunk tile path is identical at one and eight workers"_test =
+        [] {
+            if (!test_support::vanilla_data().available) {
+                return;
+            }
+            // The production path generates whole tiles. A tile never shares
+            // state with another tile, so the worker that happens to run one
+            // cannot change the chunks it serves. This is the worker-count
+            // independence the experimental per-chunk path does not have yet.
+            auto serial{create_generator(2)};
+            auto parallel{create_generator(2)};
+            expect(serial.has_value());
+            expect(parallel.has_value());
+            if (!serial || !parallel) {
+                return;
+            }
+            const auto differences{
+                compare_worker_counts(**serial, **parallel, 2, 4, 4)};
+            expect(differences == 0U)
+                << "the tile path changed " << differences
+                << " block(s) between one and eight workers";
+        };
 
-    "server/chunk tile edge changes natural-biome decoration at a tile corner"_test =
+    boost::ut::tag("slow") /
+        "server/chunk tile edge changes natural-biome decoration at a tile corner"_test =
         [] {
             if (!test_support::vanilla_data().available) {
                 return;
@@ -512,23 +520,26 @@ suite<"server/chunk-generation"> chunk_generation_gating_tests = [] {
             (*started)->stop();
         };
 
-    "server/chunk generation runs the scheduler only when opted in"_test = [] {
-        if (!test_support::vanilla_data().available) {
-            return;
-        }
-        auto started{refrain::server::chunk_generation::start(
-            refrain::server::chunk_generation::config{
-                .data_root = test_support::vanilla_data_root(),
-                .worker_count = 1,
-                .experimental_chunk_pipeline = true,
-            })};
-        expect(started.has_value()) << (started ? "" : started.error().message);
-        if (!started) {
-            return;
-        }
-        expect((*started)->uses_chunk_pipeline());
-        expect((*started)->tile_size() == 1)
-            << "a scheduler task covers one column, not a tile";
-        (*started)->stop();
-    };
+    boost::ut::tag("slow") /
+        "server/chunk generation runs the scheduler only when opted in"_test =
+        [] {
+            if (!test_support::vanilla_data().available) {
+                return;
+            }
+            auto started{refrain::server::chunk_generation::start(
+                refrain::server::chunk_generation::config{
+                    .data_root = test_support::vanilla_data_root(),
+                    .worker_count = 1,
+                    .experimental_chunk_pipeline = true,
+                })};
+            expect(started.has_value())
+                << (started ? "" : started.error().message);
+            if (!started) {
+                return;
+            }
+            expect((*started)->uses_chunk_pipeline());
+            expect((*started)->tile_size() == 1)
+                << "a scheduler task covers one column, not a tile";
+            (*started)->stop();
+        };
 };

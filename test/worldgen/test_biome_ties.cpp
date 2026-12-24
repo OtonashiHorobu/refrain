@@ -291,7 +291,8 @@ suite<"worldgen/biome-ties"> biome_tie_tests = [] {
                    "start";
         };
 
-    "the biome-inclusive chunk digest is identical at one and eight workers"_test =
+    boost::ut::tag("slow") /
+        "the biome-inclusive chunk digest is identical at one and eight workers"_test =
         [] {
             constexpr std::array<chunk_pos, 16> overworld_positions{{
                 {.x = 0, .z = 0},

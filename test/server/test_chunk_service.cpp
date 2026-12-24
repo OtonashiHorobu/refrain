@@ -39,6 +39,7 @@ namespace {
 using boost::ut::expect;
 using boost::ut::suite;
 using namespace boost::ut::literals;
+using boost::ut::operators::operator/;
 
 namespace server = refrain::server;
 namespace session = refrain::session;
@@ -1034,7 +1035,8 @@ suite<"server/chunk-service-progressive"> chunk_service_progressive_tests = [] {
                 << " ticks, expected at most " << expected_ticks;
         };
 
-    "server/chunk service keeps a look-ahead column resident until the viewport reaches it"_test =
+    boost::ut::tag("slow") /
+        "server/chunk service keeps a look-ahead column resident until the viewport reaches it"_test =
         [] {
             test_support::scratch_directory scratch;
             const auto path{(scratch.path() / "world").string()};

@@ -234,8 +234,7 @@ jobs:
         run: |
           set -euo pipefail
           source build/Release/generators/conanrun.sh
-          ctest --test-dir build/Release --output-on-failure
-          ./build/Release/bin/refrain-tests
+          ctest --test-dir build/Release --output-on-failure --parallel 4
 
       - name: Upload test logs
         if: failure()

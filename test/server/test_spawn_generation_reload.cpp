@@ -47,6 +47,7 @@ namespace {
 using boost::ut::expect;
 using boost::ut::suite;
 using namespace boost::ut::literals;
+using boost::ut::operators::operator/;
 
 namespace app = refrain::app;
 namespace data = refrain::data;
@@ -223,8 +224,9 @@ struct published_view_guard {
 } // namespace
 
 const suite spawn_generation_reload_tests = [] {
-    "spawn generation reload/the spawn prefill and the workers use one "
-    "generation"_test = [] {
+    boost::ut::tag("slow") /
+        "spawn generation reload/the spawn prefill and the workers use one "
+        "generation"_test = [] {
         const auto base{content_root()};
         if (base.empty()) {
             return;

@@ -46,6 +46,7 @@ namespace {
 using boost::ut::expect;
 using boost::ut::suite;
 using namespace boost::ut::literals;
+using boost::ut::operators::operator/;
 
 namespace app = refrain::app;
 namespace data = refrain::data;
@@ -311,8 +312,9 @@ struct published_view_guard {
 } // namespace
 
 const suite chunk_generation_reload_tests = [] {
-    "chunk generation reload/the tile path rebinds to the published "
-    "generation"_test = [] {
+    boost::ut::tag("slow") /
+        "chunk generation reload/the tile path rebinds to the published "
+        "generation"_test = [] {
         const auto base{content_root()};
         if (base.empty()) {
             return;
@@ -421,8 +423,9 @@ const suite chunk_generation_reload_tests = [] {
         expect((*service)->generation_compose_attempts() == 3U);
     };
 
-    "chunk generation reload/workers share one composition per published "
-    "generation"_test = [] {
+    boost::ut::tag("slow") /
+        "chunk generation reload/workers share one composition per published "
+        "generation"_test = [] {
         const auto base{content_root()};
         if (base.empty()) {
             return;

@@ -40,6 +40,7 @@ namespace {
 using boost::ut::expect;
 using boost::ut::suite;
 using namespace boost::ut::literals;
+using boost::ut::operators::operator/;
 
 namespace data = refrain::data;
 namespace io = refrain::core::io;
@@ -395,7 +396,8 @@ const suite generation_data_tests = [] {
         }
     };
 
-    "generation data/binds a generator to the reloaded worldgen data"_test =
+    boost::ut::tag("slow") /
+        "generation data/binds a generator to the reloaded worldgen data"_test =
         [] {
             const auto base{content_root()};
             if (base.empty()) {

@@ -41,6 +41,7 @@ namespace {
 using boost::ut::expect;
 using boost::ut::suite;
 using namespace boost::ut::literals;
+using boost::ut::operators::operator/;
 
 namespace data = refrain::data;
 namespace io = refrain::core::io;
@@ -214,8 +215,10 @@ struct observations {
 } // namespace
 
 const suite content_reload_wiring_tests = [] {
-    "content reload wiring/mods reload-data publishes a new generation at the "
-    "tick boundary"_test = [] {
+    boost::ut::tag("slow") /
+        "content reload wiring/mods reload-data publishes a new "
+        "generation at the "
+        "tick boundary"_test = [] {
         scratch_directory scratch{};
         const auto pack_dir{scratch.path() / "pack"};
         expect(
@@ -295,8 +298,10 @@ const suite content_reload_wiring_tests = [] {
         server::clear_content_reload_inputs();
     };
 
-    "content reload wiring/the hot gate off refuses the command and keeps the "
-    "view"_test = [] {
+    boost::ut::tag("slow") /
+        "content reload wiring/the hot gate off refuses the command "
+        "and keeps the "
+        "view"_test = [] {
         scratch_directory scratch{};
         const auto pack_dir{scratch.path() / "pack"};
         expect(

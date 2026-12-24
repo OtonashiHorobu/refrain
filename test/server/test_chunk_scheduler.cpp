@@ -41,6 +41,7 @@ namespace {
 using boost::ut::expect;
 using boost::ut::suite;
 using namespace boost::ut::literals;
+using boost::ut::operators::operator/;
 
 namespace worldgen = refrain::worldgen;
 namespace test_support = refrain::test_support;
@@ -354,7 +355,8 @@ auto run_scheduler_trimmed(worldgen::chunk_scheduler &scheduler,
 } // namespace
 
 suite<"server/chunk-scheduler"> chunk_scheduler_tests = [] {
-    "server/chunk scheduler queues a demanded column once"_test = [] {
+    boost::ut::tag("slow") /
+        "server/chunk scheduler queues a demanded column once"_test = [] {
         if (!test_support::vanilla_data().available) {
             return;
         }
@@ -371,7 +373,8 @@ suite<"server/chunk-scheduler"> chunk_scheduler_tests = [] {
         expect((*scheduler)->pending() == 1U);
     };
 
-    "server/chunk scheduler runs terrain before the ordered decoration and serve steps"_test =
+    boost::ut::tag("slow") /
+        "server/chunk scheduler runs terrain before the ordered decoration and serve steps"_test =
         [] {
             if (!test_support::vanilla_data().available) {
                 return;
@@ -438,7 +441,8 @@ suite<"server/chunk-scheduler"> chunk_scheduler_tests = [] {
             }
         };
 
-    "server/chunk scheduler reports a failed job once and retries the column"_test =
+    boost::ut::tag("slow") /
+        "server/chunk scheduler reports a failed job once and retries the column"_test =
         [] {
             if (!test_support::vanilla_data().available) {
                 return;
@@ -511,7 +515,8 @@ suite<"server/chunk-scheduler"> chunk_scheduler_tests = [] {
             }
         };
 
-    "server/chunk scheduler serves the serial per-chunk pipeline content"_test =
+    boost::ut::tag("slow") /
+        "server/chunk scheduler serves the serial per-chunk pipeline content"_test =
         [] {
             if (!test_support::vanilla_data().available) {
                 return;
@@ -552,7 +557,8 @@ suite<"server/chunk-scheduler"> chunk_scheduler_tests = [] {
             }
         };
 
-    "server/chunk scheduler serves the serial content with structures enabled"_test =
+    boost::ut::tag("slow") /
+        "server/chunk scheduler serves the serial content with structures enabled"_test =
         [] {
             if (!test_support::vanilla_data().available) {
                 return;
@@ -596,7 +602,8 @@ suite<"server/chunk-scheduler"> chunk_scheduler_tests = [] {
             }
         };
 
-    "server/chunk scheduler digest is worker-count independent"_test = [] {
+    boost::ut::tag("slow") /
+        "server/chunk scheduler digest is worker-count independent"_test = [] {
         if (!test_support::vanilla_data().available) {
             return;
         }
@@ -635,7 +642,8 @@ suite<"server/chunk-scheduler"> chunk_scheduler_tests = [] {
         }
     };
 
-    "server/chunk scheduler digest repeats run to run"_test = [] {
+    boost::ut::tag("slow") /
+        "server/chunk scheduler digest repeats run to run"_test = [] {
         if (!test_support::vanilla_data().available) {
             return;
         }
@@ -664,7 +672,8 @@ suite<"server/chunk-scheduler"> chunk_scheduler_tests = [] {
         }
     };
 
-    "server/chunk scheduler digest is worker-count independent for 64 chunks"_test =
+    boost::ut::tag("slow") /
+        "server/chunk scheduler digest is worker-count independent for 64 chunks"_test =
         [] {
             if (!test_support::vanilla_data().available) {
                 return;
@@ -702,7 +711,8 @@ suite<"server/chunk-scheduler"> chunk_scheduler_tests = [] {
             }
         };
 
-    "server/chunk scheduler content ignores the configured tile edge"_test =
+    boost::ut::tag("slow") /
+        "server/chunk scheduler content ignores the configured tile edge"_test =
         [] {
             if (!test_support::vanilla_data().available) {
                 return;
@@ -738,7 +748,8 @@ suite<"server/chunk-scheduler"> chunk_scheduler_tests = [] {
             }
         };
 
-    "server/chunk scheduler bounds its terrain working set deterministically"_test =
+    boost::ut::tag("slow") /
+        "server/chunk scheduler bounds its terrain working set deterministically"_test =
         [] {
             if (!test_support::vanilla_data().available) {
                 return;
@@ -789,28 +800,31 @@ suite<"server/chunk-scheduler"> chunk_scheduler_tests = [] {
             }
         };
 
-    "server/chunk scheduler wakes a worker on the has_job predicate"_test = [] {
-        if (!test_support::vanilla_data().available) {
-            return;
-        }
-        // The runtime workers sleep on `has_job` under a condition variable and
-        // are woken by the completion sites. Drive the scheduler the same way,
-        // so a missing notification would leave a demanded column pending until
-        // the test times out.
-        auto scheduler{create_scheduler(2)};
-        expect(scheduler.has_value());
-        if (!scheduler) {
-            return;
-        }
-        const auto demands{make_positions(2, 2)};
-        const auto run{run_scheduler_waiting(**scheduler, 2, demands)};
-        expect(run.completed) << "a waiting worker never saw a queued job";
-        expect(run.wakes > 0U) << "no worker woke on the has_job predicate";
-        expect(run.results.size() == demands.size());
-        expect((*scheduler)->stats().served == demands.size());
-    };
+    boost::ut::tag("slow") /
+        "server/chunk scheduler wakes a worker on the has_job predicate"_test =
+        [] {
+            if (!test_support::vanilla_data().available) {
+                return;
+            }
+            // The runtime workers sleep on `has_job` under a condition variable
+            // and are woken by the completion sites. Drive the scheduler the
+            // same way, so a missing notification would leave a demanded column
+            // pending until the test times out.
+            auto scheduler{create_scheduler(2)};
+            expect(scheduler.has_value());
+            if (!scheduler) {
+                return;
+            }
+            const auto demands{make_positions(2, 2)};
+            const auto run{run_scheduler_waiting(**scheduler, 2, demands)};
+            expect(run.completed) << "a waiting worker never saw a queued job";
+            expect(run.wakes > 0U) << "no worker woke on the has_job predicate";
+            expect(run.results.size() == demands.size());
+            expect((*scheduler)->stats().served == demands.size());
+        };
 
-    "server/chunk scheduler bounds the resident terrain set at eight workers"_test =
+    boost::ut::tag("slow") /
+        "server/chunk scheduler bounds the resident terrain set at eight workers"_test =
         [] {
             if (!test_support::vanilla_data().available) {
                 return;
@@ -863,7 +877,8 @@ suite<"server/chunk-scheduler"> chunk_scheduler_tests = [] {
             expect(stats.served == demands.size());
         };
 
-    "server/chunk scheduler serves the same content from a small and a non-evicting cache"_test =
+    boost::ut::tag("slow") /
+        "server/chunk scheduler serves the same content from a small and a non-evicting cache"_test =
         [] {
             if (!test_support::vanilla_data().available) {
                 return;
@@ -922,7 +937,8 @@ suite<"server/chunk-scheduler"> chunk_scheduler_tests = [] {
                 << "the non-evicting capacity evicted an entry";
         };
 
-    "server/chunk scheduler serves the serial content where the serial cache evicts"_test =
+    boost::ut::tag("slow") /
+        "server/chunk scheduler serves the serial content where the serial cache evicts"_test =
         [] {
             if (!test_support::vanilla_data().available) {
                 return;
@@ -974,7 +990,8 @@ suite<"server/chunk-scheduler"> chunk_scheduler_tests = [] {
                    "cover eviction";
         };
 
-    "server/chunk scheduler unloads outside the demand window without changing content"_test =
+    boost::ut::tag("slow") /
+        "server/chunk scheduler unloads outside the demand window without changing content"_test =
         [] {
             if (!test_support::vanilla_data().available) {
                 return;

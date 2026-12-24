@@ -25,6 +25,7 @@ namespace {
 using boost::ut::expect;
 using boost::ut::suite;
 using namespace boost::ut::literals;
+using boost::ut::operators::operator/;
 
 namespace sim = refrain::sim;
 namespace storage = refrain::storage;
@@ -149,7 +150,8 @@ struct runtime_result {
 } // namespace
 
 suite player_survival_runtime_tests = [] {
-    "runtime/falling hurts and lands the console player"_test = [] {
+    boost::ut::tag("slow") /
+        "runtime/falling hurts and lands the console player"_test = [] {
         const auto directory{scratch_directory()};
         // Spawn is y=64; the relative move puts the player at y=34, an
         // 18-block fall onto the stone floor, which costs 15 health. The run
@@ -173,24 +175,27 @@ suite player_survival_runtime_tests = [] {
         std::filesystem::remove_all(directory, error);
     };
 
-    "runtime/gamemode creative makes the player immune immediately"_test = [] {
-        const auto directory{scratch_directory()};
-        const auto result{run_runtime(directory,
-                                      "gamemode creative\n"
-                                      "damage 100\n",
-                                      20)};
-        expect(result.exit_code == 0) << result.exit_code;
-        expect(result.have_record);
-        if (result.have_record) {
-            expect(result.record.game_mode == sim::game_mode_creative);
-            expect(!result.record.dead);
-            expect(result.record.health == 20.0F);
-        }
-        std::error_code error;
-        std::filesystem::remove_all(directory, error);
-    };
+    boost::ut::tag("slow") /
+        "runtime/gamemode creative makes the player immune immediately"_test =
+        [] {
+            const auto directory{scratch_directory()};
+            const auto result{run_runtime(directory,
+                                          "gamemode creative\n"
+                                          "damage 100\n",
+                                          20)};
+            expect(result.exit_code == 0) << result.exit_code;
+            expect(result.have_record);
+            if (result.have_record) {
+                expect(result.record.game_mode == sim::game_mode_creative);
+                expect(!result.record.dead);
+                expect(result.record.health == 20.0F);
+            }
+            std::error_code error;
+            std::filesystem::remove_all(directory, error);
+        };
 
-    "runtime/damage kills and the death state is kept for the respawn"_test =
+    boost::ut::tag("slow") /
+        "runtime/damage kills and the death state is kept for the respawn"_test =
         [] {
             const auto directory{scratch_directory()};
             const auto result{run_runtime(directory,
@@ -213,7 +218,8 @@ suite player_survival_runtime_tests = [] {
             std::filesystem::remove_all(directory, error);
         };
 
-    "runtime/experience and food commands update the survival record"_test =
+    boost::ut::tag("slow") /
+        "runtime/experience and food commands update the survival record"_test =
         [] {
             const auto directory{scratch_directory()};
             const auto result{run_runtime(directory,

@@ -54,6 +54,7 @@ namespace {
 using boost::ut::expect;
 using boost::ut::suite;
 using namespace boost::ut::literals;
+using boost::ut::operators::operator/;
 
 namespace config = refrain::core::config;
 namespace data = refrain::data;
@@ -499,8 +500,10 @@ struct observations {
 } // namespace
 
 const suite mod_lifecycle_wiring_tests = [] {
-    "mod lifecycle wiring/console reload publishes at the tick boundary and "
-    "stales the old handle"_test = [] {
+    boost::ut::tag("slow") /
+        "mod lifecycle wiring/console reload publishes at the tick "
+        "boundary and "
+        "stales the old handle"_test = [] {
         scratch_directory scratch{};
         auto archive{
             pack_mod(scratch, "leaf", manifest_text(leaf_id, "refrain:leaf"))};
@@ -691,8 +694,9 @@ const suite mod_lifecycle_wiring_tests = [] {
         expect(contains(text, "published composition epoch 3")) << text;
     };
 
-    "mod lifecycle wiring/console install adds a leaf mod to the running "
-    "composition"_test = [] {
+    boost::ut::tag("slow") /
+        "mod lifecycle wiring/console install adds a leaf mod to the running "
+        "composition"_test = [] {
         scratch_directory scratch{};
         auto archive{
             pack_mod(scratch, "leaf", manifest_text(leaf_id, "refrain:leaf"))};
@@ -789,8 +793,9 @@ const suite mod_lifecycle_wiring_tests = [] {
         expect(contains(text, "published composition epoch 2")) << text;
     };
 
-    "mod lifecycle wiring/gates off keep the running composition and stage "
-    "nothing"_test = [] {
+    boost::ut::tag("slow") /
+        "mod lifecycle wiring/gates off keep the running composition and stage "
+        "nothing"_test = [] {
         scratch_directory scratch{};
         auto archive{
             pack_mod(scratch, "leaf", manifest_text(leaf_id, "refrain:leaf"))};
@@ -872,8 +877,10 @@ const suite mod_lifecycle_wiring_tests = [] {
         expect(!contains(text, "published composition epoch")) << text;
     };
 
-    "mod lifecycle wiring/restart-required provider refuses reload naming the "
-    "service"_test = [] {
+    boost::ut::tag("slow") /
+        "mod lifecycle wiring/restart-required provider refuses "
+        "reload naming the "
+        "service"_test = [] {
         scratch_directory scratch{};
         auto archive{
             pack_mod(scratch, "core", manifest_text(core_id, "refrain:sim"))};
@@ -937,8 +944,9 @@ const suite mod_lifecycle_wiring_tests = [] {
         expect(!contains(text, "published composition epoch")) << text;
     };
 
-    "mod lifecycle wiring/install names the catalog rule that keeps the "
-    "receipt out of the composition"_test = [] {
+    boost::ut::tag("slow") /
+        "mod lifecycle wiring/install names the catalog rule that keeps the "
+        "receipt out of the composition"_test = [] {
         // The gate is on, but the gamepack pins the composition and auto-scan
         // is off: the receipt is installed for the next start, and the command
         // names why the running composition cannot include it instead of
@@ -1010,8 +1018,10 @@ const suite mod_lifecycle_wiring_tests = [] {
         expect(!contains(text, "published composition epoch")) << text;
     };
 
-    "mod lifecycle wiring/the content store wires the lifecycle when nothing "
-    "was published"_test = [] {
+    boost::ut::tag("slow") /
+        "mod lifecycle wiring/the content store wires the lifecycle "
+        "when nothing "
+        "was published"_test = [] {
         // An embedder (or a test) that builds the run options directly does
         // not go through the composition-root handoff. The content store is
         // then the whole catalog and the gamepack's own auto-scan flag is

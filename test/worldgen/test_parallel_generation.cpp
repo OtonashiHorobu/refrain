@@ -290,7 +290,8 @@ suite<"worldgen/parallel"> parallel_generation_tests = [] {
         expect(blocks == sequential);
     };
 
-    "the scheduler ignores demand order when decorating"_test = [] {
+    boost::ut::tag("slow") /
+        "the scheduler ignores demand order when decorating"_test = [] {
         const auto snapshot = test_support::vanilla_data();
         if (!snapshot.available) {
             return;
@@ -358,7 +359,8 @@ suite<"worldgen/parallel"> parallel_generation_tests = [] {
         }
     };
 
-    "the scheduler ignores demand order with structures enabled"_test = [] {
+    boost::ut::tag("slow") /
+        "the scheduler ignores demand order with structures enabled"_test = [] {
         if (!test_support::vanilla_data().available) {
             return;
         }
@@ -397,7 +399,8 @@ suite<"worldgen/parallel"> parallel_generation_tests = [] {
         }
     };
 
-    "non-interacting decoration passes run concurrently"_test = [] {
+    boost::ut::tag("slow") /
+        "non-interacting decoration passes run concurrently"_test = [] {
         if (!test_support::vanilla_data().available) {
             return;
         }

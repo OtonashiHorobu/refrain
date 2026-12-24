@@ -41,6 +41,7 @@ namespace {
 using boost::ut::expect;
 using boost::ut::suite;
 using namespace boost::ut::literals;
+using boost::ut::operators::operator/;
 
 namespace server = refrain::server;
 namespace session = refrain::session;
@@ -1025,7 +1026,8 @@ suite<"server/chunk-streamer"> chunk_streamer_tests = [] {
 };
 
 suite<"server/chunk-streamer-prefetch"> chunk_streamer_prefetch_tests = [] {
-    "server/chunk stream pre-generates ahead and sends only the accepted viewport"_test =
+    boost::ut::tag("slow") /
+        "server/chunk stream pre-generates ahead and sends only the accepted viewport"_test =
         [] {
             recording_gateway gateway;
             gateway.active = {7};
@@ -1109,70 +1111,77 @@ suite<"server/chunk-streamer-prefetch"> chunk_streamer_prefetch_tests = [] {
             }
         };
 
-    "server/chunk stream stops prefetching when the player reverses"_test = [] {
-        recording_gateway gateway;
-        gateway.active = {8};
-        auto state{std::make_shared<fake_encoder>()};
-        auto streamer{make_streamer(gateway, server::chunk_packet_source{})};
-        streamer.set_encoder(make_encoder(state));
-        std::vector<coordinate> requested{};
-        streamer.set_chunk_requester(
-            [&requested](std::int32_t x, std::int32_t z) {
-                requested.push_back({x, z});
-                return true;
-            });
-        session::chunk_tracker views;
-        static_cast<void>(views.update(8, 0, 0, 1));
-        streamer.tick(views);
-        const auto step{[&views, &streamer](std::int32_t center_x) {
-            std::this_thread::sleep_for(std::chrono::milliseconds{120});
-            static_cast<void>(views.update(8, center_x, 0, 1));
+    boost::ut::tag("slow") /
+        "server/chunk stream stops prefetching when the player reverses"_test =
+        [] {
+            recording_gateway gateway;
+            gateway.active = {8};
+            auto state{std::make_shared<fake_encoder>()};
+            auto streamer{
+                make_streamer(gateway, server::chunk_packet_source{})};
+            streamer.set_encoder(make_encoder(state));
+            std::vector<coordinate> requested{};
+            streamer.set_chunk_requester(
+                [&requested](std::int32_t x, std::int32_t z) {
+                    requested.push_back({x, z});
+                    return true;
+                });
+            session::chunk_tracker views;
+            static_cast<void>(views.update(8, 0, 0, 1));
             streamer.tick(views);
-        }};
-        step(1);
-        step(2);
-        const auto forward_requests{requested.size()};
-        expect(!streamer.prefetch_columns().empty());
+            const auto step{[&views, &streamer](std::int32_t center_x) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{120});
+                static_cast<void>(views.update(8, center_x, 0, 1));
+                streamer.tick(views);
+            }};
+            step(1);
+            step(2);
+            const auto forward_requests{requested.size()};
+            expect(!streamer.prefetch_columns().empty());
 
-        // One accepted change against the heading collapses the band on that
-        // tick: the old direction is not requested again.
-        step(1);
-        expect(streamer.prefetch_columns().empty());
-        const auto after_reverse{requested.size()};
-        streamer.tick(views);
-        streamer.tick(views);
-        expect(requested.size() == after_reverse);
-        expect(forward_requests > 0U);
-    };
-
-    "server/chunk stream keeps a jittering centre from prefetching"_test = [] {
-        recording_gateway gateway;
-        gateway.active = {9};
-        auto state{std::make_shared<fake_encoder>()};
-        auto streamer{make_streamer(gateway, server::chunk_packet_source{})};
-        streamer.set_encoder(make_encoder(state));
-        std::vector<coordinate> requested{};
-        streamer.set_chunk_requester(
-            [&requested](std::int32_t x, std::int32_t z) {
-                requested.push_back({x, z});
-                return true;
-            });
-        session::chunk_tracker views;
-        static_cast<void>(views.update(9, 0, 0, 1));
-        streamer.tick(views);
-        const auto step{[&views, &streamer](std::int32_t center_x) {
-            std::this_thread::sleep_for(std::chrono::milliseconds{120});
-            static_cast<void>(views.update(9, center_x, 0, 1));
+            // One accepted change against the heading collapses the band on
+            // that tick: the old direction is not requested again.
+            step(1);
+            expect(streamer.prefetch_columns().empty());
+            const auto after_reverse{requested.size()};
             streamer.tick(views);
-        }};
-        // A player crossing one border back and forth: every change reverses
-        // the previous one, so the heading never reaches two steps.
-        step(1);
-        step(0);
-        step(1);
-        expect(requested.empty());
-        expect(streamer.prefetch_columns().empty());
-    };
+            streamer.tick(views);
+            expect(requested.size() == after_reverse);
+            expect(forward_requests > 0U);
+        };
+
+    boost::ut::tag("slow") /
+        "server/chunk stream keeps a jittering centre from prefetching"_test =
+        [] {
+            recording_gateway gateway;
+            gateway.active = {9};
+            auto state{std::make_shared<fake_encoder>()};
+            auto streamer{
+                make_streamer(gateway, server::chunk_packet_source{})};
+            streamer.set_encoder(make_encoder(state));
+            std::vector<coordinate> requested{};
+            streamer.set_chunk_requester(
+                [&requested](std::int32_t x, std::int32_t z) {
+                    requested.push_back({x, z});
+                    return true;
+                });
+            session::chunk_tracker views;
+            static_cast<void>(views.update(9, 0, 0, 1));
+            streamer.tick(views);
+            const auto step{[&views, &streamer](std::int32_t center_x) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{120});
+                static_cast<void>(views.update(9, center_x, 0, 1));
+                streamer.tick(views);
+            }};
+            // A player crossing one border back and forth: every change
+            // reverses the previous one, so the heading never reaches two
+            // steps.
+            step(1);
+            step(0);
+            step(1);
+            expect(requested.empty());
+            expect(streamer.prefetch_columns().empty());
+        };
 };
 
 suite<"server/chunk-streamer-cache-revision"> chunk_cache_revision_tests = [] {

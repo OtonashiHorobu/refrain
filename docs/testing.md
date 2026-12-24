@@ -2,7 +2,17 @@
 
 ## Unit tests
 
-The test binary uses Boost.UT and contains every suite in one process:
+The test suite uses Boost.UT. Test sources are compiled once into object
+libraries grouped by directory and balanced by measured wall time. Each group
+becomes a `refrain-tests-<group>` executable registered with CTest, so parallel
+CTest runs groups concurrently:
+
+```bash
+ctest --preset conan-release --output-on-failure --parallel 4
+```
+
+Every group object file also links into the monolithic `refrain-tests` binary,
+which contains every suite in one process:
 
 ```bash
 build/Release/bin/refrain-tests
@@ -19,10 +29,19 @@ build/Release/bin/refrain-tests "storage/refrain.storage.rwf serves self-contain
 build/Release/bin/refrain-tests --help
 ```
 
-CTest runs the same binary:
+Tests that take 250 ms or more carry the `slow` tag. Boost.UT inverts a query
+with `!`, so quote the pattern in interactive shells to skip slow-tagged tests
+for a fast local feedback loop; CTest always runs the full suite:
 
 ```bash
-ctest --preset conan-release --output-on-failure
+build/Release/bin/refrain-tests '!slow'
+```
+
+Set `REFRAIN_TEST_PROFILE=1` to print test names and millisecond durations above
+`REFRAIN_TEST_PROFILE_MS`, which defaults to 50 ms, on stderr:
+
+```bash
+REFRAIN_TEST_PROFILE=1 REFRAIN_TEST_PROFILE_MS=10 build/Release/bin/refrain-tests
 ```
 
 World generation has data-driven cases that read the datapack from
