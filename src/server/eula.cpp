@@ -6,6 +6,7 @@
 
 #include <refrain/core/config.hpp>
 #include <refrain/core/io.hpp>
+#include <refrain/core/text.hpp>
 
 #include <fmt/format.h>
 
@@ -24,15 +25,6 @@ namespace io = refrain::core::io;
 /// Untrusted small documents: an acceptance file is one line, so the read and
 /// line limits stay far below the configuration defaults.
 constexpr std::uint64_t max_eula_bytes = 64ULL * 1024ULL;
-
-[[nodiscard]] auto trim(std::string_view text) noexcept -> std::string_view {
-    const auto first{text.find_first_not_of(" \t\r\n")};
-    if (first == std::string_view::npos) {
-        return {};
-    }
-    const auto last{text.find_last_not_of(" \t\r\n")};
-    return text.substr(first, last - first + 1U);
-}
 
 [[nodiscard]] auto ascii_lower(std::string_view text) -> std::string {
     std::string folded{text};
@@ -77,13 +69,14 @@ constexpr std::uint64_t max_eula_bytes = 64ULL * 1024ULL;
     while (start <= text->size()) {
         const auto end{text->find('\n', start)};
         const auto stop{end == std::string::npos ? text->size() : end};
-        const auto line{
-            trim(std::string_view{*text}.substr(start, stop - start))};
+        const auto line{core::trim_ascii(
+            std::string_view{*text}.substr(start, stop - start))};
         if (!line.empty() && line.front() != '#' && line.front() != '!') {
             const auto separator{line.find_first_of("=:")};
             if (separator != std::string_view::npos &&
-                trim(line.substr(0, separator)) == "eula") {
-                return ascii_lower(trim(line.substr(separator + 1U))) == "true";
+                core::trim_ascii(line.substr(0, separator)) == "eula") {
+                return ascii_lower(core::trim_ascii(
+                           line.substr(separator + 1U))) == "true";
             }
         }
         if (end == std::string::npos) {

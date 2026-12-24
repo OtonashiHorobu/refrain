@@ -6,6 +6,7 @@
 
 #include <refrain/app/content_reload.hpp>
 #include <refrain/core/log.hpp>
+#include <refrain/core/math.hpp>
 #include <refrain/platform/thread.hpp>
 #include <refrain/server/content_reload_inputs.hpp>
 #include <refrain/world/proto_bridge.hpp>
@@ -85,20 +86,12 @@ constexpr std::size_t max_workers{8};
     return {pos.x, pos.z};
 }
 
-/// Floor division, so a negative chunk coordinate lands in the tile that
-/// geometrically contains it.
-[[nodiscard]] constexpr auto floor_div(std::int32_t value, std::int32_t divisor)
-    -> std::int32_t {
-    const auto quotient{value / divisor};
-    return value % divisor != 0 && value < 0 ? quotient - 1 : quotient;
-}
-
 /// Minimum corner of the tile that contains `pos`.
 [[nodiscard]] constexpr auto tile_of(refrain::world::chunk_pos pos,
                                      std::int32_t tile_size)
     -> refrain::world::chunk_pos {
-    return {.x = floor_div(pos.x, tile_size) * tile_size,
-            .z = floor_div(pos.z, tile_size) * tile_size};
+    return {.x = core::floor_div(pos.x, tile_size) * tile_size,
+            .z = core::floor_div(pos.z, tile_size) * tile_size};
 }
 
 /// Chebyshev distance from a chunk to the nearest chunk of the tile whose

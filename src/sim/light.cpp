@@ -4,6 +4,7 @@
 
 #include <refrain/sim/light.hpp>
 
+#include <refrain/core/math.hpp>
 #include <refrain/sim/world.hpp>
 
 #include <algorithm>
@@ -53,17 +54,9 @@ constexpr std::array<direction, 6> directions{{
     {.dx = 0, .dy = 0, .dz = -1},
 }};
 
-[[nodiscard]] constexpr auto floor_div(std::int32_t value,
-                                       std::int32_t divisor) noexcept
-    -> std::int32_t {
-    const auto quotient{value / divisor};
-    return value % divisor != 0 && (value < 0) != (divisor < 0) ? quotient - 1
-                                                                : quotient;
-}
-
 [[nodiscard]] constexpr auto section_coord(std::int32_t block) noexcept
     -> std::int32_t {
-    return floor_div(block, section_edge);
+    return core::floor_div(block, section_edge);
 }
 
 [[nodiscard]] constexpr auto local_coord(std::int32_t block) noexcept

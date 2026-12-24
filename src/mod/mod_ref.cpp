@@ -4,6 +4,8 @@
 
 #include <refrain/mod/mod_ref.hpp>
 
+#include <refrain/core/text.hpp>
+
 #include <algorithm>
 #include <cstddef>
 #include <utility>
@@ -27,16 +29,6 @@ namespace {
 [[nodiscard]] auto is_name_char(char value) noexcept -> bool {
     return (value >= 'a' && value <= 'z') || (value >= '0' && value <= '9') ||
            value == '.' || value == '_' || value == '-';
-}
-
-[[nodiscard]] auto trim(std::string_view text) noexcept -> std::string_view {
-    while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) {
-        text.remove_prefix(1);
-    }
-    while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) {
-        text.remove_suffix(1);
-    }
-    return text;
 }
 
 [[nodiscard]] auto fail(error_code code, std::string message) -> error {
@@ -117,8 +109,8 @@ auto parse_mod_requirement(std::string_view text) -> result<mod_requirement> {
                  fmt::format("mod requirement '{}' contains more than one '@'",
                              text))};
     }
-    const auto id{trim(text.substr(0, at))};
-    const auto range_text{trim(text.substr(at + 1))};
+    const auto id{core::trim_ascii(text.substr(0, at), " \t")};
+    const auto range_text{core::trim_ascii(text.substr(at + 1), " \t")};
     if (!is_valid_mod_id(id)) {
         return std::unexpected{fail(
             error_code::invalid_argument,

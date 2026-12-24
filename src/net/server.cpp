@@ -81,22 +81,6 @@ constexpr std::uint32_t initial_teleport_id{1U};
     return location;
 }
 
-[[nodiscard]] auto random_uuid() -> result<uuid> {
-    uuid value{};
-    if (auto filled{
-            random_bytes(std::as_writable_bytes(std::span{value.bytes}))};
-        !filled) {
-        return std::unexpected{std::move(filled.error())};
-    }
-    // Version 4 (random) and RFC 4122 variant, so the value is a valid UUID
-    // that client libraries accept as a session identifier.
-    value.bytes[6] =
-        static_cast<std::uint8_t>((value.bytes[6] & 0x0FU) | 0x40U);
-    value.bytes[8] =
-        static_cast<std::uint8_t>((value.bytes[8] & 0x3FU) | 0x80U);
-    return value;
-}
-
 [[nodiscard]] auto valid_name(std::string_view name) noexcept -> bool {
     if (name.size() < 3 || name.size() > 16) {
         return false;
@@ -140,22 +124,6 @@ inline constexpr std::size_t serverbound_custom_payload_limit{32'767U};
     out.write_varint(static_cast<std::uint32_t>(name.size()));
     out.write_bytes(std::as_bytes(std::span{name}));
     return bytes;
-}
-
-/// Encode one generated packet with its wire id in front. The body is what the
-/// frame encoder consumes; keep this the only place that knows packet bodies
-/// start with a VarInt id.
-template <typename Packet>
-[[nodiscard]] auto encode_packet(std::uint16_t packet_id, const Packet &packet,
-                                 auto (*encode)(writer &, const Packet &))
-    -> result<std::vector<std::byte>> {
-    std::vector<std::byte> body;
-    writer out{body};
-    out.write_varint(packet_id);
-    if (auto written = encode(out, packet); !written) {
-        return std::unexpected{std::move(written.error())};
-    }
-    return body;
 }
 
 } // namespace

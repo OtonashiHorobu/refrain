@@ -4,6 +4,8 @@
 
 #include <refrain/world/model.hpp>
 
+#include <refrain/core/text.hpp>
+
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 
@@ -39,16 +41,6 @@ fail(error_code code, std::string message,
     return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') ||
            (value >= '0' && value <= '9') || value == '_' || value == '-' ||
            value == '.' || value == '+';
-}
-
-[[nodiscard]] auto trim(std::string_view text) noexcept -> std::string_view {
-    while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) {
-        text.remove_prefix(1);
-    }
-    while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) {
-        text.remove_suffix(1);
-    }
-    return text;
 }
 
 [[nodiscard]] auto validate_identifier(std::string_view text,
@@ -317,7 +309,7 @@ auto parse_block_state_key(std::string_view text) -> result<block_state_key> {
                                 text));
     }
     const auto inside{text.substr(open + 1, text.size() - open - 2)};
-    if (trim(inside).empty()) {
+    if (core::trim_ascii(inside, " \t").empty()) {
         return fail(error_code::parse_error,
                     fmt::format("block state '{}' has an empty property "
                                 "list",
@@ -325,8 +317,8 @@ auto parse_block_state_key(std::string_view text) -> result<block_state_key> {
     }
     std::set<std::string, std::less<>> seen;
     for (const auto part : std::views::split(inside, ',')) {
-        const std::string_view item{
-            trim(std::string_view{part.begin(), part.end()})};
+        const std::string_view item{core::trim_ascii(
+            std::string_view{part.begin(), part.end()}, " \t")};
         const auto equals{item.find('=')};
         if (equals == std::string_view::npos) {
             return fail(error_code::parse_error,
@@ -334,8 +326,8 @@ auto parse_block_state_key(std::string_view text) -> result<block_state_key> {
                                     "no '='",
                                     text, item));
         }
-        const auto property{trim(item.substr(0, equals))};
-        const auto value{trim(item.substr(equals + 1))};
+        const auto property{core::trim_ascii(item.substr(0, equals), " \t")};
+        const auto value{core::trim_ascii(item.substr(equals + 1), " \t")};
         if (auto status{validate_property(property, "property name", text)};
             !status) {
             return std::unexpected{std::move(status.error())};

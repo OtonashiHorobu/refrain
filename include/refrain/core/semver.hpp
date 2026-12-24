@@ -5,6 +5,7 @@
 #pragma once
 
 #include <refrain/core/error.hpp>
+#include <refrain/core/text.hpp>
 
 #include <algorithm>
 #include <array>
@@ -117,13 +118,7 @@ inline constexpr std::uint32_t k_max_component_value{
 
 [[nodiscard]] inline auto trim(std::string_view text) noexcept
     -> std::string_view {
-    while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) {
-        text.remove_prefix(1);
-    }
-    while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) {
-        text.remove_suffix(1);
-    }
-    return text;
+    return trim_ascii(text, " \t");
 }
 
 /// Numeric component with SemVer's "no leading zeros" rule.

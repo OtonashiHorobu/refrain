@@ -8,6 +8,7 @@
 #include <refrain/core/bytes.hpp>
 #include <refrain/core/hex.hpp>
 #include <refrain/core/io.hpp>
+#include <refrain/data/path.hpp>
 #include <refrain/platform/mmap.hpp>
 
 #include <algorithm>
@@ -87,16 +88,6 @@ constexpr std::uint64_t segment_mmap_threshold_bytes{1024U * 1024U};
             static_cast<char8_t>(static_cast<unsigned char>(character)));
     }
     return std::filesystem::path{text};
-}
-
-[[nodiscard]] auto join_path(std::string_view base, std::string_view child)
-    -> std::string {
-    std::string joined{base};
-    if (joined.empty() || joined.back() != '/') {
-        joined.push_back('/');
-    }
-    joined.append(child);
-    return joined;
 }
 
 constexpr auto write_u16 = core::bytes::write_le<std::uint16_t>;

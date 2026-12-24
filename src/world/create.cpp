@@ -6,6 +6,7 @@
 
 #include <refrain/core/io.hpp>
 #include <refrain/data/nbt.hpp>
+#include <refrain/data/path.hpp>
 #include <refrain/world/anvil.hpp>
 #include <refrain/world/rwf.hpp>
 #include <refrain/world/store.hpp>
@@ -19,11 +20,6 @@ namespace refrain::world {
 namespace {
 
 constexpr std::int32_t initial_spawn_y = 64;
-
-[[nodiscard]] auto join_path(std::string_view root, std::string_view leaf)
-    -> std::string {
-    return fmt::format("{}/{}", root, leaf);
-}
 
 void set_child(data::nbt::value &parent, std::string key,
                data::nbt::value child) {
@@ -82,7 +78,7 @@ auto create_world(std::string_view root, std::int64_t seed,
             make_error(error_code::invalid_argument, "world path is empty")};
     }
     const std::string base{root};
-    if (core::io::exists(join_path(base, "meta.rfw"))) {
+    if (core::io::exists(data::join_path(base, "meta.rfw"))) {
         return std::unexpected{
             make_error(error_code::already_exists,
                        fmt::format("world '{}' already exists", base))};
@@ -90,8 +86,8 @@ auto create_world(std::string_view root, std::int64_t seed,
     for (const auto *directory : {"", "dimensions/minecraft/overworld/regions",
                                   "dimensions/minecraft/overworld/blobs",
                                   "objects", "global/data/minecraft"}) {
-        const auto path{directory[0] == '\0' ? base
-                                             : join_path(base, directory)};
+        const auto path{
+            directory[0] == '\0' ? base : data::join_path(base, directory)};
         if (auto created{core::io::create_directories(path)}; !created) {
             return created;
         }
@@ -105,8 +101,8 @@ auto create_world(std::string_view root, std::int64_t seed,
     }
     // `meta.rfw` is an RWF record file, not raw NBT: the store reads it back
     // through the same record reader as every other metadata payload.
-    if (auto written{
-            rwf::write_record_file(join_path(base, "meta.rfw"), *meta_bytes)};
+    if (auto written{rwf::write_record_file(data::join_path(base, "meta.rfw"),
+                                            *meta_bytes)};
         !written) {
         return written;
     }
