@@ -14,6 +14,7 @@
 #include <refrain/contracts/services/mod_loader_abi.h>
 #include <refrain/core/config.hpp>
 #include <refrain/core/io.hpp>
+#include <refrain/core/log.hpp>
 #include <refrain/data/builtin_image.hpp>
 #include <refrain/data/content_store.hpp>
 #include <refrain/host/core_api.hpp>
@@ -34,6 +35,8 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
@@ -1199,6 +1202,43 @@ const suite mod_lifecycle_native_tests = [] {
         }
         expect(host.epoch() == 2U);
     };
+
+    "mod_lifecycle/a throwing shutdown hook emits a bounded diagnostic"_test =
+        [] {
+            refrain::log::shutdown();
+            const refrain::test_support::scratch_directory logs{};
+            const auto log_path{logs.path() / "mod-shutdown.log"};
+            refrain::log::config cfg{};
+            cfg.console_level = refrain::log::level::off;
+            cfg.file_path = log_path.string();
+            cfg.file_level = refrain::log::level::error;
+            expect(static_cast<bool>(refrain::log::init(cfg)));
+
+            native_fixture fixture{};
+            expect(boot_native(fixture)) << "native fixture must install";
+            if (!fixture.plan.load_order.empty()) {
+                static_cast<void>(refrain::platform::set_environment_variable(
+                    "REFRAIN_TEST_EXTERNAL_MOD_THROW_UNLOAD", "1"));
+                {
+                    mod::static_mod_registry registry{};
+                    mod::host host{registry};
+                    refrain::app::host_context context{host};
+                    expect(register_host_core(host, context));
+                    auto loaded{
+                        host.load(fixture.plan, std::span<const std::byte>{})};
+                    expect(static_cast<bool>(loaded));
+                }
+                static_cast<void>(refrain::platform::unset_environment_variable(
+                    "REFRAIN_TEST_EXTERNAL_MOD_THROW_UNLOAD"));
+            }
+            refrain::log::shutdown();
+
+            std::ifstream input{log_path};
+            const std::string text{std::istreambuf_iterator<char>{input}, {}};
+            expect(text.find("[mod]: contained an unexpected exception in mod "
+                             "shutdown hook") != std::string::npos)
+                << text;
+        };
 };
 
 } // namespace

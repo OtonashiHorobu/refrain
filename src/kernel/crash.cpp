@@ -119,6 +119,9 @@ template <typename Fn>
     try {
         return std::forward<Fn>(fn)();
     } catch (...) {
+        // cleanup-only: crash diagnostics may allocate from a signal-adjacent
+        // path where logging is unsafe; return an empty string as the
+        // documented sentinel so the reporter keeps running.
         return {};
     }
 }

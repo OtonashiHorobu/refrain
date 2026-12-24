@@ -13,9 +13,11 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -53,6 +55,20 @@ void event_callback(void *userdata, void *payload, std::uint64_t size) {
 
 void throwing_event_callback(void *, void *, std::uint64_t) {
     throw std::runtime_error{"event callback failure"};
+}
+
+struct in_flight_state {
+    std::atomic<bool> started{false};
+    std::atomic<bool> release{false};
+};
+
+void blocking_throwing_job_callback(void *userdata) {
+    auto *state{static_cast<in_flight_state *>(userdata)};
+    state->started.store(true, std::memory_order_release);
+    while (!state->release.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+    throw std::runtime_error{"late job callback failure"};
 }
 
 const suite host_kernel_tests = [] {
@@ -159,6 +175,35 @@ const suite host_kernel_tests = [] {
             expect(sink.calls.load() == 1);
             expect(context.contained_exceptions() == 1);
         };
+
+    "host/kernel destroying context joins an in-flight throwing job"_test = [] {
+        in_flight_state state{};
+        std::thread releaser{};
+        {
+            mod::host owner{};
+            app::host_context context{owner};
+            const auto api{host::make_kernel_provider(context)};
+            const auto job{
+                api.job_submit(1, &blocking_throwing_job_callback, &state)};
+            expect(job.has_value());
+            // Wait until the worker is inside the callback: shutdown() drops
+            // tasks that are still queued, so only an in-flight job exercises
+            // the destruction-order guarantee.
+            const auto deadline{std::chrono::steady_clock::now() +
+                                std::chrono::seconds{2}};
+            while (!state.started.load(std::memory_order_acquire) &&
+                   std::chrono::steady_clock::now() < deadline) {
+                std::this_thread::yield();
+            }
+            expect(state.started.load(std::memory_order_acquire));
+            releaser = std::thread{[&] {
+                std::this_thread::sleep_for(std::chrono::milliseconds{5});
+                state.release.store(true, std::memory_order_release);
+            }};
+        }
+        releaser.join();
+        expect(state.started.load(std::memory_order_acquire));
+    };
 };
 
 } // namespace

@@ -44,12 +44,14 @@
 #include <boost/ut.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -2228,6 +2230,55 @@ const refrain_services_storage_vtable recording_storage_vtable{
             expect(console->connection == sim::synthetic_connection);
         }
         port->close();
+    };
+
+    "world_port/applied block changes survive a throwing listener"_test = [] {
+        refrain::log::shutdown();
+        test_support::scratch_directory directory{};
+        const auto log_path{directory.path() / "world-port.log"};
+        refrain::log::config cfg{};
+        cfg.console_level = refrain::log::level::off;
+        cfg.file_path = log_path.string();
+        cfg.file_level = refrain::log::level::error;
+        expect(static_cast<bool>(refrain::log::init(cfg)));
+
+        auto opened{open_flat_world(directory.path() / "world")};
+        expect(opened.has_value());
+        if (!opened) {
+            refrain::log::shutdown();
+            return;
+        }
+        auto port{server::make_borrowed_world_port(*opened)};
+        expect(port != nullptr);
+        if (!port) {
+            refrain::log::shutdown();
+            return;
+        }
+        (void)port->events()->subscribe<refrain::services::sim::block_changed>(
+            [](const refrain::services::sim::block_changed &) {
+                throw std::runtime_error{"listener failure"};
+            });
+        const sim::block_pos stone_pos{0, 2, 0};
+        const std::array<sim::block_change, 1> changes{{
+            {.pos = stone_pos,
+             .old_state = port->block_at(stone_pos),
+             .new_state = sim::air_block},
+        }};
+        const auto applied{port->set_blocks(changes)};
+        expect(applied.has_value());
+        if (applied) {
+            expect(*applied == 1U);
+        }
+        expect(port->block_at(stone_pos) == sim::air_block);
+        refrain::log::shutdown();
+
+        const auto text{read_text(log_path)};
+        expect(text.find("listener 1 threw while handling event type") !=
+               std::string::npos)
+            << text;
+        expect(count_occurrences(text, "contained an unexpected exception") ==
+               0U)
+            << text;
     };
 };
 

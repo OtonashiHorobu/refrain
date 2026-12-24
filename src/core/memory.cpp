@@ -145,6 +145,8 @@ constexpr auto default_alignment{alignof(std::max_align_t)};
     try {
         return upstream.allocate(bytes, alignment);
     } catch (...) {
+        // boundary: the exception-free memory_resource::allocate contract
+        // signals failure with nullptr, so contain upstream exceptions here.
         return nullptr;
     }
 }

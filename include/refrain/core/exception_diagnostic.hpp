@@ -16,8 +16,8 @@ namespace refrain::core {
 /// Bounded diagnostic for unexpected exceptions contained at an internal
 /// boundary. Every occurrence is counted; the first and every `report_every`-th
 /// occurrence emit one log line, so a hot failure path stays visible without
-/// flooding the log. The counter and the stack-formatted message do not affect
-/// simulation state, output contracts or determinism.
+/// flooding the log. The atomic counter and stack-formatted message add no
+/// state to the simulation and do not change output contracts or determinism.
 class exception_diagnostic {
   public:
     explicit constexpr exception_diagnostic(
@@ -27,14 +27,23 @@ class exception_diagnostic {
 
     void record() const noexcept {
         const auto count{count_.fetch_add(1, std::memory_order_relaxed) + 1};
-        if (count != 1 && (report_every_ == 0 || count % report_every_ != 0)) {
+        // Logging may be initialized after the first contained exception;
+        // report the first observable failure, then every `report_every`-th
+        // occurrence, so early failures are not lost before sinks exist.
+        if (!log::enabled(log::level::error)) {
             return;
         }
-        // Format into a bounded stack buffer: this runs on exception paths
-        // that must never allocate or propagate another exception.
+        const auto first_visible{
+            !reported_first_.exchange(true, std::memory_order_relaxed)};
+        if (!first_visible &&
+            (report_every_ == 0 || count % report_every_ != 0)) {
+            return;
+        }
+        // Format into a bounded stack buffer to avoid adding formatting
+        // allocations to the exception path; log::write owns sink delivery.
         char buffer[128]{};
         const auto written{
-            count == 1
+            first_visible
                 ? fmt::format_to_n(buffer, sizeof(buffer) - 1,
                                    "contained an unexpected exception in {}",
                                    object_)
@@ -54,6 +63,7 @@ class exception_diagnostic {
     std::string_view object_;
     std::size_t report_every_;
     mutable std::atomic<std::uint64_t> count_{0};
+    mutable std::atomic<bool> reported_first_{false};
 };
 
 } // namespace refrain::core

@@ -553,21 +553,42 @@ auto host_context::job_submit(std::uint32_t priority,
         static_cast<void>(jobs_->submit(
             static_cast<refrain::core::jobs::priority>(priority),
             [state, callback, userdata, exceptions] {
+                // The promise is the only channel back to job_wait and through
+                // it to the C ABI, so the outer barrier always fulfils it even
+                // if constructing the error value hits hard OOM.
                 try {
-                    if (!state->cancelled.load(std::memory_order_acquire)) {
-                        callback(userdata);
+                    refrain::status outcome{refrain::status_ok()};
+                    try {
+                        if (!state->cancelled.load(std::memory_order_acquire)) {
+                            callback(userdata);
+                        }
+                    } catch (...) {
+                        // A native callback must not take down the worker;
+                        // convert its failure into a typed job status.
+                        exceptions->fetch_add(1, std::memory_order_relaxed);
+                        g_callback_exceptions.record();
+                        try {
+                            // SSO-sized literal: no allocation on this path.
+                            outcome = std::unexpected{refrain::make_error(
+                                refrain::error_code::unknown, "job threw")};
+                        } catch (...) {
+                            // cleanup-only: hard OOM while storing the error;
+                            // keep the inner barrier from unwinding into jobs.
+                        }
                     }
+                    state->promise.set_value(std::move(outcome));
                 } catch (...) {
-                    // A native callback must not take down the worker; convert
-                    // its failure into a typed job status for job_wait().
-                    exceptions->fetch_add(1, std::memory_order_relaxed);
-                    g_callback_exceptions.record();
-                    state->promise.set_value(std::unexpected{
-                        refrain::make_error(refrain::error_code::unknown,
-                                            "native job callback threw")});
-                    return;
+                    // cleanup-only: the final barrier must never unwind into
+                    // the job worker; try once with an SSO-sized fallback.
+                    try {
+                        state->promise.set_value(
+                            std::unexpected{refrain::make_error(
+                                refrain::error_code::unknown, "job lost")});
+                    } catch (...) {
+                        // cleanup-only: the promise was already satisfied or
+                        // its shared state could not be created.
+                    }
                 }
-                state->promise.set_value(refrain::status_ok());
             }));
     } catch (...) {
         job_states_.erase(handle);
@@ -599,10 +620,20 @@ auto host_context::job_wait(host_kernel::job handle) -> refrain::status {
         }
         state = found->second;
     }
-    state->future.wait();
-    std::scoped_lock lock{kernel_mutex_};
-    job_states_.erase(handle.raw());
-    return state->future.get();
+    try {
+        state->future.wait();
+        const auto outcome{state->future.get()};
+        std::scoped_lock lock{kernel_mutex_};
+        job_states_.erase(handle.raw());
+        return outcome;
+    } catch (...) {
+        // cleanup-only: job_wait is reachable through the C ABI; convert a
+        // broken promise into an SSO-sized typed error value.
+        std::scoped_lock lock{kernel_mutex_};
+        job_states_.erase(handle.raw());
+        return std::unexpected{
+            refrain::make_error(refrain::error_code::unknown, "job lost")};
+    }
 }
 
 auto host_context::event_subscribe(std::uint64_t event_type,

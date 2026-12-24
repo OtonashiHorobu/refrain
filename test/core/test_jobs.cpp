@@ -4,6 +4,10 @@
 
 #include <refrain/core/jobs.hpp>
 
+#include <refrain/core/log.hpp>
+
+#include "support/scratch_directory.hpp"
+
 #include <boost/ut.hpp>
 
 #include <atomic>
@@ -11,9 +15,13 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
 #include <future>
+#include <iterator>
 #include <mutex>
+#include <sstream>
 #include <stdexcept>
+#include <string>
 #include <system_error>
 #include <thread>
 #include <vector>
@@ -283,6 +291,36 @@ boost::ut::suite jobs_tests = [] {
         pool.wait_idle();
         expect(after.load(std::memory_order_relaxed));
         expect(pool.stats_snapshot().failed == throwing_total);
+    };
+
+    "jobs/throwing tasks emit a bounded diagnostic line"_test = [] {
+        refrain::log::shutdown();
+        const refrain::test_support::scratch_directory scratch{};
+        const auto log_path{scratch.path() / "jobs.log"};
+        refrain::log::config cfg{};
+        cfg.console_level = refrain::log::level::off;
+        cfg.file_path = log_path.string();
+        cfg.file_level = refrain::log::level::error;
+        expect(static_cast<bool>(refrain::log::init(cfg)));
+
+        executor pool{1};
+        (void)pool.submit([] { throw std::runtime_error{"job failure"}; });
+        (void)pool.submit([] { throw 42; });
+        pool.wait_idle();
+        refrain::log::shutdown();
+
+        expect(pool.stats_snapshot().failed == 2U);
+        std::ifstream input{log_path};
+        std::ostringstream buffer;
+        buffer << input.rdbuf();
+        const auto text{buffer.str()};
+        expect(
+            text.find("[jobs]: contained an unexpected exception in job pool "
+                      "task") != std::string::npos)
+            << text;
+        expect(text.find("contained 2 unexpected exceptions") ==
+               std::string::npos)
+            << text;
     };
 
     // parallel_for from a worker must not deadlock by parking every worker on

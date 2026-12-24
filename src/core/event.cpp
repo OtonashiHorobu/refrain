@@ -218,8 +218,8 @@ void bus::publish_raw(event_type type, const void *event) {
         // One summary line per publish reports the listeners hidden behind
         // the first failure without logging every failing listener on a hot
         // bus.
-        log_event.error("{} listeners threw while handling event type {}",
-                        failed_listeners, type);
+        log_event.error("event type {} had {} failing listeners", type,
+                        failed_listeners);
     }
     finish_publish();
     if (publish_depth_ == 0 && next_id_ != ids_before) {

@@ -475,8 +475,8 @@ void detach_mod_lifecycle(mod_lifecycle &controller) noexcept {
         const std::lock_guard lock{hooks.mutex};
         std::erase(hooks.controllers, &controller);
     } catch (...) {
-        // cleanup-only: detaching must not throw out of a destructor; the
-        // controller list entry has already been erased before unwinding.
+        // cleanup-only: detaching must not throw out of a destructor; a failed
+        // lock acquisition leaves the hook entry for best-effort teardown.
     }
 }
 

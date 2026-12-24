@@ -43,7 +43,9 @@ class host_context final : public refrain::host::context,
                           const refrain::core::config::store *config = nullptr);
 
     /// Number of unexpected exceptions thrown by native callbacks and
-    /// contained at the host boundary. Diagnostic only.
+    /// contained at this context's job and event boundaries. Clock callbacks
+    /// go through the core ABI adapter, which accounts them separately.
+    /// Declared before `jobs_` so worker threads join before it is destroyed.
     [[nodiscard]] auto contained_exceptions() const noexcept -> std::uint64_t;
 
     host_context(const host_context &) = delete;
@@ -161,13 +163,13 @@ class host_context final : public refrain::host::context,
         refrain::host::kernel::event_callback callback{nullptr};
         void *userdata{nullptr};
     };
+    std::atomic<std::uint64_t> contained_exceptions_{0};
     std::unique_ptr<refrain::core::jobs::executor> jobs_{};
     std::mutex kernel_mutex_{};
     std::map<std::uint64_t, std::shared_ptr<job_state>> job_states_{};
     std::uint64_t next_job_{1};
     std::map<std::uint64_t, event_state> events_{};
     std::uint64_t next_subscription_{1};
-    std::atomic<std::uint64_t> contained_exceptions_{0};
 };
 
 } // namespace refrain::app

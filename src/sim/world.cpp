@@ -38,8 +38,6 @@ namespace {
 namespace world_ns = ::refrain::world;
 
 constexpr log::logger log_sim{"sim"};
-constexpr core::exception_diagnostic g_event_exceptions{log_sim,
-                                                        "world event listener"};
 constexpr core::exception_diagnostic g_timer_exceptions{log_sim,
                                                         "world timer callback"};
 
@@ -618,10 +616,9 @@ auto world::set_blocks(std::span<const block_change> changes)
             block_batch_event event{.changes = applied};
             events_->publish(event);
         } catch (...) {
-            // A listener failure must not roll back applied block changes;
-            // record it with a bounded diagnostic instead.
+            // The event bus already logged the failing listener and rethrew;
+            // count the contained failure without logging it a second time.
             ++contained_exceptions_;
-            g_event_exceptions.record();
         }
     }
     return applied.size();
@@ -1346,10 +1343,9 @@ void world::tick() {
         tick_event event{.tick = tick_};
         events_->publish(event);
     } catch (...) {
-        // The listener failed; the tick itself completed and records the
-        // failure with a bounded diagnostic.
+        // The event bus already logged the failing listener and rethrew; count
+        // the contained failure and let the tick complete without double logs.
         ++contained_exceptions_;
-        g_event_exceptions.record();
     }
     // Timers due at or before this tick run in (due, id) order. A timer that
     // schedules another zero-delay timer is picked up by the same loop; the

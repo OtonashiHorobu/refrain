@@ -278,8 +278,7 @@ boost::ut::suite event_suite = [] {
         std::ostringstream buffer;
         buffer << input.rdbuf();
         const auto text{buffer.str()};
-        expect(text.find("2 listeners threw while handling event type") !=
-               std::string::npos)
+        expect(text.find(" had 2 failing listeners") != std::string::npos)
             << text;
         fs::remove_all(directory);
     };
