@@ -5,14 +5,15 @@
 #include <refrain/net/download.hpp>
 
 #include <refrain/core/version.hpp>
+#include <refrain/net/curl_client.hpp>
 
 #include <fmt/format.h>
 
 #if REFRAIN_WITH_CURL && REFRAIN_WITH_OPENSSL
-#include <curl/curl.h>
 #include <openssl/evp.h>
 #endif
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -158,151 +159,42 @@ class text_sink final : public download_sink {
 };
 
 [[nodiscard]] auto curl_ready() noexcept -> bool {
-    static std::once_flag flag;
-    static bool ready{false};
-    std::call_once(flag, [] {
-        ready = curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
-    });
-    return ready;
+    return detail::curl_ready();
 }
 
-[[nodiscard]] auto ssl_failure(CURLcode code) noexcept -> bool {
-    switch (code) {
-    case CURLE_SSL_CONNECT_ERROR:
-    case CURLE_SSL_ENGINE_NOTFOUND:
-    case CURLE_SSL_ENGINE_SETFAILED:
-    case CURLE_SSL_CERTPROBLEM:
-    case CURLE_SSL_CIPHER:
-    case CURLE_PEER_FAILED_VERIFICATION:
-    case CURLE_USE_SSL_FAILED:
-    case CURLE_SSL_ENGINE_INITFAILED:
-    case CURLE_SSL_CACERT_BADFILE:
-    case CURLE_SSL_SHUTDOWN_FAILED:
-    case CURLE_SSL_CRL_BADFILE:
-    case CURLE_SSL_ISSUER_ERROR:
-    case CURLE_SSL_PINNEDPUBKEYNOTMATCH:
-    case CURLE_SSL_INVALIDCERTSTATUS:
-    case CURLE_SSL_CLIENTCERT:
-        return true;
-    default:
-        return false;
-    }
-}
-
-[[nodiscard]] auto curl_error(CURLcode code, std::string_view url) -> error {
-    const char *text{curl_easy_strerror(code)};
-    const std::string_view detail{text != nullptr ? text : "libcurl error"};
-    const auto message{fmt::format("download of {} failed: {}", url, detail)};
-    if (code == CURLE_OPERATION_TIMEDOUT) {
+[[nodiscard]] auto curl_error(int code, std::string_view url) -> error {
+    const auto message{fmt::format("download of {} failed: {}", url,
+                                   detail::curl_error_text(code))};
+    if (detail::curl_is_timeout(code)) {
         return make_error(error_code::timeout, message);
     }
-    if (ssl_failure(code)) {
+    if (detail::curl_is_tls_error(code)) {
         return make_error(error_code::permission_denied, message);
     }
     return make_error(error_code::io_error, message);
 }
 
-struct curl_handle_deleter {
-    void operator()(CURL *handle) const noexcept {
-        if (handle != nullptr) {
-            curl_easy_cleanup(handle);
-        }
-    }
-};
-
-struct curl_list_deleter {
-    void operator()(curl_slist *list) const noexcept {
-        if (list != nullptr) {
-            curl_slist_free_all(list);
-        }
-    }
-};
-
-using curl_handle = std::unique_ptr<CURL, curl_handle_deleter>;
-using curl_list = std::unique_ptr<curl_slist, curl_list_deleter>;
-
 [[nodiscard]] auto validate_url(std::string_view url) -> status {
-    if (!url.starts_with("https://")) {
-        return std::unexpected{invalid_request(
-            fmt::format("download url '{}' must use https", url))};
-    }
-    return {};
+    return detail::validate_https_url(url);
 }
 
 [[nodiscard]] auto validate_timeout(std::chrono::milliseconds timeout)
     -> status {
-    if (timeout.count() < 1 || timeout.count() > 3'600'000) {
-        return std::unexpected{
-            invalid_request("download timeout must be 1..3600000 ms")};
-    }
-    return {};
+    return detail::validate_curl_timeout(timeout, 3'600'000L);
 }
 
-/// Shared curl setup for both transfer shapes: HTTPS only, TLS verification,
-/// bounded redirects, no progress UI, total deadline.
-///
-/// `curl`, `url` and `headers` stay alive until after `curl_easy_perform()`;
-/// the caller owns them and all outlive the call. libcurl keeps pointers into
-/// the header list for the duration of the transfer.
-[[nodiscard]] auto configure_handle(CURL *curl, const std::string &url,
-                                    std::chrono::milliseconds timeout,
-                                    transfer_state &state, curl_list &headers)
-    -> status {
-    const auto set = [curl](CURLoption option, auto value) {
-        return curl_easy_setopt(curl, option, value) == CURLE_OK;
-    };
-    const std::vector<std::string> header_lines{
+[[nodiscard]] auto make_request_headers() -> result<detail::curl_header_list> {
+    detail::curl_header_list headers;
+    const std::array<std::string, 2> lines{
         "Accept: application/json",
         fmt::format("User-Agent: Refrain/{}",
                     refrain::version::release_version)};
-    curl_slist *header_list{nullptr};
-    for (const auto &header : header_lines) {
-        curl_slist *updated{curl_slist_append(header_list, header.c_str())};
-        if (updated == nullptr) {
-            curl_slist_free_all(header_list);
-            return std::unexpected{
-                transfer_failure("could not allocate the request headers")};
+    for (const auto &line : lines) {
+        if (auto appended = headers.append(line); !appended) {
+            return std::unexpected{transfer_failure(appended.error().message)};
         }
-        header_list = updated;
     }
-    headers.reset(header_list);
-
-    const auto timeout_ms{static_cast<long>(timeout.count())};
-    const bool configured{
-        set(CURLOPT_URL, url.c_str()) && set(CURLOPT_NOSIGNAL, 1L) &&
-        set(CURLOPT_FOLLOWLOCATION, 1L) && set(CURLOPT_MAXREDIRS, 5L) &&
-        set(CURLOPT_SSL_VERIFYPEER, 1L) && set(CURLOPT_SSL_VERIFYHOST, 2L) &&
-        set(CURLOPT_PROTOCOLS_STR, "https") &&
-        set(CURLOPT_REDIR_PROTOCOLS_STR, "https") &&
-        set(CURLOPT_TIMEOUT_MS, timeout_ms) &&
-        set(CURLOPT_CONNECTTIMEOUT_MS, timeout_ms) &&
-        set(CURLOPT_WRITEFUNCTION, &write_body) &&
-        set(CURLOPT_WRITEDATA, &state) &&
-        set(CURLOPT_HTTPHEADER, headers.get()) && set(CURLOPT_HTTPGET, 1L)};
-    if (!configured) {
-        return std::unexpected{
-            transfer_failure("could not configure the download request")};
-    }
-    return {};
-}
-
-/// Perform one request and map its status/transport result to our error model.
-[[nodiscard]] auto perform(CURL *curl, std::string_view url,
-                           transfer_state &state) -> result<long> {
-    const CURLcode performed{curl_easy_perform(curl)};
-    if (state.failed) {
-        return std::unexpected{std::move(state.failure)};
-    }
-    if (performed != CURLE_OK) {
-        return std::unexpected{curl_error(performed, url)};
-    }
-    long status{0};
-    if (curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status) != CURLE_OK ||
-        status <= 0 || status > 999) {
-        return std::unexpected{transfer_failure(
-            fmt::format("download of {} returned no HTTP status", url))};
-    }
-    return status;
+    return headers;
 }
 
 class curl_download_transport final : public download_transport {
@@ -325,10 +217,9 @@ class curl_download_transport final : public download_transport {
                 invalid_request("download document limit must be positive")};
         }
         const std::string url_text{url};
-        curl_handle handle{curl_easy_init()};
+        auto handle{detail::make_curl_handle()};
         if (!handle) {
-            return std::unexpected{
-                transfer_failure("could not allocate a libcurl handle")};
+            return std::unexpected{transfer_failure(handle.error().message)};
         }
         text_sink sink{max_bytes};
         transfer_state state{
@@ -337,15 +228,32 @@ class curl_download_transport final : public download_transport {
             return std::unexpected{
                 transfer_failure("could not allocate the SHA-1 state")};
         }
-        curl_list headers{};
-        if (auto configured{configure_handle(handle.get(), url_text, timeout,
-                                             state, headers)};
-            !configured) {
-            return std::unexpected{configured.error()};
+        auto headers{make_request_headers()};
+        if (!headers) {
+            return std::unexpected{std::move(headers.error())};
         }
-        auto status{perform(handle.get(), url_text, state)};
+        const detail::curl_request_setup setup{.url = url_text,
+                                               .timeout = timeout,
+                                               .max_redirects = 5,
+                                               .write = &write_body,
+                                               .write_userdata = &state,
+                                               .headers = &*headers};
+        if (auto configured{detail::configure_curl_handle(*handle, setup)};
+            !configured) {
+            return std::unexpected{
+                transfer_failure(configured.error().message)};
+        }
+        const int performed{detail::curl_perform(*handle)};
+        if (state.failed) {
+            return std::unexpected{std::move(state.failure)};
+        }
+        if (performed != 0) {
+            return std::unexpected{curl_error(performed, url_text)};
+        }
+        auto status{detail::curl_response_status(*handle)};
         if (!status) {
-            return std::unexpected{status.error()};
+            return std::unexpected{transfer_failure(fmt::format(
+                "download of {} returned no HTTP status", url_text))};
         }
         if (*status < 200 || *status > 299) {
             return std::unexpected{transfer_failure(fmt::format(
@@ -371,25 +279,41 @@ class curl_download_transport final : public download_transport {
             return std::unexpected{
                 invalid_request("download body limit must be positive")};
         }
-        curl_handle handle{curl_easy_init()};
+        auto handle{detail::make_curl_handle()};
         if (!handle) {
-            return std::unexpected{
-                transfer_failure("could not allocate a libcurl handle")};
+            return std::unexpected{transfer_failure(handle.error().message)};
         }
         transfer_state state{.sink = &sink, .max_bytes = request.max_bytes};
         if (!state.hasher.ready()) {
             return std::unexpected{
                 transfer_failure("could not allocate the SHA-1 state")};
         }
-        curl_list headers{};
-        if (auto configured{configure_handle(handle.get(), request.url,
-                                             request.timeout, state, headers)};
-            !configured) {
-            return std::unexpected{configured.error()};
+        auto headers{make_request_headers()};
+        if (!headers) {
+            return std::unexpected{std::move(headers.error())};
         }
-        auto status{perform(handle.get(), request.url, state)};
+        const detail::curl_request_setup setup{.url = request.url,
+                                               .timeout = request.timeout,
+                                               .max_redirects = 5,
+                                               .write = &write_body,
+                                               .write_userdata = &state,
+                                               .headers = &*headers};
+        if (auto configured{detail::configure_curl_handle(*handle, setup)};
+            !configured) {
+            return std::unexpected{
+                transfer_failure(configured.error().message)};
+        }
+        const int performed{detail::curl_perform(*handle)};
+        if (state.failed) {
+            return std::unexpected{std::move(state.failure)};
+        }
+        if (performed != 0) {
+            return std::unexpected{curl_error(performed, request.url)};
+        }
+        auto status{detail::curl_response_status(*handle)};
         if (!status) {
-            return std::unexpected{status.error()};
+            return std::unexpected{transfer_failure(fmt::format(
+                "download of {} returned no HTTP status", request.url))};
         }
         if (*status < 200 || *status > 299) {
             return std::unexpected{transfer_failure(fmt::format(

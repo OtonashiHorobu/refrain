@@ -20,6 +20,7 @@
 
 #include <refrain/data/json.hpp>
 #include <refrain/net/crypto.hpp>
+#include <refrain/net/curl_client.hpp>
 
 #include <fmt/format.h>
 
@@ -31,22 +32,12 @@
 #include <cstring>
 #include <limits>
 #include <memory>
-#include <mutex>
-#include <new>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
-
-#ifndef REFRAIN_WITH_CURL
-#define REFRAIN_WITH_CURL 0
-#endif
-
-#if REFRAIN_WITH_CURL
-#include <curl/curl.h>
-#endif
 
 namespace refrain::net {
 
@@ -463,25 +454,6 @@ auto auth_service::has_joined(std::string_view name,
 
 namespace {
 
-struct curl_handle_deleter {
-    void operator()(CURL *handle) const noexcept {
-        if (handle != nullptr) {
-            curl_easy_cleanup(handle);
-        }
-    }
-};
-
-struct curl_list_deleter {
-    void operator()(curl_slist *list) const noexcept {
-        if (list != nullptr) {
-            curl_slist_free_all(list);
-        }
-    }
-};
-
-using curl_handle = std::unique_ptr<CURL, curl_handle_deleter>;
-using curl_list = std::unique_ptr<curl_slist, curl_list_deleter>;
-
 struct response_sink {
     std::string body;
     bool overflow{false};
@@ -504,160 +476,76 @@ struct response_sink {
     return length;
 }
 
-[[nodiscard]] auto curl_ready() noexcept -> bool {
-    static std::once_flag flag;
-    static bool ready{false};
-    std::call_once(flag, [] {
-        ready = curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
-    });
-    return ready;
+[[nodiscard]] auto curl_error(int code) -> error {
+    const auto text{detail::curl_error_text(code)};
+    if (detail::curl_is_timeout(code)) {
+        return make_auth_error(auth_error::timeout, text);
+    }
+    if (detail::curl_is_tls_error(code)) {
+        return make_auth_error(auth_error::tls_failure, text);
+    }
+    return make_auth_error(auth_error::transport_failure, text);
 }
 
-[[nodiscard]] auto ssl_failure(CURLcode code) noexcept -> bool {
-    switch (code) {
-    case CURLE_SSL_CONNECT_ERROR:
-    case CURLE_SSL_ENGINE_NOTFOUND:
-    case CURLE_SSL_ENGINE_SETFAILED:
-    case CURLE_SSL_CERTPROBLEM:
-    case CURLE_SSL_CIPHER:
-    case CURLE_PEER_FAILED_VERIFICATION:
-    case CURLE_USE_SSL_FAILED:
-    case CURLE_SSL_ENGINE_INITFAILED:
-    case CURLE_SSL_CACERT_BADFILE:
-    case CURLE_SSL_SHUTDOWN_FAILED:
-    case CURLE_SSL_CRL_BADFILE:
-    case CURLE_SSL_ISSUER_ERROR:
-    case CURLE_SSL_PINNEDPUBKEYNOTMATCH:
-    case CURLE_SSL_INVALIDCERTSTATUS:
-    case CURLE_SSL_CLIENTCERT:
-        return true;
-    default:
-        return false;
-    }
-}
-
-[[nodiscard]] auto curl_error(CURLcode code) -> error {
-    const char *text{curl_easy_strerror(code)};
-    const std::string_view detail{text != nullptr ? text : "libcurl error"};
-    if (code == CURLE_OPERATION_TIMEDOUT) {
-        return make_auth_error(auth_error::timeout, detail);
-    }
-    if (ssl_failure(code)) {
-        return make_auth_error(auth_error::tls_failure, detail);
-    }
-    return make_auth_error(auth_error::transport_failure, detail);
+[[nodiscard]] auto setup_error(error failure) -> error {
+    const auto reason{
+        auth_error_of(failure).value_or(auth_error::transport_failure)};
+    return make_auth_error(reason, failure.message);
 }
 
 class curl_transport final : public http_transport {
   public:
     auto send(const http_request &request) -> result<http_response> override {
-        if (!curl_ready()) {
+        if (!detail::curl_ready()) {
             return std::unexpected{make_auth_error(
                 auth_error::unsupported, "libcurl could not initialize")};
         }
-        if (request.method != "GET" && request.method != "POST") {
-            return std::unexpected{
-                invalid_error("libcurl transport only supports GET and POST")};
-        }
-        if (!request.url.starts_with("https://")) {
-            return std::unexpected{
-                invalid_error("libcurl transport only supports https URLs")};
-        }
-        const auto timeout{request.timeout.count()};
-        if (timeout < 1 || timeout > 60'000) {
-            return std::unexpected{
-                invalid_error("request timeout must be 1..60000 ms")};
-        }
+
+        detail::curl_header_list headers;
         for (const auto &header : request.headers) {
-            if (header.find(':') == std::string::npos ||
-                header.find_first_of("\r\n") != std::string::npos) {
+            if (header.find(':') == std::string::npos) {
                 return std::unexpected{
                     invalid_error("request header is malformed")};
             }
-        }
-
-        curl_list headers;
-        curl_slist *header_list{nullptr};
-        for (const auto &header : request.headers) {
-            curl_slist *updated{curl_slist_append(header_list, header.c_str())};
-            if (updated == nullptr) {
-                curl_slist_free_all(header_list);
-                return std::unexpected{make_auth_error(
-                    auth_error::transport_failure,
-                    "could not allocate the request header list")};
+            if (auto appended = headers.append(header); !appended) {
+                return std::unexpected{setup_error(appended.error())};
             }
-            header_list = updated;
         }
-        headers.reset(header_list);
 
-        curl_handle handle{curl_easy_init()};
+        auto handle{detail::make_curl_handle()};
         if (!handle) {
-            return std::unexpected{
-                make_auth_error(auth_error::transport_failure,
-                                "could not allocate a libcurl handle")};
+            return std::unexpected{setup_error(handle.error())};
         }
-        CURL *curl{handle.get()};
         response_sink sink;
-
-        const auto set = [curl](CURLoption option, auto value) {
-            return curl_easy_setopt(curl, option, value) == CURLE_OK;
-        };
-        const bool configured{
-            set(CURLOPT_URL, request.url.c_str()) &&
-            set(CURLOPT_NOSIGNAL, 1L) && set(CURLOPT_FOLLOWLOCATION, 0L) &&
-            set(CURLOPT_MAXREDIRS, 0L) && set(CURLOPT_SSL_VERIFYPEER, 1L) &&
-            set(CURLOPT_SSL_VERIFYHOST, 2L) &&
-            set(CURLOPT_PROTOCOLS_STR, "https") &&
-            set(CURLOPT_REDIR_PROTOCOLS_STR, "https") &&
-            set(CURLOPT_TIMEOUT_MS, static_cast<long>(timeout)) &&
-            set(CURLOPT_CONNECTTIMEOUT_MS, static_cast<long>(timeout)) &&
-            set(CURLOPT_WRITEFUNCTION, &write_response) &&
-            set(CURLOPT_WRITEDATA, &sink)};
-        if (!configured) {
-            return std::unexpected{
-                make_auth_error(auth_error::transport_failure,
-                                "could not configure the libcurl request")};
-        }
-        if (headers) {
-            if (!set(CURLOPT_HTTPHEADER, headers.get())) {
-                return std::unexpected{
-                    make_auth_error(auth_error::transport_failure,
-                                    "could not attach the request headers")};
-            }
-        }
-        if (request.method == "POST") {
-            if (!set(CURLOPT_POST, 1L) ||
-                !set(CURLOPT_POSTFIELDS, request.body.data()) ||
-                !set(CURLOPT_POSTFIELDSIZE_LARGE,
-                     static_cast<curl_off_t>(request.body.size()))) {
-                return std::unexpected{make_auth_error(
-                    auth_error::transport_failure,
-                    "could not configure the libcurl request body")};
-            }
-        } else if (!set(CURLOPT_HTTPGET, 1L)) {
-            return std::unexpected{make_auth_error(
-                auth_error::transport_failure,
-                "could not configure the libcurl request method")};
+        const detail::curl_request_setup setup{
+            .url = request.url,
+            .timeout = request.timeout,
+            .max_redirects = 0,
+            .method = request.method,
+            .body = request.body,
+            .write = &write_response,
+            .write_userdata = &sink,
+            .headers = headers.empty() ? nullptr : &headers};
+        if (auto configured = detail::configure_curl_handle(*handle, setup);
+            !configured) {
+            return std::unexpected{setup_error(configured.error())};
         }
 
-        const CURLcode performed{curl_easy_perform(curl)};
+        const int performed{detail::curl_perform(*handle)};
         if (sink.overflow) {
             return std::unexpected{make_auth_error(
                 auth_error::transport_failure,
                 "the session-server response exceeds the size limit")};
         }
-        if (performed != CURLE_OK) {
+        if (performed != 0) {
             return std::unexpected{curl_error(performed)};
         }
-        long status{0};
-        if (curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status) !=
-                CURLE_OK ||
-            status <= 0 || status > 999) {
-            return std::unexpected{
-                make_auth_error(auth_error::transport_failure,
-                                "libcurl returned no HTTP status")};
+        auto status{detail::curl_response_status(*handle)};
+        if (!status) {
+            return std::unexpected{make_auth_error(
+                auth_error::transport_failure, status.error().message)};
         }
-        return http_response{.status = static_cast<int>(status),
+        return http_response{.status = static_cast<int>(*status),
                              .body = std::move(sink.body)};
     }
 };
