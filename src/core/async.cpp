@@ -24,6 +24,25 @@
 namespace refrain::core {
 namespace {
 
+constexpr log::logger log_async{"async"};
+
+/// Runtime whose worker loop owns the calling thread, or null on an owner
+/// thread. Tracking this per thread avoids reading the worker vector during a
+/// concurrent stop() that joins and clears it.
+thread_local const void *g_worker_runtime{nullptr};
+
+struct worker_scope {
+    explicit worker_scope(const void *owner) noexcept
+        : previous{std::exchange(g_worker_runtime, owner)} {}
+    ~worker_scope() noexcept { g_worker_runtime = previous; }
+
+    worker_scope(const worker_scope &) = delete;
+    auto operator=(const worker_scope &) -> worker_scope & = delete;
+
+  private:
+    const void *previous;
+};
+
 /// Drive the context until `stop()`.
 ///
 /// Asio reports its own failures through `error_code`, but a *posted task* may
@@ -37,6 +56,18 @@ auto drain(asio::io_context &context) noexcept -> void {
         } catch (...) {
             // The exception belongs to one task; keep the loop alive.
         }
+    }
+}
+
+/// Refuse to release `state` from one of its own worker threads.
+///
+/// Refusing stop() alone cannot save self-destruction: the destructor and move
+/// assignment still free the state while the calling worker is on its stack.
+auto refuse_self_destruction(const void *state) noexcept -> void {
+    if (state != nullptr && g_worker_runtime == state) {
+        log_async.critical("refused to destroy the async runtime from one of "
+                           "its worker threads");
+        std::terminate();
     }
 }
 
@@ -60,6 +91,7 @@ struct async_runtime::impl {
                                                         "io-{}", index)};
                     log::set_thread_name(std::string_view{
                         name, static_cast<std::size_t>(written.out - name)});
+                    worker_scope scope{this};
                     drain(context);
                 });
             } catch (...) {
@@ -69,26 +101,22 @@ struct async_runtime::impl {
         return true;
     }
 
-    /// Join the threads owned by this runtime. Requires `stop_mutex`.
+    /// Join the threads owned by this runtime. Requires `stop_mutex` and an
+    /// owner thread that is not one of these workers.
     void join_threads_locked() noexcept {
-        const auto self{std::this_thread::get_id()};
         for (auto &thread : threads) {
             if (!thread.joinable()) {
-                continue;
-            }
-            if (thread.get_id() == self) {
-                // Misuse (stop() called from a runtime task): joining self
-                // would throw. Detach instead so the caller can still unwind;
-                // the runtime must outlive the task.
-                thread.detach();
                 continue;
             }
             try {
                 thread.join();
             } catch (...) {
-                // join() only fails for a self/deadlocked thread; detach so
-                // the noexcept stop() cannot terminate the process.
-                thread.detach();
+                // A failed join leaves a worker that would still reference
+                // this runtime after teardown. Detaching it would turn that
+                // into a use-after-free, so fail fast instead.
+                log_async.critical(
+                    "failed to join an async runtime worker thread");
+                std::terminate();
             }
         }
         threads.clear();
@@ -97,6 +125,15 @@ struct async_runtime::impl {
     /// Not `noexcept`: it locks `stop_mutex` and joins threads. The public
     /// `async_runtime::stop()` (declared `noexcept`) is the barrier.
     void stop() {
+        // Refuse self-stop before taking the lock: a worker cannot join
+        // itself, and detaching it would leave a thread reading runtime state
+        // after teardown. Checking first also lets a concurrent owner-thread
+        // stop() hold the mutex while joining this worker without deadlocking.
+        if (g_worker_runtime == this) {
+            log_async.warn("refused to stop the async runtime from one of its "
+                           "worker threads");
+            return;
+        }
         // Serialise concurrent stop() calls: only the first one stops the
         // context, but every caller must not race on `threads`.
         std::lock_guard lock{stop_mutex};
@@ -130,13 +167,17 @@ async_runtime::async_runtime(async_runtime &&other) noexcept
 auto async_runtime::operator=(async_runtime &&other) noexcept
     -> async_runtime & {
     if (this != &other) {
+        refuse_self_destruction(impl_.get());
         stop();
         impl_ = std::move(other.impl_);
     }
     return *this;
 }
 
-async_runtime::~async_runtime() { stop(); }
+async_runtime::~async_runtime() {
+    refuse_self_destruction(impl_.get());
+    stop();
+}
 
 auto async_runtime::open(std::size_t worker_threads) -> result<async_runtime> {
     std::unique_ptr<impl> state;
