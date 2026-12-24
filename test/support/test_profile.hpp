@@ -92,7 +92,7 @@ class profile_reporter {
 
 } // namespace refrain::test
 
-namespace boost::ut {
+namespace boost::ext::ut {
 class test_runner : public runner<refrain::test::profile_reporter> {
   public:
     // Boost.UT skips tagged tests unless their tag is enabled. Keep the
@@ -102,4 +102,4 @@ class test_runner : public runner<refrain::test::profile_reporter> {
 };
 
 template <> inline auto cfg<override> = test_runner{};
-} // namespace boost::ut
+} // namespace boost::ext::ut
