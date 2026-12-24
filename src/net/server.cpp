@@ -2461,6 +2461,22 @@ void server::impl::deliver_movement(const movement_event &event) {
             log_net.warn("movement transform pipeline failed for connection "
                          "{}: {}",
                          event.connection, transformed.error().message);
+            return;
+        }
+        // The final pipeline value is the pose the gameplay layer applies; the
+        // callback remains the terminal consumer so listeners ordered after
+        // the built-in handler's registration key still affect the applied
+        // pose.
+        if (movement_hook) {
+            movement_hook(movement_event{
+                .connection = transformed->connection,
+                .x = transformed->x,
+                .y = transformed->y,
+                .z = transformed->z,
+                .yaw = transformed->yaw,
+                .pitch = transformed->pitch,
+                .on_ground = transformed->on_ground,
+            });
         }
         return;
     }
@@ -2494,6 +2510,25 @@ void server::impl::deliver_teleport(const teleport_confirm_event &event) {
             log_net.warn("teleport transform pipeline failed for connection "
                          "{}: {}",
                          event.connection, transformed.error().message);
+            return;
+        }
+        if (teleport_confirm_hook) {
+            teleport_confirm_hook(teleport_confirm_event{
+                .connection = transformed->connection,
+                .x = transformed->x,
+                .y = transformed->y,
+                .z = transformed->z,
+                .yaw = transformed->yaw,
+                .pitch = transformed->pitch,
+                .reported_x = transformed->reported_x,
+                .reported_y = transformed->reported_y,
+                .reported_z = transformed->reported_z,
+                .reported_yaw = transformed->reported_yaw,
+                .reported_pitch = transformed->reported_pitch,
+                .mode = transformed->hardened != 0
+                            ? teleport_confirmation_mode::hardened
+                            : teleport_confirmation_mode::vanilla,
+            });
         }
         return;
     }

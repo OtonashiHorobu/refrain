@@ -17,6 +17,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -733,6 +734,35 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
             expect(root.dispatch("mutate", dispatch_mode::emit).has_value());
             expect(mutation == (std::vector<std::string>{"adder"}));
         };
+
+    "listeners added during a dispatch run on the next dispatch"_test = [] {
+        service_registry registry;
+        scope root{registry};
+        std::vector<std::string> order{};
+        std::optional<registration> added{};
+        auto first{root.register_listener(
+            "event", dispatch_mode::emit, 10,
+            [&](dispatch_payload &, std::function<status()>) {
+                order.push_back("first");
+                if (!added.has_value()) {
+                    added.emplace(root.register_listener(
+                        "event", dispatch_mode::emit, 5,
+                        [&](dispatch_payload &, std::function<status()>) {
+                            order.push_back("added");
+                            return status_ok();
+                        },
+                        "a"));
+                }
+                return status_ok();
+            },
+            "a")};
+        expect(static_cast<bool>(first));
+        expect(root.dispatch("event", dispatch_mode::emit).has_value());
+        expect(order == std::vector<std::string>{"first"});
+        order.clear();
+        expect(root.dispatch("event", dispatch_mode::emit).has_value());
+        expect(order == (std::vector<std::string>{"first", "added"}));
+    };
 
     "manifest declares submod descriptors and defaults to one with the mod id"_test =
         [] {

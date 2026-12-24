@@ -211,6 +211,25 @@ const suite event_hook_tests = [] {
         expect(!restored.success);
         expect(restored.message == unknown.message);
 
+        // A middleware listener can call next and then clear the terminal
+        // feedback message.
+        auto clear_message{
+            environment->hooks.subscribe<hooks::command_intercept>(
+                [](hooks::command_intercept &event,
+                   events::typed_bus::next_fn next) -> refrain::status {
+                    auto result{next()};
+                    if (event.command == "wrapped help") {
+                        event.message = {};
+                    }
+                    return result;
+                },
+                events::event_priority::high, "refrain.test.commands", 3)};
+        const auto cleared{bridge.execute(identity, "wrapped help")};
+        expect(cleared.handled);
+        expect(!cleared.success);
+        expect(cleared.message.empty());
+        environment->hooks.unsubscribe(clear_message);
+
         const auto help{bridge.execute(identity, "help")};
         expect(help.handled);
         expect(help.success);

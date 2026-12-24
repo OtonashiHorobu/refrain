@@ -1762,7 +1762,7 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
         .abi_major = REFRAIN_HOST_KERNEL_ABI_MAJOR,
     };
     if (auto registered = s.mods.register_sealed_provider(
-            "refrain:host.kernel", host_kernel_api, "1.0.0");
+            "refrain:host.kernel", host_kernel_api, "1.1.0");
         !registered) {
         return report_fatal(registered.error());
     }

@@ -388,7 +388,7 @@ auto make_net_session(refrain::mod::host &host) -> refrain::status {
         if (api->vtable != nullptr) {
             const auto *kernel_vtable{
                 static_cast<const refrain_host_kernel_vtable *>(api->vtable)};
-            if (kernel_vtable->struct_size == REFRAIN_HOST_KERNEL_VTABLE_SIZE) {
+            if (kernel_vtable->struct_size >= REFRAIN_HOST_KERNEL_VTABLE_SIZE) {
                 state.kernel_vtable = kernel_vtable;
                 state.kernel_self = api->self;
             }

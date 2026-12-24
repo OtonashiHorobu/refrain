@@ -7,10 +7,13 @@
 #include <refrain/contracts/event.hpp>
 #include <refrain/core/hash.hpp>
 
+#include <atomic>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -224,10 +227,13 @@ class bus {
 ///  - `parallel` runs read-only listeners on the job pool and merges their
 ///    results in listener order.
 ///
-/// The bus is owned by one thread. `parallel` handlers run on worker threads
-/// and therefore must only read their argument and captured immutable state;
-/// the owner thread blocks only in the dedicated parallel dispatch call and
-/// never inside an ordinary tick-path event.
+/// Registration and dispatch are synchronized, so I/O threads and the
+/// simulation thread may dispatch events concurrently and a listener may
+/// subscribe or unsubscribe while another thread dispatches. No bus lock is
+/// held while a listener runs. Listener callbacks themselves must be safe for
+/// concurrent invocation when their event can be dispatched from several
+/// threads, and `parallel` handlers must only read their argument and captured
+/// immutable state.
 class typed_bus {
   public:
     using next_fn = std::function<status()>;
@@ -243,7 +249,8 @@ class typed_bus {
     /// declared dispatch mode:
     ///  - emit/parallel: `status(const Event &)`
     ///  - decide: `result<event_decision>(const Event &)`
-    ///  - around: `status(Event &, next_fn)` or `status(Event &, next_fn &&)`
+    ///  - around: `status(Event &, next_fn)` or an equivalent const-ref/rvalue
+    ///    overload of the continuation
     ///  - pipeline: `result<Event>(const Event &)`
     template <contracts::contract_event Event, typename Fn>
     [[nodiscard]] auto
@@ -273,24 +280,21 @@ class typed_bus {
              std::convertible_to<std::invoke_result_t<Fn &, const Event &>,
                                  result<Event>>))
     {
-        const auto id{next_id_++};
-        entry current{
-            .id = id,
-            .type = type_of<Event>(),
-            .mode = contracts::event_traits<Event>::dispatch,
-            .priority = priority,
-            .submod_id = std::string{submod_id},
-            .declaration_index = declaration_index,
-        };
+        auto current{std::make_shared<entry>()};
+        current->type = type_of<Event>();
+        current->mode = contracts::event_traits<Event>::dispatch;
+        current->priority = priority;
+        current->submod_id = std::string{submod_id};
+        current->declaration_index = declaration_index;
         constexpr auto mode{contracts::event_traits<Event>::dispatch};
         if constexpr (mode == dispatch_mode::emit ||
                       mode == dispatch_mode::parallel) {
-            current.status_fn = [callback = std::forward<Fn>(fn)](
-                                    const void *payload) mutable -> status {
+            current->status_fn = [callback = std::forward<Fn>(fn)](
+                                     const void *payload) mutable -> status {
                 return callback(*static_cast<const Event *>(payload));
             };
         } else if constexpr (mode == dispatch_mode::decide) {
-            current.decide_fn =
+            current->decide_fn =
                 [callback = std::forward<Fn>(fn)](const void *payload) mutable
                 -> result<contracts::event_decision> {
                 result<contracts::event_decision> decision =
@@ -298,15 +302,17 @@ class typed_bus {
                 return decision;
             };
         } else if constexpr (mode == dispatch_mode::around) {
-            current.around_fn = [callback = std::forward<Fn>(fn)](
-                                    void *request,
-                                    const next_fn &next) mutable -> status {
-                return callback(*static_cast<Event *>(request), next);
+            current->around_fn = [callback = std::forward<Fn>(fn)](
+                                     void *request,
+                                     const next_fn &next) mutable -> status {
+                next_fn forwarded{next};
+                return callback(*static_cast<Event *>(request),
+                                std::move(forwarded));
             };
         } else {
-            current.pipeline_fn = [callback = std::forward<Fn>(fn)](
-                                      const void *input,
-                                      void *output) mutable -> status {
+            current->pipeline_fn = [callback = std::forward<Fn>(fn)](
+                                       const void *input,
+                                       void *output) mutable -> status {
                 result<Event> next =
                     callback(*static_cast<const Event *>(input));
                 if (!next) {
@@ -316,7 +322,13 @@ class typed_bus {
                 return status_ok();
             };
         }
-        listeners_.push_back(std::move(current));
+        subscription_id id{0};
+        {
+            const std::lock_guard lock{mutex_};
+            id = next_id_++;
+            current->id = id;
+            listeners_.push_back(std::move(current));
+        }
         return id;
     }
 
@@ -396,9 +408,8 @@ class typed_bus {
     void set_max_around_depth(std::size_t max) noexcept;
     void set_job_executor(refrain::core::jobs::executor *executor) noexcept;
 
-    [[nodiscard]] auto listener_count(event_type type) const noexcept
-        -> std::size_t;
-    [[nodiscard]] auto subscribers() const noexcept -> std::size_t;
+    [[nodiscard]] auto listener_count(event_type type) const -> std::size_t;
+    [[nodiscard]] auto subscribers() const -> std::size_t;
 
     void clear() noexcept;
 
@@ -410,7 +421,7 @@ class typed_bus {
         event_priority priority{event_priority::normal};
         std::string submod_id{};
         std::size_t declaration_index{0};
-        bool alive{true};
+        std::atomic<bool> alive{true};
         std::function<status(const void *)> status_fn{};
         std::function<result<contracts::event_decision>(const void *)>
             decide_fn{};
@@ -434,14 +445,15 @@ class typed_bus {
                              void (*copy)(void *, const void *)) -> status;
 
     [[nodiscard]] auto snapshot(event_type type, dispatch_mode mode)
-        -> std::vector<entry>;
-    [[nodiscard]] auto entry_active(subscription_id id) const noexcept -> bool;
+        -> std::vector<std::shared_ptr<entry>>;
 
-    std::vector<entry> listeners_{};
+    mutable std::mutex mutex_{};
+    std::vector<std::shared_ptr<entry>> listeners_{};
     subscription_id next_id_{1};
-    std::size_t max_listeners_per_dispatch_{default_max_listeners_per_dispatch};
-    std::size_t max_around_depth_{default_max_around_depth};
-    refrain::core::jobs::executor *job_executor_{nullptr};
+    std::atomic<std::size_t> max_listeners_per_dispatch_{
+        default_max_listeners_per_dispatch};
+    std::atomic<std::size_t> max_around_depth_{default_max_around_depth};
+    std::atomic<refrain::core::jobs::executor *> job_executor_{nullptr};
 };
 
 } // namespace refrain::core::events

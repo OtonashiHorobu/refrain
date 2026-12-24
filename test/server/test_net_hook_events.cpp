@@ -29,6 +29,7 @@
 #include <mutex>
 #include <set>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -207,13 +208,16 @@ struct fixture {
     events::typed_bus hooks{};
     std::string error{};
 
-    fixture(bool attach_hooks, net::movement_handler movement = {}) {
+    fixture(bool attach_hooks, net::movement_handler movement = {},
+            net::teleport_confirm_handler teleport = {},
+            std::string_view extra_config = {}) {
         const auto config_path{directory.path() / "network.toml"};
         {
             std::ofstream stream{config_path,
                                  std::ios::binary | std::ios::trunc};
             stream << "bind_host = \"127.0.0.1\"\nport = 0\n"
                       "online_mode = false\n";
+            stream << extra_config;
         }
         auto store{::refrain::core::config::store::empty()};
         static_cast<void>(
@@ -228,6 +232,7 @@ struct fixture {
         inputs.protocol = codec;
         inputs.hook_events = attach_hooks ? &hooks : nullptr;
         inputs.movement = std::move(movement);
+        inputs.teleport_confirm = std::move(teleport);
         const auto wire_copy{wire};
         inputs.make_transport = [wire_copy](net::transport_handler handler,
                                             std::size_t) {
@@ -297,7 +302,7 @@ const suite net_hook_event_tests = [] {
         if (test.running == nullptr) {
             return;
         }
-        enum class mode { pass, reject, allow };
+        enum class mode { pass, reject, allow, throw_error };
         struct observed {
             mode current{mode::pass};
             std::vector<std::uint32_t> high_calls{};
@@ -319,6 +324,9 @@ const suite net_hook_event_tests = [] {
                 if (state.current == mode::allow) {
                     return ::refrain::contracts::event_decision{
                         .decided = true, .outcome = ::refrain::status_ok()};
+                }
+                if (state.current == mode::throw_error) {
+                    throw std::runtime_error{"packet filter failed"};
                 }
                 return ::refrain::contracts::event_decision{.decided = false};
             },
@@ -356,12 +364,21 @@ const suite net_hook_event_tests = [] {
         expect(state.low_calls == 1U);
         expect(test.wire->close_calls() == 1U);
 
+        // A throwing listener fails closed: the packet is rejected and the
+        // lower-priority listener does not run.
+        state.current = mode::throw_error;
+        test.open(5);
+        static_cast<void>(handshake_payload(test, 5)); // closes connection 5
+        expect(state.high_calls.size() == 4U);
+        expect(state.low_calls == 1U);
+        expect(test.wire->close_calls() == 2U);
+
         // No listener decision accepts, matching the pre-filter behavior.
         test.hooks.unsubscribe(high);
         test.hooks.unsubscribe(low);
         test.open(4);
         expect(handshake_payload(test, 4));
-        expect(test.wire->close_calls() == 1U);
+        expect(test.wire->close_calls() == 2U);
     };
 
     "hooks/movement transform pipeline matches the direct callback"_test = [] {
@@ -408,28 +425,39 @@ const suite net_hook_event_tests = [] {
         expect(direct.front().y == 65.0);
         expect(direct.front().z == 2.0);
 
-        // Pipeline: the first listener rewrites the pose, the second records
-        // the value it receives; the final value is the rewritten pose.
-        fixture piped{true};
+        // Pipeline: listeners are ordered by `(submod_id, declaration index)`
+        // for equal priority; the callback is the terminal consumer and must
+        // receive the final transformed pose.
+        std::vector<net::movement_event> applied{};
+        fixture piped{true, [&applied](const net::movement_event &event) {
+                          applied.push_back(event);
+                      }};
         expect(piped.running != nullptr);
         if (piped.running == nullptr) {
             return;
         }
-        std::vector<hooks::movement_transform> observed{};
-        auto rewrite{piped.hooks.subscribe<hooks::movement_transform>(
-            [](const hooks::movement_transform &event)
+        std::vector<std::string> order{};
+        std::vector<double> observed_x{};
+        auto a_mod{piped.hooks.subscribe<hooks::movement_transform>(
+            [&order, &observed_x](const hooks::movement_transform &event)
                 -> ::refrain::result<hooks::movement_transform> {
+                order.push_back("a.mod");
+                observed_x.push_back(event.x);
                 hooks::movement_transform next{event};
                 next.x += 1.0;
                 return next;
             },
-            events::event_priority::high, "refrain.test.net", 0)};
-        auto record{piped.hooks.subscribe<hooks::movement_transform>(
-            [&observed](const hooks::movement_transform &event) {
-                observed.push_back(event);
-                return event;
+            events::event_priority::normal, "a.mod", 0)};
+        auto z_mod{piped.hooks.subscribe<hooks::movement_transform>(
+            [&order, &observed_x](const hooks::movement_transform &event)
+                -> ::refrain::result<hooks::movement_transform> {
+                order.push_back("z.mod");
+                observed_x.push_back(event.x);
+                hooks::movement_transform next{event};
+                next.x *= 2.0;
+                return next;
             },
-            events::event_priority::normal, "refrain.test.net", 1)};
+            events::event_priority::normal, "z.mod", 0)};
         piped.open(1);
         piped.join_play(1, "Mover");
         piped.running->tick();
@@ -440,16 +468,75 @@ const suite net_hook_event_tests = [] {
         piped.feed(1, play_sb::move_player_pos::packet_id,
                    encode_payload(move, play_sb::encode_move_player_pos));
         piped.running->tick();
-        expect(observed.size() == 1U);
-        if (!observed.empty()) {
-            expect(observed.front().connection == 1U);
-            expect(observed.front().x == 5.0);
-            expect(observed.front().y == 65.0);
-            expect(observed.front().z == 2.0);
-            expect(observed.front().on_ground);
+        expect(order == (std::vector<std::string>{"a.mod", "z.mod"}));
+        expect(observed_x == (std::vector<double>{4.0, 5.0}));
+        expect(applied.size() == 1U);
+        if (!applied.empty()) {
+            // (4 + 1) * 2: the final value of the pipeline is applied.
+            expect(applied.front().connection == 1U);
+            expect(applied.front().x == 10.0);
+            expect(applied.front().y == 65.0);
+            expect(applied.front().z == 2.0);
+            expect(applied.front().on_ground);
         }
-        piped.hooks.unsubscribe(rewrite);
-        piped.hooks.unsubscribe(record);
+        piped.hooks.unsubscribe(a_mod);
+        piped.hooks.unsubscribe(z_mod);
+    };
+
+    "hooks/teleport transform pipeline applies the final pose"_test = [] {
+        std::vector<net::teleport_confirm_event> applied{};
+        fixture test{
+            true, {}, [&applied](const net::teleport_confirm_event &event) {
+                applied.push_back(event);
+            }};
+        expect(test.running != nullptr);
+        if (test.running == nullptr) {
+            return;
+        }
+        std::vector<std::string> order{};
+        auto a_mod{test.hooks.subscribe<hooks::teleport_transform>(
+            [&order](const hooks::teleport_transform &event)
+                -> ::refrain::result<hooks::teleport_transform> {
+                order.push_back("a.mod");
+                hooks::teleport_transform next{event};
+                next.reported_x += 1.0;
+                return next;
+            },
+            events::event_priority::normal, "a.mod", 0)};
+        auto z_mod{test.hooks.subscribe<hooks::teleport_transform>(
+            [&order](const hooks::teleport_transform &event)
+                -> ::refrain::result<hooks::teleport_transform> {
+                order.push_back("z.mod");
+                hooks::teleport_transform next{event};
+                next.reported_z *= 2.0;
+                return next;
+            },
+            events::event_priority::normal, "z.mod", 0)};
+        test.open(1);
+        test.join_play(1, "Mover");
+        test.running->tick();
+        play_sb::accept_teleportation accept{};
+        accept.id = 1;
+        accept.x = 4.0;
+        accept.y = 65.0;
+        accept.z = 2.0;
+        accept.y_rot = 0.0F;
+        accept.x_rot = 0.0F;
+        test.feed(1, play_sb::accept_teleportation::packet_id,
+                  encode_payload(accept, play_sb::encode_accept_teleportation));
+        test.running->tick();
+        expect(order == (std::vector<std::string>{"a.mod", "z.mod"}));
+        expect(applied.size() == 1U);
+        if (!applied.empty()) {
+            const auto &event{applied.front()};
+            expect(event.connection == 1U);
+            expect(event.reported_x == 5.0);
+            expect(event.reported_y == 65.0);
+            expect(event.reported_z == 4.0);
+            expect(event.mode == net::teleport_confirmation_mode::vanilla);
+        }
+        test.hooks.unsubscribe(a_mod);
+        test.hooks.unsubscribe(z_mod);
     };
 };
 

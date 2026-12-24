@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 90a5149292037aec
+// Schema hash: 3deb6f0cc8737609
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_HOOKS_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_HOOKS_HPP
@@ -58,9 +58,9 @@ inline constexpr std::uint64_t permission_check_type = REFRAIN_SERVICES_HOOKS_EV
 inline constexpr ::refrain::contracts::event_dispatch_mode permission_check_dispatch =
     ::refrain::contracts::event_dispatch_mode::decide;
 
-/// Decide whether one inbound play packet may enter the packet handlers.
-/// No listener decision accepts the packet; a veto rejects it with the
-/// listener's error message.
+/// Decide whether one inbound packet may enter its state handler. No listener
+/// decision accepts the packet; a veto rejects it with the listener's error
+/// message and skips lower-priority listeners.
 struct packet_filter {
     std::uint64_t connection;
     std::uint32_t packet_id;

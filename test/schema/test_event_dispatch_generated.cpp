@@ -180,8 +180,14 @@ const suite generated_event_dispatch_tests = [] {
                 continue;
             }
             expect(entry->module == fields[1]);
+            expect(entry->type ==
+                   std::stoull(std::string{fields[2]}, nullptr, 16));
             expect(entry->dispatch_name == fields[3]);
             expect(entry->module_version == fields[4]);
+            expect(entry->batch == (fields[5] == "1"));
+            expect(entry->cancellable == (fields[6] == "1"));
+            expect(entry->payload_size == static_cast<std::uint32_t>(std::stoul(
+                                              std::string{fields[7]})));
             expect(entry->dispatch ==
                    static_cast<std::uint32_t>(
                        contracts::parse_event_dispatch_mode(fields[3]).value_or(

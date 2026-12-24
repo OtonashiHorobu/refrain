@@ -1153,10 +1153,8 @@ auto make_command_bridge(std::shared_ptr<command_environment> environment)
         }
         feedback.handled = event.handled != 0;
         feedback.success = event.success != 0;
-        if (!event.message.empty()) {
-            std::string message{event.message};
-            feedback.message = std::move(message);
-        }
+        std::string message{event.message};
+        feedback.message = std::move(message);
         return feedback;
     };
     bridge.suggest = [environment](const net::player_identity &identity,

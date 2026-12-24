@@ -289,6 +289,13 @@ catalog and refuses a mode change until the declaring module's major version
 advances. Adding a new event, including with a non-emit mode, is additive and
 does not require a major bump.
 
+Host-owned service tables grow additively at the end of the vtable and bump
+the minor version. A consumer checks that the supplied `struct_size` is at
+least the size of the table it needs, so future additive slots stay
+compatible; a mod built against an older table that compared the exact size
+has to be rebuilt when a slot is appended (`refrain:host.kernel` 1.1.0 appends
+the mode-aware event entries).
+
 New services also start at `1.0.0`. The emitted ABI major is the contract
 major. Every provider table starts with the 4 x `uint32_t` ABI header
 (`struct_size`, `abi_major`, `abi_minor`, `abi_patch`), and a provider must
@@ -383,7 +390,7 @@ version produced.
 | `refrain:world.migration` | 1.0.0 | exclusive |
 | `refrain:world` | 1.2.0 | exclusive |
 | `refrain:host.core` | 1.1.0 | sealed |
-| `refrain:host.kernel` | 1.0.0 | sealed |
+| `refrain:host.kernel` | 1.1.0 | sealed |
 | `refrain:host.metadata` | 1.0.0 | sealed |
 | `refrain:host.platform` | 1.0.0 | sealed |
 

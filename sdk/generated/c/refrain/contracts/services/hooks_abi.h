@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 90a5149292037aec
+// Schema hash: 3deb6f0cc8737609
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_HOOKS_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_HOOKS_ABI_H
@@ -41,9 +41,9 @@ typedef struct refrain_services_hooks_permission_check {
 #define REFRAIN_SERVICES_HOOKS_EVENT_PERMISSION_CHECK_DISPATCH REFRAIN_EVENT_DISPATCH_DECIDE
 #define REFRAIN_SERVICES_HOOKS_EVENT_PERMISSION_CHECK_DISPATCH_NAME "decide"
 
-// Decide whether one inbound play packet may enter the packet handlers.
-// No listener decision accepts the packet; a veto rejects it with the
-// listener's error message.
+// Decide whether one inbound packet may enter its state handler. No listener
+// decision accepts the packet; a veto rejects it with the listener's error
+// message and skips lower-priority listeners.
 typedef struct refrain_services_hooks_packet_filter {
     uint64_t connection;
     uint32_t packet_id;

@@ -29,9 +29,9 @@ event permission_check {
     string node;
 }
 
-/// Decide whether one inbound play packet may enter the packet handlers.
-/// No listener decision accepts the packet; a veto rejects it with the
-/// listener's error message.
+/// Decide whether one inbound packet may enter its state handler. No listener
+/// decision accepts the packet; a veto rejects it with the listener's error
+/// message and skips lower-priority listeners.
 event packet_filter {
     dispatch = decide;
     u64 connection;

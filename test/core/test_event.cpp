@@ -922,12 +922,55 @@ boost::ut::suite event_suite = [] {
                 static_cast<std::size_t>(index));
         }
         dispatch_test::around_event capped_request{.value = 0};
-        const auto over{bus.dispatch_around(capped_request)};
-        expect(over.has_value()); // empty bus succeeds
+        ev::typed_bus empty_bus{};
+        const auto empty_result{empty_bus.dispatch_around(capped_request)};
+        expect(empty_result.has_value());
         auto rejected{capped.dispatch_around(
             capped_request, [] { return refrain::status_ok(); })};
         expect(!rejected.has_value());
         expect(rejected.error().code == refrain::error_code::unsupported);
+
+        // The default cap is exactly 16: a 16-listener chain succeeds and a
+        // 17-listener chain is rejected before any handler runs.
+        ev::typed_bus default_depth{};
+        for (int index = 0; index < 16; ++index) {
+            (void)default_depth.subscribe<dispatch_test::around_event>(
+                [](dispatch_test::around_event &event,
+                   ev::typed_bus::next_fn next) -> refrain::status {
+                    event.value += 1;
+                    return next();
+                },
+                ev::event_priority::normal, "a",
+                static_cast<std::size_t>(index));
+        }
+        dispatch_test::around_event depth_request{.value = 0};
+        expect(default_depth.dispatch_around(depth_request).has_value());
+        expect(depth_request.value == 16);
+        (void)default_depth.subscribe<dispatch_test::around_event>(
+            [](dispatch_test::around_event &event,
+               ev::typed_bus::next_fn next) -> refrain::status {
+                event.value += 1;
+                return next();
+            },
+            ev::event_priority::normal, "a", 16);
+        const auto too_deep{default_depth.dispatch_around(depth_request)};
+        expect(!too_deep.has_value());
+        expect(too_deep.error().code == refrain::error_code::unsupported);
+        expect(depth_request.value == 16);
+
+        // The continuation is forwarded as an rvalue to handlers that take it
+        // by value or rvalue reference.
+        ev::typed_bus rvalue_bus{};
+        (void)rvalue_bus.subscribe<dispatch_test::around_event>(
+            [](dispatch_test::around_event &event,
+               ev::typed_bus::next_fn &&next) -> refrain::status {
+                event.value += 7;
+                return next();
+            },
+            ev::event_priority::normal, "a", 0);
+        dispatch_test::around_event rvalue_request{.value = 1};
+        expect(rvalue_bus.dispatch_around(rvalue_request).has_value());
+        expect(rvalue_request.value == 8);
     };
 
     "event/typed pipeline threads values and returns the final one"_test = [] {
@@ -1073,5 +1116,50 @@ boost::ut::suite event_suite = [] {
         expect(outcome.error().code == refrain::error_code::unsupported);
         expect(called == 0);
         expect(bus.subscribers() == std::size_t{3});
+    };
+
+    "event/typed bus supports concurrent dispatch and registration"_test = [] {
+        ev::typed_bus bus{};
+        std::atomic<int> stable_calls{0};
+        const auto stable{bus.subscribe<dispatch_test::emit_event>(
+            [&stable_calls](const dispatch_test::emit_event &) {
+                stable_calls.fetch_add(1, std::memory_order_relaxed);
+                return refrain::status_ok();
+            },
+            ev::event_priority::normal, "stable", 0)};
+        expect(stable != 0);
+        std::atomic<bool> done{false};
+        std::thread mutator{[&] {
+            for (int iteration = 0; iteration < 2000; ++iteration) {
+                const auto ephemeral{bus.subscribe<dispatch_test::emit_event>(
+                    [](const dispatch_test::emit_event &) {
+                        return refrain::status_ok();
+                    },
+                    ev::event_priority::low, "ephemeral",
+                    static_cast<std::size_t>(iteration))};
+                bus.unsubscribe(ephemeral);
+            }
+            done.store(true, std::memory_order_release);
+        }};
+        std::thread dispatcher{[&] {
+            for (int iteration = 0; iteration < 2000; ++iteration) {
+                (void)bus.dispatch_emit(
+                    dispatch_test::emit_event{.value = iteration});
+            }
+        }};
+        std::thread observer{[&] {
+            while (!done.load(std::memory_order_acquire)) {
+                (void)bus.listener_count(
+                    ev::type_of<dispatch_test::emit_event>());
+                (void)bus.subscribers();
+            }
+        }};
+        mutator.join();
+        dispatcher.join();
+        observer.join();
+        expect(stable_calls.load() == 2000);
+        expect(bus.subscribers() == std::size_t{1});
+        bus.unsubscribe(stable);
+        expect(bus.subscribers() == std::size_t{0});
     };
 };
