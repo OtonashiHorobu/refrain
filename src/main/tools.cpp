@@ -885,6 +885,7 @@ int main(int argc, char **argv) {
         const bool explicit_mod_inputs{!mods_lock.roots.empty() ||
                                        !mods_lock.lock.empty() ||
                                        mods_lock.write};
+        bool spec_loaded{false};
         if (!mods_lock.gamepack.empty()) {
             auto spec{
                 mod::load_gamepack_spec(mods_lock.gamepack, mods_lock.side)};
@@ -900,21 +901,26 @@ int main(int argc, char **argv) {
                              "auto_scan = true)");
                 return 2;
             }
+            spec_loaded = static_cast<bool>(spec);
         }
-        for (const auto &root : mods_lock.roots) {
-            if (!io::is_directory(root)) {
-                fmt::println(stderr,
-                             "refrain-tools: mod store root '{}' is not a "
-                             "directory",
-                             root);
-                return 2;
-            }
-            if (!io::is_directory(data::join_path(root, "mods"))) {
-                fmt::println(stderr,
-                             "refrain-tools: mod store root '{}' has no "
-                             "'mods' directory",
-                             root);
-                return 2;
+        // Check explicit roots only after the gamepack loads, matching the
+        // server's error order when both inputs are invalid.
+        if (spec_loaded) {
+            for (const auto &root : mods_lock.roots) {
+                if (!io::is_directory(root)) {
+                    fmt::println(stderr,
+                                 "refrain-tools: mod store root '{}' is not a "
+                                 "directory",
+                                 root);
+                    return 2;
+                }
+                if (!io::is_directory(data::join_path(root, "mods"))) {
+                    fmt::println(stderr,
+                                 "refrain-tools: mod store root '{}' has no "
+                                 "'mods' directory",
+                                 root);
+                    return 2;
+                }
             }
         }
     }
