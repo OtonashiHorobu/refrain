@@ -16,8 +16,6 @@
 
 namespace refrain::app {
 
-namespace {
-
 /// Host config namespace for one external mod's manifest submod:
 /// `mod/<mod_id>/submod/<local>`, keeping the existing `mod/<mod_id>` file
 /// namespace untouched.
@@ -41,31 +39,76 @@ namespace {
     return fmt::format("mod/{}/submod/{}", mod_id, local);
 }
 
-} // namespace
+auto publish_external_submod_config(core::config::store *store,
+                                    std::string_view mod_id,
+                                    const montage::submod_descriptor &submod,
+                                    const mod::config_overlay &overlay)
+    -> status {
+    const auto config{overlay.config(submod.id)};
+    if (!config.has_value() || config->empty()) {
+        return status_ok();
+    }
+    if (store == nullptr) {
+        return std::unexpected{make_error(
+            error_code::unsupported,
+            fmt::format("submod '{}': overlay configuration requires a "
+                        "host config store",
+                        submod.id))};
+    }
+    auto namespace_name{external_submod_config_namespace(mod_id, submod.id)};
+    if (!namespace_name) {
+        return std::unexpected{std::move(namespace_name.error())};
+    }
+    auto document{core::config::document::parse_text(*config, *namespace_name)};
+    if (!document) {
+        return std::unexpected{std::move(document.error())};
+    }
+    return store->apply_document(*namespace_name, *document);
+}
 
 scoped_composition::scoped_composition(std::shared_ptr<montage::scope> scope)
     : scope_{std::move(scope)}, activations_{*scope_} {}
 
 scoped_composition::~scoped_composition() { (void)teardown_for_destruction(); }
 
-auto scoped_composition::teardown() -> status {
-    const std::lock_guard lock{lifecycle_mutex_};
-    return teardown_locked(true);
-}
+auto scoped_composition::teardown() -> status { return teardown_once(true); }
 
 auto scoped_composition::teardown_for_destruction() -> status {
-    const std::lock_guard lock{lifecycle_mutex_};
-    return teardown_locked(false);
+    return teardown_once(false);
 }
 
-auto scoped_composition::teardown_locked(bool require_affinity) -> status {
+auto scoped_composition::teardown_once(bool require_affinity) -> status {
     if (require_affinity) {
         if (auto checked{scope_->check_affinity()}; !checked) {
             return checked;
         }
     }
+    std::unique_lock lock{lifecycle_mutex_};
+    if (teardown_active_) {
+        if (teardown_thread_ == std::this_thread::get_id()) {
+            // A disposer re-entered teardown on the teardown thread; the
+            // outer teardown already owns the unwinding sequence.
+            return status_ok();
+        }
+        teardown_cv_.wait(lock, [&] { return !teardown_active_; });
+    }
+    if (teardown_done_) {
+        return status_ok();
+    }
+    teardown_active_ = true;
+    teardown_thread_ = std::this_thread::get_id();
+    lock.unlock();
+
+    // Callbacks run outside the mutex so a disposer can re-enter the scope.
     auto stopped{activations_.stop_all(require_affinity)};
     auto unwound{scope_->unwind_all(require_affinity)};
+
+    lock.lock();
+    teardown_active_ = false;
+    teardown_thread_ = {};
+    teardown_done_ = true;
+    lock.unlock();
+    teardown_cv_.notify_all();
     if (!stopped.ok()) {
         return stopped.result();
     }
@@ -139,9 +182,14 @@ composition_scope::composition_scope(
     const refrain::kernel::service_registry &registry, montage::affinity aff,
     const montage::contract_catalog *contracts,
     refrain::core::config::store *config_store)
-    : contracts_{contracts != nullptr ? *contracts
-                                      : generated_contract_catalog()},
-      root_{registry, aff, &contracts_}, activations_{root_},
+    : contracts_{
+          contracts != nullptr
+              ? std::shared_ptr<
+                    const montage::contract_catalog>{std::shared_ptr<void>{},
+                                                     contracts}
+              : std::make_shared<montage::contract_catalog>(
+                    generated_contract_catalog())},
+      root_{registry, aff, contracts_}, activations_{root_},
       config_store_{config_store} {}
 
 auto composition_scope::mount_builtin(
@@ -381,7 +429,11 @@ auto composition_scope::destroy_world(std::string_view name) -> status {
             error_code::not_found,
             fmt::format("composition scope: no world scope named '{}'", name))};
     }
-    const std::unique_lock lifecycle{target->lifecycle_mutex_};
+    if (auto checked{target->scope_->check_affinity()}; !checked) {
+        return checked;
+    }
+    // Remove the lookup entry before running disposers, so a disposer that
+    // re-enters destroy_world does not wait on a teardown it must complete.
     {
         const std::lock_guard lock{scopes_mutex_};
         const auto present{std::any_of(worlds_.begin(), worlds_.end(),
@@ -394,17 +446,19 @@ auto composition_scope::destroy_world(std::string_view name) -> status {
                 fmt::format("composition scope: no world scope named '{}'",
                             name))};
         }
+        std::erase_if(worlds_, [&target](const auto &entry) {
+            return entry.get() == target.get();
+        });
     }
-    if (auto torn{target->teardown_locked(true)}; !torn) {
+    if (auto torn{target->teardown()}; !torn) {
+        const std::lock_guard lock{scopes_mutex_};
+        worlds_.push_back(target);
         return torn;
     }
     const std::lock_guard lock{scopes_mutex_};
     if (auto detached{root_.detach_child(target->scope_.get())}; !detached) {
         return std::unexpected{std::move(detached.error())};
     }
-    std::erase_if(worlds_, [&target](const auto &entry) {
-        return entry.get() == target.get();
-    });
     return status_ok();
 }
 
@@ -425,7 +479,9 @@ auto composition_scope::destroy_session(std::string_view name) -> status {
             fmt::format("composition scope: no session scope named '{}'",
                         name))};
     }
-    const std::unique_lock lifecycle{target->lifecycle_mutex_};
+    if (auto checked{target->scope_->check_affinity()}; !checked) {
+        return checked;
+    }
     {
         const std::lock_guard lock{scopes_mutex_};
         const auto present{std::any_of(sessions_.begin(), sessions_.end(),
@@ -438,17 +494,19 @@ auto composition_scope::destroy_session(std::string_view name) -> status {
                 fmt::format("composition scope: no session scope named '{}'",
                             name))};
         }
+        std::erase_if(sessions_, [&target](const auto &entry) {
+            return entry.get() == target.get();
+        });
     }
-    if (auto torn{target->teardown_locked(true)}; !torn) {
+    if (auto torn{target->teardown()}; !torn) {
+        const std::lock_guard lock{scopes_mutex_};
+        sessions_.push_back(target);
         return torn;
     }
     const std::lock_guard lock{scopes_mutex_};
     if (auto detached{root_.detach_child(target->scope_.get())}; !detached) {
         return std::unexpected{std::move(detached.error())};
     }
-    std::erase_if(sessions_, [&target](const auto &entry) {
-        return entry.get() == target.get();
-    });
     return status_ok();
 }
 

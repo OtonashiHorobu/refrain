@@ -10,12 +10,14 @@
 #include <refrain/mod/config_overlay.hpp>
 #include <refrain/mod/host.hpp>
 
+#include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace refrain::app {
@@ -65,13 +67,19 @@ class scoped_composition {
   private:
     friend class composition_scope;
     explicit scoped_composition(std::shared_ptr<montage::scope> scope);
-    [[nodiscard]] auto teardown_locked(bool require_affinity) -> status;
+    [[nodiscard]] auto teardown_once(bool require_affinity) -> status;
     [[nodiscard]] auto teardown_for_destruction() -> status;
 
     std::shared_ptr<montage::scope> scope_;
     montage::activation_manager activations_;
     std::optional<mod::config_overlay> overlay_{};
+    /// Serializes teardown without holding the mutex across disposers: a
+    /// disposer may re-enter teardown on the same thread.
     mutable std::mutex lifecycle_mutex_{};
+    std::condition_variable teardown_cv_{};
+    bool teardown_active_{false};
+    bool teardown_done_{false};
+    std::thread::id teardown_thread_{};
 };
 
 /// Composition-root adapter that mounts built-in subsystems and external mod
@@ -174,7 +182,9 @@ class composition_scope {
     [[nodiscard]] static auto generated_contract_catalog()
         -> montage::contract_catalog;
 
-    montage::contract_catalog contracts_;
+    /// Shared with the root scope and its children so retained child handles
+    /// keep the contract catalog alive after this composition is destroyed.
+    std::shared_ptr<const montage::contract_catalog> contracts_;
     montage::scope root_;
     montage::activation_manager activations_;
     std::optional<mod::config_overlay> overlay_{};

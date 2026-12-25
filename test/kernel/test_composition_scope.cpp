@@ -2121,7 +2121,7 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
             // A lookup holder keeps the wrapper and its detached scope alive.
             expect(held->domain() == scope_domain::world);
             expect(held->scope().name() == "child");
-            expect(held->scope().parent() == nullptr);
+            expect(held->scope().parent().get() == nullptr);
             expect(held->scope().effect_snapshot().empty());
 
             auto owned_root{std::make_unique<scope>(registry)};
@@ -2178,10 +2178,10 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
         // observe the detached state instead of a dangling reference.
         expect(world_holder->domain() == scope_domain::world);
         expect(world_holder->scope().name() == "reuse");
-        expect(world_holder->scope().parent() == nullptr);
+        expect(world_holder->scope().parent().get() == nullptr);
         expect(session_holder->domain() == scope_domain::session);
         expect(session_holder->scope().name() == "session-reuse");
-        expect(session_holder->scope().parent() == nullptr);
+        expect(session_holder->scope().parent().get() == nullptr);
 
         auto second_world{composed.world_scope("reuse")};
         auto second_session{composed.session_scope("session-reuse")};
@@ -2292,8 +2292,8 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
         while (!second_started.load()) {
             std::this_thread::yield();
         }
-        // The second destroy blocks on the per-scope lifecycle lock until the
-        // owner finishes; it must not run a second concurrent teardown.
+        // The lookup entry is removed before teardown, so the second destroy
+        // reports not_found and never runs a concurrent teardown.
         release.store(true);
         worker.join();
         second.join();
@@ -2303,6 +2303,150 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
         expect(second_code == error_code::not_found);
         expect(composed.find_world("race") == nullptr);
     };
+
+    "retained world scope keeps its contract catalog after root destruction"_test =
+        [] {
+            service_registry registry;
+            expect(install_provider(registry, "refrain:alpha", "alpha@1",
+                                    "1.0.0") == 1U);
+            auto composed{std::make_unique<app::composition_scope>(registry)};
+            expect(composed->root().bind_current("refrain:alpha").has_value());
+            auto created{composed->world_scope("survivor")};
+            expect(created.has_value());
+            if (!created) {
+                return;
+            }
+            auto held{composed->find_world("survivor")};
+            expect(held != nullptr);
+            if (!held) {
+                return;
+            }
+            expect(held->scope().parent().get() == &composed->root());
+            composed.reset();
+            expect(held->scope().parent().get() == nullptr);
+            // Detaching makes the surviving child the root of its own tree.
+            expect(held->scope().root().get() == &held->scope());
+            expect(
+                held->scope().contract_policy_for("refrain:alpha").isolatable);
+            expect(held->scope().bind_current("refrain:alpha").has_value());
+            expect(held->scope().resolve("refrain:alpha").has_value());
+            expect(held
+                       ->mount_submod(montage::submod_descriptor{
+                           .id = "com.example.survivor",
+                           .mod_id = "com.example.survivor",
+                           .required = {requirement("refrain:alpha")},
+                           .apply = make_apply(nullptr, "survivor",
+                                               "com.example.survivor")})
+                       .has_value());
+            expect(held->activate().has_value());
+        };
+
+    "concurrent parent traversal and parent destruction stay synchronized"_test =
+        [] {
+            service_registry registry;
+            expect(install_provider(registry, "refrain:alpha", "alpha@1",
+                                    "1.0.0") == 1U);
+            auto root{std::make_unique<scope>(registry)};
+            expect(root->bind_current("refrain:alpha").has_value());
+            auto child{root->world("child")};
+            expect(child.has_value());
+            if (!child) {
+                return;
+            }
+            auto child_scope{*child};
+            std::atomic_bool stop{false};
+            std::atomic_bool reading{false};
+            std::atomic<int> reads{0};
+            std::atomic<int> failures{0};
+            std::thread reader{[&]() {
+                for (int iteration{0}; iteration < 100000 && !stop.load();
+                     ++iteration) {
+                    reading.store(true);
+                    {
+                        auto parent{child_scope->parent()};
+                        if (parent.get() != nullptr) {
+                            if (!parent.get()->name().empty() ||
+                                !child_scope->resolve("refrain:alpha")
+                                     .has_value()) {
+                                failures.fetch_add(1);
+                            }
+                        }
+                    }
+                    {
+                        auto root_guard{child_scope->root()};
+                        if (root_guard.get() != nullptr &&
+                            !root_guard.get()->name().empty() &&
+                            root_guard.get()->name() != "child") {
+                            failures.fetch_add(1);
+                        }
+                    }
+                    reads.fetch_add(1);
+                }
+            }};
+            for (int spin{0};
+                 spin < 1000000 && (!reading.load() || reads.load() < 8);
+                 ++spin) {
+                std::this_thread::yield();
+            }
+            root.reset();
+            stop.store(true);
+            reader.join();
+            expect(reads.load() > 0);
+            expect(failures.load() == 0);
+            expect(child_scope->parent().get() == nullptr);
+        };
+
+    "disposer re-entering teardown and destroy_world does not deadlock"_test =
+        [] {
+            service_registry registry;
+            expect(install_provider(registry, "refrain:alpha", "alpha@1",
+                                    "1.0.0") == 1U);
+            app::composition_scope composed{registry};
+            expect(composed.root().bind_current("refrain:alpha").has_value());
+            auto created{composed.world_scope("reentrant")};
+            expect(created.has_value());
+            if (!created) {
+                return;
+            }
+            std::vector<std::string> log{};
+            auto held{composed.find_world("reentrant")};
+            expect(held != nullptr);
+            if (!held) {
+                return;
+            }
+            expect(
+                held
+                    ->mount_submod(montage::submod_descriptor{
+                        .id = "com.example.reentrant",
+                        .mod_id = "com.example.reentrant",
+                        .required = {requirement("refrain:alpha")},
+                        .apply = [&](scope &frame, std::string_view) -> status {
+                            auto effect{frame.effect(
+                                [&]() -> status {
+                                    log.emplace_back("dispose");
+                                    if (!held->teardown()) {
+                                        log.emplace_back("teardown-failed");
+                                    }
+                                    auto destroyed{
+                                        composed.destroy_world("reentrant")};
+                                    log.emplace_back(destroyed
+                                                         ? "destroyed"
+                                                         : "already-gone");
+                                    return status_ok();
+                                },
+                                registration_kind::listener, "reentrant",
+                                "com.example.reentrant")};
+                            if (!effect) {
+                                return std::unexpected{*effect.failure()};
+                            }
+                            return frame.retain(std::move(effect));
+                        }})
+                    .has_value());
+            expect(held->activate().has_value());
+            expect(composed.destroy_world("reentrant").has_value());
+            expect(log == std::vector<std::string>{"dispose", "already-gone"});
+            expect(composed.find_world("reentrant") == nullptr);
+        };
 };
 
 } // namespace

@@ -257,19 +257,27 @@ auto effect_frame::unwind() -> disposal_report {
 
 scope::scope(const refrain::kernel::service_registry &registry,
              montage::affinity aff, const contract_catalog *contracts)
-    : affinity_{aff}, registry_{registry}, contracts_{contracts} {}
+    : affinity_{aff}, registry_{registry}, contracts_{contracts},
+      self_link_{std::make_shared<detail::parent_link>(this)} {}
+
+scope::scope(const refrain::kernel::service_registry &registry,
+             montage::affinity aff,
+             std::shared_ptr<const contract_catalog> contracts)
+    : affinity_{aff}, registry_{registry}, owned_catalog_{std::move(contracts)},
+      contracts_{owned_catalog_.get()},
+      self_link_{std::make_shared<detail::parent_link>(this)} {}
 
 scope::~scope() {
     // Children are destroyed before this scope's own effects, so nested
     // registrations unwind from the innermost scope outwards.
     try {
+        // Wait for in-flight parent traversals to release their guards before
+        // destroying children or any member of this scope.
+        self_link_->detach();
         std::vector<std::shared_ptr<scope>> children{};
         {
             const std::lock_guard lock{children_mutex_};
             children.swap(children_);
-        }
-        for (auto &child : children) {
-            child->parent_ = nullptr;
         }
         // Destroy children outside the mutex: a disposer may re-enter the
         // parent scope through find_child/detach_child/create_child.
@@ -281,12 +289,23 @@ scope::~scope() {
     }
 }
 
-auto scope::root() const noexcept -> const scope & {
-    const scope *current{this};
-    while (current->parent_ != nullptr) {
-        current = current->parent_;
+auto scope::parent() const -> parent_guard {
+    std::shared_ptr<detail::parent_link> link{};
+    {
+        const std::lock_guard lock{parent_link_mutex_};
+        link = parent_link_;
     }
-    return *current;
+    return parent_guard{std::move(link)};
+}
+
+auto scope::root() const -> parent_guard {
+    parent_guard current{self_link_};
+    parent_guard up{parent()};
+    while (up.get() != nullptr) {
+        current = std::move(up);
+        up = current.get()->parent();
+    }
+    return current;
 }
 
 auto scope::check_affinity() const -> refrain::status {
@@ -329,10 +348,14 @@ auto scope::create_child(std::string_view name, scope_domain domain,
                         name, aff.determinism_domain,
                         affinity_.determinism_domain))};
     }
-    auto created{std::make_shared<scope>(registry_, aff)};
+    auto created{owned_catalog_ != nullptr
+                     ? std::make_shared<scope>(registry_, aff, owned_catalog_)
+                     : std::make_shared<scope>(registry_, aff, contracts_)};
     created->name_ = std::string{name};
-    created->parent_ = this;
-    created->contracts_ = contracts_;
+    {
+        const std::lock_guard lock{created->parent_link_mutex_};
+        created->parent_link_ = self_link_;
+    }
     created->domain_ = domain;
     {
         const std::lock_guard lock{children_mutex_};
@@ -350,7 +373,7 @@ auto scope::child(std::string_view name,
 auto scope::world(std::string_view name,
                   std::optional<montage::affinity> override_affinity)
     -> refrain::result<std::shared_ptr<scope>> {
-    if (parent_ != nullptr || domain_ != scope_domain::server) {
+    if (parent().get() != nullptr || domain_ != scope_domain::server) {
         return std::unexpected{refrain::make_error(
             refrain::error_code::invalid_argument,
             fmt::format("scope '{}': a world scope must be a direct child of "
@@ -368,7 +391,7 @@ auto scope::world(std::string_view name,
 auto scope::session(std::string_view name,
                     std::optional<montage::affinity> override_affinity)
     -> refrain::result<std::shared_ptr<scope>> {
-    if (parent_ != nullptr || domain_ != scope_domain::server) {
+    if (parent().get() != nullptr || domain_ != scope_domain::server) {
         return std::unexpected{refrain::make_error(
             refrain::error_code::invalid_argument,
             fmt::format("scope '{}': a session scope must be a direct child "
@@ -417,7 +440,10 @@ auto scope::detach_child(const scope *target)
             fmt::format("scope '{}': target child scope is not mounted",
                         name_))};
     }
-    removed->parent_ = nullptr;
+    {
+        const std::lock_guard lock{removed->parent_link_mutex_};
+        removed->parent_link_.reset();
+    }
     return removed;
 }
 
@@ -442,7 +468,10 @@ auto scope::discard_child(std::string_view name)
             refrain::error_code::not_found,
             fmt::format("scope '{}': no child named '{}'", name_, name))};
     }
-    removed->parent_ = nullptr;
+    {
+        const std::lock_guard lock{removed->parent_link_mutex_};
+        removed->parent_link_.reset();
+    }
     return removed;
 }
 
@@ -519,8 +548,9 @@ auto scope::find_binding(std::string_view service,
                          std::string_view instance) const
     -> std::optional<service_binding> {
     const auto wanted{normalize_instance(instance)};
-    for (const scope *current{this}; current != nullptr;
-         current = current->parent_) {
+    const scope *current{this};
+    parent_guard current_guard{};
+    while (current != nullptr) {
         const std::lock_guard lock{current->bindings_mutex_};
         const bool isolated{current->is_isolated(service)};
         for (const auto &binding : current->bindings_) {
@@ -533,6 +563,9 @@ auto scope::find_binding(std::string_view service,
             // An isolated key never falls back to the parent scope.
             return std::nullopt;
         }
+        auto next{current->parent()};
+        current = next.get();
+        current_guard = std::move(next);
     }
     return std::nullopt;
 }

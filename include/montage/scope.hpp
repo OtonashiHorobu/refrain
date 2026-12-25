@@ -38,6 +38,74 @@ namespace montage {
 
 class activation;
 class activation_manager;
+class scope;
+
+namespace detail {
+
+/// Synchronized link from a child scope to its parent. The mutex is held for
+/// the full duration of a parent traversal, so destruction or detachment waits
+/// for readers before the parent scope is torn down.
+struct parent_link {
+    explicit parent_link(const scope *owner) noexcept : target{owner} {}
+
+    void detach() noexcept {
+        const std::lock_guard lock{mutex};
+        target = nullptr;
+    }
+
+    // Recursive so nested traversals while a guard is held do not self-lock.
+    std::recursive_mutex mutex{};
+    const scope *target{nullptr};
+};
+
+} // namespace detail
+
+/// RAII handle that pins a parent scope while it is inspected. A guard created
+/// after detachment returns null instead of a stale pointer.
+class parent_guard {
+  public:
+    parent_guard() = default;
+    parent_guard(const parent_guard &) = delete;
+    auto operator=(const parent_guard &) -> parent_guard & = delete;
+    parent_guard(parent_guard &&other) noexcept
+        : link_{std::move(other.link_)}, lock_{std::move(other.lock_)},
+          parent_{other.parent_} {
+        other.parent_ = nullptr;
+    }
+    auto operator=(parent_guard &&other) noexcept -> parent_guard & {
+        if (this != &other) {
+            // Unlock before dropping the link: the old lock belongs to the
+            // mutex owned by the old link.
+            lock_ = std::unique_lock<std::recursive_mutex>{};
+            link_ = std::move(other.link_);
+            lock_ = std::move(other.lock_);
+            parent_ = other.parent_;
+            other.parent_ = nullptr;
+        }
+        return *this;
+    }
+    ~parent_guard() = default;
+
+    [[nodiscard]] auto get() const noexcept -> const scope * { return parent_; }
+    [[nodiscard]] explicit operator bool() const noexcept {
+        return parent_ != nullptr;
+    }
+
+  private:
+    friend class scope;
+
+    explicit parent_guard(std::shared_ptr<detail::parent_link> link)
+        : link_{std::move(link)} {
+        if (link_ != nullptr) {
+            lock_ = std::unique_lock<std::recursive_mutex>{link_->mutex};
+            parent_ = link_->target;
+        }
+    }
+
+    std::shared_ptr<detail::parent_link> link_{};
+    std::unique_lock<std::recursive_mutex> lock_{};
+    const scope *parent_{nullptr};
+};
 
 /// Where a contract's bindings may be installed. `global` and `instanced`
 /// bindings are resolved on the server scope or inherited by any child scope;
@@ -237,6 +305,10 @@ class scope {
     explicit scope(const refrain::kernel::service_registry &registry,
                    affinity aff = affinity::current(),
                    const contract_catalog *contracts = nullptr);
+    /// Construct a root scope that shares ownership of `contracts` with its
+    /// children, so a retained child handle keeps the catalog alive.
+    scope(const refrain::kernel::service_registry &registry, affinity aff,
+          std::shared_ptr<const contract_catalog> contracts);
     ~scope();
 
     scope(const scope &) = delete;
@@ -247,10 +319,10 @@ class scope {
     [[nodiscard]] auto name() const noexcept -> std::string_view {
         return name_;
     }
-    [[nodiscard]] auto parent() const noexcept -> const scope * {
-        return parent_;
-    }
-    [[nodiscard]] auto root() const noexcept -> const scope &;
+    [[nodiscard]] auto parent() const -> parent_guard;
+    /// Pin the root of this scope's tree while it is inspected. Returns an
+    /// empty guard if the tree has already been detached.
+    [[nodiscard]] auto root() const -> parent_guard;
     [[nodiscard]] auto children() const noexcept
         -> std::span<const std::shared_ptr<scope>> {
         return children_;
@@ -565,9 +637,11 @@ class scope {
         -> std::string_view;
 
     std::string name_{};
-    const scope *parent_{nullptr};
     montage::affinity affinity_{};
     const refrain::kernel::service_registry &registry_;
+    /// Shared contract catalog when this scope owns it; children inherit the
+    /// shared_ptr so they outlive a destroyed composition root safely.
+    std::shared_ptr<const contract_catalog> owned_catalog_{};
     const contract_catalog *contracts_{nullptr};
     scope_domain domain_{scope_domain::server};
     std::vector<std::shared_ptr<scope>> children_{};
@@ -589,6 +663,11 @@ class scope {
     std::size_t max_listeners_per_dispatch_{
         refrain::core::events::default_max_listeners_per_dispatch};
     std::size_t around_depth_limit_{max_around_depth};
+    /// Pin shared with children; detached in the destructor before any member
+    /// is destroyed.
+    std::shared_ptr<detail::parent_link> self_link_{};
+    mutable std::mutex parent_link_mutex_{};
+    std::shared_ptr<detail::parent_link> parent_link_{};
 };
 
 } // namespace montage
