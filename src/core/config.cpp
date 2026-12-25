@@ -1471,6 +1471,46 @@ auto store::load_all() -> status {
     return status_ok();
 }
 
+auto store::apply_document(std::string_view name, const document &source)
+    -> status {
+    const std::lock_guard lock{impl_->mutex};
+    if (!valid_namespace(name)) {
+        return std::unexpected{make_error(error_code::invalid_argument,
+                                          "config: invalid namespace '" +
+                                              std::string{name} + "'")};
+    }
+    if (source.impl_ == nullptr) {
+        return std::unexpected{
+            make_error(error_code::invalid_argument,
+                       "config: cannot apply an empty document to namespace '" +
+                           std::string{name} + "'")};
+    }
+    flat_table values{};
+    flatten_table(source.impl_->table, values);
+    auto *entry{impl_->find(name)};
+    if (entry == nullptr) {
+        impl_->entries.emplace_back();
+        entry = &impl_->entries.back();
+        entry->name = std::string{name};
+    }
+    entry->overrides = std::move(values);
+    entry->dirty = false;
+    impl::rebuild(*entry);
+    return status_ok();
+}
+
+auto store::clear_document(std::string_view name) -> status {
+    const std::lock_guard lock{impl_->mutex};
+    auto *entry{impl_->find(name)};
+    if (entry == nullptr) {
+        return status_ok();
+    }
+    entry->overrides.clear();
+    entry->dirty = false;
+    impl::rebuild(*entry);
+    return status_ok();
+}
+
 auto store::module(std::string_view name) const -> result<view> {
     const std::lock_guard lock{impl_->mutex};
     auto *entry{impl_->find(name)};

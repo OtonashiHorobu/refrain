@@ -231,6 +231,7 @@ class document {
                                    const schema &expected) const -> status;
 
   private:
+    friend class store;
     struct impl;
 
     explicit document(std::shared_ptr<const impl> parsed) noexcept;
@@ -316,6 +317,17 @@ class store {
     /// missing user file is an empty layer. Duplicate names fail with
     /// `already_exists`, invalid names with `invalid_argument`.
     [[nodiscard]] auto mount(mount_options options) -> status;
+
+    /// Mount or update an in-memory namespace from `source`. The document's
+    /// root table replaces the namespace's override layer and is never
+    /// persisted; an existing namespace keeps its file layers. Used for
+    /// effective overlay submod configuration exposed to mods.
+    [[nodiscard]] auto apply_document(std::string_view name,
+                                      const document &source) -> status;
+
+    /// Clear the in-memory override layer of `name`, leaving the namespace
+    /// mounted. A missing namespace is a no-op.
+    [[nodiscard]] auto clear_document(std::string_view name) -> status;
 
     [[nodiscard]] auto load_all() -> status;
 

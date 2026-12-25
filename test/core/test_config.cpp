@@ -1179,6 +1179,54 @@ unknown = 1
             .name = "id", .type = config::make_string_schema()}})};
         expect(doc->validate(*schema).has_value());
     };
+
+    "config/apply_document overlays a namespace without persisting it"_test =
+        [] {
+            const auto root{make_temp_dir()};
+            write_text_file(root / "mod.toml", "name = \"file\"\nkept = 7\n");
+            config::store store;
+            expect(static_cast<bool>(
+                store.mount({.name = "mod/example",
+                             .path = (root / "mod.toml").string()})));
+            expect(static_cast<bool>(store.load_all()));
+
+            auto document{config::document::parse_text(
+                "name = \"overlay\"\nadded = 3\n")};
+            expect(static_cast<bool>(document));
+            if (!document) {
+                return;
+            }
+            expect(store.apply_document("mod/example", *document).has_value());
+            expect(!store.dirty("mod/example"));
+            auto overlaid{store.module("mod/example")};
+            expect(static_cast<bool>(overlaid));
+            if (overlaid) {
+                expect(overlaid->get_string("name", "") == "overlay");
+                expect(overlaid->get_int64("kept", 0) == 7);
+                expect(overlaid->get_int64("added", 0) == 3);
+            }
+            // Saving writes only the file layer, never the in-memory overlay.
+            expect(store.save("mod/example").has_value());
+            const auto saved{
+                config::document::parse_file((root / "mod.toml").string())};
+            expect(static_cast<bool>(saved));
+            if (saved) {
+                expect(saved->get_string("name", "") == "file");
+                expect(!saved->contains("added"));
+            }
+
+            expect(store.clear_document("mod/example").has_value());
+            auto cleared{store.module("mod/example")};
+            expect(static_cast<bool>(cleared));
+            if (cleared) {
+                expect(cleared->get_string("name", "") == "file");
+                expect(cleared->get_int64("kept", 0) == 7);
+                expect(!cleared->contains("added"));
+            }
+            expect(store.clear_document("mod/missing").has_value());
+            expect(
+                !store.apply_document("bad namespace", *document).has_value());
+        };
 };
 
 } // namespace
