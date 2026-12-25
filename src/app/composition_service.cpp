@@ -12,8 +12,10 @@
 
 #include <algorithm>
 #include <array>
+#include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <fmt/format.h>
 
@@ -207,18 +209,44 @@ auto activate_server_mods(mod::host &host, const mod::composition &composition,
         }
         // Publish effective submod overlay configuration before host load so a
         // mod reading its namespace in on_load observes the overlay values.
-        for (const auto &entry : effective.load_order) {
-            if (!entry.is_external()) {
-                continue;
-            }
-            for (const auto &submod : entry.submods) {
-                if (auto published{publish_external_submod_config(
+        // Track every publication so load failure rolls it back and host
+        // destruction cleans up any namespace that never reaches a composition
+        // activation disposer.
+        std::vector<std::string> published{};
+        auto publish_all = [&]() -> status {
+            for (const auto &entry : effective.load_order) {
+                if (!entry.is_external()) {
+                    continue;
+                }
+                for (const auto &submod : entry.submods) {
+                    auto namespace_name{publish_external_submod_config(
                         host.config(), entry.id, submod, overlay)};
-                    !published) {
-                    return published;
+                    if (!namespace_name) {
+                        return std::unexpected{
+                            std::move(namespace_name.error())};
+                    }
+                    if (!namespace_name->empty()) {
+                        host.track_submod_config(*namespace_name);
+                        published.push_back(*namespace_name);
+                    }
                 }
             }
+            return status_ok();
+        };
+        const auto rollback = [&]() {
+            for (const auto &name : published) {
+                host.clear_submod_config(name);
+            }
+        };
+        if (auto prepared{publish_all()}; !prepared) {
+            rollback();
+            return prepared;
         }
+        auto loaded{host.load(effective, image)};
+        if (!loaded) {
+            rollback();
+        }
+        return loaded;
     }
     return host.load(effective, image);
 }

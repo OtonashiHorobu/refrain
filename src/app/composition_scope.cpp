@@ -43,10 +43,13 @@ auto publish_external_submod_config(core::config::store *store,
                                     std::string_view mod_id,
                                     const montage::submod_descriptor &submod,
                                     const mod::config_overlay &overlay)
-    -> status {
+    -> result<std::string> {
+    if (!overlay.enabled(submod.id, true)) {
+        return std::string{};
+    }
     const auto config{overlay.config(submod.id)};
     if (!config.has_value() || config->empty()) {
-        return status_ok();
+        return std::string{};
     }
     if (store == nullptr) {
         return std::unexpected{make_error(
@@ -63,7 +66,11 @@ auto publish_external_submod_config(core::config::store *store,
     if (!document) {
         return std::unexpected{std::move(document.error())};
     }
-    return store->apply_document(*namespace_name, *document);
+    if (auto applied{store->apply_document(*namespace_name, *document)};
+        !applied) {
+        return std::unexpected{std::move(applied.error())};
+    }
+    return std::move(*namespace_name);
 }
 
 scoped_composition::scoped_composition(std::shared_ptr<montage::scope> scope)
@@ -182,13 +189,10 @@ composition_scope::composition_scope(
     const refrain::kernel::service_registry &registry, montage::affinity aff,
     const montage::contract_catalog *contracts,
     refrain::core::config::store *config_store)
-    : contracts_{
-          contracts != nullptr
-              ? std::shared_ptr<
-                    const montage::contract_catalog>{std::shared_ptr<void>{},
-                                                     contracts}
-              : std::make_shared<montage::contract_catalog>(
-                    generated_contract_catalog())},
+    : contracts_{contracts != nullptr
+                     ? std::make_shared<montage::contract_catalog>(*contracts)
+                     : std::make_shared<montage::contract_catalog>(
+                           generated_contract_catalog())},
       root_{registry, aff, contracts_}, activations_{root_},
       config_store_{config_store} {}
 

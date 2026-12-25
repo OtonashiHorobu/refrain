@@ -60,15 +60,16 @@ struct server_mods_options {
                                                     std::string_view submod_id)
     -> result<std::string>;
 
-/// Publish one manifest submod's effective overlay configuration table to its
-/// in-memory config namespace before the mod's entry point runs. A submod with
-/// no overlay configuration is a no-op; an overlay configuration without a
-/// config store fails closed with `unsupported`.
-[[nodiscard]] auto
-publish_external_submod_config(refrain::core::config::store *store,
-                               std::string_view mod_id,
-                               const montage::submod_descriptor &submod,
-                               const mod::config_overlay &overlay) -> status;
+/// Publish one enabled manifest submod's effective overlay configuration table
+/// to its in-memory config namespace before the mod's entry point runs. A
+/// disabled submod or one with no overlay configuration is a no-op returning
+/// an empty namespace; an overlay configuration without a config store fails
+/// closed with `unsupported`. The caller owns cleanup of the returned
+/// namespace until composition activation installs its disposer.
+[[nodiscard]] auto publish_external_submod_config(
+    refrain::core::config::store *store, std::string_view mod_id,
+    const montage::submod_descriptor &submod,
+    const mod::config_overlay &overlay) -> result<std::string>;
 
 /// One loaded server composition: the resolved plan plus the activated host.
 struct server_mods {
