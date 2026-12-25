@@ -272,6 +272,12 @@ class light_engine {
     /// A block at `pos` changed. Queues the node for `run()`.
     void block_changed(const ::refrain::world::block_pos &pos);
 
+    /// Several block positions changed. Every distinct position is queued once
+    /// in first-seen order; the caller applies all block writes before this
+    /// call and settles the batch with one `run()`. Repeated positions are
+    /// therefore evaluated against their final block state.
+    void blocks_changed(std::span<const ::refrain::world::block_pos> positions);
+
     /// Process queued updates in a deterministic order. `budget` bounds the
     /// queue entries one call processes; returns the number processed. The
     /// remaining work stays queued for the next call.
