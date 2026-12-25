@@ -902,6 +902,211 @@ name = "x"
             std::error_code error;
             std::filesystem::remove_all(dir, error);
         };
+
+    "config/validate accepts a document that matches the schema"_test = [] {
+        auto doc{document::parse_text(R"(name = "node-1"
+port = 8080
+)",
+                                      "unit.toml")};
+        expect(static_cast<bool>(doc));
+        if (!doc) {
+            return;
+        }
+        auto schema{config::make_table_schema(
+            {config::schema_field{.name = "name",
+                                  .type = config::make_string_schema()},
+             config::schema_field{.name = "port",
+                                  .type =
+                                      config::make_integer_schema(1, 65535)}})};
+        expect(doc->validate(*schema).has_value());
+    };
+
+    "config/validate reports an unknown field with its path"_test = [] {
+        auto doc{document::parse_text(R"(name = "node-1"
+extra = true
+)",
+                                      "unit.toml")};
+        expect(static_cast<bool>(doc));
+        if (!doc) {
+            return;
+        }
+        auto schema{config::make_table_schema({config::schema_field{
+            .name = "name", .type = config::make_string_schema()}})};
+        auto checked{doc->validate(*schema)};
+        expect(!checked.has_value());
+        if (!checked) {
+            expect(checked.error().code ==
+                   refrain::error_code::invalid_argument);
+            expect(checked.error().message.find("extra: unknown field") !=
+                   std::string::npos)
+                << checked.error().message;
+        }
+    };
+
+    "config/validate reports a nested type mismatch with its path"_test = [] {
+        auto doc{document::parse_text(R"([server]
+port = "http"
+)",
+                                      "unit.toml")};
+        expect(static_cast<bool>(doc));
+        if (!doc) {
+            return;
+        }
+        auto schema{config::make_table_schema({config::schema_field{
+            .name = "server",
+            .type = config::make_table_schema({config::schema_field{
+                .name = "port",
+                .type = config::make_integer_schema(1, 65535)}})}})};
+        auto checked{doc->validate(*schema)};
+        expect(!checked.has_value());
+        if (!checked) {
+            expect(checked.error().message.find("server.port") !=
+                   std::string::npos)
+                << checked.error().message;
+            expect(checked.error().message.find("expected integer") !=
+                   std::string::npos)
+                << checked.error().message;
+        }
+    };
+
+    "config/validate rejects an integer outside the allowed range"_test = [] {
+        auto doc{document::parse_text("port = 70000\n", "unit.toml")};
+        expect(static_cast<bool>(doc));
+        if (!doc) {
+            return;
+        }
+        auto schema{config::make_table_schema({config::schema_field{
+            .name = "port", .type = config::make_integer_schema(1, 65535)}})};
+        auto checked{doc->validate(*schema)};
+        expect(!checked.has_value());
+        if (!checked) {
+            expect(checked.error().message.find("port") != std::string::npos);
+            expect(checked.error().message.find("[1, 65535]") !=
+                   std::string::npos)
+                << checked.error().message;
+        }
+    };
+
+    "config/validate reports a missing required field"_test = [] {
+        auto doc{document::parse_text("port = 8080\n", "unit.toml")};
+        expect(static_cast<bool>(doc));
+        if (!doc) {
+            return;
+        }
+        auto schema{config::make_table_schema(
+            {config::schema_field{.name = "name",
+                                  .type = config::make_string_schema(),
+                                  .required = true},
+             config::schema_field{.name = "port",
+                                  .type =
+                                      config::make_integer_schema(1, 65535)}})};
+        auto checked{doc->validate(*schema)};
+        expect(!checked.has_value());
+        if (!checked) {
+            expect(checked.error().message.find(
+                       "name: missing required field") != std::string::npos)
+                << checked.error().message;
+        }
+    };
+
+    "config/validate checks array elements with indexed paths"_test = [] {
+        auto doc{document::parse_text(R"(ports = [80, "http"]
+)",
+                                      "unit.toml")};
+        expect(static_cast<bool>(doc));
+        if (!doc) {
+            return;
+        }
+        auto schema{config::make_table_schema({config::schema_field{
+            .name = "ports",
+            .type = config::make_array_schema(
+                config::make_integer_schema(1, 65535))}})};
+        auto checked{doc->validate(*schema)};
+        expect(!checked.has_value());
+        if (!checked) {
+            expect(checked.error().message.find("ports[1]") !=
+                   std::string::npos)
+                << checked.error().message;
+        }
+    };
+
+    "config/validate_at prefixes the literal path components"_test = [] {
+        auto doc{document::parse_text(R"([gamepack]
+id = "vanilla"
+unknown = 1
+)",
+                                      "unit.toml")};
+        expect(static_cast<bool>(doc));
+        if (!doc) {
+            return;
+        }
+        const std::array<std::string_view, 1> path{"gamepack"};
+        auto schema{config::make_table_schema({config::schema_field{
+            .name = "id", .type = config::make_string_schema()}})};
+        auto checked{doc->validate_at(path, *schema)};
+        expect(!checked.has_value());
+        if (!checked) {
+            expect(checked.error().message.find("gamepack.unknown") !=
+                   std::string::npos)
+                << checked.error().message;
+        }
+        const std::array<std::string_view, 2> missing{"gamepack", "absent"};
+        auto absent{doc->validate_at(missing, *schema)};
+        expect(!absent.has_value());
+        if (!absent) {
+            expect(absent.error().message.find("node is missing") !=
+                   std::string::npos)
+                << absent.error().message;
+        }
+    };
+
+    "config/an unsupported field type fails when supplied and passes when "
+    "omitted"_test = [] {
+        auto supplied{document::parse_text("handle = 1\n", "unit.toml")};
+        auto omitted{document::parse_text("name = \"n\"\n", "unit.toml")};
+        expect(static_cast<bool>(supplied));
+        expect(static_cast<bool>(omitted));
+        if (!supplied || !omitted) {
+            return;
+        }
+        auto schema{config::make_table_schema(
+            {config::schema_field{
+                 .name = "handle",
+                 .type = config::make_unsupported_schema("handle:mod")},
+             config::schema_field{.name = "name",
+                                  .type = config::make_string_schema()}})};
+        auto rejected{supplied->validate(*schema)};
+        expect(!rejected.has_value());
+        if (!rejected) {
+            expect(rejected.error().message.find("handle") !=
+                   std::string::npos);
+            expect(rejected.error().message.find("cannot be configured") !=
+                   std::string::npos)
+                << rejected.error().message;
+        }
+        expect(omitted->validate(*schema).has_value());
+    };
+
+    "config/validate accepts only the declared enumeration values"_test = [] {
+        auto valid{document::parse_text("face = 2\n", "unit.toml")};
+        auto invalid{document::parse_text("face = 3\n", "unit.toml")};
+        expect(static_cast<bool>(valid));
+        expect(static_cast<bool>(invalid));
+        if (!valid || !invalid) {
+            return;
+        }
+        auto schema{config::make_table_schema({config::schema_field{
+            .name = "face", .type = config::make_enum_schema({0, 1, 2})}})};
+        expect(valid->validate(*schema).has_value());
+        auto rejected{invalid->validate(*schema)};
+        expect(!rejected.has_value());
+        if (!rejected) {
+            expect(rejected.error().message.find("face") != std::string::npos);
+            expect(rejected.error().message.find("[0, 1, 2]") !=
+                   std::string::npos)
+                << rejected.error().message;
+        }
+    };
 };
 
 } // namespace

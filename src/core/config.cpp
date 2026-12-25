@@ -9,6 +9,8 @@
 #include <glaze/glaze.hpp>
 #include <glaze/toml.hpp>
 
+#include <fmt/format.h>
+
 #include <algorithm>
 #include <cctype>
 #include <charconv>
@@ -822,6 +824,331 @@ auto document::dump() const -> std::string {
         return {};
     }
     return out;
+}
+
+auto make_boolean_schema() -> schema_ptr {
+    auto node{std::make_shared<schema>()};
+    node->kind = schema_kind::boolean;
+    return node;
+}
+
+auto make_integer_schema(std::int64_t minimum, std::int64_t maximum)
+    -> schema_ptr {
+    auto node{std::make_shared<schema>()};
+    node->kind = schema_kind::integer;
+    node->integer_min = minimum;
+    node->integer_max = maximum;
+    return node;
+}
+
+auto make_enum_schema(std::vector<std::int64_t> allowed_values) -> schema_ptr {
+    auto node{std::make_shared<schema>()};
+    node->kind = schema_kind::integer;
+    node->integer_allowed = std::move(allowed_values);
+    return node;
+}
+
+auto make_floating_schema() -> schema_ptr {
+    auto node{std::make_shared<schema>()};
+    node->kind = schema_kind::floating;
+    return node;
+}
+
+auto make_string_schema() -> schema_ptr {
+    auto node{std::make_shared<schema>()};
+    node->kind = schema_kind::string;
+    return node;
+}
+
+auto make_any_schema() -> schema_ptr {
+    auto node{std::make_shared<schema>()};
+    node->kind = schema_kind::any;
+    return node;
+}
+
+auto make_array_schema(schema_ptr element) -> schema_ptr {
+    auto node{std::make_shared<schema>()};
+    node->kind = schema_kind::array;
+    node->element = std::move(element);
+    return node;
+}
+
+auto make_table_schema(std::vector<schema_field> fields) -> schema_ptr {
+    std::sort(fields.begin(), fields.end(),
+              [](const schema_field &lhs, const schema_field &rhs) {
+                  return lhs.name < rhs.name;
+              });
+    auto node{std::make_shared<schema>()};
+    node->kind = schema_kind::table;
+    node->fields = std::move(fields);
+    return node;
+}
+
+auto make_unsupported_schema(std::string type) -> schema_ptr {
+    auto node{std::make_shared<schema>()};
+    node->kind = schema_kind::unsupported;
+    node->unsupported_type = std::move(type);
+    return node;
+}
+
+namespace {
+
+[[nodiscard]] auto schema_kind_name(schema_kind kind) noexcept
+    -> std::string_view {
+    switch (kind) {
+    case schema_kind::boolean:
+        return "boolean";
+    case schema_kind::integer:
+        return "integer";
+    case schema_kind::floating:
+        return "floating-point number";
+    case schema_kind::string:
+        return "string";
+    case schema_kind::array:
+        return "array";
+    case schema_kind::table:
+        return "table";
+    case schema_kind::any:
+        return "any value";
+    case schema_kind::unsupported:
+        return "unsupported";
+    }
+    return "value";
+}
+
+[[nodiscard]] auto value_kind_name(value_kind kind) noexcept
+    -> std::string_view {
+    switch (kind) {
+    case value_kind::missing:
+        return "missing";
+    case value_kind::boolean:
+        return "boolean";
+    case value_kind::integer:
+        return "integer";
+    case value_kind::floating:
+        return "floating-point number";
+    case value_kind::string:
+        return "string";
+    case value_kind::array:
+        return "array";
+    case value_kind::table:
+        return "table";
+    case value_kind::other:
+        return "other";
+    }
+    return "value";
+}
+
+[[nodiscard]] auto format_field_path(const std::vector<std::string> &components)
+    -> std::string {
+    if (components.empty()) {
+        return "<root>";
+    }
+    auto text{std::string{}};
+    for (const auto &component : components) {
+        // Index components render as `name[0]`, table keys as `name.child`.
+        if (!text.empty() && !component.starts_with('[')) {
+            text += '.';
+        }
+        text += component;
+    }
+    return text;
+}
+
+[[nodiscard]] auto schema_failure(const std::string &origin,
+                                  const std::vector<std::string> &path,
+                                  std::string message) -> status {
+    return std::unexpected{
+        make_error(error_code::invalid_argument,
+                   fmt::format("config '{}': {}: {}", origin,
+                               format_field_path(path), message))};
+}
+
+[[nodiscard]] auto validate_node(const config_value &node,
+                                 const schema &expected,
+                                 const std::string &origin,
+                                 std::vector<std::string> &path) -> status;
+
+template <typename Table>
+[[nodiscard]] auto validate_table(const Table &object, const schema &expected,
+                                  const std::string &origin,
+                                  std::vector<std::string> &path) -> status {
+    for (const auto &[key, child] : object) {
+        path.push_back(key);
+        const auto field{std::lower_bound(
+            expected.fields.begin(), expected.fields.end(), key,
+            [](const schema_field &candidate, const std::string &wanted) {
+                return candidate.name < wanted;
+            })};
+        if (field == expected.fields.end() || field->name != key) {
+            return schema_failure(origin, path, "unknown field");
+        }
+        if (field->type != nullptr) {
+            if (auto validated{
+                    validate_node(child, *field->type, origin, path)};
+                !validated) {
+                return validated;
+            }
+        }
+        path.pop_back();
+    }
+    for (const auto &field : expected.fields) {
+        if (!field.required || object.contains(field.name)) {
+            continue;
+        }
+        path.push_back(field.name);
+        return schema_failure(origin, path, "missing required field");
+    }
+    return status_ok();
+}
+
+[[nodiscard]] auto validate_node(const config_value &node,
+                                 const schema &expected,
+                                 const std::string &origin,
+                                 std::vector<std::string> &path) -> status {
+    const auto actual{kind_of(&node)};
+    switch (expected.kind) {
+    case schema_kind::any:
+        return status_ok();
+    case schema_kind::unsupported:
+        return schema_failure(
+            origin, path,
+            fmt::format("field type '{}' cannot be configured",
+                        expected.unsupported_type));
+    case schema_kind::boolean:
+        if (actual != value_kind::boolean) {
+            return schema_failure(origin, path,
+                                  fmt::format("expected {}, found {}",
+                                              schema_kind_name(expected.kind),
+                                              value_kind_name(actual)));
+        }
+        return status_ok();
+    case schema_kind::integer: {
+        const auto *value{std::get_if<std::int64_t>(&node.data)};
+        if (value == nullptr) {
+            return schema_failure(origin, path,
+                                  fmt::format("expected {}, found {}",
+                                              schema_kind_name(expected.kind),
+                                              value_kind_name(actual)));
+        }
+        if (*value < expected.integer_min || *value > expected.integer_max) {
+            return schema_failure(
+                origin, path,
+                fmt::format("integer {} is outside the allowed range [{}, {}]",
+                            *value, expected.integer_min,
+                            expected.integer_max));
+        }
+        if (!expected.integer_allowed.empty() &&
+            std::find(expected.integer_allowed.begin(),
+                      expected.integer_allowed.end(),
+                      *value) == expected.integer_allowed.end()) {
+            auto allowed{std::string{}};
+            for (std::size_t index{0}; index < expected.integer_allowed.size();
+                 ++index) {
+                if (index != 0) {
+                    allowed += ", ";
+                }
+                allowed += fmt::format("{}", expected.integer_allowed[index]);
+            }
+            return schema_failure(
+                origin, path,
+                fmt::format("integer {} is not one of the allowed values [{}]",
+                            *value, allowed));
+        }
+        return status_ok();
+    }
+    case schema_kind::floating:
+        if (actual != value_kind::floating && actual != value_kind::integer) {
+            return schema_failure(origin, path,
+                                  fmt::format("expected {}, found {}",
+                                              schema_kind_name(expected.kind),
+                                              value_kind_name(actual)));
+        }
+        return status_ok();
+    case schema_kind::string:
+        if (actual != value_kind::string) {
+            return schema_failure(origin, path,
+                                  fmt::format("expected {}, found {}",
+                                              schema_kind_name(expected.kind),
+                                              value_kind_name(actual)));
+        }
+        return status_ok();
+    case schema_kind::array: {
+        const auto *values{std::get_if<config_array>(&node.data)};
+        if (values == nullptr) {
+            return schema_failure(origin, path,
+                                  fmt::format("expected {}, found {}",
+                                              schema_kind_name(expected.kind),
+                                              value_kind_name(actual)));
+        }
+        if (expected.element == nullptr) {
+            return status_ok();
+        }
+        for (std::size_t index{0}; index < values->size(); ++index) {
+            path.push_back(fmt::format("[{}]", index));
+            if (auto validated{validate_node((*values)[index],
+                                             *expected.element, origin, path)};
+                !validated) {
+                return validated;
+            }
+            path.pop_back();
+        }
+        return status_ok();
+    }
+    case schema_kind::table: {
+        const auto *object{std::get_if<config_object>(&node.data)};
+        if (object == nullptr) {
+            return schema_failure(origin, path,
+                                  fmt::format("expected {}, found {}",
+                                              schema_kind_name(expected.kind),
+                                              value_kind_name(actual)));
+        }
+        return validate_table(*object, expected, origin, path);
+    }
+    }
+    return status_ok();
+}
+
+} // namespace
+
+auto document::validate_at(std::span<const std::string_view> path,
+                           const schema &expected) const -> status {
+    if (impl_ == nullptr) {
+        return std::unexpected{
+            make_error(error_code::not_found, "config: document is empty")};
+    }
+    std::vector<std::string> field_path{};
+    field_path.reserve(path.size());
+    for (const auto component : path) {
+        field_path.emplace_back(component);
+    }
+    if (path.empty()) {
+        if (expected.kind == schema_kind::table) {
+            return validate_table(impl_->table, expected, impl_->origin,
+                                  field_path);
+        }
+        if (expected.kind == schema_kind::any) {
+            return status_ok();
+        }
+        if (expected.kind == schema_kind::unsupported) {
+            return schema_failure(
+                impl_->origin, field_path,
+                fmt::format("field type '{}' cannot be configured",
+                            expected.unsupported_type));
+        }
+        return schema_failure(impl_->origin, field_path,
+                              fmt::format("expected {}, found table",
+                                          schema_kind_name(expected.kind)));
+    }
+    const auto *node{node_at(impl_->table, path)};
+    if (node == nullptr) {
+        return schema_failure(impl_->origin, field_path, "node is missing");
+    }
+    return validate_node(*node, expected, impl_->origin, field_path);
+}
+
+auto document::validate(const schema &expected) const -> status {
+    return validate_at({}, expected);
 }
 
 namespace {

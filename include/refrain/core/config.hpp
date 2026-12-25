@@ -8,6 +8,7 @@
 #include <refrain/core/io.hpp>
 
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <span>
@@ -29,6 +30,59 @@ enum class value_kind : std::uint8_t {
     table,
     other,
 };
+
+/// Configuration schema node kinds used to validate a parsed document before
+/// it is applied. `unsupported` records a generated field type the validator
+/// cannot represent; supplying that field fails with its path, while leaving
+/// the field out stays valid.
+enum class schema_kind : std::uint8_t {
+    boolean,
+    integer,
+    floating,
+    string,
+    array,
+    table,
+    any,
+    unsupported,
+};
+
+struct schema;
+using schema_ptr = std::shared_ptr<const schema>;
+
+/// One named field of a table schema. Fields are sorted by name for
+/// deterministic validation errors.
+struct schema_field {
+    std::string name{};
+    schema_ptr type{};
+    bool required{false};
+};
+
+/// Recursive validation schema for a configuration table or value.
+struct schema {
+    schema_kind kind{schema_kind::any};
+    schema_ptr element{};
+    std::vector<schema_field> fields{};
+    std::int64_t integer_min{std::numeric_limits<std::int64_t>::min()};
+    std::int64_t integer_max{std::numeric_limits<std::int64_t>::max()};
+    /// When non-empty, only these integers are accepted (enumeration types).
+    std::vector<std::int64_t> integer_allowed{};
+    std::string unsupported_type{};
+};
+
+[[nodiscard]] auto make_boolean_schema() -> schema_ptr;
+[[nodiscard]] auto make_integer_schema(
+    std::int64_t minimum = std::numeric_limits<std::int64_t>::min(),
+    std::int64_t maximum = std::numeric_limits<std::int64_t>::max())
+    -> schema_ptr;
+[[nodiscard]] auto make_enum_schema(std::vector<std::int64_t> allowed_values)
+    -> schema_ptr;
+[[nodiscard]] auto make_floating_schema() -> schema_ptr;
+[[nodiscard]] auto make_string_schema() -> schema_ptr;
+[[nodiscard]] auto make_any_schema() -> schema_ptr;
+[[nodiscard]] auto make_array_schema(schema_ptr element) -> schema_ptr;
+[[nodiscard]] auto make_table_schema(std::vector<schema_field> fields)
+    -> schema_ptr;
+[[nodiscard]] auto make_unsupported_schema(std::string type) -> schema_ptr;
 
 /// Parsed TOML document (engine settings, gamepack manifests, mod
 /// manifests).
@@ -151,6 +205,17 @@ class document {
     /// Deterministic normalized dump (stable key order) for
     /// diagnostics/logging.
     [[nodiscard]] auto dump() const -> std::string;
+
+    /// Validate the document root against a configuration schema. Unknown
+    /// table fields, type mismatches and out-of-range integers fail with the
+    /// offending field path in the error message.
+    [[nodiscard]] auto validate(const schema &expected) const -> status;
+
+    /// Validate the node at a literal key path against a configuration schema.
+    /// Error paths are prefixed with the literal components, so a caller
+    /// validating an embedded table reports the full field path.
+    [[nodiscard]] auto validate_at(std::span<const std::string_view> path,
+                                   const schema &expected) const -> status;
 
   private:
     struct impl;
