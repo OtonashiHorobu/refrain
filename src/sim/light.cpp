@@ -1400,7 +1400,14 @@ struct light_engine::impl {
     /// from emitters the same batch removed, and `seed_border_light()` would
     /// read that ghost light back into the relit column. Cells whose current
     /// level is sustained by their own source need no decrease.
-    void enqueue_neighbour_decreases(const chunk &column) {
+    ///
+    /// `conservative` is the decision for the whole batch, computed before any
+    /// column is reset. `edited` names cells whose block state this batch
+    /// changed: their final shape cannot decide whether the old light crossed
+    /// the shared face, so occlusion is not consulted for them.
+    void enqueue_neighbour_decreases(
+        const chunk &column, bool conservative,
+        const std::unordered_set<node_pos, node_pos_hash> &edited) {
         auto *state{find_column(column.pos.x, column.pos.z)};
         if (state == nullptr) {
             return;
@@ -1443,11 +1450,13 @@ struct light_engine::impl {
                             nullptr) {
                         continue;
                     }
-                    if (shape_occludes(
-                            block_state_at(inside[side].x, inside[side].y,
-                                           inside[side].z),
+                    if (edited.find(inside[side]) == edited.end() &&
+                        edited.find(outside[side]) == edited.end() &&
+                        shape_occludes(
                             block_state_at(outside[side].x, outside[side].y,
                                            outside[side].z),
+                            block_state_at(inside[side].x, inside[side].y,
+                                           inside[side].z),
                             side_directions[side])) {
                         continue;
                     }
@@ -1466,7 +1475,7 @@ struct light_engine::impl {
                         if (outside_level == 0 || outside_level <= intrinsic) {
                             continue;
                         }
-                        if (conservative_decrease_ ||
+                        if (conservative ||
                             outside_level <= inside_level - cost) {
                             set_level(outside[side], which, 0);
                             enqueue_decrease(which, outside[side],
@@ -1802,13 +1811,25 @@ void light_engine::block_changed(const block_pos &pos) {
 }
 
 void light_engine::blocks_changed(std::span<const block_pos> positions) {
-    std::vector<node_pos> pending{};
-    pending.reserve(positions.size());
-    std::unordered_set<node_pos, node_pos_hash> seen{};
+    std::unordered_set<node_pos, node_pos_hash> edited{};
+    edited.reserve(positions.size());
+    std::unordered_set<node_pos, node_pos_hash> seen{
+        impl_->check_queue_.begin(), impl_->check_queue_.end()};
     seen.reserve(impl_->check_queue_.size() + positions.size());
-    for (const auto &node : impl_->check_queue_) {
+    for (const auto &pos : positions) {
+        const node_pos node{.x = pos.x, .y = pos.y, .z = pos.z};
+        static_cast<void>(edited.insert(node));
         static_cast<void>(seen.insert(node));
     }
+    // More than one distinct edit in one drain, including edits in relit
+    // columns, can remove overlapping sources: decide before any pre-reset
+    // neighbour decrease runs.
+    if (seen.size() > 1) {
+        impl_->conservative_decrease_ = true;
+    }
+    // Membership-only set for check-queue dedup; first-seen order is kept.
+    std::unordered_set<node_pos, node_pos_hash> queued{
+        impl_->check_queue_.begin(), impl_->check_queue_.end()};
     for (const auto &pos : positions) {
         ++impl_->block_edits_;
         const chunk_pos changed_column{section_coord(pos.x),
@@ -1819,26 +1840,16 @@ void light_engine::blocks_changed(std::span<const block_pos> positions) {
         if (column != nullptr && impl_->section_set_changed(*column)) {
             // The column's old light disappears on reset, so clear any stale
             // light it supplied to neighbours before the layers are zeroed.
-            static_cast<void>(seen.insert(node));
-            impl_->enqueue_neighbour_decreases(*column->record);
+            static_cast<void>(queued.insert(node));
+            impl_->enqueue_neighbour_decreases(
+                *column->record, impl_->conservative_decrease_, edited);
             static_cast<void>(
                 impl_->prepare_column_relight(*column->record, true, true));
             continue;
         }
-        pending.push_back(node);
-    }
-    // All block writes are already applied when the drain runs, so one check
-    // per distinct cell suffices. Deduplication uses a hash set for membership
-    // only; the check queue keeps first-seen order.
-    for (const auto &node : pending) {
-        if (seen.insert(node).second) {
+        if (queued.insert(node).second) {
             impl_->check_queue_.push_back(node);
         }
-    }
-    // More than one distinct edit in one drain, including edits in relit
-    // columns, can remove overlapping sources: use the conservative clear.
-    if (seen.size() > 1) {
-        impl_->conservative_decrease_ = true;
     }
 }
 
