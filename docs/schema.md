@@ -84,6 +84,12 @@ is `true`. The generator emits both attributes into the C ABI (`_SCOPE`,
 `sdk/generated/cpp/refrain/metadata.hpp`, which the composition scope reads as
 its contract catalog.
 
+The generator also emits `metadata::schema_sources`, mapping each
+repository-relative schema resource path (`schema/...` or `idl/...`) to the
+generated types declared in that file. A manifest submod `config` reference is
+a generated type id, a schema resource path that declares exactly one type, or
+`path#<type-id>` selecting one declaration of a multi-type schema file.
+
 ```ridl
 service world : 1.0.0 {
     side = server;
@@ -398,26 +404,26 @@ version produced.
 | Contract | Version | Composition |
 |---|---|---|
 | `refrain:data.packs` | 1.0.0 | exclusive |
-| `refrain:mod.loader` | 1.2.0 | instanced |
-| `refrain:script.host` | 1.1.0 | sealed |
-| `refrain:net.protocol` | 2.1.0 | instanced |
+| `refrain:mod.loader` | 1.3.0 | instanced |
+| `refrain:script.host` | 1.2.0 | sealed |
+| `refrain:net.protocol` | 2.2.0 | instanced |
 | `refrain:net.session` | 1.0.0 | exclusive |
 | `refrain:net.translator` | 1.0.0 | exclusive |
 | `refrain:permissions` | 1.0.0 | chain |
 | `refrain:runtime` | 2.1.0 | exclusive |
-| `refrain:session.lifecycle` | 1.0.0 | instanced |
-| `refrain:session.status` | 1.0.0 | instanced |
-| `refrain:session.tab` | 1.0.0 | instanced |
+| `refrain:session.lifecycle` | 1.1.0 | instanced |
+| `refrain:session.status` | 1.1.0 | instanced |
+| `refrain:session.tab` | 1.1.0 | instanced |
 | `refrain:sim` | 1.1.0 | exclusive |
 | `refrain:storage` | 1.0.0 | exclusive |
-| `refrain:transport` | 1.0.0 | instanced |
+| `refrain:transport` | 1.1.0 | instanced |
 | `refrain:worldgen` | 1.0.0 | exclusive |
 | `refrain:world.migration` | 1.0.0 | exclusive |
-| `refrain:world` | 1.2.0 | exclusive |
-| `refrain:host.core` | 1.1.0 | sealed |
-| `refrain:host.kernel` | 1.1.0 | sealed |
-| `refrain:host.metadata` | 1.0.0 | sealed |
-| `refrain:host.platform` | 1.0.0 | sealed |
+| `refrain:world` | 1.3.0 | exclusive |
+| `refrain:host.core` | 1.2.0 | sealed |
+| `refrain:host.kernel` | 1.2.0 | sealed |
+| `refrain:host.metadata` | 1.1.0 | sealed |
+| `refrain:host.platform` | 1.1.0 | sealed |
 
 The shared primitives module `refrain:core` is at 1.0.0; it declares no
 service, so it has no composition mode.
