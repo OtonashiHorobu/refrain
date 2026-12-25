@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -2191,4 +2192,406 @@ suite<"sim/light"> light_tests = [] {
             expect(changes[index - 1] < changes[index]);
         }
     };
+
+    "a decreasing light wave preserves light from a surviving source across a level-one seam"_test =
+        [] {
+            const std::array<block_override, 2> torches{{
+                torch_at(8, 64, 8),
+                torch_at(8, 90, 8),
+            }};
+            const auto check = [&](bool batched) {
+                world_fixture fixture{};
+                auto created{
+                    world::world_store::create(fixture.directory.string())};
+                expect(created.has_value());
+                if (!created) {
+                    return;
+                }
+                fixture.store.emplace(std::move(*created));
+                auto world{open_world(fixture)};
+                expect(world.has_value());
+                if (!world) {
+                    return;
+                }
+                const auto pos{world::chunk_pos{0, 0}};
+                expect(
+                    world->insert_chunk(pos, make_column(torches)).has_value());
+                static_cast<void>(world->take_light_changes());
+                expect(eq(static_cast<int>(block_light(*world, 8, 77, 8)), 1));
+                expect(eq(static_cast<int>(block_light(*world, 8, 89, 8)), 13));
+                const auto reference{light_bytes_of(*world, pos)};
+                world->light().reset_stats();
+                const std::array<sim::block_change, 1> changes{{
+                    {.pos = {8, 64, 8},
+                     .old_state = world->registry().intern("minecraft:torch"),
+                     .new_state = sim::air_block},
+                }};
+                if (batched) {
+                    expect(eq(world->set_blocks(changes).value_or(0),
+                              std::size_t{1}));
+                } else {
+                    expect(
+                        world->set_block(changes[0].pos, changes[0].new_state)
+                            .has_value());
+                }
+                expect(eq(static_cast<int>(block_light(*world, 8, 77, 8)), 1));
+                expect(eq(static_cast<int>(block_light(*world, 8, 76, 8)), 0));
+                expect(eq(static_cast<int>(block_light(*world, 8, 89, 8)), 13));
+                expect(eq(static_cast<int>(block_light(*world, 8, 65, 8)), 0));
+                expect(light_bytes_of(*world, pos) != reference);
+                const auto reported{world->take_light_changes()};
+                expect(!reported.empty());
+            };
+            check(false);
+            check(true);
+
+            // The same level-one seam for sky light under a roof with two
+            // openings: closing one opening keeps the other opening's sky
+            // light at the midpoint.
+            world_fixture fixture{};
+            auto created{
+                world::world_store::create(fixture.directory.string())};
+            expect(created.has_value());
+            if (!created) {
+                return;
+            }
+            fixture.store.emplace(std::move(*created));
+            auto world{open_world(fixture)};
+            expect(world.has_value());
+            if (!world) {
+                return;
+            }
+            std::vector<block_override> roof{};
+            for (auto x{0}; x < 16; ++x) {
+                for (auto z{0}; z < 16; ++z) {
+                    if ((x == 8 && z == 4) || (x == 8 && z == 12)) {
+                        continue;
+                    }
+                    roof.push_back(stone_at(x, 78, z));
+                }
+            }
+            const auto pos{world::chunk_pos{0, 0}};
+            expect(world->insert_chunk(pos, make_column(roof)).has_value());
+            // The cell under an opening sees the sky, so it is a full source
+            // and each lateral step towards the midpoint costs one level.
+            expect(eq(static_cast<int>(sky(*world, 8, 77, 4)), 15));
+            expect(eq(static_cast<int>(sky(*world, 8, 77, 8)), 11));
+            expect(world
+                       ->set_block(sim::block_pos{8, 78, 12},
+                                   world->registry().intern("minecraft:stone"))
+                       .has_value());
+            expect(eq(static_cast<int>(sky(*world, 8, 77, 8)), 11));
+            expect(eq(static_cast<int>(sky(*world, 8, 77, 12)), 7));
+        };
+
+    "a same-state set_block changes no light, edits or notifications"_test =
+        [] {
+            world_fixture fixture{};
+            auto created{
+                world::world_store::create(fixture.directory.string())};
+            expect(created.has_value());
+            if (!created) {
+                return;
+            }
+            fixture.store.emplace(std::move(*created));
+            auto world{open_world(fixture)};
+            expect(world.has_value());
+            if (!world) {
+                return;
+            }
+            const auto pos{world::chunk_pos{0, 0}};
+            const std::array<block_override, 1> overrides{{torch_at(8, 64, 8)}};
+            expect(
+                world->insert_chunk(pos, make_column(overrides)).has_value());
+            static_cast<void>(world->take_light_changes());
+            static_cast<void>(world->take_block_edits());
+            auto *column{world->find_chunk(pos)};
+            expect(column != nullptr);
+            if (column == nullptr) {
+                return;
+            }
+            const auto revision{column->revision};
+            const auto bytes{light_bytes_of(*world, pos)};
+            world->light().reset_stats();
+            const auto torch{world->registry().intern("minecraft:torch")};
+            expect(
+                world->set_block(sim::block_pos{8, 64, 8}, torch).has_value());
+            const auto stats{world->light().stats()};
+            expect(eq(stats.drain_calls, std::uint64_t{0}));
+            expect(eq(stats.block_edits, std::uint64_t{0}));
+            expect(world->take_light_changes().empty());
+            expect(world->take_block_edits().empty());
+            expect(eq(column->revision, revision));
+            expect(light_bytes_of(*world, pos) == bytes);
+        };
+
+    "a batch adding sections settles in one bounded drain and matches sequential light"_test =
+        [] {
+            const std::array<sim::block_pos, 6> positions{{
+                {.x = 8, .y = 80, .z = 8},
+                {.x = 24, .y = 80, .z = 8},
+                {.x = -8, .y = 80, .z = 8},
+                {.x = 8, .y = 176, .z = 8},
+                {.x = 24, .y = 176, .z = 8},
+                {.x = 8, .y = 160, .z = 8},
+            }};
+            const std::array<world::chunk_pos, 3> columns{{
+                {.x = -1, .z = 0},
+                {.x = 0, .z = 0},
+                {.x = 1, .z = 0},
+            }};
+            const auto setup =
+                [&](world_fixture &fixture) -> std::optional<sim::world> {
+                auto created{
+                    world::world_store::create(fixture.directory.string())};
+                expect(created.has_value());
+                if (!created) {
+                    return std::nullopt;
+                }
+                fixture.store.emplace(std::move(*created));
+                auto world{open_world(fixture)};
+                expect(world.has_value());
+                if (!world) {
+                    return std::nullopt;
+                }
+                for (const auto &pos : columns) {
+                    expect(world->insert_chunk(pos, make_sparse_column(-4, 10))
+                               .has_value());
+                }
+                static_cast<void>(world->take_light_changes());
+                return std::optional<sim::world>{std::move(*world)};
+            };
+
+            world_fixture sequential_fixture{};
+            auto sequential{setup(sequential_fixture)};
+            world_fixture batch_fixture{};
+            auto batched{setup(batch_fixture)};
+            expect(sequential.has_value() && batched.has_value());
+            if (!sequential || !batched) {
+                return;
+            }
+            // A block state id belongs to one world's registry: the same number
+            // in another world names no state at all, so each world interns the
+            // keys of the storm itself.
+            const auto storm = [&](auto &open) {
+                const auto torch{open.registry().intern("minecraft:torch")};
+                const auto glass{open.registry().intern("minecraft:glass")};
+                const std::array<sim::block_state_id, 6> values{{
+                    torch,
+                    glass,
+                    torch,
+                    torch,
+                    glass,
+                    torch,
+                }};
+                std::vector<sim::block_change> changes{};
+                changes.reserve(positions.size());
+                for (std::size_t index{0}; index < positions.size(); ++index) {
+                    changes.push_back(sim::block_change{
+                        .pos = positions[index],
+                        .old_state = open.block_at(positions[index]),
+                        .new_state = values[index]});
+                }
+                return changes;
+            };
+            const auto edits{storm(*sequential)};
+            std::set<sim::light_section_change> sequential_changes{};
+            for (const auto &change : edits) {
+                expect(sequential->set_block(change.pos, change.new_state)
+                           .has_value());
+                for (const auto &section : sequential->take_light_changes()) {
+                    sequential_changes.insert(section);
+                }
+            }
+            expect(!sequential->light().pending());
+
+            const auto batch_edits{storm(*batched)};
+            batched->light().reset_stats();
+            const auto applied{batched->set_blocks(batch_edits)};
+            expect(applied.has_value());
+            expect(eq(applied.value_or(0), batch_edits.size()));
+            const auto stats{batched->light().stats()};
+            expect(eq(stats.block_edits,
+                      static_cast<std::uint64_t>(batch_edits.size())));
+            expect(eq(stats.drain_calls, std::uint64_t{1}));
+            expect(!batched->light().pending());
+            for (const auto &pos : columns) {
+                expect(batched->find_chunk(pos)->storage.light_correct);
+                expect(light_bytes_of(*sequential, pos) ==
+                       light_bytes_of(*batched, pos));
+            }
+            const std::vector<sim::light_section_change> expected_changes{
+                sequential_changes.begin(), sequential_changes.end()};
+            expect(batched->take_light_changes() == expected_changes);
+        };
+
+    "pending section notifications survive a column unload and a layer rebuild"_test =
+        [] {
+            world_fixture fixture{};
+            auto created{
+                world::world_store::create(fixture.directory.string())};
+            expect(created.has_value());
+            if (!created) {
+                return;
+            }
+            fixture.store.emplace(std::move(*created));
+            auto world{open_world(fixture)};
+            expect(world.has_value());
+            if (!world) {
+                return;
+            }
+            const auto pos{world::chunk_pos{0, 0}};
+            const std::array<block_override, 0> overrides{};
+            expect(
+                world->insert_chunk(pos, make_column(overrides)).has_value());
+            static_cast<void>(world->take_light_changes());
+            const auto torch{world->registry().intern("minecraft:torch")};
+            expect(
+                world->set_block(sim::block_pos{8, 64, 8}, torch).has_value());
+            expect(world->flush().has_value());
+            expect(world->unload_chunk(pos).has_value());
+            expect(world->ensure_chunk(pos).has_value());
+            const auto changes{world->take_light_changes()};
+            expect(std::any_of(changes.begin(), changes.end(),
+                               [](const sim::light_section_change &change) {
+                                   return change.pos ==
+                                              world::chunk_pos{0, 0} &&
+                                          change.section_y == 4;
+                               }));
+            for (std::size_t index{1}; index < changes.size(); ++index) {
+                expect(changes[index - 1] < changes[index]);
+            }
+            expect(world->take_light_changes().empty());
+
+            // Rebuilding the layer set through a table reload also preserves
+            // notifications that were still pending.
+            expect(
+                world->set_block(sim::block_pos{9, 64, 8}, torch).has_value());
+            world->set_block_light_table(make_light_table());
+            const auto rebuilt{world->take_light_changes()};
+            expect(std::any_of(rebuilt.begin(), rebuilt.end(),
+                               [](const sim::light_section_change &change) {
+                                   return change.pos ==
+                                              world::chunk_pos{0, 0} &&
+                                          change.section_y == 4;
+                               }));
+        };
+
+    boost::ut::tag("slow") /
+        "a batch over the default drain budget resumes on the tick backstop"_test =
+        [] {
+            // One isolated torch per column in the open air above the surface
+            // lights a ball of radius fourteen; spreading the torches over a
+            // square of columns puts the batch well over one drain budget so
+            // the resume path is exercised instead of guessed at.
+            constexpr std::int32_t side{4};
+            // Torches further apart than twice the fourteen-level reach light
+            // disjoint balls, so three cells per column stack independent
+            // updates without paying for more columns.
+            constexpr std::array<std::int16_t, 3> torch_ys{{100, 180, 260}};
+            std::vector<world::chunk_pos> positions{};
+            positions.reserve(static_cast<std::size_t>(side * side));
+            for (auto x{0}; x < side; ++x) {
+                for (auto z{0}; z < side; ++z) {
+                    positions.push_back(world::chunk_pos{.x = x, .z = z});
+                }
+            }
+            const std::array<block_override, 0> overrides{};
+            const auto load_all = [&](auto &open) {
+                for (const auto &pos : positions) {
+                    expect(open->insert_chunk(pos, make_column(overrides))
+                               .has_value());
+                }
+                static_cast<void>(open->take_light_changes());
+            };
+            world_fixture sequential_fixture{};
+            auto created{world::world_store::create(
+                sequential_fixture.directory.string())};
+            expect(created.has_value());
+            if (!created) {
+                return;
+            }
+            sequential_fixture.store.emplace(std::move(*created));
+            auto sequential{open_world(sequential_fixture)};
+            expect(sequential.has_value());
+            if (!sequential) {
+                return;
+            }
+            // A block state id belongs to the registry of one world, so each
+            // world interns the same canonical key itself; the effective edit
+            // sequence is identical.
+            const auto storm = [&](auto &open) {
+                const auto torch{open.registry().intern("minecraft:torch")};
+                std::vector<sim::block_change> changes{};
+                changes.reserve(positions.size() * torch_ys.size());
+                for (const auto &chunk : positions) {
+                    for (const auto torch_y : torch_ys) {
+                        changes.push_back(sim::block_change{
+                            .pos = {.x = chunk.x * world::section_edge + 8,
+                                    .y = torch_y,
+                                    .z = chunk.z * world::section_edge + 8},
+                            .old_state = sim::air_block,
+                            .new_state = torch});
+                    }
+                }
+                return changes;
+            };
+            load_all(sequential);
+            const auto sequential_edits{storm(*sequential)};
+            std::set<sim::light_section_change> sequential_changes{};
+            for (const auto &change : sequential_edits) {
+                expect(sequential->set_block(change.pos, change.new_state)
+                           .has_value());
+                for (const auto &section : sequential->take_light_changes()) {
+                    sequential_changes.insert(section);
+                }
+            }
+            expect(!sequential->light().pending());
+
+            world_fixture batch_fixture{};
+            auto batch_created{
+                world::world_store::create(batch_fixture.directory.string())};
+            expect(batch_created.has_value());
+            if (!batch_created) {
+                return;
+            }
+            batch_fixture.store.emplace(std::move(*batch_created));
+            auto batched{open_world(batch_fixture)};
+            expect(batched.has_value());
+            if (!batched) {
+                return;
+            }
+            load_all(batched);
+            const auto batch_edits{storm(*batched)};
+            batched->light().reset_stats();
+            const auto applied{batched->set_blocks(batch_edits)};
+            expect(applied.has_value());
+            expect(eq(applied.value_or(0), batch_edits.size()));
+            const auto burst{batched->light().stats()};
+            // The batch enqueues every edit and settles them with one bounded
+            // drain: the budget ends the first call while work is still
+            // queued, and the columns may not claim correct light yet.
+            expect(eq(burst.drain_calls, std::uint64_t{1}));
+            expect(eq(
+                burst.drain_nodes,
+                static_cast<std::uint64_t>(sim::light_engine::default_budget)));
+            expect(batched->light().pending());
+            expect(batched->light().pending_nodes() > std::size_t{0});
+            for (const auto &pos : positions) {
+                expect(!batched->find_chunk(pos)->storage.light_correct);
+            }
+            for (auto attempts{0};
+                 attempts < 4096 && batched->light().pending(); ++attempts) {
+                expect(batched->light().run() > std::size_t{0});
+            }
+            expect(!batched->light().pending());
+            for (const auto &pos : positions) {
+                expect(batched->find_chunk(pos)->storage.light_correct);
+                expect(light_bytes_of(*sequential, pos) ==
+                       light_bytes_of(*batched, pos));
+            }
+            const std::vector<sim::light_section_change> expected_changes{
+                sequential_changes.begin(), sequential_changes.end()};
+            expect(batched->take_light_changes() == expected_changes);
+        };
 };

@@ -306,6 +306,9 @@ struct column_state {
     /// True while a drain processed only part of an edit's update. Cleared by
     /// `finish_drain()` once no queued work remains.
     bool light_dirty{false};
+    /// True while at least one layer of this column has a pending change
+    /// notification. Keeps `take_changes()` proportional to changed columns.
+    bool has_changes{false};
 
     [[nodiscard]] auto layer_entry(std::int32_t section_y) noexcept
         -> layer_ref * {
@@ -419,9 +422,18 @@ struct light_engine::impl {
     /// levels from sources removed in the same batch are not re-propagated.
     std::vector<node_pos> admit_queue_{};
     std::array<layer_queues, layer_count> queues_{};
+    /// Columns with stale stored light, appended on the false -> true
+    /// transition of `light_dirty` and sorted when `finish_drain()` runs.
+    std::vector<chunk_pos> dirty_columns_{};
+    /// Columns with pending section notifications, appended on the false ->
+    /// true transition of `has_changes` and sorted in `take_changes()`.
+    std::vector<chunk_pos> changed_columns_{};
     /// Section notifications forced by a whole-column relight, which the
-    /// layer change flags alone cannot express (a relight can add new layers).
+    /// layer change flags alone cannot express (a relight can add new layers,
+    /// and pending notifications must survive a column unload or layer reset).
     std::vector<light_section_change> relight_changes_{};
+    std::vector<chunk_pos> pending_border_seed_{};
+    std::vector<chunk_pos> pending_relight_seed_{};
     std::optional<chunk_pos> suppressed_origin_{};
     std::unordered_map<block_state_id, block_light_property> properties_{};
 
@@ -555,6 +567,10 @@ struct light_engine::impl {
         // one: a propagation across a border changes the neighbour's arrays
         // without changing its blocks.
         mark_light_dirty(column.record->pos);
+        if (layer.changed_mask == 0 && !column.has_changes) {
+            column.has_changes = true;
+            changed_columns_.push_back(column.record->pos);
+        }
         layer.changed_mask |=
             static_cast<std::uint8_t>(which == light_layer::sky ? 1U : 2U);
     }
@@ -580,8 +596,25 @@ struct light_engine::impl {
             // A column leaves the dirty state - and its record claims correct
             // light again - only when a drain processed every queued update,
             // so a partially drained edit keeps the saved flag conservative.
-            column->light_dirty = true;
+            if (!column->light_dirty) {
+                column->light_dirty = true;
+                dirty_columns_.push_back(pos);
+            }
         }
+    }
+
+    /// Move a column's pending layer notifications into `relight_changes_`
+    /// before its layer vector is rebuilt or dropped. The section order is
+    /// restored by the sort in `take_changes()`.
+    void preserve_changed_sections(column_state &state, const chunk_pos &pos) {
+        for (const auto &entry : state.layers) {
+            if (entry.changed_mask == 0) {
+                continue;
+            }
+            relight_changes_.push_back(
+                light_section_change{.pos = pos, .section_y = entry.y});
+        }
+        state.has_changes = false;
     }
 
     /// A drain that leaves nothing queued has applied every light change, so
@@ -592,21 +625,24 @@ struct light_engine::impl {
         if (queue_size() != 0) {
             return;
         }
-        // `columns_` is ordered by chunk position, so the correctness markers
-        // and the revision bumps that follow a drain stay deterministic.
-        for (auto &[pos, state] : columns_) {
-            static_cast<void>(pos);
-            if (!state.light_dirty) {
+        std::sort(dirty_columns_.begin(), dirty_columns_.end());
+        dirty_columns_.erase(
+            std::unique(dirty_columns_.begin(), dirty_columns_.end()),
+            dirty_columns_.end());
+        for (const auto &pos : dirty_columns_) {
+            const auto found{columns_.find(pos)};
+            if (found == columns_.end() || !found->second.light_dirty) {
                 continue;
             }
-            state.light_dirty = false;
-            if (state.record != nullptr) {
-                auto &column{*state.record};
+            found->second.light_dirty = false;
+            if (found->second.record != nullptr) {
+                auto &column{*found->second.record};
                 column.storage.light_correct = true;
                 column.storage.light_table = light_table_fingerprint_;
                 touch_light_column(column);
             }
         }
+        dirty_columns_.clear();
     }
 
     [[nodiscard]] auto level_at(const node_pos &node, light_layer which)
@@ -1137,15 +1173,12 @@ struct light_engine::impl {
                 continue;
             }
             const auto cost{opacity(neighbour.x, neighbour.y, neighbour.z)};
-            if (old_level <= cost) {
-                continue;
-            }
             // A batch of block edits can remove several overlapping emissive
             // sources in one drain, so `neighbour_level` cannot tell which
             // source sustained the neighbour: clear it and let the increase
             // pass rebuild from the emitters that survive. Sky light has a
             // source at every open cell, so its cheaper heuristic stays.
-            if (which == light_layer::sky &&
+            if (which == light_layer::sky && old_level > cost &&
                 neighbour_level > old_level - cost) {
                 enqueue_increase(which, neighbour, neighbour_level);
                 continue;
@@ -1205,6 +1238,7 @@ struct light_engine::impl {
         const auto new_floor{
             compute_floor(*column, local_coord(node.x), local_coord(node.z))};
         apply_floor_change(*column, node, new_floor);
+        bool admitted{false};
         for (const auto which : {light_layer::sky, light_layer::block}) {
             const auto old_level{level_at(node, which)};
             const auto intrinsic{intrinsic_level(node, which)};
@@ -1219,12 +1253,19 @@ struct light_engine::impl {
                 // The cell may admit light it blocked before. Seeding is
                 // deferred until the decrease pass has cleared sources that
                 // the same batch removed.
-                admit_queue_.push_back(node);
+                admitted = true;
             }
+        }
+        if (admitted) {
+            admit_queue_.push_back(node);
         }
     }
 
-    void initial_light(column_state &column) {
+    /// Enqueue the sources of one relit column that depend only on its own
+    /// blocks, deferring border light seeding until every column in the batch
+    /// has been reset. Seeding a border from a neighbour whose layers were
+    /// just zeroed would read its old arrays instead of its new sources.
+    void seed_column_sources(column_state &column) {
         refresh_floors(column);
         for (auto local_z{0}; local_z < section_edge; ++local_z) {
             for (auto local_x{0}; local_x < section_edge; ++local_x) {
@@ -1234,12 +1275,26 @@ struct light_engine::impl {
         }
         seed_cross_border_sources(column);
         seed_block_sources(column);
-        seed_border_light(column, light_layer::sky);
-        seed_border_light(column, light_layer::block);
+        pending_border_seed_.push_back(column.record->pos);
+    }
+
+    /// Finish the deferred border seeding once all prepared columns have their
+    /// new layer arrays.
+    void finish_border_seed() {
+        for (const auto &pos : pending_border_seed_) {
+            auto *column{find_column(pos.x, pos.z)};
+            if (column == nullptr) {
+                continue;
+            }
+            seed_border_light(*column, light_layer::sky);
+            seed_border_light(*column, light_layer::block);
+        }
+        pending_border_seed_.clear();
     }
 
     [[nodiscard]] auto queue_size() const noexcept -> std::size_t {
-        auto total{check_queue_.size() + admit_queue_.size()};
+        auto total{check_queue_.size() + admit_queue_.size() +
+                   pending_relight_seed_.size()};
         for (const auto &queue : queues_) {
             total += queue.decrease.size() + queue.increase.size();
         }
@@ -1284,6 +1339,69 @@ struct light_engine::impl {
         }
     }
 
+    /// Record the sections a whole-column relight adds or replaces.
+    void record_relight_changes(chunk &column) {
+        const auto changed_top{
+            column.sections.empty()
+                ? column.y_pos
+                : static_cast<std::int32_t>(column.sections.back().y) + 1};
+        for (auto y{column.y_pos - 1}; y <= changed_top; ++y) {
+            relight_changes_.push_back(light_section_change{
+                .pos = column.pos, .section_y = static_cast<std::int8_t>(y)});
+        }
+    }
+
+    /// Reset a column's light layers and queue the column for its initial
+    /// light sources without draining. A batched edit can then settle several
+    /// relit columns with the same bounded `run()` as its incremental updates.
+    /// Returns false when the column has no block section, so it carries no
+    /// light layer and needs no pass.
+    [[nodiscard]] auto prepare_column_relight(chunk &column, bool mark_dirty,
+                                              bool notify_sections) -> bool {
+        clear_cache();
+        auto &state{columns_[column.pos]};
+        preserve_changed_sections(state, column.pos);
+        state.record = &column;
+        state.light_dirty = mark_dirty;
+        state.has_changes = false;
+        const bool had_layers{!column.storage.light_sections.empty()};
+        if (!reset_layers(state)) {
+            rebuild_section_lookup(state);
+            column.storage.light_correct = true;
+            column.storage.light_table = light_table_fingerprint_;
+            if (had_layers && mark_dirty) {
+                touch_light_column(column);
+            }
+            return false;
+        }
+        rebuild_section_lookup(state);
+        ++columns_lit_;
+        if (notify_sections) {
+            record_relight_changes(column);
+        }
+        // Sources are seeded by `drain()` after the decrease pass so a batch
+        // that removes neighbouring sources cannot wipe freshly seeded light.
+        pending_relight_seed_.push_back(column.pos);
+        return true;
+    }
+
+    /// Seed the sources of columns whose layers a batch reset. Called between
+    /// the decrease and increase passes, when surviving neighbour levels are
+    /// already known.
+    void seed_pending_relights() {
+        for (const auto &pos : pending_relight_seed_) {
+            auto *column{find_column(pos.x, pos.z)};
+            if (column == nullptr) {
+                continue;
+            }
+            suppressed_origin_ = pos;
+            seed_column_sources(*column);
+            suppressed_origin_.reset();
+        }
+        pending_relight_seed_.clear();
+        finish_border_seed();
+    }
+
     /// Process every queued node, decrease and increase pass in layer order.
     /// Returns the number of entries processed.
     ///
@@ -1318,6 +1436,16 @@ struct light_engine::impl {
                     note_pending();
                 }
             }
+        }
+        // A column this drain relit seeds its sources only once every decrease
+        // has cleared the light of the sources the batch removed; seeding
+        // first would let the remaining decreases wipe the new light. When the
+        // budget ends before the decreases do, the seeding waits for the next
+        // call and the column stays queued.
+        if (!pending_relight_seed_.empty() && check_queue_.empty() &&
+            queues_[0].decrease.empty() && queues_[1].decrease.empty() &&
+            processed < budget) {
+            seed_pending_relights();
         }
         note_pending();
         while (!admit_queue_.empty() && processed < budget) {
@@ -1436,6 +1564,9 @@ void light_engine::reload_properties() {
 void light_engine::attach(world &owner) {
     impl_->owner_ = &owner;
     impl_->light_table_fingerprint_ = owner.block_light().fingerprint();
+    for (auto &[pos, state] : impl_->columns_) {
+        impl_->preserve_changed_sections(state, pos);
+    }
     impl_->columns_.clear();
     impl_->properties_.clear();
     impl_->clear_cache();
@@ -1484,6 +1615,7 @@ void light_engine::attach(world &owner) {
 void light_engine::column_loaded(chunk &column) {
     impl_->clear_cache();
     auto &state{impl_->columns_[column.pos]};
+    impl_->preserve_changed_sections(state, column.pos);
     state.record = &column;
     state.light_dirty = false;
     // A record that claims correct light is only reused when the stored arrays
@@ -1503,7 +1635,7 @@ void light_engine::column_loaded(chunk &column) {
         return;
     }
     const bool had_layers{!column.storage.light_sections.empty()};
-    if (!impl_->reset_layers(state)) {
+    if (!impl_->prepare_column_relight(column, false, false)) {
         impl_->rebuild_section_lookup(state);
         column.storage.light_correct = true;
         column.storage.light_table = impl_->light_table_fingerprint_;
@@ -1514,11 +1646,6 @@ void light_engine::column_loaded(chunk &column) {
         }
         return;
     }
-    impl_->rebuild_section_lookup(state);
-    impl_->suppressed_origin_ = column.pos;
-    impl_->initial_light(state);
-    impl_->suppressed_origin_.reset();
-    ++impl_->columns_lit_;
     // The column's sections travel in its chunk packet; only light that
     // reached a neighbour column needs a separate update.
     static_cast<void>(impl_->drain(std::numeric_limits<std::size_t>::max(),
@@ -1534,6 +1661,10 @@ void light_engine::column_loaded(chunk &column) {
 }
 
 void light_engine::column_unloaded(const chunk_pos &pos) {
+    if (const auto found{impl_->columns_.find(pos)};
+        found != impl_->columns_.end()) {
+        impl_->preserve_changed_sections(found->second, pos);
+    }
     impl_->columns_.erase(pos);
     impl_->clear_cache();
 }
@@ -1571,7 +1702,8 @@ void light_engine::blocks_changed(std::span<const block_pos> positions) {
         impl_->mark_light_dirty(changed_column);
         auto *column{impl_->find_column(changed_column.x, changed_column.z)};
         if (column != nullptr && impl_->section_set_changed(*column)) {
-            impl_->relight_for_new_sections(*column->record);
+            static_cast<void>(
+                impl_->prepare_column_relight(*column->record, true, true));
             continue;
         }
         pending.push_back(node_pos{.x = pos.x, .y = pos.y, .z = pos.z});
@@ -1597,6 +1729,7 @@ auto light_engine::run(std::size_t budget) -> std::size_t {
 
 auto light_engine::pending() const noexcept -> bool {
     return !impl_->check_queue_.empty() || !impl_->admit_queue_.empty() ||
+           !impl_->pending_relight_seed_.empty() ||
            !impl_->queues_[0].decrease.empty() ||
            !impl_->queues_[1].decrease.empty() ||
            !impl_->queues_[0].increase.empty() ||
@@ -1609,11 +1742,20 @@ auto light_engine::pending_nodes() const noexcept -> std::size_t {
 
 auto light_engine::take_changes() -> std::vector<light_section_change> {
     std::vector<light_section_change> changes{};
-    // `columns_` is in ascending position order and `layers` in ascending
-    // section Y, so the notification order is section order without a per-node
-    // ordered set.
-    for (auto &[pos, column] : impl_->columns_) {
-        for (auto &entry : column.layers) {
+    // Only columns with pending notifications are visited. Their layers are
+    // sorted by section Y, so sorting the column list yields section order
+    // without a per-node ordered set.
+    std::sort(impl_->changed_columns_.begin(), impl_->changed_columns_.end());
+    impl_->changed_columns_.erase(std::unique(impl_->changed_columns_.begin(),
+                                              impl_->changed_columns_.end()),
+                                  impl_->changed_columns_.end());
+    for (const auto &pos : impl_->changed_columns_) {
+        const auto found{impl_->columns_.find(pos)};
+        if (found == impl_->columns_.end() || !found->second.has_changes) {
+            continue;
+        }
+        found->second.has_changes = false;
+        for (auto &entry : found->second.layers) {
             if (entry.changed_mask == 0) {
                 continue;
             }
@@ -1625,6 +1767,7 @@ auto light_engine::take_changes() -> std::vector<light_section_change> {
     changes.insert(changes.end(), impl_->relight_changes_.begin(),
                    impl_->relight_changes_.end());
     impl_->relight_changes_.clear();
+    impl_->changed_columns_.clear();
     std::sort(changes.begin(), changes.end());
     changes.erase(std::unique(changes.begin(), changes.end()), changes.end());
     return changes;

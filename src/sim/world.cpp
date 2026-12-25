@@ -603,6 +603,9 @@ auto world::apply_block(const block_pos &pos, block_state_id value) -> status {
 
 auto world::set_block(const block_pos &pos, block_state_id value) -> status {
     const auto previous{block_at(pos)};
+    if (previous == value) {
+        return status_ok();
+    }
     if (auto status{apply_block(pos, value)}; !status) {
         return status;
     }
