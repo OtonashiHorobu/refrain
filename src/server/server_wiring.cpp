@@ -6,15 +6,21 @@
 
 #include <refrain/app/composition_scope.hpp>
 #include <refrain/contracts/abi.hpp>
+#include <refrain/core/config.hpp>
 
 #include <montage/effect.hpp>
 #include <montage/scope.hpp>
 #include <montage/submod.hpp>
 
+#include <cstdint>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+
+#include <fmt/format.h>
 
 namespace refrain::server {
 
@@ -105,6 +111,62 @@ install_provider_slot(montage::scope &frame, provider_slot<Slot> &slot,
     };
 }
 
+[[nodiscard]] auto parse_submod_config(std::string_view text,
+                                       std::string_view id)
+    -> result<std::optional<core::config::document>> {
+    if (text.empty()) {
+        return std::optional<core::config::document>{};
+    }
+    auto parsed{core::config::document::parse_text(
+        text, fmt::format("submod '{}' configuration", id))};
+    if (!parsed) {
+        auto failure{std::move(parsed.error())};
+        failure.message = fmt::format("submod '{}': {}", id, failure.message);
+        return std::unexpected{std::move(failure)};
+    }
+    return std::optional<core::config::document>{std::move(*parsed)};
+}
+
+[[nodiscard]] auto
+config_bool(const std::optional<core::config::document> &config,
+            std::string_view id, std::string_view key, bool fallback)
+    -> result<bool> {
+    const auto path{std::span<const std::string_view>{&key, 1}};
+    if (!config.has_value() || !config->contains_at(path)) {
+        return fallback;
+    }
+    if (config->kind_at(path) != core::config::value_kind::boolean) {
+        return std::unexpected{make_error(
+            error_code::invalid_argument,
+            fmt::format("submod '{}': {} must be a boolean", id, key))};
+    }
+    return config->get_bool(key, fallback);
+}
+
+[[nodiscard]] auto
+config_positive_u32(const std::optional<core::config::document> &config,
+                    std::string_view id, std::string_view key,
+                    std::uint32_t fallback) -> result<std::uint32_t> {
+    const auto path{std::span<const std::string_view>{&key, 1}};
+    if (!config.has_value() || !config->contains_at(path)) {
+        return fallback;
+    }
+    if (config->kind_at(path) != core::config::value_kind::integer) {
+        return std::unexpected{make_error(
+            error_code::invalid_argument,
+            fmt::format("submod '{}': {} must be an integer", id, key))};
+    }
+    const auto value{
+        config->get_int64(key, static_cast<std::int64_t>(fallback))};
+    if (value <= 0 || value > 4294967295LL) {
+        return std::unexpected{make_error(
+            error_code::invalid_argument,
+            fmt::format("submod '{}': {} must be a positive 32-bit integer", id,
+                        key))};
+    }
+    return static_cast<std::uint32_t>(value);
+}
+
 } // namespace
 
 auto mount_builtin_server_submods(composition_scope &composed,
@@ -113,7 +175,20 @@ auto mount_builtin_server_submods(composition_scope &composed,
     -> status {
     {
         auto apply = [&wiring](montage::scope &frame,
-                               std::string_view) -> status {
+                               std::string_view config) -> status {
+            constexpr auto owner{builtin_server_submod::console};
+            auto parsed{parse_submod_config(config, owner)};
+            if (!parsed) {
+                return std::unexpected{std::move(parsed.error())};
+            }
+            auto register_command{
+                config_bool(*parsed, owner, "register_command", true)};
+            if (!register_command) {
+                return std::unexpected{std::move(register_command.error())};
+            }
+            if (!*register_command) {
+                return status_ok();
+            }
             return retain_effect(
                 frame, frame.register_command(
                            "console",
@@ -123,7 +198,7 @@ auto mount_builtin_server_submods(composition_scope &composed,
                                }
                                return status_ok();
                            },
-                           builtin_server_submod::console));
+                           owner));
         };
         if (auto mounted{composed.mount_builtin(montage::submod_descriptor{
                 .id = std::string{builtin_server_submod::console},
@@ -136,57 +211,78 @@ auto mount_builtin_server_submods(composition_scope &composed,
     {
         const auto lifecycle_instance{providers.lifecycle_instance};
         auto apply = [&wiring](montage::scope &frame,
-                               std::string_view) -> status {
+                               std::string_view config) -> status {
             constexpr auto owner{builtin_server_submod::session};
-            auto result{add_session_observer(
-                frame, server_wiring_events::session_join, 10, owner,
-                [&wiring](montage::dispatch_payload &payload,
-                          std::function<refrain::status()>) -> status {
-                    if (const auto *identity{identity_of(payload)};
-                        identity != nullptr && wiring.session_join) {
-                        wiring.session_join(*identity);
-                    }
-                    return status_ok();
-                })};
-            if (!result) {
-                return result;
+            auto parsed{parse_submod_config(config, owner)};
+            if (!parsed) {
+                return std::unexpected{std::move(parsed.error())};
             }
-            result = add_session_observer(
-                frame, server_wiring_events::session_join, -10, owner,
-                [&wiring](montage::dispatch_payload &payload,
-                          std::function<refrain::status()>) -> status {
-                    if (const auto *identity{identity_of(payload)};
-                        identity != nullptr && wiring.external_join) {
-                        wiring.external_join(*identity);
-                    }
-                    return status_ok();
-                });
-            if (!result) {
-                return result;
+            auto join_events{config_bool(*parsed, owner, "join_events", true)};
+            if (!join_events) {
+                return std::unexpected{std::move(join_events.error())};
             }
-            result = add_session_observer(
-                frame, server_wiring_events::session_leave, 10, owner,
-                [&wiring](montage::dispatch_payload &payload,
-                          std::function<refrain::status()>) -> status {
-                    if (const auto *identity{identity_of(payload)};
-                        identity != nullptr && wiring.session_leave) {
-                        wiring.session_leave(*identity);
-                    }
-                    return status_ok();
-                });
-            if (!result) {
-                return result;
+            auto leave_events{
+                config_bool(*parsed, owner, "leave_events", true)};
+            if (!leave_events) {
+                return std::unexpected{std::move(leave_events.error())};
             }
-            return add_session_observer(
-                frame, server_wiring_events::session_leave, -10, owner,
-                [&wiring](montage::dispatch_payload &payload,
-                          std::function<refrain::status()>) -> status {
-                    if (const auto *identity{identity_of(payload)};
-                        identity != nullptr && wiring.external_leave) {
-                        wiring.external_leave(*identity);
-                    }
-                    return status_ok();
-                });
+            if (*join_events) {
+                auto result{add_session_observer(
+                    frame, server_wiring_events::session_join, 10, owner,
+                    [&wiring](montage::dispatch_payload &payload,
+                              std::function<refrain::status()>) -> status {
+                        if (const auto *identity{identity_of(payload)};
+                            identity != nullptr && wiring.session_join) {
+                            wiring.session_join(*identity);
+                        }
+                        return status_ok();
+                    })};
+                if (!result) {
+                    return result;
+                }
+                result = add_session_observer(
+                    frame, server_wiring_events::session_join, -10, owner,
+                    [&wiring](montage::dispatch_payload &payload,
+                              std::function<refrain::status()>) -> status {
+                        if (const auto *identity{identity_of(payload)};
+                            identity != nullptr && wiring.external_join) {
+                            wiring.external_join(*identity);
+                        }
+                        return status_ok();
+                    });
+                if (!result) {
+                    return result;
+                }
+            }
+            if (*leave_events) {
+                auto result{add_session_observer(
+                    frame, server_wiring_events::session_leave, 10, owner,
+                    [&wiring](montage::dispatch_payload &payload,
+                              std::function<refrain::status()>) -> status {
+                        if (const auto *identity{identity_of(payload)};
+                            identity != nullptr && wiring.session_leave) {
+                            wiring.session_leave(*identity);
+                        }
+                        return status_ok();
+                    })};
+                if (!result) {
+                    return result;
+                }
+                result = add_session_observer(
+                    frame, server_wiring_events::session_leave, -10, owner,
+                    [&wiring](montage::dispatch_payload &payload,
+                              std::function<refrain::status()>) -> status {
+                        if (const auto *identity{identity_of(payload)};
+                            identity != nullptr && wiring.external_leave) {
+                            wiring.external_leave(*identity);
+                        }
+                        return status_ok();
+                    });
+                if (!result) {
+                    return result;
+                }
+            }
+            return status_ok();
         };
         if (auto mounted{composed.mount_builtin(montage::submod_descriptor{
                 .id = std::string{builtin_server_submod::session},
@@ -202,15 +298,25 @@ auto mount_builtin_server_submods(composition_scope &composed,
     {
         const auto status_instance{providers.status_instance};
         auto apply = [&wiring, provider = providers.status](
-                         montage::scope &frame, std::string_view) -> status {
-            if (!provider) {
+                         montage::scope &frame,
+                         std::string_view config) -> status {
+            constexpr auto owner{builtin_server_submod::status};
+            auto parsed{parse_submod_config(config, owner)};
+            if (!parsed) {
+                return std::unexpected{std::move(parsed.error())};
+            }
+            auto provider_slot{
+                config_bool(*parsed, owner, "provider_slot", true)};
+            if (!provider_slot) {
+                return std::unexpected{std::move(provider_slot.error())};
+            }
+            if (!provider || !*provider_slot) {
                 return status_ok();
             }
             return install_provider_slot(
                 frame, wiring.status, provider,
                 montage::registration_kind::provider_slot,
-                builtin_server_submod::session_status_service,
-                builtin_server_submod::status);
+                builtin_server_submod::session_status_service, owner);
         };
         if (auto mounted{composed.mount_builtin(montage::submod_descriptor{
                 .id = std::string{builtin_server_submod::status},
@@ -225,25 +331,38 @@ auto mount_builtin_server_submods(composition_scope &composed,
     }
     {
         const auto tab_instance{providers.tab_instance};
-        auto apply = [&wiring, provider = providers.tab,
-                      encoder = providers.encode_tab](
-                         montage::scope &frame, std::string_view) -> status {
-            if (provider) {
+        auto apply =
+            [&wiring, provider = providers.tab, encoder = providers.encode_tab](
+                montage::scope &frame, std::string_view config) -> status {
+            constexpr auto owner{builtin_server_submod::tab};
+            auto parsed{parse_submod_config(config, owner)};
+            if (!parsed) {
+                return std::unexpected{std::move(parsed.error())};
+            }
+            auto provider_slot{
+                config_bool(*parsed, owner, "provider_slot", true)};
+            if (!provider_slot) {
+                return std::unexpected{std::move(provider_slot.error())};
+            }
+            auto encoder_slot{
+                config_bool(*parsed, owner, "encoder_slot", true)};
+            if (!encoder_slot) {
+                return std::unexpected{std::move(encoder_slot.error())};
+            }
+            if (provider && *provider_slot) {
                 auto installed{install_provider_slot(
                     frame, wiring.tab, provider,
                     montage::registration_kind::provider_slot,
-                    builtin_server_submod::session_tab_service,
-                    builtin_server_submod::tab)};
+                    builtin_server_submod::session_tab_service, owner)};
                 if (!installed) {
                     return installed;
                 }
             }
-            if (encoder) {
+            if (encoder && *encoder_slot) {
                 auto installed{install_provider_slot(
                     frame, wiring.encode_tab, encoder,
                     montage::registration_kind::provider_slot,
-                    "refrain:net.protocol.tab_codec",
-                    builtin_server_submod::tab)};
+                    "refrain:net.protocol.tab_codec", owner)};
                 if (!installed) {
                     return installed;
                 }
@@ -262,8 +381,19 @@ auto mount_builtin_server_submods(composition_scope &composed,
     }
     {
         auto apply = [&wiring](montage::scope &frame,
-                               std::string_view) -> status {
+                               std::string_view config) -> status {
             constexpr auto owner{builtin_server_submod::broadcast};
+            auto parsed{parse_submod_config(config, owner)};
+            if (!parsed) {
+                return std::unexpected{std::move(parsed.error())};
+            }
+            auto interval{config_positive_u32(*parsed, owner,
+                                              "world_time_interval_ticks", 20)};
+            if (!interval) {
+                return std::unexpected{std::move(interval.error())};
+            }
+            const auto world_time_interval{
+                static_cast<std::int64_t>(*interval)};
             auto result{add_tick_hook(
                 frame, server_wiring_events::broadcast_tick, 0, owner,
                 [&wiring](montage::dispatch_payload &,
@@ -290,9 +420,11 @@ auto mount_builtin_server_submods(composition_scope &composed,
             }
             result = add_tick_hook(
                 frame, server_wiring_events::world_time, 0, owner,
-                [&wiring](montage::dispatch_payload &payload,
-                          std::function<refrain::status()>) -> status {
-                    if (payload.number % 20 == 0 &&
+                [&wiring, world_time_interval](
+                    montage::dispatch_payload &payload,
+                    std::function<refrain::status()>) -> status {
+                    if (payload.number >= 0 &&
+                        payload.number % world_time_interval == 0 &&
                         wiring.broadcast_world_time) {
                         wiring.broadcast_world_time();
                     }
@@ -389,15 +521,24 @@ auto mount_builtin_server_submods(composition_scope &composed,
     }
     {
         auto apply = [&wiring, bridge = providers.commands](
-                         montage::scope &frame, std::string_view) -> status {
-            if (!has_bridge(bridge)) {
+                         montage::scope &frame,
+                         std::string_view config) -> status {
+            constexpr auto owner{builtin_server_submod::commands};
+            auto parsed{parse_submod_config(config, owner)};
+            if (!parsed) {
+                return std::unexpected{std::move(parsed.error())};
+            }
+            auto bridge_enabled{config_bool(*parsed, owner, "bridge", true)};
+            if (!bridge_enabled) {
+                return std::unexpected{std::move(bridge_enabled.error())};
+            }
+            if (!has_bridge(bridge) || !*bridge_enabled) {
                 return status_ok();
             }
             return install_provider_slot(
                 frame, wiring.commands, bridge,
                 montage::registration_kind::provider_slot,
-                server_wiring_events::command_bridge,
-                builtin_server_submod::commands);
+                server_wiring_events::command_bridge, owner);
         };
         if (auto mounted{composed.mount_builtin(montage::submod_descriptor{
                 .id = std::string{builtin_server_submod::commands},
@@ -412,8 +553,19 @@ auto mount_builtin_server_submods(composition_scope &composed,
 
 auto mount_builtin_chunk_streaming_submod(composition_scope &composed,
                                           server_wiring &wiring) -> status {
-    auto apply = [&wiring](montage::scope &frame, std::string_view) -> status {
+    auto apply = [&wiring](montage::scope &frame,
+                           std::string_view config) -> status {
         constexpr auto owner{builtin_server_submod::chunks};
+        auto parsed{parse_submod_config(config, owner)};
+        if (!parsed) {
+            return std::unexpected{std::move(parsed.error())};
+        }
+        auto interval{config_positive_u32(*parsed, owner, "tick_interval", 1)};
+        if (!interval) {
+            return std::unexpected{std::move(interval.error())};
+        }
+        const auto tick_interval{*interval};
+        auto tick_counter{std::make_shared<std::uint64_t>(0)};
         auto attached_effect{frame.effect(
             [&wiring]() -> status {
                 if (wiring.detach_chunks) {
@@ -439,9 +591,11 @@ auto mount_builtin_chunk_streaming_submod(composition_scope &composed,
         }
         return add_tick_hook(
             frame, server_wiring_events::chunk_tick, 0, owner,
-            [&wiring](montage::dispatch_payload &payload,
-                      std::function<refrain::status()>) -> status {
-                if (wiring.tick_chunks) {
+            [&wiring, tick_counter,
+             tick_interval](montage::dispatch_payload &payload,
+                            std::function<refrain::status()>) -> status {
+                const auto tick{(*tick_counter)++};
+                if (tick % tick_interval == 0 && wiring.tick_chunks) {
                     wiring.tick_chunks(
                         static_cast<std::uint64_t>(payload.number));
                 }
