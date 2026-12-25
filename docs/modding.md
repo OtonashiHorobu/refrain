@@ -554,10 +554,14 @@ namespace is not a conflict: `refrain:world.migration` does not compete with the
 
 A resolved composition is written to `mods.lock` next to the gamepack. The lock
 records the gamepack identity, every selected mod with its version, ABI, origin
-and manifest hash, a fingerprint of the resolution and the build profile and
-build id that wrote it. Provider bindings stay in the gamepack; the lock freezes
-which installed versions those bindings resolved to. It is a generated file: do
-not edit it by hand. Installing or updating a mod changes the
+and manifest hash, the digest of an effective configuration overlay when one
+changes the mounted composition, a fingerprint of the resolution and the build
+profile and build id that wrote it. Provider bindings stay in the gamepack; the
+lock freezes which installed versions those bindings resolved to. It is a
+generated file: do not edit it by hand. The lock format version stays 1 and
+`overlay` is an optional `[lock]` key: current binaries read locks without it,
+while older binaries reject an overlay-bearing lock as an unknown key and fail
+closed. Installing or updating a mod changes the
 resolved set, so the next start reports drift instead of silently changing the
 composition:
 
@@ -586,10 +590,11 @@ refrain-tools mods lock -g gamepack/gamepack.toml \
     --lock gamepack/mods.lock --write
 ```
 
-`refrain-tools mods lock` accepts the server's resolution options: `--auto-scan`
-and `--no-auto-scan` override the gamepack policy and `--require` names services
-the host cannot start without, so a lock is resolved with the same options as
-the start it describes. Like the server, the CLI rejects `--mods`, `--lock` and
+`refrain-tools mods lock` accepts the server's resolution options: `--config-dir`
+selects the overlay layer directory, `--auto-scan` and `--no-auto-scan`
+override the gamepack policy and `--require` names services the host cannot
+start without, so a lock is resolved with the same options as the start it
+describes. Like the server, the CLI rejects `--mods`, `--lock` and
 `--write` with exit 2 when discovery is off, because those inputs would
 otherwise be ignored. Explicit `--mods` roots must contain a `mods/`
 directory, matching the server's check, while a fresh `--content-store` root
@@ -1040,8 +1045,16 @@ it is not C++ `reflect<T>`. Rust bindings for the sealed host contracts are
 generated under `sdk/generated/rust/refrain_host.rs`. `refrain-server --config-dir <dir>` mounts `refrain.toml` as `host`, the
 sibling `<name>.toml` files as their namespaces and `mods/<id>.toml` as
 `mod/<id>`; without the option no namespace is mounted and config reads return
-`unsupported`. A sealed service is not a gamepack provider: a mod cannot
-declare it in `[provides]` or replace it through `register_provider`. The C ABI
+`unsupported`. The effective overlay configuration of an external mod's
+manifest submod is exposed as the in-memory namespace
+`mod/<mod_id>/submod/<local>` before the host loads the mod, while
+`mod/<mod_id>` keeps its file-backed namespace; a mod reads both with the same
+`config_get_*` calls. When the submod activation stops, the in-memory override
+layer is cleared and the namespace stays mounted. Built-in server submods
+declare their configuration schemas under `schema/server/submods.rsc` and apply
+the effective overlay table to the registrations they own. A sealed service is
+not a gamepack provider: a mod cannot declare it in `[provides]` or replace it
+through `register_provider`. The C ABI
 and C++ wrapper are generated from `sdk/idl/refrain/host/core.ridl`, so host
 code and mods share the same versioned contract definitions.
 

@@ -17,10 +17,11 @@ struct player_info {
     string world;
 }
 
-service session_lifecycle : 1.0.0 {
+service session_lifecycle : 1.1.0 {
     side = server;
     thread = sim;
     composition = instanced;
+    scope = instanced;
     provides = [ "refrain:session.lifecycle" ];
     requires = [ "refrain:core>=1.0.0" ];
     capabilities = [ "player-lifecycle" ];

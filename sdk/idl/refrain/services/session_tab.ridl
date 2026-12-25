@@ -20,10 +20,11 @@ struct tab_view {
     string footer;
 }
 
-service session_tab : 1.0.0 {
+service session_tab : 1.1.0 {
     side = server;
     thread = worker;
     composition = instanced;
+    scope = instanced;
     provides = [ "refrain:session.tab" ];
     requires = [ "refrain:core>=1.0.0" ];
     capabilities = [ "dynamic-tab" ];

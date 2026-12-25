@@ -42,7 +42,9 @@ struct submod_descriptor {
     std::string mod_id{};
     std::vector<service_requirement> required{};
     std::vector<std::string> provides{};
-    /// Optional generated config schema pointer (RSC/RIDL resource path).
+    /// Optional generated config schema pointer: a generated C++ type id, an
+    /// RSC/RIDL resource path that declares exactly one generated type, or
+    /// `path#<type-id>` selecting one declaration of a multi-type schema file.
     std::string config_schema{};
     /// Declaration index in the manifest; fixed tie-break with `id` for
     /// deterministic topological ordering.

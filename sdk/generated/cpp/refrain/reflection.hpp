@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 3deb6f0cc8737609
+// Schema hash: b13ee3fa60548ede
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_REFLECTION_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_REFLECTION_HPP
@@ -33,6 +33,7 @@
 #include <refrain/schema/protocol/777/status_clientbound.hpp>
 #include <refrain/schema/protocol/777/status_serverbound.hpp>
 #include <refrain/schema/protocol/777/wire.hpp>
+#include <refrain/schema/server/submods.hpp>
 #include <refrain/schema/storage/chunk.hpp>
 
 #include <cstdint>
@@ -2778,6 +2779,57 @@ template <> struct custom_traits<::refrain::protocol::v777::wire::wire_vec3i> {
         refrain::reflect::custom_field{"x", &::refrain::protocol::v777::wire::wire_vec3i::x},
         refrain::reflect::custom_field{"y", &::refrain::protocol::v777::wire::wire_vec3i::y},
         refrain::reflect::custom_field{"z", &::refrain::protocol::v777::wire::wire_vec3i::z});
+};
+
+/// Generated RSC struct 'refrain::server::submods::console_config'.
+template <> struct custom_traits<::refrain::server::submods::console_config> {
+    static constexpr std::string_view type_name = "refrain::server::submods::console_config";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"register_command", &::refrain::server::submods::console_config::register_command});
+};
+
+/// Generated RSC struct 'refrain::server::submods::session_config'.
+template <> struct custom_traits<::refrain::server::submods::session_config> {
+    static constexpr std::string_view type_name = "refrain::server::submods::session_config";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"join_events", &::refrain::server::submods::session_config::join_events},
+        refrain::reflect::custom_field{"leave_events", &::refrain::server::submods::session_config::leave_events});
+};
+
+/// Generated RSC struct 'refrain::server::submods::status_config'.
+template <> struct custom_traits<::refrain::server::submods::status_config> {
+    static constexpr std::string_view type_name = "refrain::server::submods::status_config";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"provider_slot", &::refrain::server::submods::status_config::provider_slot});
+};
+
+/// Generated RSC struct 'refrain::server::submods::tab_config'.
+template <> struct custom_traits<::refrain::server::submods::tab_config> {
+    static constexpr std::string_view type_name = "refrain::server::submods::tab_config";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"provider_slot", &::refrain::server::submods::tab_config::provider_slot},
+        refrain::reflect::custom_field{"encoder_slot", &::refrain::server::submods::tab_config::encoder_slot});
+};
+
+/// Generated RSC struct 'refrain::server::submods::broadcast_config'.
+template <> struct custom_traits<::refrain::server::submods::broadcast_config> {
+    static constexpr std::string_view type_name = "refrain::server::submods::broadcast_config";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"world_time_interval_ticks", &::refrain::server::submods::broadcast_config::world_time_interval_ticks});
+};
+
+/// Generated RSC struct 'refrain::server::submods::chunks_config'.
+template <> struct custom_traits<::refrain::server::submods::chunks_config> {
+    static constexpr std::string_view type_name = "refrain::server::submods::chunks_config";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"tick_interval", &::refrain::server::submods::chunks_config::tick_interval});
+};
+
+/// Generated RSC struct 'refrain::server::submods::commands_config'.
+template <> struct custom_traits<::refrain::server::submods::commands_config> {
+    static constexpr std::string_view type_name = "refrain::server::submods::commands_config";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"bridge", &::refrain::server::submods::commands_config::bridge});
 };
 
 /// Generated RIDL struct 'refrain::services::data_packs::pack_source'.

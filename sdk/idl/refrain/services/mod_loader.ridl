@@ -114,10 +114,11 @@ struct mod_load_request {
     mod_entry_manifest manifest;
 }
 
-service mod_loader : 1.2.0 {
+service mod_loader : 1.3.0 {
     side = server;
     thread = main;
     composition = instanced;
+    scope = instanced;
     provides = [ "refrain:mod.loader" ];
     requires = [ "refrain:core>=1.0.0" ];
     capabilities = [ "builtin", "native", "sandboxed", "hot-install" ];

@@ -1472,7 +1472,8 @@ run_startup_content_bootstrap([[maybe_unused]] CLI::App &app,
                               .builtin_image = s.image_bytes,
                               .required_services = s.services,
                               .auto_scan = o.effective_auto_scan,
-                              .discovery = {.require_mods_dir = false}})};
+                              .discovery = {.require_mods_dir = false},
+                              .config_dir = o.config_dir})};
     if (!resolved_plan) {
         return report_error(resolved_plan.error());
     }
@@ -1742,7 +1743,7 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
         .abi_major = REFRAIN_HOST_CORE_ABI_MAJOR,
     };
     if (auto registered = s.mods.register_sealed_provider(
-            "refrain:host.core", host_core_api, "1.0.0");
+            "refrain:host.core", host_core_api, "1.2.0");
         !registered) {
         return report_fatal(registered.error());
     }
@@ -1752,7 +1753,7 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
         .abi_major = REFRAIN_HOST_PLATFORM_ABI_MAJOR,
     };
     if (auto registered = s.mods.register_sealed_provider(
-            "refrain:host.platform", host_platform_api, "1.0.0");
+            "refrain:host.platform", host_platform_api, "1.1.0");
         !registered) {
         return report_fatal(registered.error());
     }
@@ -1762,7 +1763,7 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
         .abi_major = REFRAIN_HOST_KERNEL_ABI_MAJOR,
     };
     if (auto registered = s.mods.register_sealed_provider(
-            "refrain:host.kernel", host_kernel_api, "1.1.0");
+            "refrain:host.kernel", host_kernel_api, "1.2.0");
         !registered) {
         return report_fatal(registered.error());
     }
@@ -1772,7 +1773,7 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
         .abi_major = REFRAIN_HOST_METADATA_ABI_MAJOR,
     };
     if (auto registered = s.mods.register_sealed_provider(
-            "refrain:host.metadata", host_metadata_api, "1.0.0");
+            "refrain:host.metadata", host_metadata_api, "1.1.0");
         !registered) {
         return report_fatal(registered.error());
     }
@@ -1792,7 +1793,12 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
                           ? std::string{}
                           : ", provides " + mod.provides_summary);
     }
-    s.composed.emplace(s.mods.services());
+    s.composed.emplace(s.mods.services(), montage::affinity::current(), nullptr,
+                       &s.config_store);
+    if (const auto *overlay{s.mods.config_overlay_state()};
+        overlay != nullptr) {
+        (*s.composed).set_config_overlay(*overlay);
+    }
     if (auto mounted{(*s.composed).mount_external_mods(s.mods.mods())};
         !mounted) {
         return report_fatal(mounted.error());

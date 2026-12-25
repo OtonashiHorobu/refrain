@@ -93,6 +93,13 @@ struct service_decl {
     /// sealed.
     /// Defaults to `exclusive` (one active provider per service).
     std::string composition{"exclusive"};
+    /// Contract binding scope: global | instanced | per_world | per_session.
+    /// Defaults to `global` (bound on the server scope and inherited by its
+    /// children).
+    std::string scope{"global"};
+    /// Whether a scope may isolate this service with `isolate()`. Defaults to
+    /// true; a host-owned or otherwise non-replaceable service declares false.
+    bool isolatable{true};
     std::vector<std::string> provides;
     std::vector<std::string> requires_list;
     std::vector<std::string> capabilities;

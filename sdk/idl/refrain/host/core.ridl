@@ -81,10 +81,11 @@ struct provider_handle {
     u64 epoch;
 }
 
-service core : 1.1.0 {
+service core : 1.2.0 {
     side = both;
     thread = any;
     composition = sealed;
+    isolatable = false;
     provides = [ "refrain:host.core" ];
     requires = [ "refrain:core>=1.0.0" ];
     capabilities = [ "log", "config", "services", "clock", "alloc" ];

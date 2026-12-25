@@ -40,10 +40,11 @@ flags file_open_flags : u32 {
 handle<file>;
 handle<map>;
 
-service platform : 1.0.0 {
+service platform : 1.1.0 {
     side = both;
     thread = any;
     composition = sealed;
+    isolatable = false;
     provides = [ "refrain:host.platform" ];
     requires = [ "refrain:core>=1.0.0" ];
     capabilities = [ "file", "mmap", "crash" ];

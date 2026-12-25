@@ -58,10 +58,11 @@ struct contract_info {
     u32 method_count;
 }
 
-service metadata : 1.0.0 {
+service metadata : 1.1.0 {
     side = both;
     thread = any;
     composition = sealed;
+    isolatable = false;
     provides = [ "refrain:host.metadata" ];
     requires = [ "refrain:core>=1.0.0" ];
     capabilities = [ "types", "contracts" ];

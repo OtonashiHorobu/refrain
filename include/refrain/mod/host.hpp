@@ -7,6 +7,7 @@
 #include <refrain/core/config.hpp>
 #include <refrain/core/error.hpp>
 #include <refrain/kernel/service_registry.hpp>
+#include <refrain/mod/config_overlay.hpp>
 #include <refrain/mod/discovery.hpp>
 #include <refrain/mod/entry.h>
 #include <refrain/mod/lifecycle.hpp>
@@ -220,6 +221,9 @@ struct loaded_mod {
     std::uint64_t generation{1};
     /// Registry slots this generation activated; retired together with it.
     std::vector<provided_slot> provided_slots{};
+    /// Manifest `[submods]` activation descriptors. Empty means the mod is
+    /// mounted as one default submod under its own id.
+    std::vector<montage::submod_descriptor> submods{};
 };
 
 /// One loader registered on the instanced `refrain:mod.loader` service. The
@@ -354,6 +358,27 @@ class host {
     /// that publish the same composition epoch-level state produce the same
     /// digest; it is the audit/replay identity of the hot composition.
     [[nodiscard]] auto composition_digest() const -> std::string;
+
+    /// Install the effective configuration overlay whose canonical text enters
+    /// `composition_digest()`. Only effective deviations (a disabled submod or
+    /// a non-empty configuration) contribute, so a shadowed or no-op layer
+    /// leaves the digest unchanged. Call while no commit is in flight.
+    void set_config_overlay(const config_overlay &overlay);
+    /// Install the overlay and fail closed when its digest does not match
+    /// `expected_digest` (the identity recorded in the world lock). An empty
+    /// expected digest accepts the overlay without comparison.
+    [[nodiscard]] auto apply_config_overlay(const config_overlay &overlay,
+                                            std::string_view expected_digest)
+        -> status;
+    void clear_config_overlay() noexcept;
+    [[nodiscard]] auto config_overlay_state() const noexcept
+        -> const config_overlay * {
+        return config_overlay_ ? &*config_overlay_ : nullptr;
+    }
+    [[nodiscard]] auto config_overlay_text() const noexcept
+        -> std::string_view {
+        return config_overlay_text_;
+    }
 
     /// Lifecycle snapshot per loaded mod, sorted by id.
     [[nodiscard]] auto lifecycle_records() const
@@ -595,6 +620,14 @@ class host {
     [[nodiscard]] auto config() const noexcept -> core::config::store * {
         return config_;
     }
+    /// Record an in-memory submod config namespace published before host load
+    /// so it can be rolled back on load failure or cleared when the host is
+    /// destroyed without a composition activation taking over cleanup.
+    void track_submod_config(std::string name);
+    /// Clear one tracked submod config namespace.
+    void clear_submod_config(std::string_view name);
+    /// Clear all tracked submod config namespaces left after load or shutdown.
+    void clear_tracked_submod_configs() noexcept;
 
     /// Stable multi-line dump for `refrain-tools mods load` / server startup.
     [[nodiscard]] auto format() const -> std::string;
@@ -955,6 +988,7 @@ class host {
     /// an installed package. Empty until the first external native load.
     std::string materialized_dir_{};
     core::config::store *config_{nullptr};
+    std::vector<std::string> tracked_submod_config_{};
     /// External native mods in load order (libraries + unload hooks).
     std::vector<external_mod_state> external_mods_{};
     /// Retired native mappings, kept mapped until process exit. Never
@@ -967,6 +1001,10 @@ class host {
     /// Committed composition and its epoch (1 after a successful load).
     composition plan_{};
     std::uint64_t epoch_{0};
+    /// Canonical effective-configuration text included in the composition
+    /// digest; empty when no overlay changes the effective composition.
+    std::string config_overlay_text_{};
+    std::optional<config_overlay> config_overlay_{};
     /// Last generation handed out per mod id; kept after removal so a
     /// reinstall continues the sequence instead of reusing generation 1.
     std::map<std::string, std::uint64_t> mod_generations_{};

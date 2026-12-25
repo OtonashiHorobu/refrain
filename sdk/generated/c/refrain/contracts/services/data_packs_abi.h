@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 3deb6f0cc8737609
+// Schema hash: b13ee3fa60548ede
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_DATA_PACKS_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_DATA_PACKS_ABI_H
@@ -67,6 +67,8 @@ struct refrain_services_data_packs_pack_info {
 #define REFRAIN_SERVICES_DATA_PACKS_SIDE REFRAIN_SIDE_BOTH
 #define REFRAIN_SERVICES_DATA_PACKS_THREAD REFRAIN_THREAD_MAIN
 #define REFRAIN_SERVICES_DATA_PACKS_COMPOSITION REFRAIN_COMPOSITION_EXCLUSIVE
+#define REFRAIN_SERVICES_DATA_PACKS_SCOPE "global"
+#define REFRAIN_SERVICES_DATA_PACKS_ISOLATABLE 1u
 #define REFRAIN_SERVICES_DATA_PACKS_CAPABILITIES "jar,datapack,resourcepack"
 #define REFRAIN_SERVICES_DATA_PACKS_REQUIRES "refrain:core>=1.0.0"
 #define REFRAIN_SERVICES_DATA_PACKS_SERVICE_IDS "refrain:data.packs"

@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <montage/submod.hpp>
+#include <refrain/core/config.hpp>
 #include <refrain/mod/discovery.hpp>
 #include <refrain/mod/gamepack.hpp>
 #include <refrain/mod/host.hpp>
@@ -37,7 +39,37 @@ struct server_mods_options {
     std::optional<bool> auto_scan{};
     /// Catalog options (e.g. `require_mods_dir` for explicit store roots).
     mod::discover_options discovery{};
+    /// Configuration directory searched for the ordered overlay layers
+    /// `mods.distribution.toml`, `mods.server.toml`, `mods.world.toml` and
+    /// `mods.user.toml`. Missing files are skipped; a present invalid layer
+    /// fails resolution with its field path.
+    std::string config_dir{"config"};
 };
+
+/// Stable descriptors of the built-in server submods mounted by the server
+/// runtime. Each declares the generated configuration schema the server
+/// runtime reads for its overlay configuration table, in addition to the
+/// enabled toggle. The returned descriptors are process-static.
+[[nodiscard]] auto builtin_server_submod_descriptors()
+    -> std::span<const montage::submod_descriptor>;
+
+/// Host config namespace for one external mod's manifest submod:
+/// `mod/<mod_id>/submod/<local>`, keeping the file-backed `mod/<mod_id>`
+/// namespace untouched.
+[[nodiscard]] auto external_submod_config_namespace(std::string_view mod_id,
+                                                    std::string_view submod_id)
+    -> result<std::string>;
+
+/// Publish one enabled manifest submod's effective overlay configuration table
+/// to its in-memory config namespace before the mod's entry point runs. A
+/// disabled submod or one with no overlay configuration is a no-op returning
+/// an empty namespace; an overlay configuration without a config store fails
+/// closed with `unsupported`. The caller owns cleanup of the returned
+/// namespace until composition activation installs its disposer.
+[[nodiscard]] auto publish_external_submod_config(
+    refrain::core::config::store *store, std::string_view mod_id,
+    const montage::submod_descriptor &submod,
+    const mod::config_overlay &overlay) -> result<std::string>;
 
 /// One loaded server composition: the resolved plan plus the activated host.
 struct server_mods {

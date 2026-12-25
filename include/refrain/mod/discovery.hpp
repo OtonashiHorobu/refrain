@@ -6,6 +6,7 @@
 
 #include <refrain/core/error.hpp>
 #include <refrain/data/checksum.hpp>
+#include <refrain/mod/config_overlay.hpp>
 #include <refrain/mod/gamepack.hpp>
 #include <refrain/mod/mod_ref.hpp>
 #include <refrain/mod/origin.hpp>
@@ -126,6 +127,10 @@ struct candidate {
     std::vector<mod::contract_definition> contracts{};
     /// Manifest `[contract_requires]` custom service requirements.
     std::vector<mod::contract_requirement> contract_requires{};
+    /// Manifest `[submods]` activation descriptors (no apply callback; the
+    /// host or composition scope supplies that). Configuration overlays
+    /// validate their layers against these descriptors.
+    std::vector<montage::submod_descriptor> submods{};
     std::string path{};
     data::digest32 manifest_hash{};
     std::vector<mod::mod_requirement> required{};
@@ -251,7 +256,10 @@ collect_package_files(std::string_view mod_directory,
                       const package_collect_options &options = {})
     -> result<std::vector<package_file>>;
 
-/// Current `mods.lock` format version.
+/// Current `mods.lock` format version. The optional `overlay` key in `[lock]`
+/// was added without a version bump because older locks remain readable; an
+/// older binary rejects a lock that carries `overlay` as an unknown key and
+/// fails closed instead of ignoring the configuration identity.
 inline constexpr std::uint16_t mod_lock_format_version{1};
 
 /// One resolved/active mod entry of `mods.lock` (canonical, sorted by id).
@@ -285,13 +293,19 @@ struct mod_lock {
     std::string build_id{};
     /// Selected mods, sorted by id.
     std::vector<locked_mod> mods{};
+    /// Lowercase BLAKE3 hex digest of the effective configuration overlay,
+    /// empty when no overlay changes the effective composition. It is part of
+    /// `canonical_text()` and therefore of the composition identity.
+    std::string overlay_digest{};
     /// Resolution warnings (shadowed candidates, optional deps), audit only:
     /// emitted as comments in the TOML and not covered by the fingerprint.
     std::vector<std::string> warnings{};
 
     /// Canonical multi-line text hashed by `fingerprint()`:
     /// `refrain-mods-lock` header, format version, gamepack `id@version` and
-    /// one `mod <id> <version> <abi> <origin> <manifest hash>` line per mod
+    /// an optional `overlay=<digest>` line when the effective configuration
+    /// overlay deviates, followed by one
+    /// `mod <id> <version> <abi> <origin> <manifest hash>` line per mod
     /// (id-sorted). Documented so external tools can recompute the identity.
     [[nodiscard]] auto canonical_text() const -> std::string;
 
@@ -300,6 +314,7 @@ struct mod_lock {
 
     /// Deterministic TOML serialization:
     ///   `[lock]` format_version / gamepack_id / gamepack_version / fingerprint
+    ///   plus optional overlay
     ///   `[mods."<id>"]` version / abi / origin / path / manifest_hash
     /// Tables only (no array-of-tables); warnings become leading comments.
     /// `abi` is a TOML string (manifest convention) so ids containing dots can
@@ -347,6 +362,9 @@ struct composition : public mod_lock {
     /// gamepack's declared list only, used by `gamepack check|dump` and
     /// `--dump-gamepack`. Never fed to the host.
     bool preview{false};
+    /// Effective configuration overlay resolved for this composition, when
+    /// the configuration directory supplied any layer.
+    std::optional<config_overlay> overlay{};
 
     [[nodiscard]] auto provider(std::string_view service) const noexcept
         -> const mod::resolved_provider *;

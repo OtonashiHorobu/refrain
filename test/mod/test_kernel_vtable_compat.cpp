@@ -38,7 +38,7 @@ constexpr auto legacy_v1_size{
     offsetof(refrain_host_kernel_vtable, event_subscribe_mode)};
 static_assert(legacy_v1_size < REFRAIN_HOST_KERNEL_VTABLE_SIZE);
 static_assert(REFRAIN_HOST_KERNEL_ABI_MAJOR == 1U);
-static_assert(REFRAIN_HOST_KERNEL_ABI_MINOR == 1U);
+static_assert(REFRAIN_HOST_KERNEL_ABI_MINOR == 2U);
 
 [[nodiscard]] constexpr auto
 accepts_kernel_table(std::uint32_t struct_size) noexcept -> bool {
@@ -89,7 +89,7 @@ const suite kernel_vtable_compat_tests = [] {
             expect(contract != nullptr);
             if (contract != nullptr) {
                 expect(contract->abi_major == 1U);
-                expect(contract->abi_minor == 1U);
+                expect(contract->abi_minor == 2U);
                 expect(contract->abi_patch == 0U);
             }
         };

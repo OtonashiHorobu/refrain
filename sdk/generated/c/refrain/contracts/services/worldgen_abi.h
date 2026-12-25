@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 3deb6f0cc8737609
+// Schema hash: b13ee3fa60548ede
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_WORLDGEN_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_WORLDGEN_ABI_H
@@ -62,6 +62,8 @@ struct refrain_services_worldgen_generate_outcome {
 #define REFRAIN_SERVICES_WORLDGEN_SIDE REFRAIN_SIDE_SERVER
 #define REFRAIN_SERVICES_WORLDGEN_THREAD REFRAIN_THREAD_WORKER
 #define REFRAIN_SERVICES_WORLDGEN_COMPOSITION REFRAIN_COMPOSITION_EXCLUSIVE
+#define REFRAIN_SERVICES_WORLDGEN_SCOPE "global"
+#define REFRAIN_SERVICES_WORLDGEN_ISOLATABLE 1u
 #define REFRAIN_SERVICES_WORLDGEN_CAPABILITIES "structures,biomes,carvers,noise"
 #define REFRAIN_SERVICES_WORLDGEN_REQUIRES "refrain:core>=1.0.0,refrain:world>=1.0.0,refrain:data.packs>=1.0.0"
 #define REFRAIN_SERVICES_WORLDGEN_SERVICE_IDS "refrain:worldgen"

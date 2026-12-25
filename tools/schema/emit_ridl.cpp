@@ -1659,6 +1659,10 @@ void emit_service_query_slot(code_writer &writer, const decl_model &decl) {
         // instances may be active for this service at runtime.
         writer.line("#define {}_COMPOSITION {}", upper_prefix,
                     c_composition_macro(decl.service.composition));
+        writer.line("#define {}_SCOPE \"{}\"", upper_prefix,
+                    emit::escape_text(decl.service.scope));
+        writer.line("#define {}_ISOLATABLE {}", upper_prefix,
+                    decl.service.isolatable ? "1u" : "0u");
         writer.line("#define {}_CAPABILITIES \"{}\"", upper_prefix,
                     emit::escape_text(join(decl.service.capabilities, ",")));
         writer.line("#define {}_REQUIRES \"{}\"", upper_prefix,
@@ -1957,6 +1961,10 @@ void emit_service_query_slot(code_writer &writer, const decl_model &decl) {
                     "composition = "
                     "::refrain::contracts::composition_kind::{};",
                     cpp_composition_name(decl.service.composition));
+        writer.line("inline constexpr std::string_view scope = \"{}\";",
+                    emit::escape_text(decl.service.scope));
+        writer.line("inline constexpr bool isolatable = {};",
+                    decl.service.isolatable ? "true" : "false");
         writer.line("inline constexpr std::string_view capabilities = \"{}\";",
                     emit::escape_text(join(decl.service.capabilities, ",")));
         writer.line(
@@ -2384,6 +2392,8 @@ auto emit_metadata(const model &program, std::string_view schema_hash)
     writer.line("#include <span>");
     writer.line("#include <string_view>");
     writer.blank();
+    writer.line("#define REFRAIN_METADATA_HAS_SCHEMA_SOURCES 1");
+    writer.blank();
     writer.line("// Generated runtime schema metadata. This is data for the");
     writer.line(
         "// sealed `refrain:host.metadata` service, not C++ `reflect<T>`.");
@@ -2418,6 +2428,19 @@ auto emit_metadata(const model &program, std::string_view schema_hash)
     writer.line("    std::uint32_t abi_patch;");
     writer.line("    std::string_view schema_hash;");
     writer.line("    std::uint32_t method_count;");
+    writer.line("    std::string_view scope;");
+    writer.line("    bool isolatable;");
+    writer.line("}};");
+    writer.blank();
+    writer.line(
+        "/// One generated type declared by a schema source file. The path is");
+    writer.line(
+        "/// the repository-relative schema resource path, so a manifest can");
+    writer.line(
+        "/// name a schema file and the resolver can find its declarations.");
+    writer.line("struct schema_source_entry {{");
+    writer.line("    std::string_view path;");
+    writer.line("    std::string_view type_id;");
     writer.line("}};");
     writer.blank();
     writer.line("struct event_entry {{");
@@ -2454,9 +2477,13 @@ auto emit_metadata(const model &program, std::string_view schema_hash)
         case resolved_type::category::repeated:
             return "repeated<" + self(self, type.arguments.front()) + ">";
         case resolved_type::category::map:
+            return "map<" + self(self, type.arguments.at(0)) + "," +
+                   self(self, type.arguments.at(1)) + ">";
         case resolved_type::category::either:
+            return "either<" + self(self, type.arguments.at(0)) + "," +
+                   self(self, type.arguments.at(1)) + ">";
         case resolved_type::category::holder:
-            std::unreachable();
+            return "holder<" + self(self, type.arguments.front()) + ">";
         }
         return "?";
     };
@@ -2482,12 +2509,12 @@ auto emit_metadata(const model &program, std::string_view schema_hash)
     writer.line("namespace detail {{");
     std::vector<std::string> detail_arrays{};
     for (const auto &module : program.modules) {
-        if (module.kind != dialect::ridl) {
-            continue;
-        }
         for (const auto &decl : module.declarations) {
-            const auto prefix{emit::abi_prefix(module.name) + "_" + decl.name};
-            if (decl.kind == declaration_kind::structure) {
+            const auto prefix{emit::abi_prefix(module.name) + "_" +
+                              emit::cpp_identifier(decl.name)};
+            if (decl.kind == declaration_kind::structure ||
+                decl.kind == declaration_kind::record ||
+                decl.kind == declaration_kind::packet) {
                 writer.line("inline constexpr std::array<field_entry, {}> "
                             "{}_fields{{",
                             decl.fields.size(), prefix);
@@ -2520,35 +2547,37 @@ auto emit_metadata(const model &program, std::string_view schema_hash)
 
     std::vector<std::string> type_entries{};
     for (const auto &module : program.modules) {
-        if (module.kind != dialect::ridl) {
-            continue;
-        }
         for (const auto &decl : module.declarations) {
             if (decl.kind != declaration_kind::structure &&
                 decl.kind != declaration_kind::enumeration &&
-                decl.kind != declaration_kind::flags) {
+                decl.kind != declaration_kind::flags &&
+                decl.kind != declaration_kind::record &&
+                decl.kind != declaration_kind::packet) {
                 continue;
             }
             const auto id{cpp_type_name(
                 program,
                 static_cast<std::uint32_t>(&module - program.modules.data()),
                 decl)};
-            const auto kind{
-                decl.kind == declaration_kind::structure
-                    ? 0U
-                    : (decl.kind == declaration_kind::enumeration ? 1U : 2U)};
-            const auto size{decl.kind == declaration_kind::structure
-                                ? decl.abi_size
-                                : integer_size(decl.underlying)};
-            const auto alignment{decl.kind == declaration_kind::structure
-                                     ? decl.abi_alignment
+            const auto is_table{decl.kind == declaration_kind::structure ||
+                                decl.kind == declaration_kind::record ||
+                                decl.kind == declaration_kind::packet};
+            const auto kind{decl.kind == declaration_kind::structure     ? 0U
+                            : decl.kind == declaration_kind::enumeration ? 1U
+                            : decl.kind == declaration_kind::flags       ? 2U
+                            : decl.kind == declaration_kind::record      ? 3U
+                                                                         : 4U};
+            const auto size{is_table ? decl.abi_size
                                      : integer_size(decl.underlying)};
-            const auto prefix{emit::abi_prefix(module.name) + "_" + decl.name};
+            const auto alignment{is_table ? decl.abi_alignment
+                                          : integer_size(decl.underlying)};
+            const auto prefix{emit::abi_prefix(module.name) + "_" +
+                              emit::cpp_identifier(decl.name)};
             std::string fields{
                 "std::span<const field_entry>{detail::" + prefix + "_fields}"};
             std::string values{"std::span<const enum_value_entry>{detail::" +
                                prefix + "_values}"};
-            if (decl.kind != declaration_kind::structure) {
+            if (!is_table) {
                 fields = "std::span<const field_entry>{}";
             } else {
                 values = "std::span<const enum_value_entry>{}";
@@ -2562,6 +2591,41 @@ auto emit_metadata(const model &program, std::string_view schema_hash)
                 type_entries.size());
     for (const auto &entry : type_entries) {
         writer.line("{}", entry);
+    }
+    writer.line("}};");
+    writer.blank();
+
+    std::vector<std::pair<std::string, std::string>> schema_sources{};
+    for (const auto &module : program.modules) {
+        for (const auto &decl : module.declarations) {
+            if (decl.source_path.empty()) {
+                continue;
+            }
+            if (decl.kind != declaration_kind::structure &&
+                decl.kind != declaration_kind::enumeration &&
+                decl.kind != declaration_kind::flags &&
+                decl.kind != declaration_kind::record &&
+                decl.kind != declaration_kind::packet) {
+                continue;
+            }
+            const auto id{cpp_type_name(
+                program,
+                static_cast<std::uint32_t>(&module - program.modules.data()),
+                decl)};
+            schema_sources.emplace_back(decl.source_path, id);
+        }
+    }
+    std::sort(schema_sources.begin(), schema_sources.end());
+    schema_sources.erase(
+        std::unique(schema_sources.begin(), schema_sources.end()),
+        schema_sources.end());
+    writer.line("inline constexpr std::array<schema_source_entry, {}> "
+                "schema_sources{{",
+                schema_sources.size());
+    for (const auto &[source_path, schema_type_id] : schema_sources) {
+        writer.line("    schema_source_entry{{\"{}\", \"{}\"}},",
+                    emit::escape_text(source_path),
+                    emit::escape_text(schema_type_id));
     }
     writer.line("}};");
     writer.blank();
@@ -2634,10 +2698,13 @@ auto emit_metadata(const model &program, std::string_view schema_hash)
                 static_cast<std::uint32_t>(&module - program.modules.data()),
                 decl)};
             contract_entries.push_back(std::format(
-                "    contract_entry{{\"{}\", {}, {}, {}, \"{}\", {}}},",
+                "    contract_entry{{\"{}\", {}, {}, {}, \"{}\", {}, \"{}\", "
+                "{}}},",
                 emit::escape_text(id), decl.service_version_major,
                 decl.service_version_minor, decl.service_version_patch,
-                emit::escape_text(schema_hash), decl.methods.size()));
+                emit::escape_text(schema_hash), decl.methods.size(),
+                emit::escape_text(decl.service.scope),
+                decl.service.isolatable ? "true" : "false"));
         }
     }
     writer.line("inline constexpr std::array<contract_entry, {}> contracts{{",

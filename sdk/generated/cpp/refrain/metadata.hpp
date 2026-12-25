@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 3deb6f0cc8737609
+// Schema hash: b13ee3fa60548ede
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_METADATA_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_METADATA_HPP
@@ -16,6 +16,8 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+
+#define REFRAIN_METADATA_HAS_SCHEMA_SOURCES 1
 
 // Generated runtime schema metadata. This is data for the
 // sealed `refrain:host.metadata` service, not C++ `reflect<T>`.
@@ -50,6 +52,16 @@ struct contract_entry {
     std::uint32_t abi_patch;
     std::string_view schema_hash;
     std::uint32_t method_count;
+    std::string_view scope;
+    bool isolatable;
+};
+
+/// One generated type declared by a schema source file. The path is
+/// the repository-relative schema resource path, so a manifest can
+/// name a schema file and the resolver can find its declarations.
+struct schema_source_entry {
+    std::string_view path;
+    std::string_view type_id;
 };
 
 struct event_entry {
@@ -229,6 +241,1421 @@ inline constexpr std::array<enum_value_entry, 6> refrain_host_platform_file_open
     enum_value_entry{"exclusive" , 8},
     enum_value_entry{"truncate" , 16},
     enum_value_entry{"no_follow" , 32},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_common_known_pack_fields{
+    field_entry{"pack_namespace" , "string", 0, 0, 0},
+    field_entry{"id" , "string", 0, 0, 0},
+    field_entry{"version" , "string", 0, 0, 0},
+};
+inline constexpr std::array<enum_value_entry, 3> refrain_protocol_v777_common_chat_visibility_values{
+    enum_value_entry{"full" , 0},
+    enum_value_entry{"system" , 1},
+    enum_value_entry{"hidden" , 2},
+};
+inline constexpr std::array<enum_value_entry, 2> refrain_protocol_v777_common_humanoid_arm_values{
+    enum_value_entry{"left" , 0},
+    enum_value_entry{"right" , 1},
+};
+inline constexpr std::array<enum_value_entry, 3> refrain_protocol_v777_common_particle_status_values{
+    enum_value_entry{"all" , 0},
+    enum_value_entry{"decreased" , 1},
+    enum_value_entry{"minimal" , 2},
+};
+inline constexpr std::array<field_entry, 9> refrain_protocol_v777_common_client_information_data_fields{
+    field_entry{"language" , "string", 0, 0, 0},
+    field_entry{"view_distance" , "u8", 0, 0, 0},
+    field_entry{"visibility" , "refrain::protocol::v777::common::chat_visibility", 0, 0, 0},
+    field_entry{"chat_colors" , "bool", 0, 0, 0},
+    field_entry{"model_customization" , "u8", 0, 0, 0},
+    field_entry{"main_hand" , "refrain::protocol::v777::common::humanoid_arm", 0, 0, 0},
+    field_entry{"text_filtering" , "bool", 0, 0, 0},
+    field_entry{"allows_listing" , "bool", 0, 0, 0},
+    field_entry{"particles" , "refrain::protocol::v777::common::particle_status", 0, 0, 0},
+};
+inline constexpr std::array<enum_value_entry, 8> refrain_protocol_v777_common_resource_pack_action_values{
+    enum_value_entry{"successfully_loaded" , 0},
+    enum_value_entry{"declined" , 1},
+    enum_value_entry{"failed_download" , 2},
+    enum_value_entry{"accepted" , 3},
+    enum_value_entry{"downloaded" , 4},
+    enum_value_entry{"invalid_url" , 5},
+    enum_value_entry{"failed_reload" , 6},
+    enum_value_entry{"discarded" , 7},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_configuration_clientbound_custom_payload_fields{
+    field_entry{"channel" , "identifier", 0, 0, 0},
+    field_entry{"data" , "bytes", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 0> refrain_protocol_v777_configuration_clientbound_finish_configuration_fields{
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_configuration_clientbound_keep_alive_fields{
+    field_entry{"id" , "i64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_configuration_clientbound_ping_fields{
+    field_entry{"id" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_configuration_clientbound_update_enabled_features_fields{
+    field_entry{"features" , "array<identifier>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_configuration_clientbound_select_known_packs_fields{
+    field_entry{"packs" , "array<refrain::protocol::v777::common::known_pack>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_configuration_clientbound_cookie_request_fields{
+    field_entry{"key" , "identifier", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_configuration_clientbound_disconnect_fields{
+    field_entry{"payload" , "text_component", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 0> refrain_protocol_v777_configuration_clientbound_reset_chat_fields{
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_configuration_clientbound_registry_data_fields{
+    field_entry{"registry" , "identifier", 0, 0, 0},
+    field_entry{"entries" , "array<refrain::protocol::v777::wire::wire_packed_registry_entry>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_configuration_clientbound_resource_pack_pop_fields{
+    field_entry{"id" , "optional<uuid>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 5> refrain_protocol_v777_configuration_clientbound_resource_pack_push_fields{
+    field_entry{"id" , "uuid", 0, 0, 0},
+    field_entry{"url" , "string", 0, 0, 0},
+    field_entry{"hash" , "string", 0, 0, 0},
+    field_entry{"required" , "bool", 0, 0, 0},
+    field_entry{"prompt" , "optional<text_component>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_configuration_clientbound_post_effects_fields{
+    field_entry{"post_effects" , "array<identifier>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_configuration_clientbound_store_cookie_fields{
+    field_entry{"key" , "identifier", 0, 0, 0},
+    field_entry{"payload" , "bytes", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_configuration_clientbound_transfer_fields{
+    field_entry{"host" , "string", 0, 0, 0},
+    field_entry{"port" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_configuration_clientbound_update_tags_fields{
+    field_entry{"tags" , "map<identifier,refrain::protocol::v777::wire::wire_network_payload>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_configuration_clientbound_custom_report_details_fields{
+    field_entry{"details" , "map<string,string>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_configuration_clientbound_server_links_fields{
+    field_entry{"links" , "array<refrain::protocol::v777::wire::wire_untrusted_entry>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 0> refrain_protocol_v777_configuration_clientbound_clear_dialog_fields{
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_configuration_clientbound_show_dialog_fields{
+    field_entry{"dialog" , "holder<nbt>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_configuration_clientbound_code_of_conduct_fields{
+    field_entry{"code_of_conduct" , "string", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_configuration_serverbound_client_information_fields{
+    field_entry{"information" , "refrain::protocol::v777::common::client_information_data", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_configuration_serverbound_cookie_response_fields{
+    field_entry{"key" , "identifier", 0, 0, 0},
+    field_entry{"payload" , "optional<bytes>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_configuration_serverbound_custom_payload_fields{
+    field_entry{"channel" , "identifier", 0, 0, 0},
+    field_entry{"data" , "bytes", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 0> refrain_protocol_v777_configuration_serverbound_finish_configuration_fields{
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_configuration_serverbound_keep_alive_fields{
+    field_entry{"id" , "i64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_configuration_serverbound_pong_fields{
+    field_entry{"id" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_configuration_serverbound_resource_pack_fields{
+    field_entry{"id" , "uuid", 0, 0, 0},
+    field_entry{"action" , "refrain::protocol::v777::common::resource_pack_action", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_configuration_serverbound_select_known_packs_fields{
+    field_entry{"packs" , "array<refrain::protocol::v777::common::known_pack>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 0> refrain_protocol_v777_configuration_serverbound_accept_code_of_conduct_fields{
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_configuration_serverbound_custom_click_action_fields{
+    field_entry{"id" , "identifier", 0, 0, 0},
+    field_entry{"payload" , "nbt", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_handshake_serverbound_intention_fields{
+    field_entry{"protocol" , "u32", 0, 0, 0},
+    field_entry{"host" , "string", 0, 0, 0},
+    field_entry{"port" , "u16", 0, 0, 0},
+    field_entry{"next" , "u32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_login_clientbound_profile_property_fields{
+    field_entry{"name" , "string", 0, 0, 0},
+    field_entry{"value" , "string", 0, 0, 0},
+    field_entry{"signature" , "optional<string>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_login_clientbound_login_disconnect_fields{
+    field_entry{"reason" , "string", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_login_clientbound_hello_fields{
+    field_entry{"server_id" , "string", 0, 0, 0},
+    field_entry{"public_key" , "bytes", 0, 0, 0},
+    field_entry{"challenge" , "bytes", 0, 0, 0},
+    field_entry{"should_authenticate" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 6> refrain_protocol_v777_login_clientbound_login_finished_fields{
+    field_entry{"profile_high" , "i64", 0, 0, 0},
+    field_entry{"profile_low" , "i64", 0, 0, 0},
+    field_entry{"name" , "string", 0, 0, 0},
+    field_entry{"properties" , "array<refrain::protocol::v777::login::clientbound::profile_property>", 0, 0, 0},
+    field_entry{"session_high" , "i64", 0, 0, 0},
+    field_entry{"session_low" , "i64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_login_clientbound_login_compression_fields{
+    field_entry{"threshold" , "u32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_login_clientbound_custom_query_fields{
+    field_entry{"transaction_id" , "varint_id", 0, 0, 0},
+    field_entry{"channel" , "identifier", 0, 0, 0},
+    field_entry{"data" , "bytes", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_login_clientbound_cookie_request_fields{
+    field_entry{"key" , "identifier", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_login_serverbound_hello_fields{
+    field_entry{"name" , "string", 0, 0, 0},
+    field_entry{"profile_high" , "i64", 0, 0, 0},
+    field_entry{"profile_low" , "i64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_login_serverbound_key_fields{
+    field_entry{"keybytes" , "bytes", 0, 0, 0},
+    field_entry{"encrypted_challenge" , "bytes", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 0> refrain_protocol_v777_login_serverbound_login_acknowledged_fields{
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_login_serverbound_custom_query_answer_fields{
+    field_entry{"transaction_id" , "varint_id", 0, 0, 0},
+    field_entry{"has_payload" , "bool", 0, 0, 0},
+    field_entry{"data" , "bytes", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_login_serverbound_cookie_response_fields{
+    field_entry{"key" , "identifier", 0, 0, 0},
+    field_entry{"payload" , "optional<bytes>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_global_pos_fields{
+    field_entry{"dimension" , "identifier", 0, 0, 0},
+    field_entry{"position" , "i64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 10> refrain_protocol_v777_play_clientbound_spawn_info_fields{
+    field_entry{"dimension_type" , "u32", 0, 0, 0},
+    field_entry{"dimension" , "identifier", 0, 0, 0},
+    field_entry{"seed" , "i64", 0, 0, 0},
+    field_entry{"game_type" , "u32", 0, 0, 0},
+    field_entry{"previous_game_type" , "optional<u32>", 0, 0, 0},
+    field_entry{"debug" , "bool", 0, 0, 0},
+    field_entry{"flat" , "bool", 0, 0, 0},
+    field_entry{"last_death_location" , "optional<refrain::protocol::v777::play::clientbound::global_pos>", 0, 0, 0},
+    field_entry{"portal_cooldown" , "u32", 0, 0, 0},
+    field_entry{"sea_level" , "u32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_play_clientbound_clock_update_fields{
+    field_entry{"clock" , "u32", 0, 0, 0},
+    field_entry{"total_ticks" , "i64", 0, 0, 0},
+    field_entry{"partial_tick" , "f32", 0, 0, 0},
+    field_entry{"rate" , "f32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_block_changed_ack_fields{
+    field_entry{"sequence" , "u32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_block_update_fields{
+    field_entry{"position" , "i64", 0, 0, 0},
+    field_entry{"state" , "u32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_change_difficulty_fields{
+    field_entry{"difficulty" , "u32", 0, 0, 0},
+    field_entry{"locked" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_chunk_batch_finished_fields{
+    field_entry{"batch_size" , "u32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 0> refrain_protocol_v777_play_clientbound_chunk_batch_start_fields{
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_entity_event_fields{
+    field_entry{"entity_id" , "i32", 0, 0, 0},
+    field_entry{"event" , "u8", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_game_event_fields{
+    field_entry{"event" , "u8", 0, 0, 0},
+    field_entry{"value" , "f32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 8> refrain_protocol_v777_play_clientbound_initialize_border_fields{
+    field_entry{"center_x" , "f64", 0, 0, 0},
+    field_entry{"center_z" , "f64", 0, 0, 0},
+    field_entry{"old_size" , "f64", 0, 0, 0},
+    field_entry{"new_size" , "f64", 0, 0, 0},
+    field_entry{"lerp_time" , "i64", 0, 0, 0},
+    field_entry{"absolute_max_size" , "u32", 0, 0, 0},
+    field_entry{"warning_blocks" , "u32", 0, 0, 0},
+    field_entry{"warning_time" , "u32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_keep_alive_fields{
+    field_entry{"id" , "i64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 12> refrain_protocol_v777_play_clientbound_login_fields{
+    field_entry{"player_id" , "i32", 0, 0, 0},
+    field_entry{"hardcore" , "bool", 0, 0, 0},
+    field_entry{"levels" , "array<identifier>", 0, 0, 0},
+    field_entry{"max_players" , "u32", 0, 0, 0},
+    field_entry{"chunk_radius" , "u32", 0, 0, 0},
+    field_entry{"simulation_distance" , "u32", 0, 0, 0},
+    field_entry{"reduced_debug_info" , "bool", 0, 0, 0},
+    field_entry{"show_death_screen" , "bool", 0, 0, 0},
+    field_entry{"limited_crafting" , "bool", 0, 0, 0},
+    field_entry{"spawn" , "refrain::protocol::v777::play::clientbound::spawn_info", 0, 0, 0},
+    field_entry{"online_mode" , "bool", 0, 0, 0},
+    field_entry{"enforces_secure_chat" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_clientbound_player_abilities_fields{
+    field_entry{"flags" , "u8", 0, 0, 0},
+    field_entry{"flying_speed" , "f32", 0, 0, 0},
+    field_entry{"walking_speed" , "f32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 10> refrain_protocol_v777_play_clientbound_player_position_fields{
+    field_entry{"id" , "u32", 0, 0, 0},
+    field_entry{"x" , "f64", 0, 0, 0},
+    field_entry{"y" , "f64", 0, 0, 0},
+    field_entry{"z" , "f64", 0, 0, 0},
+    field_entry{"delta_x" , "f64", 0, 0, 0},
+    field_entry{"delta_y" , "f64", 0, 0, 0},
+    field_entry{"delta_z" , "f64", 0, 0, 0},
+    field_entry{"y_rot" , "f32", 0, 0, 0},
+    field_entry{"x_rot" , "f32", 0, 0, 0},
+    field_entry{"relatives" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_play_clientbound_set_default_spawn_position_fields{
+    field_entry{"dimension" , "identifier", 0, 0, 0},
+    field_entry{"position" , "i64", 0, 0, 0},
+    field_entry{"yaw" , "f32", 0, 0, 0},
+    field_entry{"pitch" , "f32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_set_held_slot_fields{
+    field_entry{"slot" , "u32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_set_chunk_cache_center_fields{
+    field_entry{"chunk_x" , "i32", 0, 0, 0},
+    field_entry{"chunk_z" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_set_chunk_cache_radius_fields{
+    field_entry{"radius" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_set_time_fields{
+    field_entry{"game_time" , "i64", 0, 0, 0},
+    field_entry{"clock_updates" , "array<refrain::protocol::v777::play::clientbound::clock_update>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 0> refrain_protocol_v777_play_clientbound_bundle_delimiter_fields{
+};
+inline constexpr std::array<field_entry, 11> refrain_protocol_v777_play_clientbound_add_entity_fields{
+    field_entry{"id" , "i32", 0, 0, 0},
+    field_entry{"uuid" , "uuid", 0, 0, 0},
+    field_entry{"type_" , "varint_id", 0, 0, 0},
+    field_entry{"x" , "f64", 0, 0, 0},
+    field_entry{"y" , "f64", 0, 0, 0},
+    field_entry{"z" , "f64", 0, 0, 0},
+    field_entry{"movement" , "lp_vec3", 0, 0, 0},
+    field_entry{"x_rot" , "i8", 0, 0, 0},
+    field_entry{"y_rot" , "i8", 0, 0, 0},
+    field_entry{"y_head_rot" , "i8", 0, 0, 0},
+    field_entry{"data" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_animate_fields{
+    field_entry{"id" , "i32", 0, 0, 0},
+    field_entry{"action" , "i8", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_award_stats_fields{
+    field_entry{"payload" , "map<stat_entry,varint_id>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_clientbound_block_destruction_fields{
+    field_entry{"id" , "i32", 0, 0, 0},
+    field_entry{"pos" , "i64", 0, 0, 0},
+    field_entry{"progress" , "i8", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_clientbound_block_entity_data_fields{
+    field_entry{"get_pos" , "i64", 0, 0, 0},
+    field_entry{"get_type" , "varint_id", 0, 0, 0},
+    field_entry{"get_tag" , "nbt", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_play_clientbound_block_event_fields{
+    field_entry{"pos" , "i64", 0, 0, 0},
+    field_entry{"b0" , "i8", 0, 0, 0},
+    field_entry{"b1" , "i8", 0, 0, 0},
+    field_entry{"block" , "varint_id", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 0> refrain_protocol_v777_play_clientbound_boss_event_fields{
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_chunks_biomes_fields{
+    field_entry{"chunk_biome_data" , "array<refrain::protocol::v777::wire::wire_chunk_biome_data>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_clear_titles_fields{
+    field_entry{"reset_times" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_play_clientbound_command_suggestions_fields{
+    field_entry{"id" , "i32", 0, 0, 0},
+    field_entry{"start" , "i32", 0, 0, 0},
+    field_entry{"length" , "i32", 0, 0, 0},
+    field_entry{"suggestions" , "array<refrain::protocol::v777::wire::wire_entry>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_commands_fields{
+    field_entry{"tree" , "command_tree", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_container_close_fields{
+    field_entry{"container_id" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_play_clientbound_container_set_content_fields{
+    field_entry{"container_id" , "i32", 0, 0, 0},
+    field_entry{"state_id" , "i32", 0, 0, 0},
+    field_entry{"items" , "array<item_stack>", 0, 0, 0},
+    field_entry{"carried_item" , "item_stack", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_clientbound_container_set_data_fields{
+    field_entry{"container_id" , "i32", 0, 0, 0},
+    field_entry{"id" , "i16", 0, 0, 0},
+    field_entry{"value" , "i16", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_play_clientbound_container_set_slot_fields{
+    field_entry{"container_id" , "i32", 0, 0, 0},
+    field_entry{"state_id" , "i32", 0, 0, 0},
+    field_entry{"slot" , "i16", 0, 0, 0},
+    field_entry{"item_stack" , "item_stack", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_cookie_request_fields{
+    field_entry{"key" , "identifier", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_cooldown_fields{
+    field_entry{"cooldown_group" , "identifier", 0, 0, 0},
+    field_entry{"duration" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_custom_chat_completions_fields{
+    field_entry{"action" , "varint_id", 0, 0, 0},
+    field_entry{"entries" , "array<string>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_custom_payload_fields{
+    field_entry{"channel" , "identifier", 0, 0, 0},
+    field_entry{"data" , "bytes", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 5> refrain_protocol_v777_play_clientbound_damage_event_fields{
+    field_entry{"entity_id" , "i32", 0, 0, 0},
+    field_entry{"source_type" , "i32", 0, 0, 0},
+    field_entry{"field_2" , "optional<i32>", 0, 0, 0},
+    field_entry{"field_3" , "optional<i32>", 0, 0, 0},
+    field_entry{"source_position" , "optional<refrain::protocol::v777::wire::wire_optional_payload>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_debug_block_value_fields{
+    field_entry{"block_pos" , "i64", 0, 0, 0},
+    field_entry{"update" , "debug_subscription_update", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_debug_chunk_value_fields{
+    field_entry{"chunk_pos" , "i64", 0, 0, 0},
+    field_entry{"update" , "debug_subscription_update", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_debug_entity_value_fields{
+    field_entry{"entity_id" , "i32", 0, 0, 0},
+    field_entry{"update" , "debug_subscription_update", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_debug_event_fields{
+    field_entry{"event_" , "debug_subscription_event", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_debug_sample_fields{
+    field_entry{"sample" , "array<i64>", 0, 0, 0},
+    field_entry{"debug_sample_type" , "varint_id", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_delete_chat_fields{
+    field_entry{"message_signature" , "message_signature_packed", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_disconnect_fields{
+    field_entry{"payload" , "text_component", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_disguised_chat_fields{
+    field_entry{"message" , "text_component", 0, 0, 0},
+    field_entry{"chat_type" , "refrain::protocol::v777::wire::wire_bound", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 5> refrain_protocol_v777_play_clientbound_entity_position_sync_fields{
+    field_entry{"id" , "i32", 0, 0, 0},
+    field_entry{"position" , "position_path", 0, 0, 0},
+    field_entry{"y_rot" , "f32", 0, 0, 0},
+    field_entry{"x_rot" , "f32", 0, 0, 0},
+    field_entry{"on_ground" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 8> refrain_protocol_v777_play_clientbound_explode_fields{
+    field_entry{"center" , "refrain::protocol::v777::wire::wire_vec3", 0, 0, 0},
+    field_entry{"radius" , "f32", 0, 0, 0},
+    field_entry{"block_count" , "i32", 0, 0, 0},
+    field_entry{"player_knockback" , "optional<refrain::protocol::v777::wire::wire_vec3>", 0, 0, 0},
+    field_entry{"explosion_particle" , "particle_options", 0, 0, 0},
+    field_entry{"explosion_sound" , "holder<refrain::protocol::v777::wire::wire_sound_event>", 0, 0, 0},
+    field_entry{"block_particles" , "array<refrain::protocol::v777::wire::wire_weighted_entry>", 0, 0, 0},
+    field_entry{"play_sound" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_add_transient_block_fields{
+    field_entry{"pos" , "i64", 0, 0, 0},
+    field_entry{"block_state" , "varint_id", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_forget_level_chunk_fields{
+    field_entry{"pos" , "i64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_game_rule_values_fields{
+    field_entry{"payload" , "map<identifier,string>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_game_test_highlight_pos_fields{
+    field_entry{"absolute_pos" , "i64", 0, 0, 0},
+    field_entry{"relative_pos" , "i64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_clientbound_mount_screen_open_fields{
+    field_entry{"container_id" , "i32", 0, 0, 0},
+    field_entry{"inventory_columns" , "i32", 0, 0, 0},
+    field_entry{"entity_id" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_hurt_animation_fields{
+    field_entry{"id" , "i32", 0, 0, 0},
+    field_entry{"yaw" , "f32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_play_clientbound_level_chunk_with_light_fields{
+    field_entry{"x" , "i32", 0, 0, 0},
+    field_entry{"z" , "i32", 0, 0, 0},
+    field_entry{"chunk_data" , "refrain::protocol::v777::wire::wire_clientbound_level_chunk_packet_data", 0, 0, 0},
+    field_entry{"light_data" , "refrain::protocol::v777::wire::wire_light_data", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_play_clientbound_level_event_fields{
+    field_entry{"type_" , "i32", 0, 0, 0},
+    field_entry{"pos" , "i64", 0, 0, 0},
+    field_entry{"data" , "i32", 0, 0, 0},
+    field_entry{"global_event" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 14> refrain_protocol_v777_play_clientbound_level_particles_fields{
+    field_entry{"particle" , "particle_options", 0, 0, 0},
+    field_entry{"override_limiter" , "bool", 0, 0, 0},
+    field_entry{"always_show" , "bool", 0, 0, 0},
+    field_entry{"x" , "f64", 0, 0, 0},
+    field_entry{"y" , "f64", 0, 0, 0},
+    field_entry{"z" , "f64", 0, 0, 0},
+    field_entry{"x_dist" , "f32", 0, 0, 0},
+    field_entry{"y_dist" , "f32", 0, 0, 0},
+    field_entry{"z_dist" , "f32", 0, 0, 0},
+    field_entry{"x_max_speed" , "f32", 0, 0, 0},
+    field_entry{"y_max_speed" , "f32", 0, 0, 0},
+    field_entry{"z_max_speed" , "f32", 0, 0, 0},
+    field_entry{"count" , "i32", 0, 0, 0},
+    field_entry{"randomization_type" , "varint_id", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_clientbound_light_update_fields{
+    field_entry{"x" , "i32", 0, 0, 0},
+    field_entry{"z" , "i32", 0, 0, 0},
+    field_entry{"light_data" , "refrain::protocol::v777::wire::wire_light_data", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 0> refrain_protocol_v777_play_clientbound_low_disk_space_warning_fields{
+};
+inline constexpr std::array<field_entry, 5> refrain_protocol_v777_play_clientbound_map_item_data_fields{
+    field_entry{"map_id" , "i32", 0, 0, 0},
+    field_entry{"scale" , "i8", 0, 0, 0},
+    field_entry{"locked" , "bool", 0, 0, 0},
+    field_entry{"decorations" , "optional<array<refrain::protocol::v777::wire::wire_map_decoration>>", 0, 0, 0},
+    field_entry{"color_patch" , "map_patch", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 6> refrain_protocol_v777_play_clientbound_merchant_offers_fields{
+    field_entry{"container_id" , "i32", 0, 0, 0},
+    field_entry{"offers" , "array<merchant_offer>", 0, 0, 0},
+    field_entry{"villager_level" , "i32", 0, 0, 0},
+    field_entry{"villager_xp" , "i32", 0, 0, 0},
+    field_entry{"show_progress" , "bool", 0, 0, 0},
+    field_entry{"can_restock" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_move_entity_pos_fields{
+    field_entry{"entity_id" , "varint_id", 0, 0, 0},
+    field_entry{"delta" , "vec_delta", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_play_clientbound_move_entity_pos_rot_fields{
+    field_entry{"entity_id" , "varint_id", 0, 0, 0},
+    field_entry{"delta" , "vec_delta", 0, 0, 0},
+    field_entry{"y_rot" , "i8", 0, 0, 0},
+    field_entry{"x_rot" , "i8", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_move_minecart_along_track_fields{
+    field_entry{"entity_id" , "i32", 0, 0, 0},
+    field_entry{"lerp_steps" , "array<refrain::protocol::v777::wire::wire_lerp_steps>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_play_clientbound_move_entity_rot_fields{
+    field_entry{"entity_id" , "varint_id", 0, 0, 0},
+    field_entry{"on_ground" , "bool", 0, 0, 0},
+    field_entry{"y_rot" , "i8", 0, 0, 0},
+    field_entry{"x_rot" , "i8", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_move_vehicle_fields{
+    field_entry{"payload" , "refrain::protocol::v777::wire::wire_position_and_rotation", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_open_book_fields{
+    field_entry{"hand" , "varint_id", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_clientbound_open_screen_fields{
+    field_entry{"get_container_id" , "i32", 0, 0, 0},
+    field_entry{"get_type" , "varint_id", 0, 0, 0},
+    field_entry{"get_title" , "text_component", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_open_sign_editor_fields{
+    field_entry{"pos" , "i64", 0, 0, 0},
+    field_entry{"slot" , "varint_id", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_ping_fields{
+    field_entry{"id" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_pong_response_fields{
+    field_entry{"time" , "i64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_place_ghost_recipe_fields{
+    field_entry{"container_id" , "i32", 0, 0, 0},
+    field_entry{"recipe_display" , "recipe_display", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 8> refrain_protocol_v777_play_clientbound_player_chat_fields{
+    field_entry{"global_index" , "i32", 0, 0, 0},
+    field_entry{"sender" , "uuid", 0, 0, 0},
+    field_entry{"index" , "i32", 0, 0, 0},
+    field_entry{"signature" , "optional<refrain::protocol::v777::wire::wire_message_signature>", 0, 0, 0},
+    field_entry{"body" , "refrain::protocol::v777::wire::wire_body", 0, 0, 0},
+    field_entry{"unsigned_content" , "optional<text_component>", 0, 0, 0},
+    field_entry{"filter_mask" , "filter_mask", 0, 0, 0},
+    field_entry{"chat_type" , "refrain::protocol::v777::wire::wire_bound", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_player_combat_end_fields{
+    field_entry{"duration" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 0> refrain_protocol_v777_play_clientbound_player_combat_enter_fields{
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_player_combat_kill_fields{
+    field_entry{"player_id" , "i32", 0, 0, 0},
+    field_entry{"message" , "text_component", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_player_info_remove_fields{
+    field_entry{"profile_ids" , "array<uuid>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_player_info_update_fields{
+    field_entry{"payload" , "player_info_update", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 5> refrain_protocol_v777_play_clientbound_player_look_at_fields{
+    field_entry{"from_anchor" , "varint_id", 0, 0, 0},
+    field_entry{"x" , "f64", 0, 0, 0},
+    field_entry{"y" , "f64", 0, 0, 0},
+    field_entry{"z" , "f64", 0, 0, 0},
+    field_entry{"at_entity" , "optional<refrain::protocol::v777::wire::wire_at_entity_payload>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_play_clientbound_player_rotation_fields{
+    field_entry{"y_rot" , "f32", 0, 0, 0},
+    field_entry{"relative_y" , "bool", 0, 0, 0},
+    field_entry{"x_rot" , "f32", 0, 0, 0},
+    field_entry{"relative_x" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_recipe_book_add_fields{
+    field_entry{"entries" , "array<refrain::protocol::v777::wire::wire_entry_2>", 0, 0, 0},
+    field_entry{"replace" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_recipe_book_remove_fields{
+    field_entry{"recipes" , "array<refrain::protocol::v777::wire::wire_recipe_display_id>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_recipe_book_settings_fields{
+    field_entry{"book_settings" , "refrain::protocol::v777::wire::wire_book_settings", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_remove_entities_fields{
+    field_entry{"entity_ids" , "array<varint_id>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_remove_mob_effect_fields{
+    field_entry{"entity_id" , "i32", 0, 0, 0},
+    field_entry{"effect" , "varint_id", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_reset_score_fields{
+    field_entry{"owner" , "string", 0, 0, 0},
+    field_entry{"objective_name" , "optional<string>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_resource_pack_pop_fields{
+    field_entry{"id" , "optional<uuid>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 5> refrain_protocol_v777_play_clientbound_resource_pack_push_fields{
+    field_entry{"id" , "uuid", 0, 0, 0},
+    field_entry{"url" , "string", 0, 0, 0},
+    field_entry{"hash" , "string", 0, 0, 0},
+    field_entry{"required" , "bool", 0, 0, 0},
+    field_entry{"prompt" , "optional<text_component>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_post_effects_fields{
+    field_entry{"post_effects" , "array<identifier>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_respawn_fields{
+    field_entry{"common_player_spawn_info" , "refrain::protocol::v777::wire::wire_common_player_spawn_info", 0, 0, 0},
+    field_entry{"data_to_keep" , "i8", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_rotate_head_fields{
+    field_entry{"entity_id" , "i32", 0, 0, 0},
+    field_entry{"y_head_rot" , "i8", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_section_blocks_update_fields{
+    field_entry{"section_pos" , "i64", 0, 0, 0},
+    field_entry{"positions" , "array<i64>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_select_advancements_tab_fields{
+    field_entry{"tab" , "optional<identifier>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_server_data_fields{
+    field_entry{"motd" , "text_component", 0, 0, 0},
+    field_entry{"icon_bytes" , "optional<bytes>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_set_action_bar_text_fields{
+    field_entry{"text" , "text_component", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_set_border_center_fields{
+    field_entry{"new_center_x" , "f64", 0, 0, 0},
+    field_entry{"new_center_z" , "f64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_clientbound_set_border_lerp_size_fields{
+    field_entry{"old_size" , "f64", 0, 0, 0},
+    field_entry{"new_size" , "f64", 0, 0, 0},
+    field_entry{"lerp_time" , "i64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_set_border_size_fields{
+    field_entry{"size" , "f64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_set_border_warning_delay_fields{
+    field_entry{"warning_delay" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_set_border_warning_distance_fields{
+    field_entry{"warning_blocks" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_set_camera_fields{
+    field_entry{"camera_id" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_set_cursor_item_fields{
+    field_entry{"contents" , "item_stack", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_set_display_objective_fields{
+    field_entry{"slot" , "varint_id", 0, 0, 0},
+    field_entry{"objective_name" , "string", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_set_entity_data_fields{
+    field_entry{"entity_id" , "varint_id", 0, 0, 0},
+    field_entry{"values" , "entity_metadata", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_set_entity_link_fields{
+    field_entry{"source_id" , "i32", 0, 0, 0},
+    field_entry{"dest_id" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_set_entity_motion_fields{
+    field_entry{"id" , "i32", 0, 0, 0},
+    field_entry{"movement" , "lp_vec3", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_set_equipment_fields{
+    field_entry{"entries" , "array<refrain::protocol::v777::wire::wire_entries_entry>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_clientbound_set_experience_fields{
+    field_entry{"experience_progress" , "f32", 0, 0, 0},
+    field_entry{"experience_level" , "i32", 0, 0, 0},
+    field_entry{"total_experience" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_clientbound_set_health_fields{
+    field_entry{"health" , "f32", 0, 0, 0},
+    field_entry{"food" , "i32", 0, 0, 0},
+    field_entry{"saturation" , "f32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_set_objective_fields{
+    field_entry{"payload" , "objective_update", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_set_passengers_fields{
+    field_entry{"vehicle" , "i32", 0, 0, 0},
+    field_entry{"passengers" , "array<i32>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_set_player_inventory_fields{
+    field_entry{"slot" , "i32", 0, 0, 0},
+    field_entry{"contents" , "item_stack", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_set_player_team_fields{
+    field_entry{"payload" , "team_update", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 5> refrain_protocol_v777_play_clientbound_set_score_fields{
+    field_entry{"owner" , "string", 0, 0, 0},
+    field_entry{"objective_name" , "string", 0, 0, 0},
+    field_entry{"score" , "i32", 0, 0, 0},
+    field_entry{"display" , "optional<text_component>", 0, 0, 0},
+    field_entry{"number_format" , "optional<nbt>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_set_simulation_distance_fields{
+    field_entry{"simulation_distance" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_set_subtitle_text_fields{
+    field_entry{"text" , "text_component", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_set_title_text_fields{
+    field_entry{"text" , "text_component", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_clientbound_set_titles_animation_fields{
+    field_entry{"fade_in" , "i32", 0, 0, 0},
+    field_entry{"stay" , "i32", 0, 0, 0},
+    field_entry{"fade_out" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 6> refrain_protocol_v777_play_clientbound_sound_entity_fields{
+    field_entry{"sound" , "holder<refrain::protocol::v777::wire::wire_sound_event>", 0, 0, 0},
+    field_entry{"source" , "varint_id", 0, 0, 0},
+    field_entry{"id" , "i32", 0, 0, 0},
+    field_entry{"volume" , "f32", 0, 0, 0},
+    field_entry{"pitch" , "f32", 0, 0, 0},
+    field_entry{"seed" , "i64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 8> refrain_protocol_v777_play_clientbound_sound_fields{
+    field_entry{"sound" , "holder<refrain::protocol::v777::wire::wire_sound_event>", 0, 0, 0},
+    field_entry{"source" , "varint_id", 0, 0, 0},
+    field_entry{"x" , "i32", 0, 0, 0},
+    field_entry{"y" , "i32", 0, 0, 0},
+    field_entry{"z" , "i32", 0, 0, 0},
+    field_entry{"volume" , "f32", 0, 0, 0},
+    field_entry{"pitch" , "f32", 0, 0, 0},
+    field_entry{"seed" , "i64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 0> refrain_protocol_v777_play_clientbound_start_configuration_fields{
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_stop_sound_fields{
+    field_entry{"payload" , "sound_selector", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_store_cookie_fields{
+    field_entry{"key" , "identifier", 0, 0, 0},
+    field_entry{"payload" , "bytes", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_clientbound_swing_animation_fields{
+    field_entry{"entity_id" , "i32", 0, 0, 0},
+    field_entry{"hand" , "varint_id", 0, 0, 0},
+    field_entry{"animation" , "refrain::protocol::v777::wire::wire_swing_animation", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_system_chat_fields{
+    field_entry{"content" , "text_component", 0, 0, 0},
+    field_entry{"overlay" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_tab_list_fields{
+    field_entry{"header" , "text_component", 0, 0, 0},
+    field_entry{"footer" , "text_component", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_tag_query_fields{
+    field_entry{"transaction_id" , "i32", 0, 0, 0},
+    field_entry{"tag" , "nbt", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_clientbound_take_item_entity_fields{
+    field_entry{"item_id" , "i32", 0, 0, 0},
+    field_entry{"player_id" , "i32", 0, 0, 0},
+    field_entry{"amount" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_play_clientbound_teleport_entity_fields{
+    field_entry{"id" , "i32", 0, 0, 0},
+    field_entry{"change" , "refrain::protocol::v777::wire::wire_position_move_rotation", 0, 0, 0},
+    field_entry{"relatives" , "i32", 0, 0, 0},
+    field_entry{"on_ground" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_test_instance_block_status_fields{
+    field_entry{"status" , "text_component", 0, 0, 0},
+    field_entry{"size" , "optional<refrain::protocol::v777::wire::wire_vec3i>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_ticking_state_fields{
+    field_entry{"tick_rate" , "f32", 0, 0, 0},
+    field_entry{"is_frozen" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_ticking_step_fields{
+    field_entry{"tick_steps" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_transfer_fields{
+    field_entry{"host" , "string", 0, 0, 0},
+    field_entry{"port" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 5> refrain_protocol_v777_play_clientbound_update_advancements_fields{
+    field_entry{"should_reset" , "bool", 0, 0, 0},
+    field_entry{"added" , "array<refrain::protocol::v777::wire::wire_added>", 0, 0, 0},
+    field_entry{"removed" , "array<identifier>", 0, 0, 0},
+    field_entry{"progress" , "map<identifier,advancement_progress>", 0, 0, 0},
+    field_entry{"show_advancements" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_update_attributes_fields{
+    field_entry{"get_entity_id" , "i32", 0, 0, 0},
+    field_entry{"get_values" , "array<refrain::protocol::v777::wire::wire_get_values>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 5> refrain_protocol_v777_play_clientbound_update_mob_effect_fields{
+    field_entry{"entity_id" , "i32", 0, 0, 0},
+    field_entry{"effect" , "varint_id", 0, 0, 0},
+    field_entry{"effect_amplifier" , "i32", 0, 0, 0},
+    field_entry{"effect_duration_ticks" , "i32", 0, 0, 0},
+    field_entry{"flags_" , "i8", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_update_recipes_fields{
+    field_entry{"item_sets" , "map<identifier,array<varint_id>>", 0, 0, 0},
+    field_entry{"stonecutter_recipes" , "single_input_set", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_update_tags_fields{
+    field_entry{"tags" , "map<identifier,refrain::protocol::v777::wire::wire_network_payload>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_clientbound_projectile_power_fields{
+    field_entry{"id" , "i32", 0, 0, 0},
+    field_entry{"acceleration_power" , "f64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_custom_report_details_fields{
+    field_entry{"details" , "map<string,string>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_server_links_fields{
+    field_entry{"links" , "array<refrain::protocol::v777::wire::wire_untrusted_entry>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_waypoint_fields{
+    field_entry{"payload" , "tracked_waypoint", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 0> refrain_protocol_v777_play_clientbound_clear_dialog_fields{
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_clientbound_show_dialog_fields{
+    field_entry{"dialog" , "holder<nbt>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 6> refrain_protocol_v777_play_serverbound_accept_teleportation_fields{
+    field_entry{"id" , "u32", 0, 0, 0},
+    field_entry{"x" , "f64", 0, 0, 0},
+    field_entry{"y" , "f64", 0, 0, 0},
+    field_entry{"z" , "f64", 0, 0, 0},
+    field_entry{"y_rot" , "f32", 0, 0, 0},
+    field_entry{"x_rot" , "f32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_chat_command_fields{
+    field_entry{"command" , "string", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 7> refrain_protocol_v777_play_serverbound_chat_fields{
+    field_entry{"message" , "string", 0, 0, 0},
+    field_entry{"timestamp" , "i64", 0, 0, 0},
+    field_entry{"salt" , "i64", 0, 0, 0},
+    field_entry{"signature" , "optional<bytes>", 0, 0, 0},
+    field_entry{"offset" , "u32", 0, 0, 0},
+    field_entry{"acknowledged" , "bytes", 0, 0, 0},
+    field_entry{"checksum" , "i8", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_chunk_batch_received_fields{
+    field_entry{"desired_chunks" , "f32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_client_information_fields{
+    field_entry{"information" , "refrain::protocol::v777::common::client_information_data", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_keep_alive_fields{
+    field_entry{"id" , "i64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_play_serverbound_move_player_pos_fields{
+    field_entry{"x" , "f64", 0, 0, 0},
+    field_entry{"y" , "f64", 0, 0, 0},
+    field_entry{"z" , "f64", 0, 0, 0},
+    field_entry{"flags" , "u8", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 6> refrain_protocol_v777_play_serverbound_move_player_pos_rot_fields{
+    field_entry{"x" , "f64", 0, 0, 0},
+    field_entry{"y" , "f64", 0, 0, 0},
+    field_entry{"z" , "f64", 0, 0, 0},
+    field_entry{"y_rot" , "f32", 0, 0, 0},
+    field_entry{"x_rot" , "f32", 0, 0, 0},
+    field_entry{"flags" , "u8", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_serverbound_move_player_rot_fields{
+    field_entry{"y_rot" , "f32", 0, 0, 0},
+    field_entry{"x_rot" , "f32", 0, 0, 0},
+    field_entry{"flags" , "u8", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_move_player_status_only_fields{
+    field_entry{"flags" , "u8", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_play_serverbound_player_action_fields{
+    field_entry{"action" , "u32", 0, 0, 0},
+    field_entry{"position" , "i64", 0, 0, 0},
+    field_entry{"direction" , "u8", 0, 0, 0},
+    field_entry{"sequence" , "u32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 0> refrain_protocol_v777_play_serverbound_player_loaded_fields{
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_set_carried_item_fields{
+    field_entry{"slot" , "i16", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 9> refrain_protocol_v777_play_serverbound_use_item_on_fields{
+    field_entry{"hand" , "u32", 0, 0, 0},
+    field_entry{"position" , "i64", 0, 0, 0},
+    field_entry{"face" , "u32", 0, 0, 0},
+    field_entry{"click_x" , "f32", 0, 0, 0},
+    field_entry{"click_y" , "f32", 0, 0, 0},
+    field_entry{"click_z" , "f32", 0, 0, 0},
+    field_entry{"inside" , "bool", 0, 0, 0},
+    field_entry{"world_border" , "bool", 0, 0, 0},
+    field_entry{"sequence" , "u32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_attack_fields{
+    field_entry{"entity_id" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_serverbound_block_entity_tag_query_fields{
+    field_entry{"transaction_id" , "i32", 0, 0, 0},
+    field_entry{"pos" , "i64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_serverbound_bundle_item_selected_fields{
+    field_entry{"slot_id" , "i32", 0, 0, 0},
+    field_entry{"selected_item_index" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_change_difficulty_fields{
+    field_entry{"difficulty" , "varint_id", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_change_game_mode_fields{
+    field_entry{"mode" , "varint_id", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_chat_ack_fields{
+    field_entry{"offset" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 5> refrain_protocol_v777_play_serverbound_chat_command_signed_fields{
+    field_entry{"command" , "string", 0, 0, 0},
+    field_entry{"time_stamp" , "i64", 0, 0, 0},
+    field_entry{"salt" , "i64", 0, 0, 0},
+    field_entry{"argument_signatures" , "refrain::protocol::v777::wire::wire_argument_signatures", 0, 0, 0},
+    field_entry{"last_seen_messages" , "refrain::protocol::v777::wire::wire_update", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_serverbound_chat_session_update_fields{
+    field_entry{"session_id" , "uuid", 0, 0, 0},
+    field_entry{"profile_public_key" , "refrain::protocol::v777::wire::wire_data", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_client_command_fields{
+    field_entry{"action" , "varint_id", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 0> refrain_protocol_v777_play_serverbound_client_tick_end_fields{
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_serverbound_command_suggestion_fields{
+    field_entry{"id" , "i32", 0, 0, 0},
+    field_entry{"command" , "string", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 0> refrain_protocol_v777_play_serverbound_configuration_acknowledged_fields{
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_serverbound_container_button_click_fields{
+    field_entry{"container_id" , "i32", 0, 0, 0},
+    field_entry{"button_id" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_container_click_fields{
+    field_entry{"payload" , "container_click_data", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_container_close_fields{
+    field_entry{"container_id" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_serverbound_container_slot_state_changed_fields{
+    field_entry{"slot_id" , "i32", 0, 0, 0},
+    field_entry{"container_id" , "i32", 0, 0, 0},
+    field_entry{"new_state" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_serverbound_cookie_response_fields{
+    field_entry{"key" , "identifier", 0, 0, 0},
+    field_entry{"payload" , "optional<bytes>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_serverbound_custom_payload_fields{
+    field_entry{"channel" , "identifier", 0, 0, 0},
+    field_entry{"data" , "bytes", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_debug_subscription_request_fields{
+    field_entry{"payload" , "array<varint_id>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_serverbound_edit_book_fields{
+    field_entry{"slot" , "i32", 0, 0, 0},
+    field_entry{"pages" , "array<string>", 0, 0, 0},
+    field_entry{"title" , "optional<string>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_serverbound_entity_tag_query_fields{
+    field_entry{"transaction_id" , "i32", 0, 0, 0},
+    field_entry{"entity_id" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_play_serverbound_interact_fields{
+    field_entry{"entity_id" , "i32", 0, 0, 0},
+    field_entry{"hand" , "varint_id", 0, 0, 0},
+    field_entry{"location" , "lp_vec3", 0, 0, 0},
+    field_entry{"using_secondary_action" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_serverbound_jigsaw_generate_fields{
+    field_entry{"pos" , "i64", 0, 0, 0},
+    field_entry{"levels" , "i32", 0, 0, 0},
+    field_entry{"keep_jigsaws" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_lock_difficulty_fields{
+    field_entry{"locked" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_serverbound_move_vehicle_fields{
+    field_entry{"moving_to" , "refrain::protocol::v777::wire::wire_position_and_rotation", 0, 0, 0},
+    field_entry{"on_ground" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_serverbound_paddle_boat_fields{
+    field_entry{"left" , "bool", 0, 0, 0},
+    field_entry{"right" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_serverbound_pick_item_from_block_fields{
+    field_entry{"pos" , "i64", 0, 0, 0},
+    field_entry{"include_data" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_serverbound_pick_item_from_entity_fields{
+    field_entry{"id" , "i32", 0, 0, 0},
+    field_entry{"include_data" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_ping_request_fields{
+    field_entry{"time" , "i64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_serverbound_place_recipe_fields{
+    field_entry{"container_id" , "i32", 0, 0, 0},
+    field_entry{"recipe" , "refrain::protocol::v777::wire::wire_recipe_display_id", 0, 0, 0},
+    field_entry{"use_max_items" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_player_abilities_fields{
+    field_entry{"is_flying" , "i8", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_serverbound_player_command_fields{
+    field_entry{"id" , "i32", 0, 0, 0},
+    field_entry{"action" , "varint_id", 0, 0, 0},
+    field_entry{"data" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_player_input_fields{
+    field_entry{"input" , "i8", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_pong_fields{
+    field_entry{"id" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 0> refrain_protocol_v777_play_serverbound_punch_fields{
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_serverbound_recipe_book_change_settings_fields{
+    field_entry{"book_type" , "varint_id", 0, 0, 0},
+    field_entry{"is_open" , "bool", 0, 0, 0},
+    field_entry{"is_filtering" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_recipe_book_seen_recipe_fields{
+    field_entry{"recipe" , "refrain::protocol::v777::wire::wire_recipe_display_id", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_rename_item_fields{
+    field_entry{"name" , "string", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_serverbound_resource_pack_fields{
+    field_entry{"id" , "uuid", 0, 0, 0},
+    field_entry{"action" , "varint_id", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_seen_advancements_fields{
+    field_entry{"payload" , "advancement_seen", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_select_trade_fields{
+    field_entry{"item" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_serverbound_set_beacon_fields{
+    field_entry{"primary" , "optional<u32>", 0, 0, 0},
+    field_entry{"secondary" , "optional<u32>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_play_serverbound_set_command_block_fields{
+    field_entry{"pos" , "i64", 0, 0, 0},
+    field_entry{"command" , "string", 0, 0, 0},
+    field_entry{"mode" , "varint_id", 0, 0, 0},
+    field_entry{"track_output" , "i8", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_serverbound_set_command_minecart_fields{
+    field_entry{"entity" , "i32", 0, 0, 0},
+    field_entry{"command" , "string", 0, 0, 0},
+    field_entry{"track_output" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_serverbound_set_creative_mode_slot_fields{
+    field_entry{"slot_num" , "i16", 0, 0, 0},
+    field_entry{"item_stack" , "item_stack", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_set_game_rule_fields{
+    field_entry{"entries" , "array<refrain::protocol::v777::wire::wire_entry_4>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 8> refrain_protocol_v777_play_serverbound_set_jigsaw_block_fields{
+    field_entry{"pos" , "i64", 0, 0, 0},
+    field_entry{"name" , "identifier", 0, 0, 0},
+    field_entry{"target" , "identifier", 0, 0, 0},
+    field_entry{"pool" , "identifier", 0, 0, 0},
+    field_entry{"final_state" , "string", 0, 0, 0},
+    field_entry{"joint" , "string", 0, 0, 0},
+    field_entry{"selection_priority" , "i32", 0, 0, 0},
+    field_entry{"placement_priority" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 16> refrain_protocol_v777_play_serverbound_set_structure_block_fields{
+    field_entry{"pos" , "i64", 0, 0, 0},
+    field_entry{"update_type" , "varint_id", 0, 0, 0},
+    field_entry{"mode" , "varint_id", 0, 0, 0},
+    field_entry{"name" , "string", 0, 0, 0},
+    field_entry{"offset" , "i8", 0, 0, 0},
+    field_entry{"size" , "i8", 0, 0, 0},
+    field_entry{"mirror" , "i8", 0, 0, 0},
+    field_entry{"rotation" , "i8", 0, 0, 0},
+    field_entry{"data" , "i8", 0, 0, 0},
+    field_entry{"integrity" , "i8", 0, 0, 0},
+    field_entry{"mirror_2" , "varint_id", 0, 0, 0},
+    field_entry{"rotation_2" , "varint_id", 0, 0, 0},
+    field_entry{"data_2" , "string", 0, 0, 0},
+    field_entry{"integrity_2" , "f32", 0, 0, 0},
+    field_entry{"seed" , "i64", 0, 0, 0},
+    field_entry{"field_15" , "i8", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_serverbound_set_test_block_fields{
+    field_entry{"position" , "i64", 0, 0, 0},
+    field_entry{"mode" , "varint_id", 0, 0, 0},
+    field_entry{"message" , "string", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_serverbound_sign_update_fields{
+    field_entry{"pos" , "i64", 0, 0, 0},
+    field_entry{"lines" , "array<string>", 0, 0, 0},
+    field_entry{"slot" , "varint_id", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_spectator_action_fields{
+    field_entry{"spectate_entity_id" , "optional<i32>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_play_serverbound_teleport_to_entity_fields{
+    field_entry{"uuid" , "uuid", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_play_serverbound_test_instance_block_action_fields{
+    field_entry{"pos" , "i64", 0, 0, 0},
+    field_entry{"action" , "varint_id", 0, 0, 0},
+    field_entry{"data" , "refrain::protocol::v777::wire::wire_data_3", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_play_serverbound_use_item_fields{
+    field_entry{"hand" , "varint_id", 0, 0, 0},
+    field_entry{"sequence" , "i32", 0, 0, 0},
+    field_entry{"y_rot" , "f32", 0, 0, 0},
+    field_entry{"x_rot" , "f32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_play_serverbound_custom_click_action_fields{
+    field_entry{"id" , "identifier", 0, 0, 0},
+    field_entry{"payload" , "nbt", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_status_clientbound_status_response_fields{
+    field_entry{"json" , "string", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_status_clientbound_pong_response_fields{
+    field_entry{"time" , "i64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 0> refrain_protocol_v777_status_serverbound_status_request_fields{
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_status_serverbound_ping_request_fields{
+    field_entry{"time" , "i64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_wire_wire_at_entity_payload_fields{
+    field_entry{"entity" , "i32", 0, 0, 0},
+    field_entry{"to_anchor" , "varint_id", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_wire_wire_entries_entry_fields{
+    field_entry{"field_0" , "i8", 0, 0, 0},
+    field_entry{"field_1" , "item_stack", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_wire_wire_message_signature_fields{
+    field_entry{"field_0" , "bytes", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_wire_wire_optional_payload_fields{
+    field_entry{"field_0" , "f64", 0, 0, 0},
+    field_entry{"field_1" , "f64", 0, 0, 0},
+    field_entry{"field_2" , "f64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_wire_wire_attribute_snapshot_fields{
+    field_entry{"id" , "identifier", 0, 0, 0},
+    field_entry{"amount" , "f64", 0, 0, 0},
+    field_entry{"operation" , "varint_id", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_wire_wire_get_values_fields{
+    field_entry{"attribute" , "varint_id", 0, 0, 0},
+    field_entry{"base" , "f64", 0, 0, 0},
+    field_entry{"modifiers" , "array<refrain::protocol::v777::wire::wire_attribute_snapshot>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_wire_wire_entry_3_fields{
+    field_entry{"name" , "string", 0, 0, 0},
+    field_entry{"signature" , "refrain::protocol::v777::wire::wire_message_signature", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_wire_wire_argument_signatures_fields{
+    field_entry{"entries" , "array<refrain::protocol::v777::wire::wire_entry_3>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_wire_wire_update_fields{
+    field_entry{"offset" , "i32", 0, 0, 0},
+    field_entry{"acknowledged" , "bytes", 0, 0, 0},
+    field_entry{"checksum" , "i8", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_wire_wire_data_fields{
+    field_entry{"expires_at" , "i64", 0, 0, 0},
+    field_entry{"key" , "bytes", 0, 0, 0},
+    field_entry{"key_signature" , "bytes", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_wire_wire_entry_4_fields{
+    field_entry{"game_rule_key" , "identifier", 0, 0, 0},
+    field_entry{"value" , "string", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 6> refrain_protocol_v777_wire_wire_data_3_fields{
+    field_entry{"test" , "optional<identifier>", 0, 0, 0},
+    field_entry{"size" , "refrain::protocol::v777::wire::wire_vec3i", 0, 0, 0},
+    field_entry{"rotation" , "varint_id", 0, 0, 0},
+    field_entry{"ignore_entities" , "bool", 0, 0, 0},
+    field_entry{"status" , "varint_id", 0, 0, 0},
+    field_entry{"error_message" , "optional<text_component>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_wire_wire_untrusted_entry_fields{
+    field_entry{"type_" , "either<varint_id,text_component>", 0, 0, 0},
+    field_entry{"link" , "string", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_wire_wire_chunk_biome_data_fields{
+    field_entry{"pos" , "i64", 0, 0, 0},
+    field_entry{"buffer" , "bytes", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_wire_wire_entry_fields{
+    field_entry{"text" , "string", 0, 0, 0},
+    field_entry{"tooltip" , "optional<text_component>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_wire_wire_chat_type_decoration_fields{
+    field_entry{"translation_key" , "string", 0, 0, 0},
+    field_entry{"parameters" , "array<varint_id>", 0, 0, 0},
+    field_entry{"style" , "nbt", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_wire_wire_chat_type_fields{
+    field_entry{"chat" , "refrain::protocol::v777::wire::wire_chat_type_decoration", 0, 0, 0},
+    field_entry{"narration" , "refrain::protocol::v777::wire::wire_chat_type_decoration", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_wire_wire_bound_fields{
+    field_entry{"chat_type" , "holder<refrain::protocol::v777::wire::wire_chat_type>", 0, 0, 0},
+    field_entry{"name" , "text_component", 0, 0, 0},
+    field_entry{"target_name" , "optional<text_component>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_wire_wire_packed_registry_entry_fields{
+    field_entry{"id" , "identifier", 0, 0, 0},
+    field_entry{"data" , "optional<nbt>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_wire_wire_sound_event_fields{
+    field_entry{"location" , "identifier", 0, 0, 0},
+    field_entry{"fixed_range" , "optional<f32>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_wire_wire_explosion_particle_info_fields{
+    field_entry{"particle" , "particle_options", 0, 0, 0},
+    field_entry{"scaling" , "f32", 0, 0, 0},
+    field_entry{"speed" , "f32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_wire_wire_block_entities_data_fields{
+    field_entry{"packed_xz" , "i8", 0, 0, 0},
+    field_entry{"y" , "i16", 0, 0, 0},
+    field_entry{"type_" , "varint_id", 0, 0, 0},
+    field_entry{"tag" , "nbt", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_wire_wire_clientbound_level_chunk_packet_data_fields{
+    field_entry{"heightmaps" , "map<varint_id,array<i64>>", 0, 0, 0},
+    field_entry{"buffer" , "bytes", 0, 0, 0},
+    field_entry{"block_entities_data" , "array<refrain::protocol::v777::wire::wire_block_entities_data>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 6> refrain_protocol_v777_wire_wire_light_data_fields{
+    field_entry{"sky_y_mask" , "bytes", 0, 0, 0},
+    field_entry{"block_y_mask" , "bytes", 0, 0, 0},
+    field_entry{"empty_sky_y_mask" , "bytes", 0, 0, 0},
+    field_entry{"empty_block_y_mask" , "bytes", 0, 0, 0},
+    field_entry{"sky_updates" , "array<bytes>", 0, 0, 0},
+    field_entry{"block_updates" , "array<bytes>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_wire_wire_global_pos_fields{
+    field_entry{"dimension" , "identifier", 0, 0, 0},
+    field_entry{"pos" , "i64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 10> refrain_protocol_v777_wire_wire_common_player_spawn_info_fields{
+    field_entry{"dimension_type" , "varint_id", 0, 0, 0},
+    field_entry{"dimension" , "identifier", 0, 0, 0},
+    field_entry{"seed" , "i64", 0, 0, 0},
+    field_entry{"game_type" , "varint_id", 0, 0, 0},
+    field_entry{"previous_game_type" , "optional<u32>", 0, 0, 0},
+    field_entry{"is_debug" , "bool", 0, 0, 0},
+    field_entry{"is_flat" , "bool", 0, 0, 0},
+    field_entry{"last_death_location" , "optional<refrain::protocol::v777::wire::wire_global_pos>", 0, 0, 0},
+    field_entry{"portal_cooldown" , "i32", 0, 0, 0},
+    field_entry{"sea_level" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 5> refrain_protocol_v777_wire_wire_map_decoration_fields{
+    field_entry{"type_" , "varint_id", 0, 0, 0},
+    field_entry{"x" , "i8", 0, 0, 0},
+    field_entry{"y" , "i8", 0, 0, 0},
+    field_entry{"rot" , "i8", 0, 0, 0},
+    field_entry{"name" , "optional<nbt>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 5> refrain_protocol_v777_wire_wire_lerp_steps_fields{
+    field_entry{"position" , "refrain::protocol::v777::wire::wire_vec3", 0, 0, 0},
+    field_entry{"movement" , "refrain::protocol::v777::wire::wire_vec3", 0, 0, 0},
+    field_entry{"y_rot" , "i8", 0, 0, 0},
+    field_entry{"x_rot" , "i8", 0, 0, 0},
+    field_entry{"weight" , "f32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_wire_wire_packed_fields{
+    field_entry{"entries" , "array<message_signature_packed>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_wire_wire_body_fields{
+    field_entry{"content" , "string", 0, 0, 0},
+    field_entry{"time_stamp" , "i64", 0, 0, 0},
+    field_entry{"salt" , "i64", 0, 0, 0},
+    field_entry{"last_seen" , "refrain::protocol::v777::wire::wire_packed", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_wire_wire_entry_2_fields{
+    field_entry{"contents" , "recipe_display_entry", 0, 0, 0},
+    field_entry{"flags_" , "i8", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_wire_wire_recipe_display_id_fields{
+    field_entry{"index" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_wire_wire_type_settings_fields{
+    field_entry{"open" , "bool", 0, 0, 0},
+    field_entry{"filtering" , "bool", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_wire_wire_book_settings_fields{
+    field_entry{"crafting" , "refrain::protocol::v777::wire::wire_type_settings", 0, 0, 0},
+    field_entry{"furnace" , "refrain::protocol::v777::wire::wire_type_settings", 0, 0, 0},
+    field_entry{"blast_furnace" , "refrain::protocol::v777::wire::wire_type_settings", 0, 0, 0},
+    field_entry{"smoker" , "refrain::protocol::v777::wire::wire_type_settings", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_protocol_v777_wire_wire_network_payload_fields{
+    field_entry{"tags" , "map<identifier,array<varint_id>>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_wire_wire_swing_animation_fields{
+    field_entry{"type_" , "varint_id", 0, 0, 0},
+    field_entry{"duration" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_wire_wire_advancement_holder_fields{
+    field_entry{"id" , "identifier", 0, 0, 0},
+    field_entry{"value" , "advancement", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_wire_wire_added_fields{
+    field_entry{"advancement" , "refrain::protocol::v777::wire::wire_advancement_holder", 0, 0, 0},
+    field_entry{"x" , "f32", 0, 0, 0},
+    field_entry{"y" , "f32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_protocol_v777_wire_wire_weighted_entry_fields{
+    field_entry{"weight" , "varint_id", 0, 0, 0},
+    field_entry{"value" , "refrain::protocol::v777::wire::wire_explosion_particle_info", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_wire_wire_position_and_rotation_fields{
+    field_entry{"position" , "refrain::protocol::v777::wire::wire_vec3", 0, 0, 0},
+    field_entry{"y_rot" , "f32", 0, 0, 0},
+    field_entry{"x_rot" , "f32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_protocol_v777_wire_wire_position_move_rotation_fields{
+    field_entry{"position" , "refrain::protocol::v777::wire::wire_vec3", 0, 0, 0},
+    field_entry{"delta_movement" , "refrain::protocol::v777::wire::wire_vec3", 0, 0, 0},
+    field_entry{"y_rot" , "f32", 0, 0, 0},
+    field_entry{"x_rot" , "f32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_wire_wire_vec3_fields{
+    field_entry{"x" , "f64", 0, 0, 0},
+    field_entry{"y" , "f64", 0, 0, 0},
+    field_entry{"z" , "f64", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_protocol_v777_wire_wire_vec3i_fields{
+    field_entry{"x" , "i32", 0, 0, 0},
+    field_entry{"y" , "i32", 0, 0, 0},
+    field_entry{"z" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_server_submods_console_config_fields{
+    field_entry{"register_command" , "optional<bool>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_server_submods_session_config_fields{
+    field_entry{"join_events" , "optional<bool>", 0, 0, 0},
+    field_entry{"leave_events" , "optional<bool>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_server_submods_status_config_fields{
+    field_entry{"provider_slot" , "optional<bool>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_server_submods_tab_config_fields{
+    field_entry{"provider_slot" , "optional<bool>", 0, 0, 0},
+    field_entry{"encoder_slot" , "optional<bool>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_server_submods_broadcast_config_fields{
+    field_entry{"world_time_interval_ticks" , "optional<u32>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_server_submods_chunks_config_fields{
+    field_entry{"tick_interval" , "optional<u32>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_server_submods_commands_config_fields{
+    field_entry{"bridge" , "optional<bool>", 0, 0, 0},
 };
 inline constexpr std::array<enum_value_entry, 3> refrain_services_data_packs_pack_kind_values{
     enum_value_entry{"data" , 0},
@@ -722,9 +2149,95 @@ inline constexpr std::array<field_entry, 3> refrain_services_worldgen_generate_o
     field_entry{"generated_blocks" , "u32", 8, 4, 0},
     field_entry{"elapsed_us" , "u64", 16, 8, 0},
 };
+inline constexpr std::array<enum_value_entry, 10> refrain_storage_chunk_status_values{
+    enum_value_entry{"empty" , 0},
+    enum_value_entry{"structure_starts" , 1},
+    enum_value_entry{"structure_references" , 2},
+    enum_value_entry{"biomes" , 3},
+    enum_value_entry{"terrain" , 4},
+    enum_value_entry{"features" , 5},
+    enum_value_entry{"initialize_light" , 6},
+    enum_value_entry{"light" , 7},
+    enum_value_entry{"spawn" , 8},
+    enum_value_entry{"full" , 9},
+};
+inline constexpr std::array<enum_value_entry, 2> refrain_storage_section_kind_values{
+    enum_value_entry{"single_value" , 0},
+    enum_value_entry{"palette" , 1},
+};
+inline constexpr std::array<field_entry, 3> refrain_storage_block_pos_fields{
+    field_entry{"x" , "i32", 0, 0, 0},
+    field_entry{"y" , "i16", 0, 0, 0},
+    field_entry{"z" , "i32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_storage_palette_entry_fields{
+    field_entry{"key" , "string", 0, 0, 0},
+    field_entry{"count" , "u16", 0, 0, 0},
+    field_entry{"state" , "u32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 10> refrain_storage_section_record_fields{
+    field_entry{"y" , "i8", 0, 0, 0},
+    field_entry{"block_count" , "u16", 0, 0, 0},
+    field_entry{"kind" , "refrain::storage::section_kind", 0, 0, 0},
+    field_entry{"bits_per_entry" , "u8", 0, 0, 0},
+    field_entry{"palette" , "array<refrain::storage::palette_entry>", 0, 0, 0},
+    field_entry{"data" , "array<u64>", 0, 0, 0},
+    field_entry{"biome_kind" , "refrain::storage::section_kind", 0, 0, 0},
+    field_entry{"biome_bits_per_entry" , "u8", 0, 0, 0},
+    field_entry{"biome_palette" , "array<string>", 0, 0, 0},
+    field_entry{"biome_data" , "array<u64>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_storage_light_section_fields{
+    field_entry{"y" , "i8", 0, 0, 0},
+    field_entry{"block_light" , "bytes", 0, 0, 0},
+    field_entry{"sky_light" , "bytes", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_storage_heightmap_record_fields{
+    field_entry{"name" , "string", 0, 0, 0},
+    field_entry{"bits_per_entry" , "u8", 0, 0, 0},
+    field_entry{"data" , "array<u64>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 5> refrain_storage_saved_tick_fields{
+    field_entry{"id" , "string", 0, 0, 0},
+    field_entry{"pos" , "refrain::storage::block_pos", 0, 0, 0},
+    field_entry{"priority" , "i8", 0, 0, 0},
+    field_entry{"kind" , "u8", 0, 0, 0},
+    field_entry{"remaining_ticks" , "u32", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 8> refrain_storage_entity_record_fields{
+    field_entry{"id" , "string", 0, 0, 0},
+    field_entry{"x" , "f64", 0, 0, 0},
+    field_entry{"y" , "f64", 0, 0, 0},
+    field_entry{"z" , "f64", 0, 0, 0},
+    field_entry{"yaw" , "f32", 0, 0, 0},
+    field_entry{"pitch" , "f32", 0, 0, 0},
+    field_entry{"pos" , "refrain::storage::block_pos", 0, 0, 0},
+    field_entry{"data" , "bytes", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 19> refrain_storage_chunk_fields{
+    field_entry{"format_version" , "u16", 0, 0, 0},
+    field_entry{"status" , "refrain::storage::chunk_status", 0, 0, 0},
+    field_entry{"last_update" , "i64", 0, 0, 0},
+    field_entry{"inhabited_time" , "i64", 0, 0, 0},
+    field_entry{"sections" , "array<refrain::storage::section_record>", 0, 0, 0},
+    field_entry{"heightmaps" , "array<refrain::storage::heightmap_record>", 0, 0, 0},
+    field_entry{"block_ticks" , "array<refrain::storage::saved_tick>", 0, 0, 0},
+    field_entry{"fluid_ticks" , "array<refrain::storage::saved_tick>", 0, 0, 0},
+    field_entry{"block_entities" , "array<bytes>", 0, 0, 0},
+    field_entry{"structures" , "bytes", 0, 0, 0},
+    field_entry{"post_processing" , "array<array<i16>>", 0, 0, 0},
+    field_entry{"blending" , "bytes", 0, 0, 0},
+    field_entry{"extra" , "bytes", 0, 0, 0},
+    field_entry{"extensions" , "array<bytes>", 0, 0, 0},
+    field_entry{"y_pos" , "i32", 0, 0, 0},
+    field_entry{"light_sections" , "array<refrain::storage::light_section>", 0, 0, 0},
+    field_entry{"entities" , "array<refrain::storage::entity_record>", 0, 0, 0},
+    field_entry{"light_correct" , "bool", 0, 0, 0},
+    field_entry{"light_table" , "u64", 0, 0, 0},
+};
 } // namespace detail
 
-inline constexpr std::array<type_entry, 97> types{
+inline constexpr std::array<type_entry, 427> types{
     type_entry{"refrain::core::core_error", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_core_core_error_values}},
     type_entry{"refrain::core::chunk_status", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_core_chunk_status_values}},
     type_entry{"refrain::core::block_face", 1, 1, 1, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_core_block_face_values}},
@@ -747,6 +2260,326 @@ inline constexpr std::array<type_entry, 97> types{
     type_entry{"refrain::host::metadata::contract_info", 0, 64, 8, std::span<const field_entry>{detail::refrain_host_metadata_contract_info_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::host::platform::platform_error", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_host_platform_platform_error_values}},
     type_entry{"refrain::host::platform::file_open_flags", 2, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_host_platform_file_open_flags_values}},
+    type_entry{"refrain::protocol::v777::common::known_pack", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_common_known_pack_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::common::chat_visibility", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_protocol_v777_common_chat_visibility_values}},
+    type_entry{"refrain::protocol::v777::common::humanoid_arm", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_protocol_v777_common_humanoid_arm_values}},
+    type_entry{"refrain::protocol::v777::common::particle_status", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_protocol_v777_common_particle_status_values}},
+    type_entry{"refrain::protocol::v777::common::client_information_data", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_common_client_information_data_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::common::resource_pack_action", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_protocol_v777_common_resource_pack_action_values}},
+    type_entry{"refrain::protocol::v777::configuration::clientbound::custom_payload", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_clientbound_custom_payload_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::clientbound::finish_configuration", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_clientbound_finish_configuration_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::clientbound::keep_alive", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_clientbound_keep_alive_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::clientbound::ping", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_clientbound_ping_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::clientbound::update_enabled_features", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_clientbound_update_enabled_features_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::clientbound::select_known_packs", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_clientbound_select_known_packs_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::clientbound::cookie_request", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_clientbound_cookie_request_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::clientbound::disconnect", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_clientbound_disconnect_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::clientbound::reset_chat", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_clientbound_reset_chat_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::clientbound::registry_data", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_clientbound_registry_data_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::clientbound::resource_pack_pop", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_clientbound_resource_pack_pop_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::clientbound::resource_pack_push", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_clientbound_resource_pack_push_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::clientbound::post_effects", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_clientbound_post_effects_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::clientbound::store_cookie", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_clientbound_store_cookie_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::clientbound::transfer", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_clientbound_transfer_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::clientbound::update_tags", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_clientbound_update_tags_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::clientbound::custom_report_details", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_clientbound_custom_report_details_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::clientbound::server_links", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_clientbound_server_links_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::clientbound::clear_dialog", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_clientbound_clear_dialog_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::clientbound::show_dialog", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_clientbound_show_dialog_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::clientbound::code_of_conduct", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_clientbound_code_of_conduct_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::serverbound::client_information", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_serverbound_client_information_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::serverbound::cookie_response", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_serverbound_cookie_response_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::serverbound::custom_payload", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_serverbound_custom_payload_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::serverbound::finish_configuration", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_serverbound_finish_configuration_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::serverbound::keep_alive", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_serverbound_keep_alive_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::serverbound::pong", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_serverbound_pong_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::serverbound::resource_pack", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_serverbound_resource_pack_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::serverbound::select_known_packs", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_serverbound_select_known_packs_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::serverbound::accept_code_of_conduct", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_serverbound_accept_code_of_conduct_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::configuration::serverbound::custom_click_action", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_configuration_serverbound_custom_click_action_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::handshake::serverbound::intention", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_handshake_serverbound_intention_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::login::clientbound::profile_property", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_login_clientbound_profile_property_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::login::clientbound::login_disconnect", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_login_clientbound_login_disconnect_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::login::clientbound::hello", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_login_clientbound_hello_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::login::clientbound::login_finished", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_login_clientbound_login_finished_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::login::clientbound::login_compression", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_login_clientbound_login_compression_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::login::clientbound::custom_query", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_login_clientbound_custom_query_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::login::clientbound::cookie_request", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_login_clientbound_cookie_request_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::login::serverbound::hello", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_login_serverbound_hello_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::login::serverbound::key", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_login_serverbound_key_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::login::serverbound::login_acknowledged", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_login_serverbound_login_acknowledged_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::login::serverbound::custom_query_answer", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_login_serverbound_custom_query_answer_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::login::serverbound::cookie_response", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_login_serverbound_cookie_response_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::global_pos", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_global_pos_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::spawn_info", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_spawn_info_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::clock_update", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_clock_update_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::block_changed_ack", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_block_changed_ack_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::block_update", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_block_update_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::change_difficulty", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_change_difficulty_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::chunk_batch_finished", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_chunk_batch_finished_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::chunk_batch_start", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_chunk_batch_start_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::entity_event", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_entity_event_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::game_event", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_game_event_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::initialize_border", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_initialize_border_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::keep_alive", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_keep_alive_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::login", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_login_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::player_abilities", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_player_abilities_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::player_position", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_player_position_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_default_spawn_position", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_default_spawn_position_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_held_slot", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_held_slot_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_chunk_cache_center", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_chunk_cache_center_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_chunk_cache_radius", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_chunk_cache_radius_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_time", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_time_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::bundle_delimiter", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_bundle_delimiter_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::add_entity", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_add_entity_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::animate", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_animate_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::award_stats", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_award_stats_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::block_destruction", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_block_destruction_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::block_entity_data", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_block_entity_data_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::block_event", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_block_event_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::boss_event", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_boss_event_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::chunks_biomes", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_chunks_biomes_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::clear_titles", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_clear_titles_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::command_suggestions", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_command_suggestions_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::commands", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_commands_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::container_close", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_container_close_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::container_set_content", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_container_set_content_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::container_set_data", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_container_set_data_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::container_set_slot", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_container_set_slot_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::cookie_request", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_cookie_request_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::cooldown", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_cooldown_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::custom_chat_completions", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_custom_chat_completions_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::custom_payload", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_custom_payload_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::damage_event", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_damage_event_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::debug_block_value", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_debug_block_value_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::debug_chunk_value", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_debug_chunk_value_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::debug_entity_value", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_debug_entity_value_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::debug_event", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_debug_event_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::debug_sample", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_debug_sample_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::delete_chat", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_delete_chat_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::disconnect", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_disconnect_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::disguised_chat", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_disguised_chat_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::entity_position_sync", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_entity_position_sync_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::explode", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_explode_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::add_transient_block", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_add_transient_block_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::forget_level_chunk", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_forget_level_chunk_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::game_rule_values", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_game_rule_values_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::game_test_highlight_pos", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_game_test_highlight_pos_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::mount_screen_open", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_mount_screen_open_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::hurt_animation", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_hurt_animation_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::level_chunk_with_light", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_level_chunk_with_light_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::level_event", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_level_event_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::level_particles", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_level_particles_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::light_update", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_light_update_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::low_disk_space_warning", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_low_disk_space_warning_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::map_item_data", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_map_item_data_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::merchant_offers", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_merchant_offers_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::move_entity_pos", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_move_entity_pos_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::move_entity_pos_rot", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_move_entity_pos_rot_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::move_minecart_along_track", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_move_minecart_along_track_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::move_entity_rot", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_move_entity_rot_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::move_vehicle", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_move_vehicle_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::open_book", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_open_book_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::open_screen", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_open_screen_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::open_sign_editor", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_open_sign_editor_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::ping", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_ping_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::pong_response", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_pong_response_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::place_ghost_recipe", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_place_ghost_recipe_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::player_chat", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_player_chat_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::player_combat_end", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_player_combat_end_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::player_combat_enter", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_player_combat_enter_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::player_combat_kill", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_player_combat_kill_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::player_info_remove", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_player_info_remove_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::player_info_update", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_player_info_update_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::player_look_at", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_player_look_at_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::player_rotation", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_player_rotation_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::recipe_book_add", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_recipe_book_add_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::recipe_book_remove", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_recipe_book_remove_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::recipe_book_settings", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_recipe_book_settings_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::remove_entities", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_remove_entities_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::remove_mob_effect", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_remove_mob_effect_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::reset_score", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_reset_score_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::resource_pack_pop", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_resource_pack_pop_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::resource_pack_push", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_resource_pack_push_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::post_effects", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_post_effects_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::respawn", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_respawn_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::rotate_head", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_rotate_head_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::section_blocks_update", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_section_blocks_update_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::select_advancements_tab", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_select_advancements_tab_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::server_data", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_server_data_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_action_bar_text", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_action_bar_text_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_border_center", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_border_center_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_border_lerp_size", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_border_lerp_size_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_border_size", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_border_size_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_border_warning_delay", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_border_warning_delay_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_border_warning_distance", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_border_warning_distance_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_camera", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_camera_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_cursor_item", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_cursor_item_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_display_objective", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_display_objective_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_entity_data", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_entity_data_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_entity_link", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_entity_link_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_entity_motion", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_entity_motion_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_equipment", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_equipment_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_experience", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_experience_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_health", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_health_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_objective", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_objective_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_passengers", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_passengers_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_player_inventory", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_player_inventory_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_player_team", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_player_team_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_score", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_score_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_simulation_distance", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_simulation_distance_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_subtitle_text", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_subtitle_text_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_title_text", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_title_text_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::set_titles_animation", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_set_titles_animation_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::sound_entity", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_sound_entity_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::sound", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_sound_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::start_configuration", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_start_configuration_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::stop_sound", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_stop_sound_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::store_cookie", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_store_cookie_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::swing_animation", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_swing_animation_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::system_chat", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_system_chat_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::tab_list", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_tab_list_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::tag_query", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_tag_query_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::take_item_entity", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_take_item_entity_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::teleport_entity", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_teleport_entity_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::test_instance_block_status", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_test_instance_block_status_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::ticking_state", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_ticking_state_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::ticking_step", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_ticking_step_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::transfer", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_transfer_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::update_advancements", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_update_advancements_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::update_attributes", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_update_attributes_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::update_mob_effect", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_update_mob_effect_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::update_recipes", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_update_recipes_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::update_tags", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_update_tags_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::projectile_power", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_projectile_power_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::custom_report_details", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_custom_report_details_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::server_links", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_server_links_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::waypoint", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_waypoint_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::clear_dialog", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_clear_dialog_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::clientbound::show_dialog", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_clientbound_show_dialog_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::accept_teleportation", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_accept_teleportation_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::chat_command", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_chat_command_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::chat", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_chat_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::chunk_batch_received", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_chunk_batch_received_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::client_information", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_client_information_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::keep_alive", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_keep_alive_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::move_player_pos", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_move_player_pos_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::move_player_pos_rot", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_move_player_pos_rot_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::move_player_rot", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_move_player_rot_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::move_player_status_only", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_move_player_status_only_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::player_action", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_player_action_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::player_loaded", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_player_loaded_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::set_carried_item", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_set_carried_item_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::use_item_on", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_use_item_on_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::attack", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_attack_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::block_entity_tag_query", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_block_entity_tag_query_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::bundle_item_selected", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_bundle_item_selected_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::change_difficulty", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_change_difficulty_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::change_game_mode", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_change_game_mode_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::chat_ack", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_chat_ack_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::chat_command_signed", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_chat_command_signed_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::chat_session_update", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_chat_session_update_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::client_command", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_client_command_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::client_tick_end", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_client_tick_end_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::command_suggestion", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_command_suggestion_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::configuration_acknowledged", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_configuration_acknowledged_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::container_button_click", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_container_button_click_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::container_click", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_container_click_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::container_close", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_container_close_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::container_slot_state_changed", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_container_slot_state_changed_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::cookie_response", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_cookie_response_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::custom_payload", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_custom_payload_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::debug_subscription_request", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_debug_subscription_request_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::edit_book", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_edit_book_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::entity_tag_query", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_entity_tag_query_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::interact", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_interact_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::jigsaw_generate", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_jigsaw_generate_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::lock_difficulty", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_lock_difficulty_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::move_vehicle", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_move_vehicle_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::paddle_boat", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_paddle_boat_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::pick_item_from_block", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_pick_item_from_block_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::pick_item_from_entity", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_pick_item_from_entity_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::ping_request", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_ping_request_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::place_recipe", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_place_recipe_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::player_abilities", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_player_abilities_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::player_command", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_player_command_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::player_input", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_player_input_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::pong", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_pong_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::punch", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_punch_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::recipe_book_change_settings", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_recipe_book_change_settings_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::recipe_book_seen_recipe", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_recipe_book_seen_recipe_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::rename_item", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_rename_item_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::resource_pack", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_resource_pack_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::seen_advancements", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_seen_advancements_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::select_trade", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_select_trade_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::set_beacon", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_set_beacon_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::set_command_block", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_set_command_block_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::set_command_minecart", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_set_command_minecart_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::set_creative_mode_slot", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_set_creative_mode_slot_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::set_game_rule", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_set_game_rule_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::set_jigsaw_block", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_set_jigsaw_block_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::set_structure_block", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_set_structure_block_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::set_test_block", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_set_test_block_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::sign_update", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_sign_update_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::spectator_action", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_spectator_action_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::teleport_to_entity", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_teleport_to_entity_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::test_instance_block_action", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_test_instance_block_action_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::use_item", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_use_item_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::play::serverbound::custom_click_action", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_play_serverbound_custom_click_action_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::status::clientbound::status_response", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_status_clientbound_status_response_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::status::clientbound::pong_response", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_status_clientbound_pong_response_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::status::serverbound::status_request", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_status_serverbound_status_request_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::status::serverbound::ping_request", 4, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_status_serverbound_ping_request_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_at_entity_payload", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_at_entity_payload_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_entries_entry", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_entries_entry_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_message_signature", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_message_signature_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_optional_payload", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_optional_payload_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_attribute_snapshot", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_attribute_snapshot_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_get_values", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_get_values_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_entry_3", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_entry_3_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_argument_signatures", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_argument_signatures_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_update", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_update_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_data", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_data_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_entry_4", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_entry_4_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_data_3", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_data_3_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_untrusted_entry", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_untrusted_entry_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_chunk_biome_data", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_chunk_biome_data_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_entry", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_entry_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_chat_type_decoration", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_chat_type_decoration_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_chat_type", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_chat_type_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_bound", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_bound_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_packed_registry_entry", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_packed_registry_entry_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_sound_event", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_sound_event_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_explosion_particle_info", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_explosion_particle_info_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_block_entities_data", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_block_entities_data_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_clientbound_level_chunk_packet_data", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_clientbound_level_chunk_packet_data_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_light_data", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_light_data_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_global_pos", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_global_pos_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_common_player_spawn_info", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_common_player_spawn_info_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_map_decoration", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_map_decoration_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_lerp_steps", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_lerp_steps_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_packed", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_packed_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_body", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_body_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_entry_2", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_entry_2_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_recipe_display_id", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_recipe_display_id_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_type_settings", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_type_settings_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_book_settings", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_book_settings_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_network_payload", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_network_payload_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_swing_animation", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_swing_animation_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_advancement_holder", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_advancement_holder_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_added", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_added_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_weighted_entry", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_weighted_entry_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_position_and_rotation", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_position_and_rotation_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_position_move_rotation", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_position_move_rotation_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_vec3", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_vec3_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::protocol::v777::wire::wire_vec3i", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_vec3i_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::submods::console_config", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_submods_console_config_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::submods::session_config", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_submods_session_config_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::submods::status_config", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_submods_status_config_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::submods::tab_config", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_submods_tab_config_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::submods::broadcast_config", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_submods_broadcast_config_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::submods::chunks_config", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_submods_chunks_config_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::submods::commands_config", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_submods_commands_config_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::data_packs::pack_kind", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_services_data_packs_pack_kind_values}},
     type_entry{"refrain::services::data_packs::pack_error", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_services_data_packs_pack_error_values}},
     type_entry{"refrain::services::data_packs::pack_source", 0, 32, 8, std::span<const field_entry>{detail::refrain_services_data_packs_pack_source_fields}, std::span<const enum_value_entry>{}},
@@ -822,6 +2655,446 @@ inline constexpr std::array<type_entry, 97> types{
     type_entry{"refrain::services::worldgen::gen_stage", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_services_worldgen_gen_stage_values}},
     type_entry{"refrain::services::worldgen::worldgen_config", 0, 40, 8, std::span<const field_entry>{detail::refrain_services_worldgen_worldgen_config_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::worldgen::generate_outcome", 0, 24, 8, std::span<const field_entry>{detail::refrain_services_worldgen_generate_outcome_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::storage::chunk_status", 1, 1, 1, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_storage_chunk_status_values}},
+    type_entry{"refrain::storage::section_kind", 1, 1, 1, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_storage_section_kind_values}},
+    type_entry{"refrain::storage::block_pos", 0, 0, 0, std::span<const field_entry>{detail::refrain_storage_block_pos_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::storage::palette_entry", 0, 0, 0, std::span<const field_entry>{detail::refrain_storage_palette_entry_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::storage::section_record", 0, 0, 0, std::span<const field_entry>{detail::refrain_storage_section_record_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::storage::light_section", 0, 0, 0, std::span<const field_entry>{detail::refrain_storage_light_section_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::storage::heightmap_record", 0, 0, 0, std::span<const field_entry>{detail::refrain_storage_heightmap_record_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::storage::saved_tick", 0, 0, 0, std::span<const field_entry>{detail::refrain_storage_saved_tick_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::storage::entity_record", 0, 0, 0, std::span<const field_entry>{detail::refrain_storage_entity_record_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::storage::chunk", 3, 0, 0, std::span<const field_entry>{detail::refrain_storage_chunk_fields}, std::span<const enum_value_entry>{}},
+};
+
+inline constexpr std::array<schema_source_entry, 427> schema_sources{
+    schema_source_entry{"idl/refrain/core.ridl", "refrain::core::block_change"},
+    schema_source_entry{"idl/refrain/core.ridl", "refrain::core::block_face"},
+    schema_source_entry{"idl/refrain/core.ridl", "refrain::core::block_pos"},
+    schema_source_entry{"idl/refrain/core.ridl", "refrain::core::chunk_buffer"},
+    schema_source_entry{"idl/refrain/core.ridl", "refrain::core::chunk_pos"},
+    schema_source_entry{"idl/refrain/core.ridl", "refrain::core::chunk_section_view"},
+    schema_source_entry{"idl/refrain/core.ridl", "refrain::core::chunk_status"},
+    schema_source_entry{"idl/refrain/core.ridl", "refrain::core::chunk_view"},
+    schema_source_entry{"idl/refrain/core.ridl", "refrain::core::core_error"},
+    schema_source_entry{"idl/refrain/host/core.ridl", "refrain::host::core::host_error"},
+    schema_source_entry{"idl/refrain/host/core.ridl", "refrain::host::core::host_version"},
+    schema_source_entry{"idl/refrain/host/core.ridl", "refrain::host::core::provider_handle"},
+    schema_source_entry{"idl/refrain/host/core.ridl", "refrain::host::core::provider_ref"},
+    schema_source_entry{"idl/refrain/host/kernel.ridl", "refrain::host::kernel::kernel_error"},
+    schema_source_entry{"idl/refrain/host/metadata.ridl", "refrain::host::metadata::contract_info"},
+    schema_source_entry{"idl/refrain/host/metadata.ridl", "refrain::host::metadata::enum_value_info"},
+    schema_source_entry{"idl/refrain/host/metadata.ridl", "refrain::host::metadata::field_info"},
+    schema_source_entry{"idl/refrain/host/metadata.ridl", "refrain::host::metadata::metadata_error"},
+    schema_source_entry{"idl/refrain/host/metadata.ridl", "refrain::host::metadata::type_info"},
+    schema_source_entry{"idl/refrain/host/metadata.ridl", "refrain::host::metadata::type_kind"},
+    schema_source_entry{"idl/refrain/host/platform.ridl", "refrain::host::platform::file_open_flags"},
+    schema_source_entry{"idl/refrain/host/platform.ridl", "refrain::host::platform::platform_error"},
+    schema_source_entry{"idl/refrain/services/data_packs.ridl", "refrain::services::data_packs::pack_error"},
+    schema_source_entry{"idl/refrain/services/data_packs.ridl", "refrain::services::data_packs::pack_info"},
+    schema_source_entry{"idl/refrain/services/data_packs.ridl", "refrain::services::data_packs::pack_kind"},
+    schema_source_entry{"idl/refrain/services/data_packs.ridl", "refrain::services::data_packs::pack_source"},
+    schema_source_entry{"idl/refrain/services/mod_loader.ridl", "refrain::services::mod_loader::mod_entry_manifest"},
+    schema_source_entry{"idl/refrain/services/mod_loader.ridl", "refrain::services::mod_loader::mod_load_request"},
+    schema_source_entry{"idl/refrain/services/mod_loader.ridl", "refrain::services::mod_loader::mod_loader_capabilities"},
+    schema_source_entry{"idl/refrain/services/mod_loader.ridl", "refrain::services::mod_loader::mod_loader_error"},
+    schema_source_entry{"idl/refrain/services/mod_loader.ridl", "refrain::services::mod_loader::mod_loader_unload"},
+    schema_source_entry{"idl/refrain/services/mod_loader.ridl", "refrain::services::mod_loader::mod_unload_reason"},
+    schema_source_entry{"idl/refrain/services/net_protocol.ridl", "refrain::services::net_protocol::connection_ref"},
+    schema_source_entry{"idl/refrain/services/net_protocol.ridl", "refrain::services::net_protocol::connection_state"},
+    schema_source_entry{"idl/refrain/services/net_protocol.ridl", "refrain::services::net_protocol::decoded_packet"},
+    schema_source_entry{"idl/refrain/services/net_protocol.ridl", "refrain::services::net_protocol::encoded_packet"},
+    schema_source_entry{"idl/refrain/services/net_protocol.ridl", "refrain::services::net_protocol::frame_chunk"},
+    schema_source_entry{"idl/refrain/services/net_protocol.ridl", "refrain::services::net_protocol::frame_header"},
+    schema_source_entry{"idl/refrain/services/net_protocol.ridl", "refrain::services::net_protocol::packet_view"},
+    schema_source_entry{"idl/refrain/services/net_protocol.ridl", "refrain::services::net_protocol::protocol_descriptor"},
+    schema_source_entry{"idl/refrain/services/net_protocol.ridl", "refrain::services::net_protocol::protocol_edition"},
+    schema_source_entry{"idl/refrain/services/net_protocol.ridl", "refrain::services::net_protocol::protocol_error"},
+    schema_source_entry{"idl/refrain/services/net_protocol.ridl", "refrain::services::net_protocol::protocol_event"},
+    schema_source_entry{"idl/refrain/services/net_protocol.ridl", "refrain::services::net_protocol::protocol_version"},
+    schema_source_entry{"idl/refrain/services/net_session.ridl", "refrain::services::net_session::menu_click_result"},
+    schema_source_entry{"idl/refrain/services/net_session.ridl", "refrain::services::net_session::session_error"},
+    schema_source_entry{"idl/refrain/services/net_session.ridl", "refrain::services::net_session::session_profile"},
+    schema_source_entry{"idl/refrain/services/net_translator.ridl", "refrain::services::net_translator::translation_error"},
+    schema_source_entry{"idl/refrain/services/net_translator.ridl", "refrain::services::net_translator::translation_request"},
+    schema_source_entry{"idl/refrain/services/net_translator.ridl", "refrain::services::net_translator::translation_result"},
+    schema_source_entry{"idl/refrain/services/net_translator.ridl", "refrain::services::net_translator::translator_descriptor"},
+    schema_source_entry{"idl/refrain/services/permissions.ridl", "refrain::services::permissions::permission_context"},
+    schema_source_entry{"idl/refrain/services/permissions.ridl", "refrain::services::permissions::permission_context_entry"},
+    schema_source_entry{"idl/refrain/services/permissions.ridl", "refrain::services::permissions::permission_error"},
+    schema_source_entry{"idl/refrain/services/permissions.ridl", "refrain::services::permissions::permission_query"},
+    schema_source_entry{"idl/refrain/services/permissions.ridl", "refrain::services::permissions::permission_result"},
+    schema_source_entry{"idl/refrain/services/permissions.ridl", "refrain::services::permissions::subject_kind"},
+    schema_source_entry{"idl/refrain/services/permissions.ridl", "refrain::services::permissions::subject_ref"},
+    schema_source_entry{"idl/refrain/services/runtime.ridl", "refrain::services::runtime::runtime_config"},
+    schema_source_entry{"idl/refrain/services/runtime.ridl", "refrain::services::runtime::runtime_error"},
+    schema_source_entry{"idl/refrain/services/script_host.ridl", "refrain::services::script_host::script_call_request"},
+    schema_source_entry{"idl/refrain/services/script_host.ridl", "refrain::services::script_host::script_call_result"},
+    schema_source_entry{"idl/refrain/services/script_host.ridl", "refrain::services::script_host::script_error"},
+    schema_source_entry{"idl/refrain/services/session_lifecycle.ridl", "refrain::services::session_lifecycle::player_info"},
+    schema_source_entry{"idl/refrain/services/session_status.ridl", "refrain::services::session_status::status_request"},
+    schema_source_entry{"idl/refrain/services/session_status.ridl", "refrain::services::session_status::status_view"},
+    schema_source_entry{"idl/refrain/services/session_tab.ridl", "refrain::services::session_tab::tab_request"},
+    schema_source_entry{"idl/refrain/services/session_tab.ridl", "refrain::services::session_tab::tab_view"},
+    schema_source_entry{"idl/refrain/services/sim.ridl", "refrain::services::sim::player_info"},
+    schema_source_entry{"idl/refrain/services/sim.ridl", "refrain::services::sim::player_registration"},
+    schema_source_entry{"idl/refrain/services/sim.ridl", "refrain::services::sim::sim_config"},
+    schema_source_entry{"idl/refrain/services/sim.ridl", "refrain::services::sim::sim_error"},
+    schema_source_entry{"idl/refrain/services/storage.ridl", "refrain::services::storage::chunk_key"},
+    schema_source_entry{"idl/refrain/services/storage.ridl", "refrain::services::storage::chunk_read_result"},
+    schema_source_entry{"idl/refrain/services/storage.ridl", "refrain::services::storage::storage_error"},
+    schema_source_entry{"idl/refrain/services/storage.ridl", "refrain::services::storage::storage_handle"},
+    schema_source_entry{"idl/refrain/services/storage.ridl", "refrain::services::storage::world_open_config"},
+    schema_source_entry{"idl/refrain/services/transport.ridl", "refrain::services::transport::transport_descriptor"},
+    schema_source_entry{"idl/refrain/services/transport.ridl", "refrain::services::transport::transport_endpoint"},
+    schema_source_entry{"idl/refrain/services/transport.ridl", "refrain::services::transport::transport_error"},
+    schema_source_entry{"idl/refrain/services/transport.ridl", "refrain::services::transport::transport_event"},
+    schema_source_entry{"idl/refrain/services/transport.ridl", "refrain::services::transport::transport_event_kind"},
+    schema_source_entry{"idl/refrain/services/transport.ridl", "refrain::services::transport::transport_protocol"},
+    schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::level_info"},
+    schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::level_projection"},
+    schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::world_config"},
+    schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::world_error"},
+    schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::zstd_policy"},
+    schema_source_entry{"idl/refrain/services/world_migration.ridl", "refrain::services::world_migration::world_migration_capabilities"},
+    schema_source_entry{"idl/refrain/services/world_migration.ridl", "refrain::services::world_migration::world_migration_error"},
+    schema_source_entry{"idl/refrain/services/world_migration.ridl", "refrain::services::world_migration::world_migration_plan"},
+    schema_source_entry{"idl/refrain/services/world_migration.ridl", "refrain::services::world_migration::world_migration_report"},
+    schema_source_entry{"idl/refrain/services/world_migration.ridl", "refrain::services::world_migration::world_migration_request"},
+    schema_source_entry{"idl/refrain/services/worldgen.ridl", "refrain::services::worldgen::gen_stage"},
+    schema_source_entry{"idl/refrain/services/worldgen.ridl", "refrain::services::worldgen::generate_outcome"},
+    schema_source_entry{"idl/refrain/services/worldgen.ridl", "refrain::services::worldgen::worldgen_config"},
+    schema_source_entry{"idl/refrain/services/worldgen.ridl", "refrain::services::worldgen::worldgen_error"},
+    schema_source_entry{"schema/protocol/777/common.rsc", "refrain::protocol::v777::common::chat_visibility"},
+    schema_source_entry{"schema/protocol/777/common.rsc", "refrain::protocol::v777::common::client_information_data"},
+    schema_source_entry{"schema/protocol/777/common.rsc", "refrain::protocol::v777::common::humanoid_arm"},
+    schema_source_entry{"schema/protocol/777/common.rsc", "refrain::protocol::v777::common::known_pack"},
+    schema_source_entry{"schema/protocol/777/common.rsc", "refrain::protocol::v777::common::particle_status"},
+    schema_source_entry{"schema/protocol/777/common.rsc", "refrain::protocol::v777::common::resource_pack_action"},
+    schema_source_entry{"schema/protocol/777/configuration_clientbound.rsc", "refrain::protocol::v777::configuration::clientbound::clear_dialog"},
+    schema_source_entry{"schema/protocol/777/configuration_clientbound.rsc", "refrain::protocol::v777::configuration::clientbound::code_of_conduct"},
+    schema_source_entry{"schema/protocol/777/configuration_clientbound.rsc", "refrain::protocol::v777::configuration::clientbound::cookie_request"},
+    schema_source_entry{"schema/protocol/777/configuration_clientbound.rsc", "refrain::protocol::v777::configuration::clientbound::custom_payload"},
+    schema_source_entry{"schema/protocol/777/configuration_clientbound.rsc", "refrain::protocol::v777::configuration::clientbound::custom_report_details"},
+    schema_source_entry{"schema/protocol/777/configuration_clientbound.rsc", "refrain::protocol::v777::configuration::clientbound::disconnect"},
+    schema_source_entry{"schema/protocol/777/configuration_clientbound.rsc", "refrain::protocol::v777::configuration::clientbound::finish_configuration"},
+    schema_source_entry{"schema/protocol/777/configuration_clientbound.rsc", "refrain::protocol::v777::configuration::clientbound::keep_alive"},
+    schema_source_entry{"schema/protocol/777/configuration_clientbound.rsc", "refrain::protocol::v777::configuration::clientbound::ping"},
+    schema_source_entry{"schema/protocol/777/configuration_clientbound.rsc", "refrain::protocol::v777::configuration::clientbound::post_effects"},
+    schema_source_entry{"schema/protocol/777/configuration_clientbound.rsc", "refrain::protocol::v777::configuration::clientbound::registry_data"},
+    schema_source_entry{"schema/protocol/777/configuration_clientbound.rsc", "refrain::protocol::v777::configuration::clientbound::reset_chat"},
+    schema_source_entry{"schema/protocol/777/configuration_clientbound.rsc", "refrain::protocol::v777::configuration::clientbound::resource_pack_pop"},
+    schema_source_entry{"schema/protocol/777/configuration_clientbound.rsc", "refrain::protocol::v777::configuration::clientbound::resource_pack_push"},
+    schema_source_entry{"schema/protocol/777/configuration_clientbound.rsc", "refrain::protocol::v777::configuration::clientbound::select_known_packs"},
+    schema_source_entry{"schema/protocol/777/configuration_clientbound.rsc", "refrain::protocol::v777::configuration::clientbound::server_links"},
+    schema_source_entry{"schema/protocol/777/configuration_clientbound.rsc", "refrain::protocol::v777::configuration::clientbound::show_dialog"},
+    schema_source_entry{"schema/protocol/777/configuration_clientbound.rsc", "refrain::protocol::v777::configuration::clientbound::store_cookie"},
+    schema_source_entry{"schema/protocol/777/configuration_clientbound.rsc", "refrain::protocol::v777::configuration::clientbound::transfer"},
+    schema_source_entry{"schema/protocol/777/configuration_clientbound.rsc", "refrain::protocol::v777::configuration::clientbound::update_enabled_features"},
+    schema_source_entry{"schema/protocol/777/configuration_clientbound.rsc", "refrain::protocol::v777::configuration::clientbound::update_tags"},
+    schema_source_entry{"schema/protocol/777/configuration_serverbound.rsc", "refrain::protocol::v777::configuration::serverbound::accept_code_of_conduct"},
+    schema_source_entry{"schema/protocol/777/configuration_serverbound.rsc", "refrain::protocol::v777::configuration::serverbound::client_information"},
+    schema_source_entry{"schema/protocol/777/configuration_serverbound.rsc", "refrain::protocol::v777::configuration::serverbound::cookie_response"},
+    schema_source_entry{"schema/protocol/777/configuration_serverbound.rsc", "refrain::protocol::v777::configuration::serverbound::custom_click_action"},
+    schema_source_entry{"schema/protocol/777/configuration_serverbound.rsc", "refrain::protocol::v777::configuration::serverbound::custom_payload"},
+    schema_source_entry{"schema/protocol/777/configuration_serverbound.rsc", "refrain::protocol::v777::configuration::serverbound::finish_configuration"},
+    schema_source_entry{"schema/protocol/777/configuration_serverbound.rsc", "refrain::protocol::v777::configuration::serverbound::keep_alive"},
+    schema_source_entry{"schema/protocol/777/configuration_serverbound.rsc", "refrain::protocol::v777::configuration::serverbound::pong"},
+    schema_source_entry{"schema/protocol/777/configuration_serverbound.rsc", "refrain::protocol::v777::configuration::serverbound::resource_pack"},
+    schema_source_entry{"schema/protocol/777/configuration_serverbound.rsc", "refrain::protocol::v777::configuration::serverbound::select_known_packs"},
+    schema_source_entry{"schema/protocol/777/handshake_serverbound.rsc", "refrain::protocol::v777::handshake::serverbound::intention"},
+    schema_source_entry{"schema/protocol/777/login_clientbound.rsc", "refrain::protocol::v777::login::clientbound::cookie_request"},
+    schema_source_entry{"schema/protocol/777/login_clientbound.rsc", "refrain::protocol::v777::login::clientbound::custom_query"},
+    schema_source_entry{"schema/protocol/777/login_clientbound.rsc", "refrain::protocol::v777::login::clientbound::hello"},
+    schema_source_entry{"schema/protocol/777/login_clientbound.rsc", "refrain::protocol::v777::login::clientbound::login_compression"},
+    schema_source_entry{"schema/protocol/777/login_clientbound.rsc", "refrain::protocol::v777::login::clientbound::login_disconnect"},
+    schema_source_entry{"schema/protocol/777/login_clientbound.rsc", "refrain::protocol::v777::login::clientbound::login_finished"},
+    schema_source_entry{"schema/protocol/777/login_clientbound.rsc", "refrain::protocol::v777::login::clientbound::profile_property"},
+    schema_source_entry{"schema/protocol/777/login_serverbound.rsc", "refrain::protocol::v777::login::serverbound::cookie_response"},
+    schema_source_entry{"schema/protocol/777/login_serverbound.rsc", "refrain::protocol::v777::login::serverbound::custom_query_answer"},
+    schema_source_entry{"schema/protocol/777/login_serverbound.rsc", "refrain::protocol::v777::login::serverbound::hello"},
+    schema_source_entry{"schema/protocol/777/login_serverbound.rsc", "refrain::protocol::v777::login::serverbound::key"},
+    schema_source_entry{"schema/protocol/777/login_serverbound.rsc", "refrain::protocol::v777::login::serverbound::login_acknowledged"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::add_entity"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::add_transient_block"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::animate"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::award_stats"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::block_changed_ack"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::block_destruction"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::block_entity_data"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::block_event"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::block_update"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::boss_event"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::bundle_delimiter"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::change_difficulty"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::chunk_batch_finished"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::chunk_batch_start"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::chunks_biomes"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::clear_dialog"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::clear_titles"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::clock_update"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::command_suggestions"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::commands"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::container_close"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::container_set_content"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::container_set_data"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::container_set_slot"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::cookie_request"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::cooldown"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::custom_chat_completions"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::custom_payload"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::custom_report_details"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::damage_event"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::debug_block_value"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::debug_chunk_value"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::debug_entity_value"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::debug_event"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::debug_sample"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::delete_chat"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::disconnect"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::disguised_chat"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::entity_event"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::entity_position_sync"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::explode"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::forget_level_chunk"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::game_event"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::game_rule_values"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::game_test_highlight_pos"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::global_pos"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::hurt_animation"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::initialize_border"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::keep_alive"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::level_chunk_with_light"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::level_event"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::level_particles"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::light_update"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::login"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::low_disk_space_warning"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::map_item_data"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::merchant_offers"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::mount_screen_open"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::move_entity_pos"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::move_entity_pos_rot"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::move_entity_rot"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::move_minecart_along_track"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::move_vehicle"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::open_book"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::open_screen"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::open_sign_editor"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::ping"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::place_ghost_recipe"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::player_abilities"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::player_chat"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::player_combat_end"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::player_combat_enter"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::player_combat_kill"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::player_info_remove"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::player_info_update"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::player_look_at"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::player_position"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::player_rotation"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::pong_response"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::post_effects"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::projectile_power"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::recipe_book_add"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::recipe_book_remove"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::recipe_book_settings"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::remove_entities"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::remove_mob_effect"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::reset_score"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::resource_pack_pop"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::resource_pack_push"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::respawn"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::rotate_head"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::section_blocks_update"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::select_advancements_tab"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::server_data"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::server_links"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_action_bar_text"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_border_center"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_border_lerp_size"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_border_size"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_border_warning_delay"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_border_warning_distance"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_camera"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_chunk_cache_center"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_chunk_cache_radius"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_cursor_item"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_default_spawn_position"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_display_objective"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_entity_data"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_entity_link"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_entity_motion"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_equipment"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_experience"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_health"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_held_slot"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_objective"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_passengers"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_player_inventory"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_player_team"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_score"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_simulation_distance"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_subtitle_text"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_time"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_title_text"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::set_titles_animation"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::show_dialog"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::sound"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::sound_entity"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::spawn_info"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::start_configuration"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::stop_sound"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::store_cookie"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::swing_animation"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::system_chat"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::tab_list"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::tag_query"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::take_item_entity"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::teleport_entity"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::test_instance_block_status"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::ticking_state"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::ticking_step"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::transfer"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::update_advancements"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::update_attributes"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::update_mob_effect"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::update_recipes"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::update_tags"},
+    schema_source_entry{"schema/protocol/777/play_clientbound.rsc", "refrain::protocol::v777::play::clientbound::waypoint"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::accept_teleportation"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::attack"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::block_entity_tag_query"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::bundle_item_selected"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::change_difficulty"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::change_game_mode"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::chat"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::chat_ack"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::chat_command"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::chat_command_signed"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::chat_session_update"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::chunk_batch_received"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::client_command"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::client_information"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::client_tick_end"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::command_suggestion"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::configuration_acknowledged"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::container_button_click"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::container_click"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::container_close"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::container_slot_state_changed"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::cookie_response"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::custom_click_action"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::custom_payload"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::debug_subscription_request"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::edit_book"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::entity_tag_query"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::interact"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::jigsaw_generate"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::keep_alive"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::lock_difficulty"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::move_player_pos"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::move_player_pos_rot"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::move_player_rot"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::move_player_status_only"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::move_vehicle"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::paddle_boat"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::pick_item_from_block"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::pick_item_from_entity"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::ping_request"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::place_recipe"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::player_abilities"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::player_action"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::player_command"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::player_input"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::player_loaded"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::pong"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::punch"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::recipe_book_change_settings"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::recipe_book_seen_recipe"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::rename_item"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::resource_pack"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::seen_advancements"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::select_trade"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::set_beacon"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::set_carried_item"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::set_command_block"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::set_command_minecart"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::set_creative_mode_slot"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::set_game_rule"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::set_jigsaw_block"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::set_structure_block"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::set_test_block"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::sign_update"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::spectator_action"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::teleport_to_entity"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::test_instance_block_action"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::use_item"},
+    schema_source_entry{"schema/protocol/777/play_serverbound.rsc", "refrain::protocol::v777::play::serverbound::use_item_on"},
+    schema_source_entry{"schema/protocol/777/status_clientbound.rsc", "refrain::protocol::v777::status::clientbound::pong_response"},
+    schema_source_entry{"schema/protocol/777/status_clientbound.rsc", "refrain::protocol::v777::status::clientbound::status_response"},
+    schema_source_entry{"schema/protocol/777/status_serverbound.rsc", "refrain::protocol::v777::status::serverbound::ping_request"},
+    schema_source_entry{"schema/protocol/777/status_serverbound.rsc", "refrain::protocol::v777::status::serverbound::status_request"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_added"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_advancement_holder"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_argument_signatures"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_at_entity_payload"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_attribute_snapshot"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_block_entities_data"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_body"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_book_settings"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_bound"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_chat_type"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_chat_type_decoration"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_chunk_biome_data"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_clientbound_level_chunk_packet_data"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_common_player_spawn_info"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_data"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_data_3"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_entries_entry"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_entry"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_entry_2"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_entry_3"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_entry_4"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_explosion_particle_info"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_get_values"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_global_pos"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_lerp_steps"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_light_data"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_map_decoration"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_message_signature"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_network_payload"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_optional_payload"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_packed"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_packed_registry_entry"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_position_and_rotation"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_position_move_rotation"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_recipe_display_id"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_sound_event"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_swing_animation"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_type_settings"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_untrusted_entry"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_update"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_vec3"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_vec3i"},
+    schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_weighted_entry"},
+    schema_source_entry{"schema/server/submods.rsc", "refrain::server::submods::broadcast_config"},
+    schema_source_entry{"schema/server/submods.rsc", "refrain::server::submods::chunks_config"},
+    schema_source_entry{"schema/server/submods.rsc", "refrain::server::submods::commands_config"},
+    schema_source_entry{"schema/server/submods.rsc", "refrain::server::submods::console_config"},
+    schema_source_entry{"schema/server/submods.rsc", "refrain::server::submods::session_config"},
+    schema_source_entry{"schema/server/submods.rsc", "refrain::server::submods::status_config"},
+    schema_source_entry{"schema/server/submods.rsc", "refrain::server::submods::tab_config"},
+    schema_source_entry{"schema/storage/chunk.rsc", "refrain::storage::block_pos"},
+    schema_source_entry{"schema/storage/chunk.rsc", "refrain::storage::chunk"},
+    schema_source_entry{"schema/storage/chunk.rsc", "refrain::storage::chunk_status"},
+    schema_source_entry{"schema/storage/chunk.rsc", "refrain::storage::entity_record"},
+    schema_source_entry{"schema/storage/chunk.rsc", "refrain::storage::heightmap_record"},
+    schema_source_entry{"schema/storage/chunk.rsc", "refrain::storage::light_section"},
+    schema_source_entry{"schema/storage/chunk.rsc", "refrain::storage::palette_entry"},
+    schema_source_entry{"schema/storage/chunk.rsc", "refrain::storage::saved_tick"},
+    schema_source_entry{"schema/storage/chunk.rsc", "refrain::storage::section_kind"},
+    schema_source_entry{"schema/storage/chunk.rsc", "refrain::storage::section_record"},
 };
 
 inline constexpr std::array<event_entry, 13> events{
@@ -861,30 +3134,30 @@ inline constexpr std::array<event_entry, 13> events{
 }
 
 inline constexpr std::array<contract_entry, 21> contracts{
-    contract_entry{"refrain:host.core", 1, 1, 0, "3deb6f0cc8737609", 14},
-    contract_entry{"refrain:host.kernel", 1, 1, 0, "3deb6f0cc8737609", 8},
-    contract_entry{"refrain:host.metadata", 1, 0, 0, "3deb6f0cc8737609", 8},
-    contract_entry{"refrain:host.platform", 1, 0, 0, "3deb6f0cc8737609", 12},
-    contract_entry{"refrain:data.packs", 1, 0, 0, "3deb6f0cc8737609", 4},
-    contract_entry{"refrain:mod.loader", 1, 2, 0, "3deb6f0cc8737609", 5},
-    contract_entry{"refrain:net.protocol", 2, 1, 0, "3deb6f0cc8737609", 14},
-    contract_entry{"refrain:net.session", 1, 0, 0, "3deb6f0cc8737609", 6},
-    contract_entry{"refrain:net.translator", 1, 0, 0, "3deb6f0cc8737609", 2},
-    contract_entry{"refrain:permissions", 1, 0, 0, "3deb6f0cc8737609", 5},
-    contract_entry{"refrain:runtime", 2, 1, 0, "3deb6f0cc8737609", 1},
-    contract_entry{"refrain:script.host", 1, 1, 0, "3deb6f0cc8737609", 1},
-    contract_entry{"refrain:session.lifecycle", 1, 0, 0, "3deb6f0cc8737609", 3},
-    contract_entry{"refrain:session.status", 1, 0, 0, "3deb6f0cc8737609", 1},
-    contract_entry{"refrain:session.tab", 1, 0, 0, "3deb6f0cc8737609", 1},
-    contract_entry{"refrain:sim", 1, 1, 0, "3deb6f0cc8737609", 18},
-    contract_entry{"refrain:storage", 1, 0, 0, "3deb6f0cc8737609", 6},
-    contract_entry{"refrain:transport", 1, 0, 0, "3deb6f0cc8737609", 9},
-    contract_entry{"refrain:world", 1, 2, 0, "3deb6f0cc8737609", 12},
-    contract_entry{"refrain:world.migration", 1, 0, 0, "3deb6f0cc8737609", 3},
-    contract_entry{"refrain:worldgen", 1, 0, 0, "3deb6f0cc8737609", 4},
+    contract_entry{"refrain:host.core", 1, 2, 0, "b13ee3fa60548ede", 14, "global", false},
+    contract_entry{"refrain:host.kernel", 1, 2, 0, "b13ee3fa60548ede", 8, "global", false},
+    contract_entry{"refrain:host.metadata", 1, 1, 0, "b13ee3fa60548ede", 8, "global", false},
+    contract_entry{"refrain:host.platform", 1, 1, 0, "b13ee3fa60548ede", 12, "global", false},
+    contract_entry{"refrain:data.packs", 1, 0, 0, "b13ee3fa60548ede", 4, "global", true},
+    contract_entry{"refrain:mod.loader", 1, 3, 0, "b13ee3fa60548ede", 5, "instanced", true},
+    contract_entry{"refrain:net.protocol", 2, 2, 0, "b13ee3fa60548ede", 14, "instanced", true},
+    contract_entry{"refrain:net.session", 1, 0, 0, "b13ee3fa60548ede", 6, "global", true},
+    contract_entry{"refrain:net.translator", 1, 0, 0, "b13ee3fa60548ede", 2, "global", true},
+    contract_entry{"refrain:permissions", 1, 0, 0, "b13ee3fa60548ede", 5, "global", true},
+    contract_entry{"refrain:runtime", 2, 1, 0, "b13ee3fa60548ede", 1, "global", true},
+    contract_entry{"refrain:script.host", 1, 2, 0, "b13ee3fa60548ede", 1, "global", false},
+    contract_entry{"refrain:session.lifecycle", 1, 1, 0, "b13ee3fa60548ede", 3, "instanced", true},
+    contract_entry{"refrain:session.status", 1, 1, 0, "b13ee3fa60548ede", 1, "instanced", true},
+    contract_entry{"refrain:session.tab", 1, 1, 0, "b13ee3fa60548ede", 1, "instanced", true},
+    contract_entry{"refrain:sim", 1, 1, 0, "b13ee3fa60548ede", 18, "global", true},
+    contract_entry{"refrain:storage", 1, 0, 0, "b13ee3fa60548ede", 6, "global", true},
+    contract_entry{"refrain:transport", 1, 1, 0, "b13ee3fa60548ede", 9, "instanced", true},
+    contract_entry{"refrain:world", 1, 3, 0, "b13ee3fa60548ede", 12, "per_world", true},
+    contract_entry{"refrain:world.migration", 1, 0, 0, "b13ee3fa60548ede", 3, "global", true},
+    contract_entry{"refrain:worldgen", 1, 0, 0, "b13ee3fa60548ede", 4, "global", true},
 };
 
-inline constexpr std::string_view schema_hash = "3deb6f0cc8737609";
+inline constexpr std::string_view schema_hash = "b13ee3fa60548ede";
 
 } // namespace refrain::metadata
 

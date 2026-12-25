@@ -144,6 +144,10 @@ struct mods_lock_options {
     /// Lock path; empty means `<gamepack directory>/mods.lock`.
     std::string lock{};
     std::string side{"server"};
+    /// Configuration directory searched for the ordered overlay layers
+    /// `mods.distribution.toml`, `mods.server.toml`, `mods.world.toml` and
+    /// `mods.user.toml`, matching the server's overlay resolution.
+    std::string config_dir{"config"};
     /// `[providers]` keys the host cannot start without (`--require`); the
     /// same list `refrain-server --require` passes to resolution.
     std::vector<std::string> required_services{};

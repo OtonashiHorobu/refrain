@@ -4,6 +4,8 @@
 
 #include <refrain/mod/host.hpp>
 
+#include <refrain/mod/config_overlay.hpp>
+
 #include <algorithm>
 #include <new>
 
@@ -1310,12 +1312,44 @@ auto host::load_one(const composition &plan, const package_source &package,
                       .state = staging_ ? mod_lifecycle_state::staged
                                         : mod_lifecycle_state::active,
                       .generation = generation,
-                      .provided_slots = current_mod_registered_slots_};
+                      .provided_slots = current_mod_registered_slots_,
+                      .submods = manifest->submods};
 }
 
 host::~host() {
     unload_external_mods();
     remove_materialized_entries();
+    clear_tracked_submod_configs();
+}
+
+void host::track_submod_config(std::string name) {
+    if (std::find(tracked_submod_config_.begin(), tracked_submod_config_.end(),
+                  name) == tracked_submod_config_.end()) {
+        tracked_submod_config_.push_back(std::move(name));
+    }
+}
+
+void host::clear_submod_config(std::string_view name) {
+    if (config_ != nullptr) {
+        static_cast<void>(config_->clear_document(name));
+    }
+    std::erase_if(tracked_submod_config_,
+                  [name](const auto &entry) { return entry == name; });
+}
+
+void host::clear_tracked_submod_configs() noexcept {
+    try {
+        for (const auto &name : tracked_submod_config_) {
+            if (config_ != nullptr) {
+                static_cast<void>(config_->clear_document(name));
+            }
+        }
+        tracked_submod_config_.clear();
+    } catch (...) {
+        // Shutdown-only cleanup must not terminate the host; record the
+        // failure with the bounded unload exception counter.
+        g_unload_exceptions.record();
+    }
 }
 
 void host::unload_external_mods() noexcept {
@@ -3037,6 +3071,9 @@ auto host::composition_digest_text() const -> std::string {
         fmt::format("refrain-mod-composition/1\nepoch {}\ngamepack "
                     "{} {}\n",
                     epoch_, plan_.spec.id, plan_.spec.version)};
+    if (!config_overlay_text_.empty()) {
+        text += config_overlay_text_;
+    }
     for (const auto &declared : plan_.loaders) {
         text += fmt::format("loader {} provider {}\n", declared.id,
                             declared.provider);
@@ -3079,6 +3116,29 @@ auto host::composition_digest_text() const -> std::string {
 auto host::composition_digest() const -> std::string {
     const auto text{composition_digest_text()};
     return data::to_hex(data::blake3(std::as_bytes(std::span{text})));
+}
+
+void host::set_config_overlay(const config_overlay &overlay) {
+    config_overlay_text_ = overlay.canonical_text();
+    config_overlay_ = overlay;
+}
+
+auto host::apply_config_overlay(const config_overlay &overlay,
+                                std::string_view expected_digest) -> status {
+    const auto digest{overlay.digest()};
+    if (!expected_digest.empty()) {
+        if (auto checked{verify_composition_digest(expected_digest, digest)};
+            !checked) {
+            return checked;
+        }
+    }
+    set_config_overlay(overlay);
+    return status_ok();
+}
+
+void host::clear_config_overlay() noexcept {
+    config_overlay_text_.clear();
+    config_overlay_.reset();
 }
 
 namespace {

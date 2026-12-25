@@ -59,6 +59,39 @@ A `sealed` service is a process-owned host runtime API: the host bootstrap
 registers its only provider, and a gamepack or mod cannot select or replace it
 (for example `refrain:host.core`).
 
+A service block may also declare its binding scope and isolation flag:
+
+```ridl
+service world : 1.3.0 {
+    side = server;
+    thread = sim;
+    scope = per_world;
+    provides = [ "refrain:world" ];
+    requires = [ "refrain:core>=1.0.0" ];
+    capabilities = [ "block-access" ];
+}
+```
+
+`scope` is `global` (the default), `instanced`, `per_world` or `per_session`.
+`global` and `instanced` bindings resolve on the server scope and are inherited
+by every child scope; a `per_world` binding lives only in a world scope and a
+`per_session` binding only in a session scope. The resolver rejects a scoped
+binding, resolution or isolation outside its scope with `permission_denied`
+before any registry lookup. `isolatable = false` marks a service that a scope
+may never isolate with `isolate()` (the host-owned runtime APIs); the default
+is `true`. The generator emits both attributes into the C ABI (`_SCOPE`,
+`_ISOLATABLE`), the C++ contract metadata and the `contracts` table in
+`sdk/generated/cpp/refrain/metadata.hpp`, which the composition scope reads as
+its contract catalog.
+
+The generator also emits `metadata::schema_sources`, mapping each
+repository-relative schema resource path (`schema/...` or `idl/...`) to the
+generated types declared in that file. A manifest submod `config` reference is
+a generated type id, a schema resource path that declares exactly one type, or
+`path#<type-id>` selecting one declaration of a multi-type schema file. The
+built-in server submods declare their configuration schemas in
+`schema/server/submods.rsc`, one table type per submod.
+
 ```ridl
 service world : 1.0.0 {
     side = server;
@@ -373,26 +406,26 @@ version produced.
 | Contract | Version | Composition |
 |---|---|---|
 | `refrain:data.packs` | 1.0.0 | exclusive |
-| `refrain:mod.loader` | 1.2.0 | instanced |
-| `refrain:script.host` | 1.1.0 | sealed |
-| `refrain:net.protocol` | 2.1.0 | instanced |
+| `refrain:mod.loader` | 1.3.0 | instanced |
+| `refrain:script.host` | 1.2.0 | sealed |
+| `refrain:net.protocol` | 2.2.0 | instanced |
 | `refrain:net.session` | 1.0.0 | exclusive |
 | `refrain:net.translator` | 1.0.0 | exclusive |
 | `refrain:permissions` | 1.0.0 | chain |
 | `refrain:runtime` | 2.1.0 | exclusive |
-| `refrain:session.lifecycle` | 1.0.0 | instanced |
-| `refrain:session.status` | 1.0.0 | instanced |
-| `refrain:session.tab` | 1.0.0 | instanced |
+| `refrain:session.lifecycle` | 1.1.0 | instanced |
+| `refrain:session.status` | 1.1.0 | instanced |
+| `refrain:session.tab` | 1.1.0 | instanced |
 | `refrain:sim` | 1.1.0 | exclusive |
 | `refrain:storage` | 1.0.0 | exclusive |
-| `refrain:transport` | 1.0.0 | instanced |
+| `refrain:transport` | 1.1.0 | instanced |
 | `refrain:worldgen` | 1.0.0 | exclusive |
 | `refrain:world.migration` | 1.0.0 | exclusive |
-| `refrain:world` | 1.2.0 | exclusive |
-| `refrain:host.core` | 1.1.0 | sealed |
-| `refrain:host.kernel` | 1.1.0 | sealed |
-| `refrain:host.metadata` | 1.0.0 | sealed |
-| `refrain:host.platform` | 1.0.0 | sealed |
+| `refrain:world` | 1.3.0 | exclusive |
+| `refrain:host.core` | 1.2.0 | sealed |
+| `refrain:host.kernel` | 1.2.0 | sealed |
+| `refrain:host.metadata` | 1.1.0 | sealed |
+| `refrain:host.platform` | 1.1.0 | sealed |
 
 The shared primitives module `refrain:core` is at 1.0.0; it declares no
 service, so it has no composition mode.

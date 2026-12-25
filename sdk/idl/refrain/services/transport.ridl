@@ -69,10 +69,11 @@ struct transport_event {
     string error;
 }
 
-service transport : 1.0.0 {
+service transport : 1.1.0 {
     side = server;
     thread = worker;
     composition = instanced;
+    scope = instanced;
     provides = [ "refrain:transport" ];
     requires = [ "refrain:core>=1.0.0" ];
     capabilities = [ "stream", "message", "reliable" ];

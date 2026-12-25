@@ -17,6 +17,10 @@
 #include <string_view>
 #include <vector>
 
+namespace refrain::app {
+class scoped_composition;
+} // namespace refrain::app
+
 namespace montage {
 
 /// Lifecycle state of one activation. Pending waits for required services;
@@ -123,6 +127,9 @@ class activation {
     void quarantine(std::string_view reason);
 
   private:
+    friend class activation_manager;
+    [[nodiscard]] auto stop(bool require_affinity) -> disposal_report;
+
     submod_descriptor descriptor_;
     scope &owner_;
     std::size_t declaration_index_{0};
@@ -182,6 +189,10 @@ class activation_manager {
     /// id returns a `not_found` report.
     [[nodiscard]] auto stop(std::string_view id) -> disposal_report;
 
+    /// Stop every registered activation in reverse topological order on the
+    /// owner thread. Returns the aggregated disposal report.
+    [[nodiscard]] auto stop_all() -> disposal_report;
+
     /// Deterministic topological order of all registered activations.
     [[nodiscard]] auto order() const -> std::vector<std::string>;
 
@@ -207,6 +218,11 @@ class activation_manager {
     [[nodiscard]] auto order_snapshot() const -> std::string;
 
   private:
+    friend class refrain::app::scoped_composition;
+    /// Destruction-only stop that clears the affinity gate; the caller owns
+    /// the scope exclusively.
+    [[nodiscard]] auto stop_all(bool require_affinity) -> disposal_report;
+
     [[nodiscard]] auto topological_order() const
         -> refrain::result<std::vector<std::size_t>>;
     [[nodiscard]] auto affected_by_epoch() const

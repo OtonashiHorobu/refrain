@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -28,7 +29,144 @@ namespace refrain::core::jobs {
 class executor;
 } // namespace refrain::core::jobs
 
+namespace refrain::app {
+class scoped_composition;
+class composition_scope;
+} // namespace refrain::app
+
 namespace montage {
+
+class activation;
+class activation_manager;
+class scope;
+
+namespace detail {
+
+/// Synchronized link from a child scope to its parent. The mutex is held for
+/// the full duration of a parent traversal, so destruction or detachment waits
+/// for readers before the parent scope is torn down.
+struct parent_link {
+    explicit parent_link(const scope *owner) noexcept : target{owner} {}
+
+    void detach() noexcept {
+        const std::lock_guard lock{mutex};
+        target = nullptr;
+    }
+
+    // Recursive so nested traversals while a guard is held do not self-lock.
+    std::recursive_mutex mutex{};
+    const scope *target{nullptr};
+};
+
+} // namespace detail
+
+/// RAII handle that pins a parent scope while it is inspected. A guard created
+/// after detachment returns null instead of a stale pointer.
+class parent_guard {
+  public:
+    parent_guard() = default;
+    parent_guard(const parent_guard &) = delete;
+    auto operator=(const parent_guard &) -> parent_guard & = delete;
+    parent_guard(parent_guard &&other) noexcept
+        : link_{std::move(other.link_)}, lock_{std::move(other.lock_)},
+          parent_{other.parent_} {
+        other.parent_ = nullptr;
+    }
+    auto operator=(parent_guard &&other) noexcept -> parent_guard & {
+        if (this != &other) {
+            // Unlock before dropping the link: the old lock belongs to the
+            // mutex owned by the old link.
+            lock_ = std::unique_lock<std::recursive_mutex>{};
+            link_ = std::move(other.link_);
+            lock_ = std::move(other.lock_);
+            parent_ = other.parent_;
+            other.parent_ = nullptr;
+        }
+        return *this;
+    }
+    ~parent_guard() = default;
+
+    [[nodiscard]] auto get() const noexcept -> const scope * { return parent_; }
+    [[nodiscard]] explicit operator bool() const noexcept {
+        return parent_ != nullptr;
+    }
+
+  private:
+    friend class scope;
+
+    explicit parent_guard(std::shared_ptr<detail::parent_link> link)
+        : link_{std::move(link)} {
+        if (link_ != nullptr) {
+            lock_ = std::unique_lock<std::recursive_mutex>{link_->mutex};
+            parent_ = link_->target;
+        }
+    }
+
+    std::shared_ptr<detail::parent_link> link_{};
+    std::unique_lock<std::recursive_mutex> lock_{};
+    const scope *parent_{nullptr};
+};
+
+/// Where a contract's bindings may be installed. `global` and `instanced`
+/// bindings are resolved on the server scope or inherited by any child scope;
+/// `per_world` bindings live only in a world scope and `per_session` bindings
+/// only in a session scope. A scope inherits its parent's domain, so an
+/// isolated or otherwise derived child of a world scope is still a world
+/// scope, while server-scope siblings never see a world's bindings.
+enum class contract_scope : std::uint8_t {
+    global,
+    instanced,
+    per_world,
+    per_session,
+};
+
+[[nodiscard]] auto to_string(contract_scope value) noexcept -> std::string_view;
+[[nodiscard]] auto parse_contract_scope(std::string_view text)
+    -> refrain::result<contract_scope>;
+
+/// Resolved contract metadata used by the scope resolver.
+struct contract_policy {
+    contract_scope kind{contract_scope::global};
+    bool isolatable{true};
+};
+
+/// One contract metadata row: service id plus its binding policy.
+struct contract_rule {
+    std::string service{};
+    contract_scope kind{contract_scope::global};
+    bool isolatable{true};
+};
+
+/// Deterministic lookup table from service id to binding policy. A scope
+/// given no catalog treats every service as `global` and isolatable, which
+/// keeps the kernel usable without generated contract metadata.
+class contract_catalog {
+  public:
+    contract_catalog() = default;
+    explicit contract_catalog(std::span<const contract_rule> rules);
+
+    /// Insert or replace one rule. Rules stay sorted by service id.
+    void add(contract_rule rule);
+
+    [[nodiscard]] auto policy(std::string_view service) const noexcept
+        -> contract_policy;
+    [[nodiscard]] auto size() const noexcept -> std::size_t {
+        return rules_.size();
+    }
+
+  private:
+    std::vector<contract_rule> rules_{};
+};
+
+/// Domain of a scope in the composition tree. The root is the server scope;
+/// world and session scopes are its direct children.
+enum class scope_domain : std::uint8_t {
+    server,
+    world,
+    session,
+};
+
+[[nodiscard]] auto to_string(scope_domain value) noexcept -> std::string_view;
 
 /// Thread and determinism domain a scope is bound to. Registration, activation,
 /// epoch commit and dispatch happen on the owner thread; the affinity thread is
@@ -162,8 +300,15 @@ class scope {
   public:
     /// Construct a root scope over `registry`. `registry` must outlive the
     /// scope; it is the existing binary boundary and is never modified here.
+    /// `contracts`, when present, supplies the per-service binding scope and
+    /// isolatable flag; it must outlive the scope and all of its children.
     explicit scope(const refrain::kernel::service_registry &registry,
-                   affinity aff = affinity::current());
+                   affinity aff = affinity::current(),
+                   const contract_catalog *contracts = nullptr);
+    /// Construct a root scope that shares ownership of `contracts` with its
+    /// children, so a retained child handle keeps the catalog alive.
+    scope(const refrain::kernel::service_registry &registry, affinity aff,
+          std::shared_ptr<const contract_catalog> contracts);
     ~scope();
 
     scope(const scope &) = delete;
@@ -174,12 +319,12 @@ class scope {
     [[nodiscard]] auto name() const noexcept -> std::string_view {
         return name_;
     }
-    [[nodiscard]] auto parent() const noexcept -> const scope * {
-        return parent_;
-    }
-    [[nodiscard]] auto root() const noexcept -> const scope &;
+    [[nodiscard]] auto parent() const -> parent_guard;
+    /// Pin the root of this scope's tree while it is inspected. Returns an
+    /// empty guard if the tree has already been detached.
+    [[nodiscard]] auto root() const -> parent_guard;
     [[nodiscard]] auto children() const noexcept
-        -> std::span<const std::unique_ptr<scope>> {
+        -> std::span<const std::shared_ptr<scope>> {
         return children_;
     }
     [[nodiscard]] auto affinity() const noexcept -> montage::affinity {
@@ -188,6 +333,18 @@ class scope {
     [[nodiscard]] auto registry() const noexcept
         -> const refrain::kernel::service_registry & {
         return registry_;
+    }
+    [[nodiscard]] auto domain() const noexcept -> scope_domain {
+        return domain_;
+    }
+    [[nodiscard]] auto contracts() const noexcept -> const contract_catalog * {
+        return contracts_;
+    }
+    [[nodiscard]] auto
+    contract_policy_for(std::string_view service) const noexcept
+        -> contract_policy {
+        return contracts_ != nullptr ? contracts_->policy(service)
+                                     : contract_policy{};
     }
 
     /// Check that the caller is on the scope's affinity thread and in its
@@ -199,7 +356,29 @@ class scope {
     [[nodiscard]] auto
     child(std::string_view name,
           std::optional<montage::affinity> override_affinity = std::nullopt)
-        -> refrain::result<scope *>;
+        -> refrain::result<std::shared_ptr<scope>>;
+
+    /// Derive a world scope (a direct child of the server scope). The new
+    /// scope inherits the parent's bindings and determinism domain; its
+    /// affinity thread defaults to its parent's and may name another thread
+    /// in the same domain, so a per-world tick thread can own the scope
+    /// without changing the composition threading model.
+    [[nodiscard]] auto
+    world(std::string_view name,
+          std::optional<montage::affinity> override_affinity = std::nullopt)
+        -> refrain::result<std::shared_ptr<scope>>;
+
+    /// Derive a session scope (a direct child of the server scope), with the
+    /// same inheritance and affinity rules as `world()`.
+    [[nodiscard]] auto
+    session(std::string_view name,
+            std::optional<montage::affinity> override_affinity = std::nullopt)
+        -> refrain::result<std::shared_ptr<scope>>;
+
+    /// Find a direct child by name; returns the first declaration with that
+    /// name, or null when none exists.
+    [[nodiscard]] auto find_child(std::string_view name) const
+        -> std::shared_ptr<scope>;
 
     /// Derive a child scope that never falls back to the parent for `service`.
     /// The child can bind its own slot for that key; while unbound, resolution
@@ -207,7 +386,7 @@ class scope {
     [[nodiscard]] auto
     isolate(std::string_view service,
             std::optional<montage::affinity> override_affinity = std::nullopt)
-        -> refrain::result<scope *>;
+        -> refrain::result<std::shared_ptr<scope>>;
 
     [[nodiscard]] auto is_isolated(std::string_view service) const -> bool;
 
@@ -369,6 +548,7 @@ class scope {
     /// Unwind exactly the listed effect ids in reverse registration order.
     [[nodiscard]] auto unwind_ids(std::span<const std::uint64_t> ids)
         -> disposal_report;
+    /// Unwind every active effect LIFO on the affinity thread.
     [[nodiscard]] auto unwind_all() -> disposal_report;
 
     [[nodiscard]] auto unwind_report() const noexcept
@@ -402,13 +582,30 @@ class scope {
   private:
     friend class registration;
     friend class effect_frame;
+    friend class activation;
+    friend class activation_manager;
+    friend class refrain::app::scoped_composition;
+    friend class refrain::app::composition_scope;
+
+    /// Destruction-only unwinding: the caller owns the scope exclusively.
+    [[nodiscard]] auto unwind_ids(std::span<const std::uint64_t> ids,
+                                  bool require_affinity) -> disposal_report;
+    [[nodiscard]] auto unwind_all(bool require_affinity) -> disposal_report;
+    /// Remove a freshly created child without unwinding it. Used to roll back
+    /// a failed scope construction; the caller must be on this scope's
+    /// affinity thread and the child must have no active effects.
+    [[nodiscard]] auto discard_child(std::string_view name)
+        -> refrain::result<std::shared_ptr<scope>>;
+    /// Detach one exact child without unwinding it and clear its parent.
+    [[nodiscard]] auto detach_child(const scope *target)
+        -> refrain::result<std::shared_ptr<scope>>;
 
     [[nodiscard]] auto release_effect(std::uint64_t id) -> refrain::status;
     [[nodiscard]] auto release_effect_if_active(std::uint64_t id)
         -> refrain::status;
     [[nodiscard]] auto unwind_matching(
-        const std::function<auto(const effect_entry &)->bool> &match)
-        -> disposal_report;
+        const std::function<auto(const effect_entry &)->bool> &match,
+        bool require_affinity) -> disposal_report;
     [[nodiscard]] auto dispatch_matching(registration_kind kind,
                                          std::string_view key,
                                          dispatch_payload payload)
@@ -423,7 +620,15 @@ class scope {
                    command_handler command = {}) -> registration;
     [[nodiscard]] auto find_binding(std::string_view service,
                                     std::string_view instance) const
-        -> const service_binding *;
+        -> std::optional<service_binding>;
+    [[nodiscard]] auto
+    create_child(std::string_view name, scope_domain domain,
+                 std::optional<montage::affinity> override_affinity)
+        -> refrain::result<std::shared_ptr<scope>>;
+    [[nodiscard]] auto
+    validate_contract_placement(std::string_view service,
+                                std::string_view action) const
+        -> refrain::status;
     [[nodiscard]] auto
     validate_binding(const service_binding &binding, std::string_view range,
                      refrain::contracts::composition_kind mode) const
@@ -432,12 +637,22 @@ class scope {
         -> std::string_view;
 
     std::string name_{};
-    const scope *parent_{nullptr};
     montage::affinity affinity_{};
     const refrain::kernel::service_registry &registry_;
-    std::vector<std::unique_ptr<scope>> children_{};
+    /// Shared contract catalog when this scope owns it; children inherit the
+    /// shared_ptr so they outlive a destroyed composition root safely.
+    std::shared_ptr<const contract_catalog> owned_catalog_{};
+    const contract_catalog *contracts_{nullptr};
+    scope_domain domain_{scope_domain::server};
+    std::vector<std::shared_ptr<scope>> children_{};
+    /// Guards `children_` when a child scope is destroyed on its own affinity
+    /// thread while its parent scope lives on another thread.
+    mutable std::mutex children_mutex_{};
     std::vector<std::string> isolated_{};
     std::vector<service_binding> bindings_{};
+    /// Guards `bindings_` against a child scope resolving inherited bindings
+    /// on another thread while this scope rebinds or refreshes them.
+    mutable std::mutex bindings_mutex_{};
     std::vector<effect_entry> effects_{};
     disposal_report disposal_report_{};
     std::vector<std::string> disposal_trace_{};
@@ -448,6 +663,11 @@ class scope {
     std::size_t max_listeners_per_dispatch_{
         refrain::core::events::default_max_listeners_per_dispatch};
     std::size_t around_depth_limit_{max_around_depth};
+    /// Pin shared with children; detached in the destructor before any member
+    /// is destroyed.
+    std::shared_ptr<detail::parent_link> self_link_{};
+    mutable std::mutex parent_link_mutex_{};
+    std::shared_ptr<detail::parent_link> parent_link_{};
 };
 
 } // namespace montage

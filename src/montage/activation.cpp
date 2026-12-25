@@ -41,14 +41,27 @@ activation_manager::~activation_manager() {
     // Unwind active activations in reverse topological order before the scope
     // itself is destroyed, so disposers still see resources their callbacks
     // captured outside the scope.
+    (void)stop_all(false);
+}
+
+auto activation_manager::stop_all() -> disposal_report {
+    return stop_all(true);
+}
+
+auto activation_manager::stop_all(bool require_affinity) -> disposal_report {
+    disposal_report report{};
     auto ordered{topological_order()};
     if (!ordered) {
-        (void)root_.unwind_all();
-        return;
+        return root_.unwind_all(require_affinity);
     }
     for (auto it{ordered->rbegin()}; it != ordered->rend(); ++it) {
-        (void)activations_[*it]->stop();
+        auto stopped{activations_[*it]->stop(require_affinity)};
+        report.executed += stopped.executed;
+        report.errors.insert(report.errors.end(),
+                             std::make_move_iterator(stopped.errors.begin()),
+                             std::make_move_iterator(stopped.errors.end()));
     }
+    return report;
 }
 
 auto activation::prepare() -> refrain::status {
@@ -121,14 +134,26 @@ auto activation::apply_impl(std::string_view config) -> refrain::status {
     return refrain::status_ok();
 }
 
-auto activation::stop() -> disposal_report {
+auto activation::stop() -> disposal_report { return stop(true); }
+
+auto activation::stop(bool require_affinity) -> disposal_report {
     if (state_ == activation_state::stopped ||
         (state_ == activation_state::quarantined && effect_ids_.empty())) {
         return {};
     }
+    if (require_affinity) {
+        if (auto checked{owner_.check_affinity()}; !checked) {
+            // Off-owner teardown must not clear the effect ids: the owner
+            // thread still owns their disposal and must be able to unwind them
+            // later.
+            disposal_report report{};
+            report.errors.push_back(std::move(checked.error()));
+            return report;
+        }
+    }
     const bool was_quarantined{state_ == activation_state::quarantined};
     set_state(activation_state::stopping);
-    auto report{owner_.unwind_ids(effect_ids_)};
+    auto report{owner_.unwind_ids(effect_ids_, require_affinity)};
     effect_ids_.clear();
     if (was_quarantined) {
         // A quarantined activation stays quarantined even after its remaining

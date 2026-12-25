@@ -1928,6 +1928,8 @@ class analyzer {
                                             "worker", "io",  "net"};
         static constexpr std::array compositions{"exclusive", "instanced",
                                                  "chain", "registry", "sealed"};
+        static constexpr std::array scopes{"global", "instanced", "per_world",
+                                           "per_session"};
         if (std::ranges::find(sides, decl.service.side) == sides.end()) {
             error(decl.location,
                   std::format("invalid service side '{}'", decl.service.side));
@@ -1943,6 +1945,12 @@ class analyzer {
                               "'exclusive', 'instanced', 'chain', 'registry' "
                               "or 'sealed')",
                               decl.service.composition));
+        }
+        if (std::ranges::find(scopes, decl.service.scope) == scopes.end()) {
+            error(decl.location,
+                  std::format("invalid service scope '{}' (expected 'global', "
+                              "'instanced', 'per_world' or 'per_session')",
+                              decl.service.scope));
         }
         if (decl.service.provides.empty()) {
             error(decl.location,

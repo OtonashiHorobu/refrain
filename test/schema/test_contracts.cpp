@@ -47,12 +47,11 @@ static_assert(std::string_view{refrain::services::worldgen::service_id} ==
               "refrain:worldgen");
 
 // `refrain:world` v1.2.0 appended the storage compression settings after the
-// boot projection slot, so the generated table grows by three pointers and
-// carries the policy layout.
+// boot projection slot; v1.3.0 adds the binding scope metadata.
 namespace world_service = refrain::services::world;
 static_assert(world_service::abi_major == 1);
-static_assert(world_service::abi_minor == 2);
-static_assert(REFRAIN_SERVICES_WORLD_ABI_MINOR == 2);
+static_assert(world_service::abi_minor == 3);
+static_assert(REFRAIN_SERVICES_WORLD_ABI_MINOR == 3);
 static_assert(std::string_view{world_service::service_id} == "refrain:world");
 static_assert(sizeof(world_service::level_info) == 72);
 static_assert(alignof(world_service::level_info) == 8);
@@ -437,7 +436,7 @@ static_assert(std::string_view{refrain::services::net_translator::service_id} ==
 // path. The fake provider exercises registration, success, missing extension,
 // version mismatch and malformed/undersized vtable handling.
 
-static_assert(refrain::services::net_protocol::abi_minor == 1);
+static_assert(refrain::services::net_protocol::abi_minor == 2);
 static_assert(std::string_view{
                   refrain::services::net_protocol::tab_codec::extension_id} ==
               "refrain:net.protocol/tab_codec");

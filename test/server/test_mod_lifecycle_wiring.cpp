@@ -9,6 +9,8 @@
 // a clean fake loader, a temporary content store and a one-column flat world)
 // so the assertions are about the wiring, not about a gamepack.
 
+#include <refrain/app/composition.hpp>
+#include <refrain/app/composition_scope.hpp>
 #include <refrain/app/host_context.hpp>
 #include <refrain/app/mod_lifecycle.hpp>
 #include <refrain/contracts/abi.hpp>
@@ -192,6 +194,9 @@ struct clean_loader_state {
     int unload_calls{0};
     std::uint64_t next_handle{1};
     std::vector<std::unique_ptr<int>> selves{};
+    std::optional<std::int64_t> load_alpha_config{};
+    std::optional<std::int64_t> load_beta_config{};
+    bool fail_load{false};
 
     [[nodiscard]] auto register_guest() -> bool {
         auto self{std::make_unique<int>(0)};
@@ -233,6 +238,24 @@ auto clean_load(void *self,
     if (request == nullptr || state.owner == nullptr) {
         return static_cast<refrain_status>(
             REFRAIN_SERVICES_MOD_LOADER_MOD_LOADER_ERROR_INVALID_ARGUMENT);
+    }
+    if (const auto *store{state.owner->config()}; store != nullptr) {
+        const auto ns{fmt::format(
+            "mod/{}/submod/alpha",
+            refrain::contracts::as_string_view(request->manifest.mod_id))};
+        if (const auto view{store->module(ns)}; view && view->contains("x")) {
+            state.load_alpha_config = view->get_int64("x", 0);
+        }
+        const auto beta{fmt::format(
+            "mod/{}/submod/beta",
+            refrain::contracts::as_string_view(request->manifest.mod_id))};
+        if (const auto view{store->module(beta)}; view && view->contains("x")) {
+            state.load_beta_config = view->get_int64("x", 0);
+        }
+    }
+    if (state.fail_load) {
+        return static_cast<refrain_status>(
+            REFRAIN_SERVICES_MOD_LOADER_MOD_LOADER_ERROR_INTERNAL);
     }
     if (request->manifest.activate_code == 0) {
         return REFRAIN_STATUS_OK;
@@ -334,7 +357,7 @@ struct wired_host {
     };
     if (!fixture.host
              .register_sealed_provider("refrain:host.core", host_core_api,
-                                       "1.1.0")
+                                       "1.2.0")
              .has_value()) {
         expect(false) << "sealed host core registration failed";
         return false;
@@ -500,6 +523,486 @@ struct observations {
 } // namespace
 
 const suite mod_lifecycle_wiring_tests = [] {
+    "mod lifecycle wiring/overlay-disabled external mod is not activated"_test =
+        [] {
+            scratch_directory scratch{};
+            auto archive{pack_mod(scratch, "leaf",
+                                  manifest_text(leaf_id, "refrain:leaf"))};
+            expect(archive.has_value());
+            if (!archive) {
+                return;
+            }
+            auto store_root{install_archive(scratch, *archive, "store")};
+            expect(store_root.has_value());
+            if (!store_root) {
+                return;
+            }
+            auto spec{parse_spec(fmt::format("[gamepack]\n"
+                                             "id = \"refrain.test.wire\"\n"
+                                             "version = \"1.0.0\"\n"
+                                             "side = \"server\"\n"
+                                             "abi = \"1\"\n"
+                                             "auto_scan = false\n"
+                                             "\n[mods]\n"
+                                             "list = [\"{}@1.0.0\"]\n",
+                                             leaf_id))};
+            expect(static_cast<bool>(spec));
+            if (!spec) {
+                return;
+            }
+            const auto config_dir{scratch.path() / "overlay-config"};
+            expect(write_text(config_dir / "mods.user.toml",
+                              "[submods.\"refrain.test.wire.leaf\"]\n"
+                              "enabled = false\n"));
+            const std::vector<std::string> roots{*store_root};
+            refrain::app::server_mods_options options{};
+            options.installed_stores = roots;
+            options.config_dir = config_dir.string();
+            auto plan{refrain::app::resolve_server_mods(*spec, options)};
+            expect(static_cast<bool>(plan))
+                << (plan ? std::string{"resolved"} : plan.error().message);
+            if (!plan) {
+                return;
+            }
+            expect(plan->overlay.has_value());
+            expect(!plan->overlay_digest.empty());
+
+            wired_host fixture{};
+            if (!register_clean_loader(fixture.host, fixture.loader)) {
+                expect(false) << "clean loader registration failed";
+                return;
+            }
+            const mod::provider_api host_core_api{
+                .vtable = &refrain::host::core_vtable(),
+                .self = &fixture.context,
+                .abi_major = REFRAIN_HOST_CORE_ABI_MAJOR,
+            };
+            expect(fixture.host
+                       .register_sealed_provider("refrain:host.core",
+                                                 host_core_api, "1.2.0")
+                       .has_value());
+            auto activated{refrain::app::activate_server_mods(
+                fixture.host, *plan, std::span<const std::byte>{})};
+            expect(static_cast<bool>(activated))
+                << (activated ? std::string{"activated"}
+                              : activated.error().message);
+            expect(fixture.host.mods().empty());
+            expect(fixture.host.find(leaf_id) == nullptr);
+            expect(!fixture.host.services().query("refrain:leaf").has_value());
+
+            // Without the overlay layer the same composition loads the mod.
+            refrain::app::server_mods_options plain_options{};
+            plain_options.installed_stores = roots;
+            plain_options.config_dir = {};
+            auto plain_plan{
+                refrain::app::resolve_server_mods(*spec, plain_options)};
+            expect(static_cast<bool>(plain_plan));
+            if (!plain_plan) {
+                return;
+            }
+            expect(!plain_plan->overlay.has_value());
+            wired_host plain_fixture{};
+            if (!register_clean_loader(plain_fixture.host,
+                                       plain_fixture.loader)) {
+                return;
+            }
+            const mod::provider_api plain_core_api{
+                .vtable = &refrain::host::core_vtable(),
+                .self = &plain_fixture.context,
+                .abi_major = REFRAIN_HOST_CORE_ABI_MAJOR,
+            };
+            expect(plain_fixture.host
+                       .register_sealed_provider("refrain:host.core",
+                                                 plain_core_api, "1.2.0")
+                       .has_value());
+            expect(refrain::app::activate_server_mods(
+                       plain_fixture.host, *plain_plan,
+                       std::span<const std::byte>{})
+                       .has_value());
+            expect(plain_fixture.host.find(leaf_id) != nullptr);
+        };
+
+    "mod lifecycle wiring/external mod with all manifest submods disabled "
+    "is not activated"_test = [] {
+        scratch_directory scratch{};
+        const std::string manifest{fmt::format("[mod]\n"
+                                               "id = \"{}\"\n"
+                                               "version = \"1.0.0\"\n"
+                                               "abi = \"1\"\n"
+                                               "side = \"server\"\n"
+                                               "\n[provides]\n"
+                                               "services = [\"refrain:leaf\"]\n"
+                                               "\n[entry]\n"
+                                               "loader = \"{}\"\n"
+                                               "\n[submods.alpha]\n"
+                                               "[submods.beta]\n",
+                                               leaf_id, clean_loader_id)};
+        auto archive{pack_mod(scratch, "leaf-submods", manifest)};
+        expect(archive.has_value());
+        if (!archive) {
+            return;
+        }
+        auto store_root{install_archive(scratch, *archive, "store-submods")};
+        expect(store_root.has_value());
+        if (!store_root) {
+            return;
+        }
+        auto spec{parse_spec(fmt::format("[gamepack]\n"
+                                         "id = \"refrain.test.wire\"\n"
+                                         "version = \"1.0.0\"\n"
+                                         "side = \"server\"\n"
+                                         "abi = \"1\"\n"
+                                         "auto_scan = false\n"
+                                         "\n[mods]\n"
+                                         "list = [\"{}@1.0.0\"]\n",
+                                         leaf_id))};
+        expect(static_cast<bool>(spec));
+        if (!spec) {
+            return;
+        }
+        const auto config_dir{scratch.path() / "overlay-submods-config"};
+        expect(write_text(config_dir / "mods.user.toml",
+                          "[submods.\"refrain.test.wire.leaf:alpha\"]\n"
+                          "enabled = false\n"
+                          "[submods.\"refrain.test.wire.leaf:beta\"]\n"
+                          "enabled = false\n"));
+        const std::vector<std::string> roots{*store_root};
+        refrain::app::server_mods_options options{};
+        options.installed_stores = roots;
+        options.config_dir = config_dir.string();
+        auto plan{refrain::app::resolve_server_mods(*spec, options)};
+        expect(static_cast<bool>(plan))
+            << (plan ? std::string{"resolved"} : plan.error().message);
+        if (!plan) {
+            return;
+        }
+        expect(plan->overlay.has_value());
+        expect(!plan->overlay_digest.empty());
+        expect(plan->load_order.size() == 1U);
+
+        wired_host fixture{};
+        if (!register_clean_loader(fixture.host, fixture.loader)) {
+            expect(false) << "clean loader registration failed";
+            return;
+        }
+        const mod::provider_api host_core_api{
+            .vtable = &refrain::host::core_vtable(),
+            .self = &fixture.context,
+            .abi_major = REFRAIN_HOST_CORE_ABI_MAJOR,
+        };
+        expect(fixture.host
+                   .register_sealed_provider("refrain:host.core", host_core_api,
+                                             "1.2.0")
+                   .has_value());
+        auto activated{refrain::app::activate_server_mods(
+            fixture.host, *plan, std::span<const std::byte>{})};
+        expect(static_cast<bool>(activated))
+            << (activated ? std::string{"activated"}
+                          : activated.error().message);
+        // Every manifest submod is disabled, so the external mod has no
+        // remaining activation: the loader is never invoked and no provider
+        // slot can become active.
+        expect(fixture.loader.load_calls == 0);
+        expect(fixture.host.mods().empty());
+        expect(fixture.host.find(leaf_id) == nullptr);
+        expect(!fixture.host.services().query("refrain:leaf").has_value());
+
+        // Without the overlay layer the same composition loads the mod and
+        // activates its provider slots.
+        refrain::app::server_mods_options plain_options{};
+        plain_options.installed_stores = roots;
+        plain_options.config_dir = {};
+        auto plain_plan{
+            refrain::app::resolve_server_mods(*spec, plain_options)};
+        expect(static_cast<bool>(plain_plan));
+        if (!plain_plan) {
+            return;
+        }
+        expect(!plain_plan->overlay.has_value());
+        wired_host plain_fixture{};
+        if (!register_clean_loader(plain_fixture.host, plain_fixture.loader)) {
+            return;
+        }
+        const mod::provider_api plain_core_api{
+            .vtable = &refrain::host::core_vtable(),
+            .self = &plain_fixture.context,
+            .abi_major = REFRAIN_HOST_CORE_ABI_MAJOR,
+        };
+        expect(plain_fixture.host
+                   .register_sealed_provider("refrain:host.core",
+                                             plain_core_api, "1.2.0")
+                   .has_value());
+        expect(refrain::app::activate_server_mods(plain_fixture.host,
+                                                  *plain_plan,
+                                                  std::span<const std::byte>{})
+                   .has_value());
+        expect(plain_fixture.loader.load_calls == 1);
+        expect(plain_fixture.host.find(leaf_id) != nullptr);
+    };
+
+    "mod lifecycle wiring/external manifest submod overlay config is "
+    "readable during mod load"_test = [] {
+        scratch_directory scratch{};
+        const std::string manifest{fmt::format("[mod]\n"
+                                               "id = \"{}\"\n"
+                                               "version = \"1.0.0\"\n"
+                                               "abi = \"1\"\n"
+                                               "side = \"server\"\n"
+                                               "\n[provides]\n"
+                                               "services = [\"refrain:leaf\"]\n"
+                                               "\n[entry]\n"
+                                               "loader = \"{}\"\n"
+                                               "\n[submods.alpha]\n"
+                                               "config = "
+                                               "\"refrain::core::block_pos\"\n",
+                                               leaf_id, clean_loader_id)};
+        auto archive{pack_mod(scratch, "leaf-load-config", manifest)};
+        expect(archive.has_value());
+        if (!archive) {
+            return;
+        }
+        auto store_root{
+            install_archive(scratch, *archive, "store-load-config")};
+        expect(store_root.has_value());
+        if (!store_root) {
+            return;
+        }
+        auto spec{parse_spec(fmt::format("[gamepack]\n"
+                                         "id = \"refrain.test.wire\"\n"
+                                         "version = \"1.0.0\"\n"
+                                         "side = \"server\"\n"
+                                         "abi = \"1\"\n"
+                                         "auto_scan = false\n"
+                                         "\n[mods]\n"
+                                         "list = [\"{}@1.0.0\"]\n",
+                                         leaf_id))};
+        expect(static_cast<bool>(spec));
+        if (!spec) {
+            return;
+        }
+        const auto config_dir{scratch.path() / "load-config-overlay"};
+        expect(write_text(config_dir / "mods.user.toml",
+                          "[submods.\"refrain.test.wire.leaf:alpha\"]\n"
+                          "[submods.\"refrain.test.wire.leaf:alpha\".config]\n"
+                          "x = 42\ny = 7\nz = 9\n"));
+        const std::vector<std::string> roots{*store_root};
+        refrain::app::server_mods_options options{};
+        options.installed_stores = roots;
+        options.config_dir = config_dir.string();
+        auto plan{refrain::app::resolve_server_mods(*spec, options)};
+        expect(static_cast<bool>(plan))
+            << (plan ? std::string{"resolved"} : plan.error().message);
+        if (!plan) {
+            return;
+        }
+        config::store store{};
+        wired_host fixture{};
+        fixture.host.set_config(store);
+        if (!register_clean_loader(fixture.host, fixture.loader)) {
+            expect(false) << "clean loader registration failed";
+            return;
+        }
+        const mod::provider_api host_core_api{
+            .vtable = &refrain::host::core_vtable(),
+            .self = &fixture.context,
+            .abi_major = REFRAIN_HOST_CORE_ABI_MAJOR,
+        };
+        expect(fixture.host
+                   .register_sealed_provider("refrain:host.core", host_core_api,
+                                             "1.2.0")
+                   .has_value());
+        auto activated{refrain::app::activate_server_mods(
+            fixture.host, *plan, std::span<const std::byte>{})};
+        expect(static_cast<bool>(activated))
+            << (activated ? std::string{"activated"}
+                          : activated.error().message);
+        expect(fixture.loader.load_calls == 1);
+        // The loader reads the submod namespace during host load, before any
+        // composition activation runs.
+        expect(fixture.loader.load_alpha_config.has_value());
+        expect(fixture.loader.load_alpha_config.value_or(0) == 42);
+    };
+
+    "mod lifecycle wiring/disabled manifest submod config is not published"_test =
+        [] {
+            scratch_directory scratch{};
+            const std::string manifest{
+                fmt::format("[mod]\n"
+                            "id = \"{}\"\n"
+                            "version = \"1.0.0\"\n"
+                            "abi = \"1\"\n"
+                            "side = \"server\"\n"
+                            "\n[provides]\n"
+                            "services = [\"refrain:leaf\"]\n"
+                            "\n[entry]\n"
+                            "loader = \"{}\"\n"
+                            "\n[submods.alpha]\n"
+                            "config = \"refrain::core::block_pos\"\n"
+                            "\n[submods.beta]\n"
+                            "config = \"refrain::core::block_pos\"\n",
+                            leaf_id, clean_loader_id)};
+            auto archive{pack_mod(scratch, "leaf-two-submods", manifest)};
+            expect(archive.has_value());
+            if (!archive) {
+                return;
+            }
+            auto store_root{
+                install_archive(scratch, *archive, "store-two-submods")};
+            expect(store_root.has_value());
+            if (!store_root) {
+                return;
+            }
+            auto spec{parse_spec(fmt::format("[gamepack]\n"
+                                             "id = \"refrain.test.wire\"\n"
+                                             "version = \"1.0.0\"\n"
+                                             "side = \"server\"\n"
+                                             "abi = \"1\"\n"
+                                             "auto_scan = false\n"
+                                             "\n[mods]\n"
+                                             "list = [\"{}@1.0.0\"]\n",
+                                             leaf_id))};
+            expect(static_cast<bool>(spec));
+            if (!spec) {
+                return;
+            }
+            const auto config_dir{scratch.path() / "two-submods-overlay"};
+            expect(
+                write_text(config_dir / "mods.user.toml",
+                           "[submods.\"refrain.test.wire.leaf:alpha\"]\n"
+                           "[submods.\"refrain.test.wire.leaf:alpha\".config]\n"
+                           "x = 42\ny = 7\nz = 9\n"
+                           "[submods.\"refrain.test.wire.leaf:beta\"]\n"
+                           "enabled = false\n"
+                           "[submods.\"refrain.test.wire.leaf:beta\".config]\n"
+                           "x = 99\ny = 8\nz = 10\n"));
+            const std::vector<std::string> roots{*store_root};
+            refrain::app::server_mods_options options{};
+            options.installed_stores = roots;
+            options.config_dir = config_dir.string();
+            auto plan{refrain::app::resolve_server_mods(*spec, options)};
+            expect(static_cast<bool>(plan))
+                << (plan ? std::string{"resolved"} : plan.error().message);
+            if (!plan) {
+                return;
+            }
+            config::store store{};
+            wired_host fixture{};
+            fixture.host.set_config(store);
+            if (!register_clean_loader(fixture.host, fixture.loader)) {
+                expect(false) << "clean loader registration failed";
+                return;
+            }
+            const mod::provider_api host_core_api{
+                .vtable = &refrain::host::core_vtable(),
+                .self = &fixture.context,
+                .abi_major = REFRAIN_HOST_CORE_ABI_MAJOR,
+            };
+            expect(fixture.host
+                       .register_sealed_provider("refrain:host.core",
+                                                 host_core_api, "1.2.0")
+                       .has_value());
+            expect(refrain::app::activate_server_mods(
+                       fixture.host, *plan, std::span<const std::byte>{})
+                       .has_value());
+            expect(fixture.loader.load_calls == 1);
+            expect(fixture.loader.load_alpha_config.value_or(0) == 42);
+            expect(!fixture.loader.load_beta_config.has_value());
+            const auto beta{fmt::format("mod/{}/submod/beta", leaf_id)};
+            expect(!store.module(beta).has_value() ||
+                   !store.module(beta)->contains("x"));
+            refrain::app::composition_scope composed{
+                fixture.host.services(), montage::affinity::current(), nullptr,
+                &store};
+            composed.set_config_overlay(*plan->overlay);
+            expect(
+                composed.mount_external_mods(fixture.host.mods()).has_value());
+            auto activated{composed.activate()};
+            expect(static_cast<bool>(activated))
+                << (activated ? std::string{"activated"}
+                              : activated.error().message);
+            expect(!store.module(beta).has_value() ||
+                   !store.module(beta)->contains("x"));
+        };
+
+    "mod lifecycle wiring/early submod config publications roll back on load "
+    "failure"_test = [] {
+        scratch_directory scratch{};
+        const std::string manifest{
+            fmt::format("[mod]\n"
+                        "id = \"{}\"\n"
+                        "version = \"1.0.0\"\n"
+                        "abi = \"1\"\n"
+                        "side = \"server\"\n"
+                        "\n[provides]\n"
+                        "services = [\"refrain:leaf\"]\n"
+                        "\n[entry]\n"
+                        "loader = \"{}\"\n"
+                        "\n[submods.alpha]\n"
+                        "config = \"refrain::core::block_pos\"\n",
+                        leaf_id, clean_loader_id)};
+        auto archive{pack_mod(scratch, "leaf-fail-load", manifest)};
+        expect(archive.has_value());
+        if (!archive) {
+            return;
+        }
+        auto store_root{install_archive(scratch, *archive, "store-fail-load")};
+        expect(store_root.has_value());
+        if (!store_root) {
+            return;
+        }
+        auto spec{parse_spec(fmt::format("[gamepack]\n"
+                                         "id = \"refrain.test.wire\"\n"
+                                         "version = \"1.0.0\"\n"
+                                         "side = \"server\"\n"
+                                         "abi = \"1\"\n"
+                                         "auto_scan = false\n"
+                                         "\n[mods]\n"
+                                         "list = [\"{}@1.0.0\"]\n",
+                                         leaf_id))};
+        expect(static_cast<bool>(spec));
+        if (!spec) {
+            return;
+        }
+        const auto config_dir{scratch.path() / "fail-load-overlay"};
+        expect(write_text(config_dir / "mods.user.toml",
+                          "[submods.\"refrain.test.wire.leaf:alpha\"]\n"
+                          "[submods.\"refrain.test.wire.leaf:alpha\".config]\n"
+                          "x = 42\ny = 7\nz = 9\n"));
+        const std::vector<std::string> roots{*store_root};
+        refrain::app::server_mods_options options{};
+        options.installed_stores = roots;
+        options.config_dir = config_dir.string();
+        auto plan{refrain::app::resolve_server_mods(*spec, options)};
+        expect(static_cast<bool>(plan));
+        if (!plan) {
+            return;
+        }
+        config::store store{};
+        wired_host fixture{};
+        fixture.host.set_config(store);
+        if (!register_clean_loader(fixture.host, fixture.loader)) {
+            expect(false) << "clean loader registration failed";
+            return;
+        }
+        fixture.loader.fail_load = true;
+        const mod::provider_api host_core_api{
+            .vtable = &refrain::host::core_vtable(),
+            .self = &fixture.context,
+            .abi_major = REFRAIN_HOST_CORE_ABI_MAJOR,
+        };
+        expect(fixture.host
+                   .register_sealed_provider("refrain:host.core", host_core_api,
+                                             "1.2.0")
+                   .has_value());
+        auto loaded{refrain::app::activate_server_mods(
+            fixture.host, *plan, std::span<const std::byte>{})};
+        expect(!loaded.has_value());
+        expect(fixture.loader.load_alpha_config.value_or(0) == 42);
+        const auto alpha{fmt::format("mod/{}/submod/alpha", leaf_id)};
+        expect(!store.module(alpha).has_value() ||
+               !store.module(alpha)->contains("x"));
+    };
+
     boost::ut::tag("slow") /
         "mod lifecycle wiring/console reload publishes at the tick "
         "boundary and "

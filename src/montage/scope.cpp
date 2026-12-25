@@ -16,6 +16,86 @@
 
 namespace montage {
 
+auto to_string(contract_scope value) noexcept -> std::string_view {
+    switch (value) {
+    case contract_scope::global:
+        return "global";
+    case contract_scope::instanced:
+        return "instanced";
+    case contract_scope::per_world:
+        return "per_world";
+    case contract_scope::per_session:
+        return "per_session";
+    }
+    return "unknown";
+}
+
+auto parse_contract_scope(std::string_view text)
+    -> refrain::result<contract_scope> {
+    if (text == "global") {
+        return contract_scope::global;
+    }
+    if (text == "instanced") {
+        return contract_scope::instanced;
+    }
+    if (text == "per_world") {
+        return contract_scope::per_world;
+    }
+    if (text == "per_session") {
+        return contract_scope::per_session;
+    }
+    return std::unexpected{refrain::make_error(
+        refrain::error_code::invalid_argument,
+        fmt::format("scope: unknown contract scope '{}'", text))};
+}
+
+auto to_string(scope_domain value) noexcept -> std::string_view {
+    switch (value) {
+    case scope_domain::server:
+        return "server";
+    case scope_domain::world:
+        return "world";
+    case scope_domain::session:
+        return "session";
+    }
+    return "unknown";
+}
+
+contract_catalog::contract_catalog(std::span<const contract_rule> rules) {
+    for (const auto &rule : rules) {
+        add(rule);
+    }
+}
+
+void contract_catalog::add(contract_rule rule) {
+    if (rule.service.empty()) {
+        return;
+    }
+    const auto less{[](const contract_rule &lhs, const contract_rule &rhs) {
+        return lhs.service < rhs.service;
+    }};
+    auto found{std::lower_bound(rules_.begin(), rules_.end(), rule, less)};
+    if (found != rules_.end() && found->service == rule.service) {
+        *found = std::move(rule);
+        return;
+    }
+    rules_.insert(found, std::move(rule));
+}
+
+auto contract_catalog::policy(std::string_view service) const noexcept
+    -> contract_policy {
+    const auto found{
+        std::lower_bound(rules_.begin(), rules_.end(), service,
+                         [](const contract_rule &lhs, std::string_view rhs) {
+                             return lhs.service < rhs;
+                         })};
+    if (found == rules_.end() || found->service != service) {
+        return contract_policy{};
+    }
+    return contract_policy{.kind = found->kind,
+                           .isolatable = found->isolatable};
+}
+
 auto to_string(registration_kind kind) noexcept -> std::string_view {
     switch (kind) {
     case registration_kind::command:
@@ -176,27 +256,56 @@ auto effect_frame::unwind() -> disposal_report {
 }
 
 scope::scope(const refrain::kernel::service_registry &registry,
-             montage::affinity aff)
-    : affinity_{aff}, registry_{registry} {}
+             montage::affinity aff, const contract_catalog *contracts)
+    : affinity_{aff}, registry_{registry}, contracts_{contracts},
+      self_link_{std::make_shared<detail::parent_link>(this)} {}
+
+scope::scope(const refrain::kernel::service_registry &registry,
+             montage::affinity aff,
+             std::shared_ptr<const contract_catalog> contracts)
+    : affinity_{aff}, registry_{registry}, owned_catalog_{std::move(contracts)},
+      contracts_{owned_catalog_.get()},
+      self_link_{std::make_shared<detail::parent_link>(this)} {}
 
 scope::~scope() {
     // Children are destroyed before this scope's own effects, so nested
     // registrations unwind from the innermost scope outwards.
     try {
-        children_.clear();
-        (void)unwind_all();
+        // Wait for in-flight parent traversals to release their guards before
+        // destroying children or any member of this scope.
+        self_link_->detach();
+        std::vector<std::shared_ptr<scope>> children{};
+        {
+            const std::lock_guard lock{children_mutex_};
+            children.swap(children_);
+        }
+        // Destroy children outside the mutex: a disposer may re-enter the
+        // parent scope through find_child/detach_child/create_child.
+        children.clear();
+        (void)unwind_all(false);
     } catch (...) {
         record_callback_failure(refrain::error_code::unknown,
                                 "scope destruction unwind threw");
     }
 }
 
-auto scope::root() const noexcept -> const scope & {
-    const scope *current{this};
-    while (current->parent_ != nullptr) {
-        current = current->parent_;
+auto scope::parent() const -> parent_guard {
+    std::shared_ptr<detail::parent_link> link{};
+    {
+        const std::lock_guard lock{parent_link_mutex_};
+        link = parent_link_;
     }
-    return *current;
+    return parent_guard{std::move(link)};
+}
+
+auto scope::root() const -> parent_guard {
+    parent_guard current{self_link_};
+    parent_guard up{parent()};
+    while (up.get() != nullptr) {
+        current = std::move(up);
+        up = current.get()->parent();
+    }
+    return current;
 }
 
 auto scope::check_affinity() const -> refrain::status {
@@ -219,9 +328,9 @@ void scope::record_callback_failure(refrain::error_code code,
     }
 }
 
-auto scope::child(std::string_view name,
-                  std::optional<montage::affinity> override_affinity)
-    -> refrain::result<scope *> {
+auto scope::create_child(std::string_view name, scope_domain domain,
+                         std::optional<montage::affinity> override_affinity)
+    -> refrain::result<std::shared_ptr<scope>> {
     if (auto checked{check_affinity()}; !checked) {
         return std::unexpected{std::move(checked.error())};
     }
@@ -239,23 +348,184 @@ auto scope::child(std::string_view name,
                         name, aff.determinism_domain,
                         affinity_.determinism_domain))};
     }
-    auto created{std::make_unique<scope>(registry_, aff)};
+    auto created{owned_catalog_ != nullptr
+                     ? std::make_shared<scope>(registry_, aff, owned_catalog_)
+                     : std::make_shared<scope>(registry_, aff, contracts_)};
     created->name_ = std::string{name};
-    created->parent_ = this;
-    auto &reference{*created};
-    children_.push_back(std::move(created));
-    return &reference;
+    {
+        const std::lock_guard lock{created->parent_link_mutex_};
+        created->parent_link_ = self_link_;
+    }
+    created->domain_ = domain;
+    {
+        const std::lock_guard lock{children_mutex_};
+        children_.push_back(created);
+    }
+    return created;
+}
+
+auto scope::child(std::string_view name,
+                  std::optional<montage::affinity> override_affinity)
+    -> refrain::result<std::shared_ptr<scope>> {
+    return create_child(name, domain_, override_affinity);
+}
+
+auto scope::world(std::string_view name,
+                  std::optional<montage::affinity> override_affinity)
+    -> refrain::result<std::shared_ptr<scope>> {
+    if (parent().get() != nullptr || domain_ != scope_domain::server) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::invalid_argument,
+            fmt::format("scope '{}': a world scope must be a direct child of "
+                        "the server scope",
+                        name_))};
+    }
+    if (find_child(name) != nullptr) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::already_exists,
+            fmt::format("scope '{}': child '{}' already exists", name_, name))};
+    }
+    return create_child(name, scope_domain::world, override_affinity);
+}
+
+auto scope::session(std::string_view name,
+                    std::optional<montage::affinity> override_affinity)
+    -> refrain::result<std::shared_ptr<scope>> {
+    if (parent().get() != nullptr || domain_ != scope_domain::server) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::invalid_argument,
+            fmt::format("scope '{}': a session scope must be a direct child "
+                        "of the server scope",
+                        name_))};
+    }
+    if (find_child(name) != nullptr) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::already_exists,
+            fmt::format("scope '{}': child '{}' already exists", name_, name))};
+    }
+    return create_child(name, scope_domain::session, override_affinity);
+}
+
+auto scope::find_child(std::string_view name) const -> std::shared_ptr<scope> {
+    const std::lock_guard lock{children_mutex_};
+    for (const auto &candidate : children_) {
+        if (candidate->name_ == name) {
+            return candidate;
+        }
+    }
+    return {};
+}
+
+auto scope::detach_child(const scope *target)
+    -> refrain::result<std::shared_ptr<scope>> {
+    if (target == nullptr) {
+        return std::unexpected{
+            refrain::make_error(refrain::error_code::invalid_argument,
+                                "scope: detach_child requires a target scope")};
+    }
+    std::shared_ptr<scope> removed{};
+    {
+        const std::lock_guard lock{children_mutex_};
+        for (auto it{children_.begin()}; it != children_.end(); ++it) {
+            if (it->get() == target) {
+                removed = std::move(*it);
+                children_.erase(it);
+                break;
+            }
+        }
+    }
+    if (!removed) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::not_found,
+            fmt::format("scope '{}': target child scope is not mounted",
+                        name_))};
+    }
+    {
+        const std::lock_guard lock{removed->parent_link_mutex_};
+        removed->parent_link_.reset();
+    }
+    return removed;
+}
+
+auto scope::discard_child(std::string_view name)
+    -> refrain::result<std::shared_ptr<scope>> {
+    if (auto checked{check_affinity()}; !checked) {
+        return std::unexpected{std::move(checked.error())};
+    }
+    std::shared_ptr<scope> removed{};
+    {
+        const std::lock_guard lock{children_mutex_};
+        for (auto it{children_.begin()}; it != children_.end(); ++it) {
+            if ((*it)->name_ == name) {
+                removed = std::move(*it);
+                children_.erase(it);
+                break;
+            }
+        }
+    }
+    if (!removed) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::not_found,
+            fmt::format("scope '{}': no child named '{}'", name_, name))};
+    }
+    {
+        const std::lock_guard lock{removed->parent_link_mutex_};
+        removed->parent_link_.reset();
+    }
+    return removed;
+}
+
+auto scope::validate_contract_placement(std::string_view service,
+                                        std::string_view action) const
+    -> refrain::status {
+    const auto policy{contract_policy_for(service)};
+    const auto mismatch{[&]() -> refrain::status {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::permission_denied,
+            fmt::format("scope '{}' ({}): {} for '{}' service '{}' is only "
+                        "allowed in a {} scope",
+                        name_, to_string(domain_), action,
+                        to_string(policy.kind), service,
+                        to_string(policy.kind)))};
+    }};
+    switch (policy.kind) {
+    case contract_scope::global:
+    case contract_scope::instanced:
+        return refrain::status_ok();
+    case contract_scope::per_world:
+        if (domain_ != scope_domain::world) {
+            return mismatch();
+        }
+        return refrain::status_ok();
+    case contract_scope::per_session:
+        if (domain_ != scope_domain::session) {
+            return mismatch();
+        }
+        return refrain::status_ok();
+    }
+    return refrain::status_ok();
 }
 
 auto scope::isolate(std::string_view service,
                     std::optional<montage::affinity> override_affinity)
-    -> refrain::result<scope *> {
+    -> refrain::result<std::shared_ptr<scope>> {
     if (service.empty()) {
         return std::unexpected{
             refrain::make_error(refrain::error_code::invalid_argument,
                                 "scope: isolated service key is empty")};
     }
-    auto created{child(fmt::format("isolate:{}", service), override_affinity)};
+    if (!contract_policy_for(service).isolatable) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::permission_denied,
+            fmt::format("scope '{}': service '{}' cannot be isolated", name_,
+                        service))};
+    }
+    if (auto checked{validate_contract_placement(service, "isolation")};
+        !checked) {
+        return std::unexpected{std::move(checked.error())};
+    }
+    auto created{create_child(fmt::format("isolate:{}", service), domain_,
+                              override_affinity)};
     if (!created) {
         return created;
     }
@@ -276,23 +546,33 @@ auto scope::normalize_instance(std::string_view instance) -> std::string_view {
 
 auto scope::find_binding(std::string_view service,
                          std::string_view instance) const
-    -> const service_binding * {
+    -> std::optional<service_binding> {
     const auto wanted{normalize_instance(instance)};
-    for (const scope *current{this}; current != nullptr;
-         current = current->parent_) {
-        const bool isolated{current->is_isolated(service)};
-        for (const auto &binding : current->bindings_) {
-            if (binding.service == service &&
-                normalize_instance(binding.instance) == wanted) {
-                return &binding;
+    const scope *current{this};
+    parent_guard current_guard{};
+    while (current != nullptr) {
+        parent_guard next{};
+        {
+            const std::lock_guard lock{current->bindings_mutex_};
+            const bool isolated{current->is_isolated(service)};
+            for (const auto &binding : current->bindings_) {
+                if (binding.service == service &&
+                    normalize_instance(binding.instance) == wanted) {
+                    return binding;
+                }
             }
+            if (isolated) {
+                // An isolated key never falls back to the parent scope.
+                return std::nullopt;
+            }
+            // Acquire the next pin while the current pin is still held; drop
+            // the parent pin only after this scope's mutex is unlocked.
+            next = current->parent();
         }
-        if (isolated) {
-            // An isolated key never falls back to the parent scope.
-            return nullptr;
-        }
+        current_guard = std::move(next);
+        current = current_guard.get();
     }
-    return nullptr;
+    return std::nullopt;
 }
 
 auto scope::validate_binding(const service_binding &binding,
@@ -336,12 +616,17 @@ auto scope::bind(service_binding binding) -> refrain::status {
             refrain::make_error(refrain::error_code::invalid_argument,
                                 "scope: cannot bind an empty service key")};
     }
+    if (auto checked{validate_contract_placement(binding.service, "binding")};
+        !checked) {
+        return checked;
+    }
     if (auto checked{registry_.validate(binding.handle)}; !checked) {
         return std::unexpected{refrain::make_error(
             refrain::error_code::stale,
             fmt::format("scope: binding for '{}' is stale: {}", binding.key(),
                         checked.error().message))};
     }
+    const std::lock_guard lock{bindings_mutex_};
     const auto wanted{normalize_instance(binding.instance)};
     for (auto &existing : bindings_) {
         if (existing.service == binding.service &&
@@ -358,6 +643,7 @@ auto scope::refresh_bindings() -> refrain::status {
     if (auto checked{check_affinity()}; !checked) {
         return checked;
     }
+    const std::lock_guard lock{bindings_mutex_};
     for (auto &binding : bindings_) {
         auto queried{registry_.query(binding.service, binding.instance)};
         if (!queried) {
@@ -380,6 +666,10 @@ auto scope::bind_current(std::string_view service,
                          std::string_view instance, std::string_view range)
     -> refrain::result<service_binding> {
     if (auto checked{check_affinity()}; !checked) {
+        return std::unexpected{std::move(checked.error())};
+    }
+    if (auto checked{validate_contract_placement(service, "binding")};
+        !checked) {
         return std::unexpected{std::move(checked.error())};
     }
     auto queried{registry_.query(service, instance)};
@@ -419,8 +709,12 @@ auto scope::resolve(std::string_view service, std::string_view range,
                     refrain::contracts::composition_kind mode,
                     std::string_view instance) const
     -> refrain::result<service_binding> {
-    const auto *found{find_binding(service, instance)};
-    if (found == nullptr) {
+    if (auto checked{validate_contract_placement(service, "resolution")};
+        !checked) {
+        return std::unexpected{std::move(checked.error())};
+    }
+    const auto found{find_binding(service, instance)};
+    if (!found.has_value()) {
         return std::unexpected{refrain::make_error(
             refrain::error_code::not_found,
             fmt::format(
@@ -641,11 +935,14 @@ auto scope::register_provider_slot(std::string_view service,
                                    std::string_view owner) -> registration {
     const auto wanted{normalize_instance(binding.instance)};
     std::optional<service_binding> previous{};
-    for (const auto &existing : bindings_) {
-        if (existing.service == binding.service &&
-            normalize_instance(existing.instance) == wanted) {
-            previous = existing;
-            break;
+    {
+        const std::lock_guard lock{bindings_mutex_};
+        for (const auto &existing : bindings_) {
+            if (existing.service == binding.service &&
+                normalize_instance(existing.instance) == wanted) {
+                previous = existing;
+                break;
+            }
         }
     }
     if (auto checked{bind(binding)}; !checked) {
@@ -654,6 +951,7 @@ auto scope::register_provider_slot(std::string_view service,
     const auto slot{binding.key()};
     auto disposer{[this, previous, service = binding.service,
                    wanted = std::string{wanted}]() -> refrain::status {
+        const std::lock_guard lock{bindings_mutex_};
         if (previous) {
             for (auto &existing : bindings_) {
                 if (existing.service == service &&
@@ -1150,12 +1448,14 @@ auto scope::retain(registration &&handle) -> refrain::status {
 }
 
 auto scope::unwind_matching(
-    const std::function<auto(const effect_entry &)->bool> &match)
-    -> disposal_report {
-    if (auto checked{check_affinity()}; !checked) {
-        disposal_report report{};
-        report.errors.push_back(std::move(checked.error()));
-        return report;
+    const std::function<auto(const effect_entry &)->bool> &match,
+    bool require_affinity) -> disposal_report {
+    if (require_affinity) {
+        if (auto checked{check_affinity()}; !checked) {
+            disposal_report report{};
+            report.errors.push_back(std::move(checked.error()));
+            return report;
+        }
     }
     disposal_report report{};
     std::vector<std::string> report_trace{};
@@ -1196,24 +1496,39 @@ auto scope::unwind_matching(
 }
 
 auto scope::unwind_from(std::size_t watermark) -> disposal_report {
-    return unwind_matching([watermark](const effect_entry &entry) {
-        return entry.declaration_index >= watermark;
-    });
+    return unwind_matching(
+        [watermark](const effect_entry &entry) {
+            return entry.declaration_index >= watermark;
+        },
+        true);
 }
 
 auto scope::unwind_owned(std::string_view owner) -> disposal_report {
     return unwind_matching(
-        [owner](const effect_entry &entry) { return entry.owner == owner; });
+        [owner](const effect_entry &entry) { return entry.owner == owner; },
+        true);
 }
 
 auto scope::unwind_ids(std::span<const std::uint64_t> ids) -> disposal_report {
-    const std::set<std::uint64_t> wanted{ids.begin(), ids.end()};
-    return unwind_matching([&wanted](const effect_entry &entry) {
-        return wanted.contains(entry.id);
-    });
+    return unwind_ids(ids, true);
 }
 
-auto scope::unwind_all() -> disposal_report { return unwind_from(0); }
+auto scope::unwind_ids(std::span<const std::uint64_t> ids,
+                       bool require_affinity) -> disposal_report {
+    const std::set<std::uint64_t> wanted{ids.begin(), ids.end()};
+    return unwind_matching(
+        [&wanted](const effect_entry &entry) {
+            return wanted.contains(entry.id);
+        },
+        require_affinity);
+}
+
+auto scope::unwind_all() -> disposal_report { return unwind_all(true); }
+
+auto scope::unwind_all(bool require_affinity) -> disposal_report {
+    return unwind_matching([](const effect_entry &) { return true; },
+                           require_affinity);
+}
 
 auto scope::effect_snapshot(bool include_payload) const
     -> std::vector<std::string> {

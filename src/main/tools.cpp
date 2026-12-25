@@ -325,6 +325,9 @@ int main(int argc, char **argv) {
     mods_lock_cmd->add_option(
         "--lock", mods_lock.lock,
         "mods.lock path (default: <gamepack directory>/mods.lock)");
+    mods_lock_cmd->add_option(
+        "--config-dir", mods_lock.config_dir,
+        "Configuration directory with mods.*.toml overlay layers");
     mods_lock_cmd->add_option("--side", mods_lock.side,
                               "Host side for the side compatibility check");
     mods_lock_cmd->add_flag(
