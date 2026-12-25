@@ -10,6 +10,7 @@
 #include <refrain/mod/loader.hpp>
 #include <refrain/script/loaders.hpp>
 
+#include <algorithm>
 #include <array>
 #include <string_view>
 #include <utility>
@@ -17,6 +18,27 @@
 #include <fmt/format.h>
 
 namespace refrain::app {
+
+auto builtin_server_submod_descriptors()
+    -> std::span<const montage::submod_descriptor> {
+    static const std::array<montage::submod_descriptor, 7> descriptors{{
+        {.id = "refrain.server.vanilla:console",
+         .mod_id = "refrain.server.vanilla"},
+        {.id = "refrain.server.vanilla:session",
+         .mod_id = "refrain.server.vanilla"},
+        {.id = "refrain.server.vanilla:status",
+         .mod_id = "refrain.server.vanilla"},
+        {.id = "refrain.server.vanilla:tab",
+         .mod_id = "refrain.server.vanilla"},
+        {.id = "refrain.server.vanilla:broadcast",
+         .mod_id = "refrain.server.vanilla"},
+        {.id = "refrain.server.vanilla:chunks",
+         .mod_id = "refrain.server.vanilla"},
+        {.id = "refrain.server.vanilla:commands",
+         .mod_id = "refrain.server.vanilla"},
+    }};
+    return descriptors;
+}
 
 auto resolve_server_mods(const mod::gamepack_spec &spec,
                          const server_mods_options &options)
@@ -56,10 +78,21 @@ auto resolve_server_mods(const mod::gamepack_spec &spec,
         return composition;
     }
     std::vector<montage::submod_descriptor> descriptors{};
+    for (const auto &builtin : builtin_server_submod_descriptors()) {
+        descriptors.push_back(builtin);
+    }
     for (const auto &candidate : composition->load_order) {
-        for (const auto &descriptor : candidate.submods) {
-            descriptors.push_back(descriptor);
+        if (!candidate.is_external()) {
+            continue;
         }
+        if (!candidate.submods.empty()) {
+            for (const auto &descriptor : candidate.submods) {
+                descriptors.push_back(descriptor);
+            }
+            continue;
+        }
+        descriptors.push_back(montage::submod_descriptor{
+            .id = candidate.id, .mod_id = candidate.id});
     }
     auto overlay{mod::config_overlay::build(layers, descriptors)};
     if (!overlay) {
@@ -132,14 +165,23 @@ auto activate_server_mods(mod::host &host, const mod::composition &composition,
     if (auto registered{register_dynamic_modules()}; !registered) {
         return registered;
     }
+    mod::composition effective{composition};
     if (composition.overlay.has_value()) {
-        if (auto applied{host.apply_config_overlay(*composition.overlay,
-                                                   composition.overlay_digest)};
+        const auto &overlay{*composition.overlay};
+        // A disabled default external submod is the mod's only activation
+        // unit; skip loading it so its provider slots never become active.
+        std::erase_if(effective.load_order,
+                      [&overlay](const mod::candidate &entry) {
+                          return entry.is_external() && entry.submods.empty() &&
+                                 !overlay.enabled(entry.id, true);
+                      });
+        if (auto applied{
+                host.apply_config_overlay(overlay, composition.overlay_digest)};
             !applied) {
             return applied;
         }
     }
-    return host.load(composition, image);
+    return host.load(effective, image);
 }
 
 auto load_server_mods(const mod::gamepack_spec &spec,

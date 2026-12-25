@@ -1312,7 +1312,8 @@ auto host::load_one(const composition &plan, const package_source &package,
                       .state = staging_ ? mod_lifecycle_state::staged
                                         : mod_lifecycle_state::active,
                       .generation = generation,
-                      .provided_slots = current_mod_registered_slots_};
+                      .provided_slots = current_mod_registered_slots_,
+                      .submods = manifest->submods};
 }
 
 host::~host() {

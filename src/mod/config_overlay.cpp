@@ -124,6 +124,20 @@ namespace {
         return type;
     }
 #if defined(REFRAIN_METADATA_HAS_SCHEMA_SOURCES)
+    const auto selector{reference.find('#')};
+    if (selector != std::string_view::npos) {
+        const auto path{reference.substr(0, selector)};
+        const auto type_id{reference.substr(selector + 1)};
+        if (path.empty() || type_id.empty()) {
+            return nullptr;
+        }
+        for (const auto &source : metadata::schema_sources) {
+            if (source.path == path && source.type_id == type_id) {
+                return find_type(type_id);
+            }
+        }
+        return nullptr;
+    }
     const metadata::type_entry *match{nullptr};
     for (const auto &source : metadata::schema_sources) {
         if (source.path != reference) {
@@ -370,7 +384,8 @@ struct layer_entry {
                     kind, document,
                     fmt::format("submods.{}.config: configuration schema '{}' "
                                 "is not a generated type or a schema path "
-                                "naming one type",
+                                "naming one type (use 'path#<type-id>' for a "
+                                "multi-type schema file)",
                                 id, descriptor.config_schema))};
             }
             if (expected->kind != core::config::schema_kind::table) {
@@ -406,6 +421,23 @@ struct layer_entry {
 }
 
 } // namespace
+
+auto validate_config_schema_reference(std::string_view reference) -> status {
+    if (reference.empty()) {
+        return std::unexpected{
+            make_error(error_code::invalid_argument,
+                       "configuration schema reference is empty")};
+    }
+    if (find_schema_type(reference) == nullptr) {
+        return std::unexpected{make_error(
+            error_code::invalid_argument,
+            fmt::format("configuration schema '{}' is not a generated type id "
+                        "or a schema path naming one type (use "
+                        "'path#<type-id>' for a multi-type schema file)",
+                        reference))};
+    }
+    return status_ok();
+}
 
 auto config_overlay::build(std::span<const config_layer> layers,
                            std::span<const montage::submod_descriptor> submods)

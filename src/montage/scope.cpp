@@ -263,11 +263,15 @@ scope::~scope() {
     // Children are destroyed before this scope's own effects, so nested
     // registrations unwind from the innermost scope outwards.
     try {
+        std::vector<std::shared_ptr<scope>> children{};
         {
             const std::lock_guard lock{children_mutex_};
-            children_.clear();
+            children.swap(children_);
         }
-        (void)unwind_all();
+        // Destroy children outside the mutex: a disposer may re-enter the
+        // parent scope through find_child/destroy_child/create_child.
+        children.clear();
+        (void)unwind_all(false);
     } catch (...) {
         record_callback_failure(refrain::error_code::unknown,
                                 "scope destruction unwind threw");
@@ -322,17 +326,17 @@ auto scope::create_child(std::string_view name, scope_domain domain,
                         name, aff.determinism_domain,
                         affinity_.determinism_domain))};
     }
-    auto created{std::make_unique<scope>(registry_, aff)};
+    auto created{std::make_shared<scope>(registry_, aff)};
     created->name_ = std::string{name};
     created->parent_ = this;
     created->contracts_ = contracts_;
     created->domain_ = domain;
-    auto &reference{*created};
+    scope *reference{created.get()};
     {
         const std::lock_guard lock{children_mutex_};
         children_.push_back(std::move(created));
     }
-    return &reference;
+    return reference;
 }
 
 auto scope::child(std::string_view name,
@@ -377,28 +381,28 @@ auto scope::session(std::string_view name,
     return create_child(name, scope_domain::session, override_affinity);
 }
 
-auto scope::find_child(std::string_view name) const noexcept -> const scope * {
+auto scope::find_child(std::string_view name) const -> std::shared_ptr<scope> {
     const std::lock_guard lock{children_mutex_};
     for (const auto &candidate : children_) {
         if (candidate->name_ == name) {
-            return candidate.get();
+            return candidate;
         }
     }
-    return nullptr;
+    return {};
 }
 
 auto scope::destroy_child(std::string_view name) -> refrain::status {
-    scope *target{nullptr};
+    std::shared_ptr<scope> target{};
     {
         const std::lock_guard lock{children_mutex_};
         for (const auto &candidate : children_) {
             if (candidate->name_ == name) {
-                target = candidate.get();
+                target = candidate;
                 break;
             }
         }
     }
-    if (target == nullptr) {
+    if (!target) {
         return std::unexpected{refrain::make_error(
             refrain::error_code::not_found,
             fmt::format("scope '{}': no child named '{}'", name_, name))};
@@ -410,11 +414,35 @@ auto scope::destroy_child(std::string_view name) -> refrain::status {
     if (!report.ok()) {
         return report.result();
     }
-    std::unique_ptr<scope> removed{};
+    bool removed{false};
     {
         const std::lock_guard lock{children_mutex_};
         for (auto it{children_.begin()}; it != children_.end(); ++it) {
-            if (it->get() == target) {
+            if (it->get() == target.get()) {
+                children_.erase(it);
+                removed = true;
+                break;
+            }
+        }
+    }
+    if (!removed) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::not_found,
+            fmt::format("scope '{}': no child named '{}'", name_, name))};
+    }
+    return refrain::status_ok();
+}
+
+auto scope::discard_child(std::string_view name)
+    -> refrain::result<std::shared_ptr<scope>> {
+    if (auto checked{check_affinity()}; !checked) {
+        return std::unexpected{std::move(checked.error())};
+    }
+    std::shared_ptr<scope> removed{};
+    {
+        const std::lock_guard lock{children_mutex_};
+        for (auto it{children_.begin()}; it != children_.end(); ++it) {
+            if ((*it)->name_ == name) {
                 removed = std::move(*it);
                 children_.erase(it);
                 break;
@@ -426,7 +454,7 @@ auto scope::destroy_child(std::string_view name) -> refrain::status {
             refrain::error_code::not_found,
             fmt::format("scope '{}': no child named '{}'", name_, name))};
     }
-    return refrain::status_ok();
+    return removed;
 }
 
 auto scope::validate_contract_placement(std::string_view service,
@@ -1393,12 +1421,14 @@ auto scope::retain(registration &&handle) -> refrain::status {
 }
 
 auto scope::unwind_matching(
-    const std::function<auto(const effect_entry &)->bool> &match)
-    -> disposal_report {
-    if (auto checked{check_affinity()}; !checked) {
-        disposal_report report{};
-        report.errors.push_back(std::move(checked.error()));
-        return report;
+    const std::function<auto(const effect_entry &)->bool> &match,
+    bool require_affinity) -> disposal_report {
+    if (require_affinity) {
+        if (auto checked{check_affinity()}; !checked) {
+            disposal_report report{};
+            report.errors.push_back(std::move(checked.error()));
+            return report;
+        }
     }
     disposal_report report{};
     std::vector<std::string> report_trace{};
@@ -1439,24 +1469,33 @@ auto scope::unwind_matching(
 }
 
 auto scope::unwind_from(std::size_t watermark) -> disposal_report {
-    return unwind_matching([watermark](const effect_entry &entry) {
-        return entry.declaration_index >= watermark;
-    });
+    return unwind_matching(
+        [watermark](const effect_entry &entry) {
+            return entry.declaration_index >= watermark;
+        },
+        true);
 }
 
 auto scope::unwind_owned(std::string_view owner) -> disposal_report {
     return unwind_matching(
-        [owner](const effect_entry &entry) { return entry.owner == owner; });
+        [owner](const effect_entry &entry) { return entry.owner == owner; },
+        true);
 }
 
-auto scope::unwind_ids(std::span<const std::uint64_t> ids) -> disposal_report {
+auto scope::unwind_ids(std::span<const std::uint64_t> ids,
+                       bool require_affinity) -> disposal_report {
     const std::set<std::uint64_t> wanted{ids.begin(), ids.end()};
-    return unwind_matching([&wanted](const effect_entry &entry) {
-        return wanted.contains(entry.id);
-    });
+    return unwind_matching(
+        [&wanted](const effect_entry &entry) {
+            return wanted.contains(entry.id);
+        },
+        require_affinity);
 }
 
-auto scope::unwind_all() -> disposal_report { return unwind_from(0); }
+auto scope::unwind_all(bool require_affinity) -> disposal_report {
+    return unwind_matching([](const effect_entry &) { return true; },
+                           require_affinity);
+}
 
 auto scope::effect_snapshot(bool include_payload) const
     -> std::vector<std::string> {

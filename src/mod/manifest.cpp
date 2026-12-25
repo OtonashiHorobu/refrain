@@ -7,6 +7,7 @@
 #include <montage/submod.hpp>
 #include <refrain/core/config.hpp>
 #include <refrain/core/semver.hpp>
+#include <refrain/mod/config_overlay.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1098,6 +1099,14 @@ auto format_manifest_common(const manifest_common &common) -> std::string {
                 return std::unexpected{std::move(schema.error())};
             }
             descriptor.config_schema = std::move(*schema);
+            if (auto valid{
+                    validate_config_schema_reference(descriptor.config_schema)};
+                !valid) {
+                return std::unexpected{
+                    fail(error_code::invalid_argument,
+                         fmt::format("mod: [submods.'{}'.config]: {}", name,
+                                     valid.error().message))};
+            }
         }
         const std::array<std::string_view, 3> provides_path{"submods", name,
                                                             "provides"};

@@ -2,18 +2,21 @@
 //
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
+#include <refrain/app/composition.hpp>
 #include <refrain/app/composition_scope.hpp>
 #include <refrain/mod/config_overlay.hpp>
 #include <refrain/mod/discovery.hpp>
 #include <refrain/mod/host.hpp>
 #include <refrain/mod/manifest.hpp>
 #include <refrain/mod/static_mod.hpp>
+#include <refrain/server/server_wiring.hpp>
 
 #include "support/scratch_directory.hpp"
 
 #include <boost/ut.hpp>
 #include <fmt/format.h>
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <string_view>
@@ -620,6 +623,29 @@ suite<"mod/config-overlay"> config_overlay_tests = [] {
         auto ambiguous_result{
             overlay::config_overlay::build(bad_layers, ambiguous)};
         expect(!ambiguous_result.has_value());
+
+        // A multi-type schema file is addressable with an explicit selector.
+        std::vector<montage::submod_descriptor> selected{
+            montage::submod_descriptor{
+                .id = "com.example.pos",
+                .mod_id = "com.example.pos",
+                .config_schema =
+                    "schema/storage/chunk.rsc#refrain::storage::block_pos"}};
+        auto selected_layer{make_layer(overlay::config_layer_kind::server,
+                                       "[submods.\"com.example.pos\"]\n"
+                                       "[submods.\"com.example.pos\".config]\n"
+                                       "x = 1\ny = 2\nz = 3\n")};
+        expect(static_cast<bool>(selected_layer));
+        if (!selected_layer) {
+            return;
+        }
+        std::vector<overlay::config_layer> selected_layers{*selected_layer};
+        auto selected_result{
+            overlay::config_overlay::build(selected_layers, selected)};
+        expect(static_cast<bool>(selected_result));
+        if (selected_result) {
+            expect(selected_result->config("com.example.pos").has_value());
+        }
     };
 
     "a manifest submod configuration schema validates through the overlay"_test =
@@ -652,7 +678,180 @@ suite<"mod/config-overlay"> config_overlay_tests = [] {
                 expect(built->config("com.example.manifest:handshake")
                            .has_value());
             }
+
+            // A multi-type schema path without a selector fails at manifest
+            // parse instead of silently picking a declaration.
+            auto rejected{
+                mod::parse_mod_manifest(*core::config::document::parse_text(
+                    "[mod]\nid = \"com.example.manifest\"\nversion = "
+                    "\"1.0.0\"\nabi = 1\n\n"
+                    "[submods.chunk]\nconfig = "
+                    "\"schema/storage/chunk.rsc\"\n"))};
+            expect(!rejected.has_value());
+            if (!rejected) {
+                expect(rejected.error().message.find("path#<type-id>") !=
+                       std::string::npos)
+                    << rejected.error().message;
+            }
+            auto selected{
+                mod::parse_mod_manifest(*core::config::document::parse_text(
+                    "[mod]\nid = \"com.example.manifest\"\nversion = "
+                    "\"1.0.0\"\nabi = 1\n\n"
+                    "[submods.chunk]\nconfig = "
+                    "\"schema/storage/chunk.rsc#refrain::storage::"
+                    "block_pos\"\n"))};
+            expect(static_cast<bool>(selected));
+            if (selected) {
+                expect(selected->submods.size() == 1U);
+            }
         };
+
+    "built-in server submods are addressable and skipped by the overlay"_test =
+        [] {
+            const auto descriptors{app::builtin_server_submod_descriptors()};
+            const std::array<std::string_view, 7> builtin_ids{
+                server::builtin_server_submod::console,
+                server::builtin_server_submod::session,
+                server::builtin_server_submod::status,
+                server::builtin_server_submod::tab,
+                server::builtin_server_submod::broadcast,
+                server::builtin_server_submod::chunks,
+                server::builtin_server_submod::commands};
+            for (const auto id : builtin_ids) {
+                const auto found{std::find_if(
+                    descriptors.begin(), descriptors.end(),
+                    [id](const montage::submod_descriptor &descriptor) {
+                        return descriptor.id == id;
+                    })};
+                expect(found != descriptors.end()) << id;
+            }
+            std::vector<montage::submod_descriptor> submods{descriptors.begin(),
+                                                            descriptors.end()};
+            auto layer{
+                make_layer(overlay::config_layer_kind::user,
+                           "[submods.\"refrain.server.vanilla:console\"]\n"
+                           "enabled = false\n")};
+            expect(static_cast<bool>(layer));
+            if (!layer) {
+                return;
+            }
+            std::vector<overlay::config_layer> layers{*layer};
+            auto built{overlay::config_overlay::build(layers, submods)};
+            expect(static_cast<bool>(built));
+            if (!built) {
+                return;
+            }
+            kernel::service_registry registry{};
+            app::composition_scope composed{registry};
+            composed.set_config_overlay(*built);
+            bool console_applied{false};
+            bool session_applied{false};
+            expect(composed
+                       .mount_builtin(
+                           "refrain.server.vanilla:console",
+                           "refrain.server.vanilla",
+                           [&console_applied](montage::scope &,
+                                              std::string_view) -> status {
+                               console_applied = true;
+                               return status_ok();
+                           })
+                       .has_value());
+            expect(composed
+                       .mount_builtin(
+                           "refrain.server.vanilla:session",
+                           "refrain.server.vanilla",
+                           [&session_applied](montage::scope &,
+                                              std::string_view) -> status {
+                               session_applied = true;
+                               return status_ok();
+                           })
+                       .has_value());
+            expect(composed.activate().has_value());
+            expect(!console_applied);
+            expect(session_applied);
+            expect(composed.activations().find(
+                       "refrain.server.vanilla:console") == nullptr);
+            expect(composed.activations().find(
+                       "refrain.server.vanilla:session") != nullptr);
+        };
+
+    "manifest submods of an external mod mount with overlay state"_test = [] {
+        std::vector<montage::submod_descriptor> submods{
+            montage::submod_descriptor{.id = "com.example.ext:alpha",
+                                       .mod_id = "com.example.ext",
+                                       .config_schema =
+                                           std::string{block_pos_schema}},
+            montage::submod_descriptor{.id = "com.example.ext:beta",
+                                       .mod_id = "com.example.ext"}};
+        auto layer{make_layer(overlay::config_layer_kind::user,
+                              "[submods.\"com.example.ext:alpha\"]\n"
+                              "[submods.\"com.example.ext:alpha\".config]\n"
+                              "x = 1\ny = 2\nz = 3\n"
+                              "[submods.\"com.example.ext:beta\"]\n"
+                              "enabled = false\n")};
+        expect(static_cast<bool>(layer));
+        if (!layer) {
+            return;
+        }
+        std::vector<overlay::config_layer> layers{*layer};
+        auto built{overlay::config_overlay::build(layers, submods)};
+        expect(static_cast<bool>(built));
+        if (!built) {
+            return;
+        }
+        kernel::service_registry registry{};
+        app::composition_scope composed{registry};
+        composed.set_config_overlay(*built);
+        mod::loaded_mod external{};
+        external.id = "com.example.ext";
+        external.version = "1.0.0";
+        external.external = true;
+        external.submods = submods;
+        expect(composed
+                   .mount_external_mods(
+                       std::span<const mod::loaded_mod>{&external, 1})
+                   .has_value());
+        expect(composed.activate().has_value());
+        const auto *alpha{composed.activations().find("com.example.ext:alpha")};
+        expect(alpha != nullptr);
+        if (alpha != nullptr) {
+            expect(alpha->config().find("x = 1") != std::string_view::npos);
+            expect(alpha->state() == montage::activation_state::active);
+        }
+        expect(composed.activations().find("com.example.ext:beta") == nullptr);
+        expect(composed.activations().find("com.example.ext") == nullptr);
+    };
+
+    "disabling a default external mod skips its activation"_test = [] {
+        std::vector<montage::submod_descriptor> submods{
+            plain_submod("com.example.ext")};
+        auto layer{make_layer(overlay::config_layer_kind::user,
+                              "[submods.\"com.example.ext\"]\n"
+                              "enabled = false\n")};
+        expect(static_cast<bool>(layer));
+        if (!layer) {
+            return;
+        }
+        std::vector<overlay::config_layer> layers{*layer};
+        auto built{overlay::config_overlay::build(layers, submods)};
+        expect(static_cast<bool>(built));
+        if (!built) {
+            return;
+        }
+        kernel::service_registry registry{};
+        app::composition_scope composed{registry};
+        composed.set_config_overlay(*built);
+        mod::loaded_mod external{};
+        external.id = "com.example.ext";
+        external.version = "1.0.0";
+        external.external = true;
+        expect(composed
+                   .mount_external_mods(
+                       std::span<const mod::loaded_mod>{&external, 1})
+                   .has_value());
+        expect(composed.activate().has_value());
+        expect(composed.activations().find("com.example.ext") == nullptr);
+    };
 
     "a disabled submod configuration does not change the digest"_test = [] {
         std::vector<montage::submod_descriptor> submods{

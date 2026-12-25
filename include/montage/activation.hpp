@@ -117,7 +117,9 @@ class activation {
     /// activation quarantined. A quarantined activation that still holds live
     /// effects is unwound as well; an already stopped activation returns an
     /// empty report.
-    [[nodiscard]] auto stop() -> disposal_report;
+    /// `require_affinity` is cleared only by destruction paths that own the
+    /// scope exclusively.
+    [[nodiscard]] auto stop(bool require_affinity = true) -> disposal_report;
 
     void set_state(activation_state state) noexcept;
     void quarantine(std::string_view reason);
@@ -183,8 +185,10 @@ class activation_manager {
     [[nodiscard]] auto stop(std::string_view id) -> disposal_report;
 
     /// Stop every registered activation in reverse topological order on the
-    /// owner thread. Returns the aggregated disposal report.
-    [[nodiscard]] auto stop_all() -> disposal_report;
+    /// owner thread. Returns the aggregated disposal report. `require_affinity`
+    /// is cleared only by destruction paths that own the scope exclusively.
+    [[nodiscard]] auto stop_all(bool require_affinity = true)
+        -> disposal_report;
 
     /// Deterministic topological order of all registered activations.
     [[nodiscard]] auto order() const -> std::vector<std::string>;

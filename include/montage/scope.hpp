@@ -244,7 +244,7 @@ class scope {
     }
     [[nodiscard]] auto root() const noexcept -> const scope &;
     [[nodiscard]] auto children() const noexcept
-        -> std::span<const std::unique_ptr<scope>> {
+        -> std::span<const std::shared_ptr<scope>> {
         return children_;
     }
     [[nodiscard]] auto affinity() const noexcept -> montage::affinity {
@@ -297,12 +297,17 @@ class scope {
 
     /// Find a direct child by name; returns the first declaration with that
     /// name, or null when none exists.
-    [[nodiscard]] auto find_child(std::string_view name) const noexcept
-        -> const scope *;
+    [[nodiscard]] auto find_child(std::string_view name) const
+        -> std::shared_ptr<scope>;
     /// Destroy a direct child scope on its affinity thread: unwind its
     /// effects and remove it from this scope. Off-owner calls fail with
     /// `permission_denied` and leave the child mounted.
     [[nodiscard]] auto destroy_child(std::string_view name) -> refrain::status;
+    /// Remove a freshly created child without unwinding it. Used to roll back
+    /// a failed scope construction; the caller must be on this scope's
+    /// affinity thread and the child must have no active effects.
+    [[nodiscard]] auto discard_child(std::string_view name)
+        -> refrain::result<std::shared_ptr<scope>>;
 
     /// Derive a child scope that never falls back to the parent for `service`.
     /// The child can bind its own slot for that key; while unbound, resolution
@@ -470,9 +475,14 @@ class scope {
     /// Unwind only the active effects attributed to `owner`, in LIFO order.
     [[nodiscard]] auto unwind_owned(std::string_view owner) -> disposal_report;
     /// Unwind exactly the listed effect ids in reverse registration order.
-    [[nodiscard]] auto unwind_ids(std::span<const std::uint64_t> ids)
+    [[nodiscard]] auto unwind_ids(std::span<const std::uint64_t> ids,
+                                  bool require_affinity = true)
         -> disposal_report;
-    [[nodiscard]] auto unwind_all() -> disposal_report;
+    /// Unwind every active effect LIFO. `require_affinity` is cleared only by
+    /// destruction paths that own the scope exclusively; normal operations
+    /// keep the affinity check.
+    [[nodiscard]] auto unwind_all(bool require_affinity = true)
+        -> disposal_report;
 
     [[nodiscard]] auto unwind_report() const noexcept
         -> const disposal_report & {
@@ -510,8 +520,8 @@ class scope {
     [[nodiscard]] auto release_effect_if_active(std::uint64_t id)
         -> refrain::status;
     [[nodiscard]] auto unwind_matching(
-        const std::function<auto(const effect_entry &)->bool> &match)
-        -> disposal_report;
+        const std::function<auto(const effect_entry &)->bool> &match,
+        bool require_affinity) -> disposal_report;
     [[nodiscard]] auto dispatch_matching(registration_kind kind,
                                          std::string_view key,
                                          dispatch_payload payload)
@@ -548,7 +558,7 @@ class scope {
     const refrain::kernel::service_registry &registry_;
     const contract_catalog *contracts_{nullptr};
     scope_domain domain_{scope_domain::server};
-    std::vector<std::unique_ptr<scope>> children_{};
+    std::vector<std::shared_ptr<scope>> children_{};
     /// Guards `children_` when a child scope is destroyed on its own affinity
     /// thread while its parent scope lives on another thread.
     mutable std::mutex children_mutex_{};

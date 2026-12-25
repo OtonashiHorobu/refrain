@@ -221,6 +221,9 @@ struct loaded_mod {
     std::uint64_t generation{1};
     /// Registry slots this generation activated; retired together with it.
     std::vector<provided_slot> provided_slots{};
+    /// Manifest `[submods]` activation descriptors. Empty means the mod is
+    /// mounted as one default submod under its own id.
+    std::vector<montage::submod_descriptor> submods{};
 };
 
 /// One loader registered on the instanced `refrain:mod.loader` service. The

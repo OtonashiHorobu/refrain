@@ -72,9 +72,10 @@ class config_overlay {
     /// ordered `distribution < server < world < user`; a duplicate kind is
     /// rejected. Every config table is validated against the generated
     /// schema named by `submod_descriptor::config_schema`: a generated C++
-    /// type id or a schema resource path declaring exactly one type. Generated
-    /// fields are required unless their type is `optional<...>` or a field
-    /// type the validator cannot represent.
+    /// type id, a schema resource path declaring exactly one type, or
+    /// `path#<type-id>` selecting one declaration of a multi-type schema file.
+    /// Generated fields are required unless their type is `optional<...>` or
+    /// a field type the validator cannot represent.
     [[nodiscard]] static auto
     build(std::span<const config_layer> layers,
           std::span<const montage::submod_descriptor> submods)
@@ -118,5 +119,12 @@ class config_overlay {
 /// returned with both values.
 [[nodiscard]] auto verify_composition_digest(std::string_view expected,
                                              std::string_view actual) -> status;
+
+/// Validate one configuration schema reference: a generated C++ type id, a
+/// schema resource path declaring exactly one generated type, or
+/// `schema/path#<generated type id>` selecting one declaration of a
+/// multi-type schema file.
+[[nodiscard]] auto validate_config_schema_reference(std::string_view reference)
+    -> status;
 
 } // namespace refrain::mod

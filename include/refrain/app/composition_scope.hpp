@@ -10,6 +10,7 @@
 #include <refrain/mod/host.hpp>
 
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -64,6 +65,7 @@ class scoped_composition {
     friend class composition_scope;
     explicit scoped_composition(montage::scope &scope);
     void detach_scope() noexcept { scope_ = nullptr; }
+    [[nodiscard]] auto teardown_for_destruction() -> status;
 
     montage::scope *scope_;
     montage::activation_manager activations_;
@@ -85,6 +87,9 @@ class composition_scope {
     auto operator=(const composition_scope &) -> composition_scope & = delete;
     composition_scope(composition_scope &&) = delete;
     auto operator=(composition_scope &&) -> composition_scope & = delete;
+    /// Destroys remaining world and session scopes and unwinds their effects
+    /// on the destructor thread. Callers that need owner-thread disposal call
+    /// destroy_world()/destroy_session() on each scope's affinity thread first.
     ~composition_scope();
 
     /// Mount a built-in subsystem as one activation. Its apply callback owns
@@ -123,9 +128,9 @@ class composition_scope {
         std::string_view name,
         std::optional<montage::affinity> override_affinity = std::nullopt)
         -> result<scoped_composition *>;
-    [[nodiscard]] auto find_world(std::string_view name) const noexcept
+    [[nodiscard]] auto find_world(std::string_view name) const
         -> const scoped_composition *;
-    [[nodiscard]] auto find_session(std::string_view name) const noexcept
+    [[nodiscard]] auto find_session(std::string_view name) const
         -> const scoped_composition *;
 
     /// Tear down and remove a world or session scope. Must run on that
@@ -166,8 +171,11 @@ class composition_scope {
     montage::scope root_;
     montage::activation_manager activations_;
     std::optional<mod::config_overlay> overlay_{};
-    std::vector<std::unique_ptr<scoped_composition>> worlds_{};
-    std::vector<std::unique_ptr<scoped_composition>> sessions_{};
+    /// Guards `worlds_` and `sessions_`: the root thread creates and looks up
+    /// scopes while an owner thread may destroy its own scope.
+    mutable std::mutex scopes_mutex_{};
+    std::vector<std::shared_ptr<scoped_composition>> worlds_{};
+    std::vector<std::shared_ptr<scoped_composition>> sessions_{};
 };
 
 } // namespace refrain::app

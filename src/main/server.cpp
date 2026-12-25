@@ -1794,6 +1794,10 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
                           : ", provides " + mod.provides_summary);
     }
     s.composed.emplace(s.mods.services());
+    if (const auto *overlay{s.mods.config_overlay_state()};
+        overlay != nullptr) {
+        (*s.composed).set_config_overlay(*overlay);
+    }
     if (auto mounted{(*s.composed).mount_external_mods(s.mods.mods())};
         !mounted) {
         return report_fatal(mounted.error());

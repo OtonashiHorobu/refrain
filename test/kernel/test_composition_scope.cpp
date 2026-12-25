@@ -781,7 +781,8 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
                     "[mod]\nid = \"com.example.demo\"\nversion = \"1.0.0\"\n"
                     "abi = 1\n\n"
                     "[submods.commands]\n"
-                    "config = \"schema/commands.rsc\"\n"
+                    "config = "
+                    "\"schema/protocol/777/handshake_serverbound.rsc\"\n"
                     "provides = [\"com.example:commands\"]\n"
                     "[submods.commands.requires.\"refrain:commands\"]\n"
                     "version = \"^1.0.0\"\n"
@@ -792,7 +793,8 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
                 const auto &submod{declared->submods.front()};
                 expect(submod.id == "com.example.demo:commands");
                 expect(submod.mod_id == "com.example.demo");
-                expect(submod.config_schema == "schema/commands.rsc");
+                expect(submod.config_schema ==
+                       "schema/protocol/777/handshake_serverbound.rsc");
                 expect(submod.provides ==
                        std::vector<std::string>{"com.example:commands"});
                 expect(submod.required.size() == 1U);
@@ -1427,8 +1429,8 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
         }
         expect((*world)->domain() == scope_domain::world);
         expect((*session)->domain() == scope_domain::session);
-        expect(root.find_child("overworld") == *world);
-        expect(root.find_child("player-1") == *session);
+        expect(root.find_child("overworld").get() == *world);
+        expect(root.find_child("player-1").get() == *session);
         expect(root.find_child("absent") == nullptr);
         // A derived child inherits its parent's domain, so a world scope
         // never spawns another world or session scope.
@@ -1921,6 +1923,209 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
         expect(composed.find_session("player-1") == nullptr);
         expect(composed.root().find_child("player-1") == nullptr);
         expect(composed.session_scope("player-1").has_value());
+    };
+
+    "composition scope destructor unwinds worker-affine scopes"_test = [] {
+        service_registry registry;
+        expect(install_provider(registry, "refrain:alpha", "alpha@1",
+                                "1.0.0") == 1U);
+        auto composed{std::make_unique<app::composition_scope>(registry)};
+        expect(composed->root().bind_current("refrain:alpha").has_value());
+        std::atomic_bool world_started{false};
+        std::atomic_bool session_started{false};
+        std::atomic_bool world_ready{false};
+        std::atomic_bool session_ready{false};
+        std::atomic_bool release{false};
+        std::thread::id world_owner{};
+        std::thread::id session_owner{};
+        std::atomic<app::scoped_composition *> world{nullptr};
+        std::atomic<app::scoped_composition *> session{nullptr};
+        std::vector<std::string> log{};
+        const auto apply = [&log](std::string_view label) {
+            return [&log, label](montage::scope &frame,
+                                 std::string_view) -> status {
+                auto effect{frame.effect(
+                    [&log, label]() -> status {
+                        log.emplace_back("dispose:" + std::string{label});
+                        return status_ok();
+                    },
+                    montage::registration_kind::listener, label,
+                    "com.example.destructor")};
+                if (!effect) {
+                    return std::unexpected{*effect.failure()};
+                }
+                return frame.retain(std::move(effect));
+            };
+        };
+        std::thread world_worker{[&]() {
+            world_owner = std::this_thread::get_id();
+            world_started.store(true);
+            while (!release.load() && world.load() == nullptr) {
+                std::this_thread::yield();
+            }
+            auto *current{world.load()};
+            if (current == nullptr) {
+                return;
+            }
+            if (!current->mount_submod(montage::submod_descriptor{
+                    .id = "com.example.world",
+                    .mod_id = "com.example.world",
+                    .required = {requirement("refrain:alpha")},
+                    .apply = apply("world")}) ||
+                !current->activate().has_value()) {
+                return;
+            }
+            world_ready.store(true);
+            while (!release.load()) {
+                std::this_thread::yield();
+            }
+        }};
+        std::thread session_worker{[&]() {
+            session_owner = std::this_thread::get_id();
+            session_started.store(true);
+            while (!release.load() && session.load() == nullptr) {
+                std::this_thread::yield();
+            }
+            auto *current{session.load()};
+            if (current == nullptr) {
+                return;
+            }
+            if (!current->mount_submod(montage::submod_descriptor{
+                    .id = "com.example.session",
+                    .mod_id = "com.example.session",
+                    .required = {requirement("refrain:alpha")},
+                    .apply = apply("session")}) ||
+                !current->activate().has_value()) {
+                return;
+            }
+            session_ready.store(true);
+            while (!release.load()) {
+                std::this_thread::yield();
+            }
+        }};
+        while (!world_started.load() || !session_started.load()) {
+            std::this_thread::yield();
+        }
+        auto created_world{
+            composed->world_scope("world", affinity{world_owner, 0})};
+        auto created_session{
+            composed->session_scope("session", affinity{session_owner, 0})};
+        expect(created_world.has_value());
+        expect(created_session.has_value());
+        if (created_world) {
+            world.store(*created_world);
+        }
+        if (created_session) {
+            session.store(*created_session);
+        }
+        while (!world_ready.load() || !session_ready.load()) {
+            std::this_thread::yield();
+        }
+        composed.reset();
+        const auto has_dispose = [&log](std::string_view label) {
+            return std::find(log.begin(), log.end(), label) != log.end();
+        };
+        expect(has_dispose("dispose:world"));
+        expect(has_dispose("dispose:session"));
+        release.store(true);
+        world_worker.join();
+        session_worker.join();
+    };
+
+    "composition scope scope tables synchronize concurrent create and "
+    "destroy"_test = [] {
+        service_registry registry;
+        expect(install_provider(registry, "refrain:alpha", "alpha@1",
+                                "1.0.0") == 1U);
+        app::composition_scope composed{registry};
+        expect(composed.root().bind_current("refrain:alpha").has_value());
+        constexpr std::size_t count{64};
+        std::atomic_bool started{false};
+        std::thread::id owner{};
+        std::atomic<std::size_t> destroyed{0};
+        std::thread worker{[&]() {
+            owner = std::this_thread::get_id();
+            started.store(true);
+            for (std::size_t index{0}; index < count; ++index) {
+                const auto name{"world-" + std::to_string(index)};
+                for (;;) {
+                    auto result{composed.destroy_world(name)};
+                    if (result.has_value()) {
+                        destroyed.fetch_add(1);
+                        break;
+                    }
+                    if (result.error().code == error_code::not_found) {
+                        std::this_thread::yield();
+                        continue;
+                    }
+                    break;
+                }
+            }
+        }};
+        while (!started.load()) {
+            std::this_thread::yield();
+        }
+        for (std::size_t index{0}; index < count; ++index) {
+            const auto name{"world-" + std::to_string(index)};
+            auto created{composed.world_scope(name, affinity{owner, 0})};
+            expect(created.has_value()) << name;
+            (void)composed.find_world(name);
+        }
+        worker.join();
+        expect(destroyed.load() == count);
+        expect(composed.find_world("world-0") == nullptr);
+    };
+
+    "destroying a scope child lets a disposer re-enter the parent"_test = [] {
+        service_registry registry;
+        scope root{registry};
+        auto child{root.child("child")};
+        expect(child.has_value());
+        std::vector<std::string> log{};
+        bool saw_child{false};
+        if (child) {
+            auto effect{(*child)->effect(
+                [&]() -> status {
+                    auto found{root.find_child("child")};
+                    saw_child = static_cast<bool>(found);
+                    log.emplace_back("dispose");
+                    return status_ok();
+                },
+                registration_kind::listener, "reenter", "owner")};
+            expect(static_cast<bool>(effect));
+            if (effect) {
+                expect((*child)->retain(std::move(effect)).has_value());
+            }
+        }
+        auto held{root.find_child("child")};
+        expect(held != nullptr);
+        expect(root.destroy_child("child").has_value());
+        expect(log == std::vector<std::string>{"dispose"});
+        expect(saw_child);
+        expect(held != nullptr);
+        expect(root.find_child("child") == nullptr);
+
+        auto owned_root{std::make_unique<scope>(registry)};
+        auto *owned_root_raw{owned_root.get()};
+        auto owned_child{owned_root->child("nested")};
+        expect(owned_child.has_value());
+        bool reentered{false};
+        if (owned_child) {
+            auto effect{(*owned_child)
+                            ->effect(
+                                [&]() -> status {
+                                    (void)owned_root_raw->find_child("nested");
+                                    reentered = true;
+                                    return status_ok();
+                                },
+                                registration_kind::listener, "nested",
+                                "owner")};
+            if (effect) {
+                expect((*owned_child)->retain(std::move(effect)).has_value());
+            }
+        }
+        owned_root.reset();
+        expect(reentered);
     };
 };
 

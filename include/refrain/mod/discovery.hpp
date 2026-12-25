@@ -256,7 +256,10 @@ collect_package_files(std::string_view mod_directory,
                       const package_collect_options &options = {})
     -> result<std::vector<package_file>>;
 
-/// Current `mods.lock` format version.
+/// Current `mods.lock` format version. The optional `overlay` key in `[lock]`
+/// was added without a version bump because older locks remain readable; an
+/// older binary rejects a lock that carries `overlay` as an unknown key and
+/// fails closed instead of ignoring the configuration identity.
 inline constexpr std::uint16_t mod_lock_format_version{1};
 
 /// One resolved/active mod entry of `mods.lock` (canonical, sorted by id).
@@ -300,7 +303,9 @@ struct mod_lock {
 
     /// Canonical multi-line text hashed by `fingerprint()`:
     /// `refrain-mods-lock` header, format version, gamepack `id@version` and
-    /// one `mod <id> <version> <abi> <origin> <manifest hash>` line per mod
+    /// an optional `overlay=<digest>` line when the effective configuration
+    /// overlay deviates, followed by one
+    /// `mod <id> <version> <abi> <origin> <manifest hash>` line per mod
     /// (id-sorted). Documented so external tools can recompute the identity.
     [[nodiscard]] auto canonical_text() const -> std::string;
 
@@ -309,6 +314,7 @@ struct mod_lock {
 
     /// Deterministic TOML serialization:
     ///   `[lock]` format_version / gamepack_id / gamepack_version / fingerprint
+    ///   plus optional overlay
     ///   `[mods."<id>"]` version / abi / origin / path / manifest_hash
     /// Tables only (no array-of-tables); warnings become leading comments.
     /// `abi` is a TOML string (manifest convention) so ids containing dots can

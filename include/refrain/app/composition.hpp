@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <montage/submod.hpp>
 #include <refrain/mod/discovery.hpp>
 #include <refrain/mod/gamepack.hpp>
 #include <refrain/mod/host.hpp>
@@ -43,6 +44,12 @@ struct server_mods_options {
     /// fails resolution with its field path.
     std::string config_dir{"config"};
 };
+
+/// Stable descriptors of the built-in server submods mounted by the server
+/// runtime. They declare no configuration schema, so an overlay can only
+/// toggle their enabled state. The returned descriptors are process-static.
+[[nodiscard]] auto builtin_server_submod_descriptors()
+    -> std::span<const montage::submod_descriptor>;
 
 /// One loaded server composition: the resolved plan plus the activated host.
 struct server_mods {
