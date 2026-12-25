@@ -14,6 +14,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -2447,6 +2448,77 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
             expect(log == std::vector<std::string>{"dispose", "already-gone"});
             expect(composed.find_world("reentrant") == nullptr);
         };
+
+    "retained world scope owns a copy of a custom contract catalog"_test = [] {
+        service_registry registry;
+        expect(install_provider(registry, "refrain:alpha", "alpha@1",
+                                "1.0.0") == 1U);
+        std::shared_ptr<app::scoped_composition> held{};
+        {
+            const std::array<contract_rule, 1> rules{{
+                contract_rule{.service = "refrain:alpha",
+                              .kind = contract_scope::per_world,
+                              .isolatable = false},
+            }};
+            contract_catalog catalog{rules};
+            auto composed{std::make_unique<app::composition_scope>(
+                registry, affinity::current(), &catalog)};
+            expect(composed->root().contract_policy_for("refrain:alpha").kind ==
+                   contract_scope::per_world);
+            auto created{composed->world_scope("custom")};
+            expect(created.has_value());
+            if (!created) {
+                return;
+            }
+            held = composed->find_world("custom");
+            expect(held != nullptr);
+        }
+        // The caller's catalog and composition root are gone; the retained
+        // scope still owns the copied catalog policy.
+        expect(held->scope().contract_policy_for("refrain:alpha").kind ==
+               contract_scope::per_world);
+        expect(!held->scope().contract_policy_for("refrain:alpha").isolatable);
+        expect(held->scope().bind_current("refrain:alpha").has_value());
+        expect(held->scope().resolve("refrain:alpha").has_value());
+    };
+
+    "concurrent missing-service resolution and parent destruction stay "
+    "synchronized"_test = [] {
+        service_registry registry;
+        auto root{std::make_unique<scope>(registry)};
+        auto child{root->child("child")};
+        expect(child.has_value());
+        if (!child) {
+            return;
+        }
+        auto child_scope{*child};
+        std::atomic_bool stop{false};
+        std::atomic_bool reading{false};
+        std::atomic<int> reads{0};
+        std::atomic<int> unexpected{0};
+        std::thread reader{[&]() {
+            for (int iteration{0}; iteration < 100000 && !stop.load();
+                 ++iteration) {
+                reading.store(true);
+                auto found{child_scope->resolve("refrain:missing")};
+                if (found.has_value() ||
+                    found.error().code != error_code::not_found) {
+                    unexpected.fetch_add(1);
+                }
+                reads.fetch_add(1);
+            }
+        }};
+        for (int spin{0};
+             spin < 1000000 && (!reading.load() || reads.load() < 8); ++spin) {
+            std::this_thread::yield();
+        }
+        root.reset();
+        stop.store(true);
+        reader.join();
+        expect(reads.load() > 0);
+        expect(unexpected.load() == 0);
+        expect(child_scope->parent().get() == nullptr);
+    };
 };
 
 } // namespace

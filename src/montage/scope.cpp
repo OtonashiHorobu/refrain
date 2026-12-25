@@ -551,21 +551,26 @@ auto scope::find_binding(std::string_view service,
     const scope *current{this};
     parent_guard current_guard{};
     while (current != nullptr) {
-        const std::lock_guard lock{current->bindings_mutex_};
-        const bool isolated{current->is_isolated(service)};
-        for (const auto &binding : current->bindings_) {
-            if (binding.service == service &&
-                normalize_instance(binding.instance) == wanted) {
-                return binding;
+        parent_guard next{};
+        {
+            const std::lock_guard lock{current->bindings_mutex_};
+            const bool isolated{current->is_isolated(service)};
+            for (const auto &binding : current->bindings_) {
+                if (binding.service == service &&
+                    normalize_instance(binding.instance) == wanted) {
+                    return binding;
+                }
             }
+            if (isolated) {
+                // An isolated key never falls back to the parent scope.
+                return std::nullopt;
+            }
+            // Acquire the next pin while the current pin is still held; drop
+            // the parent pin only after this scope's mutex is unlocked.
+            next = current->parent();
         }
-        if (isolated) {
-            // An isolated key never falls back to the parent scope.
-            return std::nullopt;
-        }
-        auto next{current->parent()};
-        current = next.get();
         current_guard = std::move(next);
+        current = current_guard.get();
     }
     return std::nullopt;
 }
