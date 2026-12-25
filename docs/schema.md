@@ -59,6 +59,31 @@ A `sealed` service is a process-owned host runtime API: the host bootstrap
 registers its only provider, and a gamepack or mod cannot select or replace it
 (for example `refrain:host.core`).
 
+A service block may also declare its binding scope and isolation flag:
+
+```ridl
+service world : 1.2.0 {
+    side = server;
+    thread = sim;
+    scope = per_world;
+    provides = [ "refrain:world" ];
+    requires = [ "refrain:core>=1.0.0" ];
+    capabilities = [ "block-access" ];
+}
+```
+
+`scope` is `global` (the default), `instanced`, `per_world` or `per_session`.
+`global` and `instanced` bindings resolve on the server scope and are inherited
+by every child scope; a `per_world` binding lives only in a world scope and a
+`per_session` binding only in a session scope. The resolver rejects a scoped
+binding, resolution or isolation outside its scope with `permission_denied`
+before any registry lookup. `isolatable = false` marks a service that a scope
+may never isolate with `isolate()` (the host-owned runtime APIs); the default
+is `true`. The generator emits both attributes into the C ABI (`_SCOPE`,
+`_ISOLATABLE`), the C++ contract metadata and the `contracts` table in
+`sdk/generated/cpp/refrain/metadata.hpp`, which the composition scope reads as
+its contract catalog.
+
 ```ridl
 service world : 1.0.0 {
     side = server;

@@ -108,6 +108,33 @@ them in activation order with the refreshed service handles. A disposer that
 fails still lets the remaining effects unwind; the activation whose teardown
 failed becomes quarantined while unrelated activations keep running.
 
+### Scopes and configuration overlays
+
+The composition scope tree gives each world and each player session its own
+binding domain. World and session scopes are children of the server scope and
+inherit its bindings, determinism domain and isolation rules. A scope may name
+another thread of the same determinism domain as its affinity, so a per-world
+tick thread can own its world composition without changing the threading model
+of the composition runtime. A service contract declares where its binding may
+live (`scope = global | instanced | per_world | per_session`, default `global`)
+and whether a scope may isolate it (`isolatable`, default `true`); the resolver
+rejects a per-world binding outside a world scope and a per-session binding
+outside a session scope with `permission_denied` at bind, resolve, isolation
+and activation time. Server-scope siblings never see each other's bindings, and
+each scoped composition commits its own epochs: a provider replacement rebuilds
+one world's submods without touching another's.
+
+Ordered configuration layers sit above the gamepack composition: a distribution
+base, the server configuration, a world override and a user-local override. A
+layer replaces one submod's configuration table or enable state as one unit;
+values are never deep-merged across layers. Every layer is validated against
+the generated schema of the submod it targets before any state is applied, and
+an invalid layer fails as a whole with the offending field path. The effective
+deviations (a disabled submod or a non-empty configuration) enter the
+composition digest used by world identity and audit, so the digest changes only
+when the effective composition changes; a shadowed or no-op layer leaves it
+alone, and a digest mismatch fails closed.
+
 ## Network
 
 The network stack is split along three contracts:
