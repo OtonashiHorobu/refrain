@@ -796,13 +796,13 @@ suite<"server/server-wiring"> server_wiring_tests = [] {
         };
         expect(stage(first_api, "status@1") == 1U);
 
+        server_wiring wiring{};
         composition_scope composed{registry};
         expect(composed.root()
                    .bind_current("refrain:session.status",
                                  contracts::composition_kind::instanced, "main",
                                  "^1.0.0")
                    .has_value());
-        server_wiring wiring{};
         auto cache{std::make_shared<mod::provider_cache>(
             registry, "refrain:session.status", "main")};
         builtin_server_providers providers{};
