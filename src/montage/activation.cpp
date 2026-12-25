@@ -44,6 +44,10 @@ activation_manager::~activation_manager() {
     (void)stop_all(false);
 }
 
+auto activation_manager::stop_all() -> disposal_report {
+    return stop_all(true);
+}
+
 auto activation_manager::stop_all(bool require_affinity) -> disposal_report {
     disposal_report report{};
     auto ordered{topological_order()};
@@ -129,6 +133,8 @@ auto activation::apply_impl(std::string_view config) -> refrain::status {
     state_ = activation_state::active;
     return refrain::status_ok();
 }
+
+auto activation::stop() -> disposal_report { return stop(true); }
 
 auto activation::stop(bool require_affinity) -> disposal_report {
     if (state_ == activation_state::stopped ||

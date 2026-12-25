@@ -16,36 +16,56 @@
 
 namespace refrain::app {
 
-scoped_composition::scoped_composition(montage::scope &scope)
-    : scope_{&scope}, activations_{scope} {}
+namespace {
 
-scoped_composition::~scoped_composition() {
-    if (scope_ != nullptr) {
-        (void)teardown_for_destruction();
+/// Host config namespace for one external mod's manifest submod:
+/// `mod/<mod_id>/submod/<local>`, keeping the existing `mod/<mod_id>` file
+/// namespace untouched.
+[[nodiscard]] auto external_submod_config_namespace(std::string_view mod_id,
+                                                    std::string_view submod_id)
+    -> result<std::string> {
+    std::string local{};
+    if (submod_id.starts_with(mod_id) && submod_id.size() > mod_id.size() &&
+        submod_id[mod_id.size()] == ':') {
+        local = std::string{submod_id.substr(mod_id.size() + 1U)};
+    } else {
+        local = std::string{submod_id};
     }
+    if (local.empty()) {
+        return std::unexpected{make_error(
+            error_code::invalid_argument,
+            fmt::format("submod '{}' has no local name for its config "
+                        "namespace",
+                        submod_id))};
+    }
+    return fmt::format("mod/{}/submod/{}", mod_id, local);
 }
 
+} // namespace
+
+scoped_composition::scoped_composition(std::shared_ptr<montage::scope> scope)
+    : scope_{std::move(scope)}, activations_{*scope_} {}
+
+scoped_composition::~scoped_composition() { (void)teardown_for_destruction(); }
+
 auto scoped_composition::teardown() -> status {
-    if (scope_ == nullptr) {
-        return status_ok();
-    }
-    if (auto checked{scope_->check_affinity()}; !checked) {
-        return checked;
-    }
-    auto stopped{activations_.stop_all()};
-    auto unwound{scope_->unwind_all()};
-    if (!stopped.ok()) {
-        return stopped.result();
-    }
-    return unwound.result();
+    const std::lock_guard lock{lifecycle_mutex_};
+    return teardown_locked(true);
 }
 
 auto scoped_composition::teardown_for_destruction() -> status {
-    if (scope_ == nullptr) {
-        return status_ok();
+    const std::lock_guard lock{lifecycle_mutex_};
+    return teardown_locked(false);
+}
+
+auto scoped_composition::teardown_locked(bool require_affinity) -> status {
+    if (require_affinity) {
+        if (auto checked{scope_->check_affinity()}; !checked) {
+            return checked;
+        }
     }
-    auto stopped{activations_.stop_all(false)};
-    auto unwound{scope_->unwind_all(false)};
+    auto stopped{activations_.stop_all(require_affinity)};
+    auto unwound{scope_->unwind_all(require_affinity)};
     if (!stopped.ok()) {
         return stopped.result();
     }
@@ -54,10 +74,6 @@ auto scoped_composition::teardown_for_destruction() -> status {
 
 auto scoped_composition::domain() const noexcept -> montage::scope_domain {
     return scope_->domain();
-}
-
-auto scoped_composition::scope() noexcept -> montage::scope & {
-    return *scope_;
 }
 
 auto scoped_composition::mount_submod(montage::submod_descriptor descriptor,
@@ -121,10 +137,12 @@ auto composition_scope::generated_contract_catalog()
 
 composition_scope::composition_scope(
     const refrain::kernel::service_registry &registry, montage::affinity aff,
-    const montage::contract_catalog *contracts)
+    const montage::contract_catalog *contracts,
+    refrain::core::config::store *config_store)
     : contracts_{contracts != nullptr ? *contracts
                                       : generated_contract_catalog()},
-      root_{registry, aff, &contracts_}, activations_{root_} {}
+      root_{registry, aff, &contracts_}, activations_{root_},
+      config_store_{config_store} {}
 
 auto composition_scope::mount_builtin(
     std::string_view id, std::string_view mod_id,
@@ -154,12 +172,49 @@ auto composition_scope::mount_external_mods(
                     descriptor.mod_id = mod.id;
                 }
                 if (!descriptor.apply) {
-                    descriptor.apply = [](montage::scope &,
-                                          std::string_view) -> status {
-                        // The loader already activated the mod's provider
-                        // slots; the activation owns the reversible
-                        // registration frame around them.
-                        return status_ok();
+                    auto namespace_name{external_submod_config_namespace(
+                        mod.id, descriptor.id)};
+                    if (!namespace_name) {
+                        return std::unexpected{
+                            std::move(namespace_name.error())};
+                    }
+                    auto *store{config_store_};
+                    const auto submod_id{descriptor.id};
+                    descriptor.apply =
+                        [store, ns = std::move(*namespace_name),
+                         submod_id](montage::scope &frame,
+                                    std::string_view config) -> status {
+                        if (config.empty()) {
+                            return status_ok();
+                        }
+                        if (store == nullptr) {
+                            return std::unexpected{make_error(
+                                error_code::unsupported,
+                                fmt::format(
+                                    "submod '{}': overlay configuration "
+                                    "requires a host config store",
+                                    submod_id))};
+                        }
+                        auto document{
+                            core::config::document::parse_text(config, ns)};
+                        if (!document) {
+                            return std::unexpected{std::move(document.error())};
+                        }
+                        if (auto applied{store->apply_document(ns, *document)};
+                            !applied) {
+                            return applied;
+                        }
+                        auto effect{frame.effect(
+                            [store, ns]() -> status {
+                                return store->clear_document(ns);
+                            },
+                            montage::registration_kind::listener,
+                            "overlay-config", submod_id)};
+                        if (!effect) {
+                            (void)store->clear_document(ns);
+                            return std::unexpected{*effect.failure()};
+                        }
+                        return frame.retain(std::move(effect));
                     };
                 }
                 if (auto mounted{mount_one(descriptor)}; !mounted) {
@@ -220,7 +275,7 @@ auto composition_scope::mount_one(const montage::submod_descriptor &descriptor)
 
 auto composition_scope::world_scope(
     std::string_view name, std::optional<montage::affinity> override_affinity)
-    -> result<scoped_composition *> {
+    -> result<std::shared_ptr<scoped_composition>> {
     try {
         const std::lock_guard lock{scopes_mutex_};
         worlds_.reserve(worlds_.size() + 1U);
@@ -229,7 +284,7 @@ auto composition_scope::world_scope(
             error_code::out_of_memory,
             "composition scope: cannot reserve the world scope table")};
     }
-    result<montage::scope *> created{
+    result<std::shared_ptr<montage::scope>> created{
         std::unexpected{make_error(error_code::unknown, "")}};
     try {
         created = root_.world(name, override_affinity);
@@ -244,7 +299,7 @@ auto composition_scope::world_scope(
     std::shared_ptr<scoped_composition> child{};
     try {
         child = std::shared_ptr<scoped_composition>{
-            new scoped_composition(**created)};
+            new scoped_composition(*created)};
     } catch (...) {
         (void)root_.discard_child(name);
         return std::unexpected{make_error(
@@ -261,12 +316,12 @@ auto composition_scope::world_scope(
             make_error(error_code::out_of_memory,
                        "composition scope: cannot publish the world scope")};
     }
-    return child.get();
+    return child;
 }
 
 auto composition_scope::session_scope(
     std::string_view name, std::optional<montage::affinity> override_affinity)
-    -> result<scoped_composition *> {
+    -> result<std::shared_ptr<scoped_composition>> {
     try {
         const std::lock_guard lock{scopes_mutex_};
         sessions_.reserve(sessions_.size() + 1U);
@@ -275,7 +330,7 @@ auto composition_scope::session_scope(
             error_code::out_of_memory,
             "composition scope: cannot reserve the session scope table")};
     }
-    result<montage::scope *> created{
+    result<std::shared_ptr<montage::scope>> created{
         std::unexpected{make_error(error_code::unknown, "")}};
     try {
         created = root_.session(name, override_affinity);
@@ -290,7 +345,7 @@ auto composition_scope::session_scope(
     std::shared_ptr<scoped_composition> child{};
     try {
         child = std::shared_ptr<scoped_composition>{
-            new scoped_composition(**created)};
+            new scoped_composition(*created)};
     } catch (...) {
         (void)root_.discard_child(name);
         return std::unexpected{make_error(
@@ -307,7 +362,7 @@ auto composition_scope::session_scope(
             make_error(error_code::out_of_memory,
                        "composition scope: cannot publish the session scope")};
     }
-    return child.get();
+    return child;
 }
 
 auto composition_scope::destroy_world(std::string_view name) -> status {
@@ -326,14 +381,27 @@ auto composition_scope::destroy_world(std::string_view name) -> status {
             error_code::not_found,
             fmt::format("composition scope: no world scope named '{}'", name))};
     }
-    if (auto torn{target->teardown()}; !torn) {
+    const std::unique_lock lifecycle{target->lifecycle_mutex_};
+    {
+        const std::lock_guard lock{scopes_mutex_};
+        const auto present{std::any_of(worlds_.begin(), worlds_.end(),
+                                       [&target](const auto &entry) {
+                                           return entry.get() == target.get();
+                                       })};
+        if (!present) {
+            return std::unexpected{make_error(
+                error_code::not_found,
+                fmt::format("composition scope: no world scope named '{}'",
+                            name))};
+        }
+    }
+    if (auto torn{target->teardown_locked(true)}; !torn) {
         return torn;
     }
     const std::lock_guard lock{scopes_mutex_};
-    if (auto removed{root_.destroy_child(name)}; !removed) {
-        return removed;
+    if (auto detached{root_.detach_child(target->scope_.get())}; !detached) {
+        return std::unexpected{std::move(detached.error())};
     }
-    target->detach_scope();
     std::erase_if(worlds_, [&target](const auto &entry) {
         return entry.get() == target.get();
     });
@@ -357,14 +425,27 @@ auto composition_scope::destroy_session(std::string_view name) -> status {
             fmt::format("composition scope: no session scope named '{}'",
                         name))};
     }
-    if (auto torn{target->teardown()}; !torn) {
+    const std::unique_lock lifecycle{target->lifecycle_mutex_};
+    {
+        const std::lock_guard lock{scopes_mutex_};
+        const auto present{std::any_of(sessions_.begin(), sessions_.end(),
+                                       [&target](const auto &entry) {
+                                           return entry.get() == target.get();
+                                       })};
+        if (!present) {
+            return std::unexpected{make_error(
+                error_code::not_found,
+                fmt::format("composition scope: no session scope named '{}'",
+                            name))};
+        }
+    }
+    if (auto torn{target->teardown_locked(true)}; !torn) {
         return torn;
     }
     const std::lock_guard lock{scopes_mutex_};
-    if (auto removed{root_.destroy_child(name)}; !removed) {
-        return removed;
+    if (auto detached{root_.detach_child(target->scope_.get())}; !detached) {
+        return std::unexpected{std::move(detached.error())};
     }
-    target->detach_scope();
     std::erase_if(sessions_, [&target](const auto &entry) {
         return entry.get() == target.get();
     });
@@ -383,32 +464,34 @@ composition_scope::~composition_scope() {
     // session activations even when their affinity thread is another thread.
     for (auto &world : worlds) {
         (void)world->teardown_for_destruction();
+        (void)root_.detach_child(world->scope_.get());
     }
     for (auto &session : sessions) {
         (void)session->teardown_for_destruction();
+        (void)root_.detach_child(session->scope_.get());
     }
 }
 
 auto composition_scope::find_world(std::string_view name) const
-    -> const scoped_composition * {
+    -> std::shared_ptr<scoped_composition> {
     const std::lock_guard lock{scopes_mutex_};
     for (const auto &world : worlds_) {
         if (world->scope().name() == name) {
-            return world.get();
+            return world;
         }
     }
-    return nullptr;
+    return {};
 }
 
 auto composition_scope::find_session(std::string_view name) const
-    -> const scoped_composition * {
+    -> std::shared_ptr<scoped_composition> {
     const std::lock_guard lock{scopes_mutex_};
     for (const auto &session : sessions_) {
         if (session->scope().name() == name) {
-            return session.get();
+            return session;
         }
     }
-    return nullptr;
+    return {};
 }
 
 auto composition_scope::activate() -> status { return activations_.activate(); }

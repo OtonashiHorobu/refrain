@@ -1429,8 +1429,8 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
         }
         expect((*world)->domain() == scope_domain::world);
         expect((*session)->domain() == scope_domain::session);
-        expect(root.find_child("overworld").get() == *world);
-        expect(root.find_child("player-1").get() == *session);
+        expect(root.find_child("overworld").get() == world->get());
+        expect(root.find_child("player-1").get() == session->get());
         expect(root.find_child("absent") == nullptr);
         // A derived child inherits its parent's domain, so a world scope
         // never spawns another world or session scope.
@@ -1679,7 +1679,7 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
             auto created{root.world("tick", affinity{owner, 7})};
             expect(created.has_value());
             if (created) {
-                world_scope = *created;
+                world_scope = created->get();
             }
             proceed.store(true);
             worker.join();
@@ -1747,7 +1747,7 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
         auto created{root.world("tick", affinity{owner, 7})};
         expect(created.has_value());
         if (created) {
-            world_scope.store(*created);
+            world_scope.store(created->get());
         }
         for (std::size_t index{0}; index < 500; ++index) {
             expect(root.bind_current("refrain:alpha").has_value());
@@ -1820,7 +1820,7 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
         auto created{composed.world_scope("tick", affinity{owner, 0})};
         expect(created.has_value());
         if (created) {
-            world.store(*created);
+            world.store(created->get());
         }
         while (!activated.load()) {
             std::this_thread::yield();
@@ -1905,7 +1905,7 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
         auto created{composed.session_scope("player-1", affinity{owner, 0})};
         expect(created.has_value());
         if (created) {
-            session.store(*created);
+            session.store(created->get());
         }
         while (!activated.load()) {
             std::this_thread::yield();
@@ -1941,12 +1941,15 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
         std::atomic<app::scoped_composition *> world{nullptr};
         std::atomic<app::scoped_composition *> session{nullptr};
         std::vector<std::string> log{};
-        const auto apply = [&log](std::string_view label) {
-            return [&log, label](montage::scope &frame,
-                                 std::string_view) -> status {
+        std::vector<std::thread::id> dispose_threads{};
+        const auto apply_on_destructor = [&log, &dispose_threads](
+                                             std::string_view label) {
+            return [&log, &dispose_threads, label](montage::scope &frame,
+                                                   std::string_view) -> status {
                 auto effect{frame.effect(
-                    [&log, label]() -> status {
+                    [&log, &dispose_threads, label]() -> status {
                         log.emplace_back("dispose:" + std::string{label});
+                        dispose_threads.push_back(std::this_thread::get_id());
                         return status_ok();
                     },
                     montage::registration_kind::listener, label,
@@ -1971,7 +1974,7 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
                     .id = "com.example.world",
                     .mod_id = "com.example.world",
                     .required = {requirement("refrain:alpha")},
-                    .apply = apply("world")}) ||
+                    .apply = apply_on_destructor("world")}) ||
                 !current->activate().has_value()) {
                 return;
             }
@@ -1994,7 +1997,7 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
                     .id = "com.example.session",
                     .mod_id = "com.example.session",
                     .required = {requirement("refrain:alpha")},
-                    .apply = apply("session")}) ||
+                    .apply = apply_on_destructor("session")}) ||
                 !current->activate().has_value()) {
                 return;
             }
@@ -2013,20 +2016,27 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
         expect(created_world.has_value());
         expect(created_session.has_value());
         if (created_world) {
-            world.store(*created_world);
+            world.store(created_world->get());
         }
         if (created_session) {
-            session.store(*created_session);
+            session.store(created_session->get());
         }
         while (!world_ready.load() || !session_ready.load()) {
             std::this_thread::yield();
         }
+        const auto destructor_thread{std::this_thread::get_id()};
         composed.reset();
         const auto has_dispose = [&log](std::string_view label) {
             return std::find(log.begin(), log.end(), label) != log.end();
         };
         expect(has_dispose("dispose:world"));
         expect(has_dispose("dispose:session"));
+        // Destruction owns the scopes exclusively and runs their disposers on
+        // the destructor thread; callers stop worker threads first.
+        expect(dispose_threads.size() == 2U);
+        for (const auto thread : dispose_threads) {
+            expect(thread == destructor_thread);
+        }
         release.store(true);
         world_worker.join();
         session_worker.join();
@@ -2076,56 +2086,222 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
         expect(composed.find_world("world-0") == nullptr);
     };
 
-    "destroying a scope child lets a disposer re-enter the parent"_test = [] {
-        service_registry registry;
-        scope root{registry};
-        auto child{root.child("child")};
-        expect(child.has_value());
-        std::vector<std::string> log{};
-        bool saw_child{false};
-        if (child) {
-            auto effect{(*child)->effect(
-                [&]() -> status {
-                    auto found{root.find_child("child")};
-                    saw_child = static_cast<bool>(found);
-                    log.emplace_back("dispose");
-                    return status_ok();
-                },
-                registration_kind::listener, "reenter", "owner")};
-            expect(static_cast<bool>(effect));
-            if (effect) {
-                expect((*child)->retain(std::move(effect)).has_value());
+    "destroying a composition child lets a disposer re-enter the parent"_test =
+        [] {
+            service_registry registry;
+            app::composition_scope composed{registry};
+            auto child{composed.world_scope("child")};
+            expect(child.has_value());
+            std::vector<std::string> log{};
+            bool saw_child{false};
+            if (child) {
+                auto effect{(*child)->scope().effect(
+                    [&]() -> status {
+                        auto found{composed.root().find_child("child")};
+                        saw_child = static_cast<bool>(found);
+                        log.emplace_back("dispose");
+                        return status_ok();
+                    },
+                    registration_kind::listener, "reenter", "owner")};
+                expect(static_cast<bool>(effect));
+                if (effect) {
+                    expect((*child)
+                               ->scope()
+                               .retain(std::move(effect))
+                               .has_value());
+                }
             }
-        }
-        auto held{root.find_child("child")};
-        expect(held != nullptr);
-        expect(root.destroy_child("child").has_value());
-        expect(log == std::vector<std::string>{"dispose"});
-        expect(saw_child);
-        expect(held != nullptr);
-        expect(root.find_child("child") == nullptr);
+            auto held{composed.find_world("child")};
+            expect(held != nullptr);
+            expect(composed.destroy_world("child").has_value());
+            expect(log == std::vector<std::string>{"dispose"});
+            expect(saw_child);
+            expect(held != nullptr);
+            expect(composed.root().find_child("child") == nullptr);
+            // A lookup holder keeps the wrapper and its detached scope alive.
+            expect(held->domain() == scope_domain::world);
+            expect(held->scope().name() == "child");
+            expect(held->scope().parent() == nullptr);
+            expect(held->scope().effect_snapshot().empty());
 
-        auto owned_root{std::make_unique<scope>(registry)};
-        auto *owned_root_raw{owned_root.get()};
-        auto owned_child{owned_root->child("nested")};
-        expect(owned_child.has_value());
-        bool reentered{false};
-        if (owned_child) {
-            auto effect{(*owned_child)
-                            ->effect(
-                                [&]() -> status {
-                                    (void)owned_root_raw->find_child("nested");
-                                    reentered = true;
-                                    return status_ok();
-                                },
-                                registration_kind::listener, "nested",
-                                "owner")};
-            if (effect) {
-                expect((*owned_child)->retain(std::move(effect)).has_value());
+            auto owned_root{std::make_unique<scope>(registry)};
+            auto *owned_root_raw{owned_root.get()};
+            bool reentered{false};
+            {
+                auto owned_child{owned_root->child("nested")};
+                expect(owned_child.has_value());
+                if (owned_child) {
+                    auto effect{(*owned_child)
+                                    ->effect(
+                                        [&]() -> status {
+                                            (void)owned_root_raw->find_child(
+                                                "nested");
+                                            reentered = true;
+                                            return status_ok();
+                                        },
+                                        registration_kind::listener, "nested",
+                                        "owner")};
+                    if (effect) {
+                        expect((*owned_child)
+                                   ->retain(std::move(effect))
+                                   .has_value());
+                    }
+                }
             }
+            owned_root.reset();
+            expect(reentered);
+        };
+
+    "destroyed world and session lookups stay alive and names can be "
+    "reused"_test = [] {
+        service_registry registry;
+        app::composition_scope composed{registry};
+        auto first_world{composed.world_scope("reuse")};
+        auto first_session{composed.session_scope("session-reuse")};
+        expect(first_world.has_value());
+        expect(first_session.has_value());
+        if (!first_world || !first_session) {
+            return;
         }
-        owned_root.reset();
-        expect(reentered);
+        auto world_holder{composed.find_world("reuse")};
+        auto session_holder{composed.find_session("session-reuse")};
+        expect(world_holder != nullptr);
+        expect(session_holder != nullptr);
+        expect(world_holder.get() == first_world->get());
+        expect(session_holder.get() == first_session->get());
+
+        expect(composed.destroy_world("reuse").has_value());
+        expect(composed.destroy_session("session-reuse").has_value());
+        expect(composed.find_world("reuse") == nullptr);
+        expect(composed.find_session("session-reuse") == nullptr);
+        // Holders of the removed scopes keep the wrapper and scope alive and
+        // observe the detached state instead of a dangling reference.
+        expect(world_holder->domain() == scope_domain::world);
+        expect(world_holder->scope().name() == "reuse");
+        expect(world_holder->scope().parent() == nullptr);
+        expect(session_holder->domain() == scope_domain::session);
+        expect(session_holder->scope().name() == "session-reuse");
+        expect(session_holder->scope().parent() == nullptr);
+
+        auto second_world{composed.world_scope("reuse")};
+        auto second_session{composed.session_scope("session-reuse")};
+        expect(second_world.has_value());
+        expect(second_session.has_value());
+        if (!second_world || !second_session) {
+            return;
+        }
+        expect(second_world->get() != first_world->get());
+        expect(second_session->get() != first_session->get());
+        expect(composed.find_world("reuse").get() == second_world->get());
+        expect(composed.find_session("session-reuse").get() ==
+               second_session->get());
+        expect(composed.root().find_child("reuse") != nullptr);
+        // Destroying the replacement leaves the old holders untouched.
+        expect(composed.destroy_world("reuse").has_value());
+        expect(composed.destroy_session("session-reuse").has_value());
+        expect(world_holder->scope().name() == "reuse");
+        expect(session_holder->scope().name() == "session-reuse");
+        expect(composed.find_world("reuse") == nullptr);
+        expect(composed.find_session("session-reuse") == nullptr);
+    };
+
+    "concurrent destroy of one world serializes teardown"_test = [] {
+        service_registry registry;
+        expect(install_provider(registry, "refrain:alpha", "alpha@1",
+                                "1.0.0") == 1U);
+        app::composition_scope composed{registry};
+        expect(composed.root().bind_current("refrain:alpha").has_value());
+        std::atomic_bool started{false};
+        std::atomic_bool activated{false};
+        std::atomic_bool destroy_now{false};
+        std::atomic_bool disposing{false};
+        std::atomic_bool release{false};
+        std::atomic_bool finished{false};
+        std::atomic<int> disposer_calls{0};
+        std::thread::id owner{};
+        std::atomic<app::scoped_composition *> world{nullptr};
+        error_code worker_code{error_code::success};
+        std::thread worker{[&]() {
+            owner = std::this_thread::get_id();
+            started.store(true);
+            while (!activated.load()) {
+                auto *current{world.load()};
+                if (current == nullptr) {
+                    std::this_thread::yield();
+                    continue;
+                }
+                auto mounted{current->mount_submod(montage::submod_descriptor{
+                    .id = "com.example.race",
+                    .mod_id = "com.example.race",
+                    .required = {requirement("refrain:alpha")},
+                    .apply = [&](montage::scope &frame,
+                                 std::string_view) -> status {
+                        auto effect{frame.effect(
+                            [&]() -> status {
+                                disposing.store(true);
+                                while (!release.load()) {
+                                    std::this_thread::yield();
+                                }
+                                disposer_calls.fetch_add(1);
+                                return status_ok();
+                            },
+                            montage::registration_kind::listener, "race",
+                            "com.example.race")};
+                        if (!effect) {
+                            return std::unexpected{*effect.failure()};
+                        }
+                        return frame.retain(std::move(effect));
+                    }})};
+                if (!mounted || !current->activate().has_value()) {
+                    finished.store(true);
+                    return;
+                }
+                activated.store(true);
+            }
+            while (!destroy_now.load()) {
+                std::this_thread::yield();
+            }
+            auto destroyed{composed.destroy_world("race")};
+            worker_code = destroyed.has_value() ? error_code::success
+                                                : destroyed.error().code;
+            finished.store(true);
+        }};
+        while (!started.load()) {
+            std::this_thread::yield();
+        }
+        auto created{composed.world_scope("race", affinity{owner, 0})};
+        expect(created.has_value());
+        if (created) {
+            world.store(created->get());
+        }
+        while (!activated.load()) {
+            std::this_thread::yield();
+        }
+        destroy_now.store(true);
+        while (!disposing.load()) {
+            std::this_thread::yield();
+        }
+        error_code second_code{error_code::success};
+        std::atomic_bool second_started{false};
+        std::thread second{[&]() {
+            second_started.store(true);
+            auto destroyed{composed.destroy_world("race")};
+            second_code = destroyed.has_value() ? error_code::success
+                                                : destroyed.error().code;
+        }};
+        while (!second_started.load()) {
+            std::this_thread::yield();
+        }
+        // The second destroy blocks on the per-scope lifecycle lock until the
+        // owner finishes; it must not run a second concurrent teardown.
+        release.store(true);
+        worker.join();
+        second.join();
+        expect(finished.load());
+        expect(worker_code == error_code::success);
+        expect(disposer_calls.load() == 1);
+        expect(second_code == error_code::not_found);
+        expect(composed.find_world("race") == nullptr);
     };
 };
 

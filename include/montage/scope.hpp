@@ -29,7 +29,15 @@ namespace refrain::core::jobs {
 class executor;
 } // namespace refrain::core::jobs
 
+namespace refrain::app {
+class scoped_composition;
+class composition_scope;
+} // namespace refrain::app
+
 namespace montage {
+
+class activation;
+class activation_manager;
 
 /// Where a contract's bindings may be installed. `global` and `instanced`
 /// bindings are resolved on the server scope or inherited by any child scope;
@@ -276,7 +284,7 @@ class scope {
     [[nodiscard]] auto
     child(std::string_view name,
           std::optional<montage::affinity> override_affinity = std::nullopt)
-        -> refrain::result<scope *>;
+        -> refrain::result<std::shared_ptr<scope>>;
 
     /// Derive a world scope (a direct child of the server scope). The new
     /// scope inherits the parent's bindings and determinism domain; its
@@ -286,28 +294,19 @@ class scope {
     [[nodiscard]] auto
     world(std::string_view name,
           std::optional<montage::affinity> override_affinity = std::nullopt)
-        -> refrain::result<scope *>;
+        -> refrain::result<std::shared_ptr<scope>>;
 
     /// Derive a session scope (a direct child of the server scope), with the
     /// same inheritance and affinity rules as `world()`.
     [[nodiscard]] auto
     session(std::string_view name,
             std::optional<montage::affinity> override_affinity = std::nullopt)
-        -> refrain::result<scope *>;
+        -> refrain::result<std::shared_ptr<scope>>;
 
     /// Find a direct child by name; returns the first declaration with that
     /// name, or null when none exists.
     [[nodiscard]] auto find_child(std::string_view name) const
         -> std::shared_ptr<scope>;
-    /// Destroy a direct child scope on its affinity thread: unwind its
-    /// effects and remove it from this scope. Off-owner calls fail with
-    /// `permission_denied` and leave the child mounted.
-    [[nodiscard]] auto destroy_child(std::string_view name) -> refrain::status;
-    /// Remove a freshly created child without unwinding it. Used to roll back
-    /// a failed scope construction; the caller must be on this scope's
-    /// affinity thread and the child must have no active effects.
-    [[nodiscard]] auto discard_child(std::string_view name)
-        -> refrain::result<std::shared_ptr<scope>>;
 
     /// Derive a child scope that never falls back to the parent for `service`.
     /// The child can bind its own slot for that key; while unbound, resolution
@@ -315,7 +314,7 @@ class scope {
     [[nodiscard]] auto
     isolate(std::string_view service,
             std::optional<montage::affinity> override_affinity = std::nullopt)
-        -> refrain::result<scope *>;
+        -> refrain::result<std::shared_ptr<scope>>;
 
     [[nodiscard]] auto is_isolated(std::string_view service) const -> bool;
 
@@ -475,14 +474,10 @@ class scope {
     /// Unwind only the active effects attributed to `owner`, in LIFO order.
     [[nodiscard]] auto unwind_owned(std::string_view owner) -> disposal_report;
     /// Unwind exactly the listed effect ids in reverse registration order.
-    [[nodiscard]] auto unwind_ids(std::span<const std::uint64_t> ids,
-                                  bool require_affinity = true)
+    [[nodiscard]] auto unwind_ids(std::span<const std::uint64_t> ids)
         -> disposal_report;
-    /// Unwind every active effect LIFO. `require_affinity` is cleared only by
-    /// destruction paths that own the scope exclusively; normal operations
-    /// keep the affinity check.
-    [[nodiscard]] auto unwind_all(bool require_affinity = true)
-        -> disposal_report;
+    /// Unwind every active effect LIFO on the affinity thread.
+    [[nodiscard]] auto unwind_all() -> disposal_report;
 
     [[nodiscard]] auto unwind_report() const noexcept
         -> const disposal_report & {
@@ -515,6 +510,23 @@ class scope {
   private:
     friend class registration;
     friend class effect_frame;
+    friend class activation;
+    friend class activation_manager;
+    friend class refrain::app::scoped_composition;
+    friend class refrain::app::composition_scope;
+
+    /// Destruction-only unwinding: the caller owns the scope exclusively.
+    [[nodiscard]] auto unwind_ids(std::span<const std::uint64_t> ids,
+                                  bool require_affinity) -> disposal_report;
+    [[nodiscard]] auto unwind_all(bool require_affinity) -> disposal_report;
+    /// Remove a freshly created child without unwinding it. Used to roll back
+    /// a failed scope construction; the caller must be on this scope's
+    /// affinity thread and the child must have no active effects.
+    [[nodiscard]] auto discard_child(std::string_view name)
+        -> refrain::result<std::shared_ptr<scope>>;
+    /// Detach one exact child without unwinding it and clear its parent.
+    [[nodiscard]] auto detach_child(const scope *target)
+        -> refrain::result<std::shared_ptr<scope>>;
 
     [[nodiscard]] auto release_effect(std::uint64_t id) -> refrain::status;
     [[nodiscard]] auto release_effect_if_active(std::uint64_t id)
@@ -540,7 +552,7 @@ class scope {
     [[nodiscard]] auto
     create_child(std::string_view name, scope_domain domain,
                  std::optional<montage::affinity> override_affinity)
-        -> refrain::result<scope *>;
+        -> refrain::result<std::shared_ptr<scope>>;
     [[nodiscard]] auto
     validate_contract_placement(std::string_view service,
                                 std::string_view action) const

@@ -268,8 +268,11 @@ scope::~scope() {
             const std::lock_guard lock{children_mutex_};
             children.swap(children_);
         }
+        for (auto &child : children) {
+            child->parent_ = nullptr;
+        }
         // Destroy children outside the mutex: a disposer may re-enter the
-        // parent scope through find_child/destroy_child/create_child.
+        // parent scope through find_child/detach_child/create_child.
         children.clear();
         (void)unwind_all(false);
     } catch (...) {
@@ -308,7 +311,7 @@ void scope::record_callback_failure(refrain::error_code code,
 
 auto scope::create_child(std::string_view name, scope_domain domain,
                          std::optional<montage::affinity> override_affinity)
-    -> refrain::result<scope *> {
+    -> refrain::result<std::shared_ptr<scope>> {
     if (auto checked{check_affinity()}; !checked) {
         return std::unexpected{std::move(checked.error())};
     }
@@ -331,23 +334,22 @@ auto scope::create_child(std::string_view name, scope_domain domain,
     created->parent_ = this;
     created->contracts_ = contracts_;
     created->domain_ = domain;
-    scope *reference{created.get()};
     {
         const std::lock_guard lock{children_mutex_};
-        children_.push_back(std::move(created));
+        children_.push_back(created);
     }
-    return reference;
+    return created;
 }
 
 auto scope::child(std::string_view name,
                   std::optional<montage::affinity> override_affinity)
-    -> refrain::result<scope *> {
+    -> refrain::result<std::shared_ptr<scope>> {
     return create_child(name, domain_, override_affinity);
 }
 
 auto scope::world(std::string_view name,
                   std::optional<montage::affinity> override_affinity)
-    -> refrain::result<scope *> {
+    -> refrain::result<std::shared_ptr<scope>> {
     if (parent_ != nullptr || domain_ != scope_domain::server) {
         return std::unexpected{refrain::make_error(
             refrain::error_code::invalid_argument,
@@ -365,7 +367,7 @@ auto scope::world(std::string_view name,
 
 auto scope::session(std::string_view name,
                     std::optional<montage::affinity> override_affinity)
-    -> refrain::result<scope *> {
+    -> refrain::result<std::shared_ptr<scope>> {
     if (parent_ != nullptr || domain_ != scope_domain::server) {
         return std::unexpected{refrain::make_error(
             refrain::error_code::invalid_argument,
@@ -391,36 +393,20 @@ auto scope::find_child(std::string_view name) const -> std::shared_ptr<scope> {
     return {};
 }
 
-auto scope::destroy_child(std::string_view name) -> refrain::status {
-    std::shared_ptr<scope> target{};
-    {
-        const std::lock_guard lock{children_mutex_};
-        for (const auto &candidate : children_) {
-            if (candidate->name_ == name) {
-                target = candidate;
-                break;
-            }
-        }
+auto scope::detach_child(const scope *target)
+    -> refrain::result<std::shared_ptr<scope>> {
+    if (target == nullptr) {
+        return std::unexpected{
+            refrain::make_error(refrain::error_code::invalid_argument,
+                                "scope: detach_child requires a target scope")};
     }
-    if (!target) {
-        return std::unexpected{refrain::make_error(
-            refrain::error_code::not_found,
-            fmt::format("scope '{}': no child named '{}'", name_, name))};
-    }
-    if (auto checked{target->check_affinity()}; !checked) {
-        return checked;
-    }
-    auto report{target->unwind_all()};
-    if (!report.ok()) {
-        return report.result();
-    }
-    bool removed{false};
+    std::shared_ptr<scope> removed{};
     {
         const std::lock_guard lock{children_mutex_};
         for (auto it{children_.begin()}; it != children_.end(); ++it) {
-            if (it->get() == target.get()) {
+            if (it->get() == target) {
+                removed = std::move(*it);
                 children_.erase(it);
-                removed = true;
                 break;
             }
         }
@@ -428,9 +414,11 @@ auto scope::destroy_child(std::string_view name) -> refrain::status {
     if (!removed) {
         return std::unexpected{refrain::make_error(
             refrain::error_code::not_found,
-            fmt::format("scope '{}': no child named '{}'", name_, name))};
+            fmt::format("scope '{}': target child scope is not mounted",
+                        name_))};
     }
-    return refrain::status_ok();
+    removed->parent_ = nullptr;
+    return removed;
 }
 
 auto scope::discard_child(std::string_view name)
@@ -454,6 +442,7 @@ auto scope::discard_child(std::string_view name)
             refrain::error_code::not_found,
             fmt::format("scope '{}': no child named '{}'", name_, name))};
     }
+    removed->parent_ = nullptr;
     return removed;
 }
 
@@ -490,7 +479,7 @@ auto scope::validate_contract_placement(std::string_view service,
 
 auto scope::isolate(std::string_view service,
                     std::optional<montage::affinity> override_affinity)
-    -> refrain::result<scope *> {
+    -> refrain::result<std::shared_ptr<scope>> {
     if (service.empty()) {
         return std::unexpected{
             refrain::make_error(refrain::error_code::invalid_argument,
@@ -1482,6 +1471,10 @@ auto scope::unwind_owned(std::string_view owner) -> disposal_report {
         true);
 }
 
+auto scope::unwind_ids(std::span<const std::uint64_t> ids) -> disposal_report {
+    return unwind_ids(ids, true);
+}
+
 auto scope::unwind_ids(std::span<const std::uint64_t> ids,
                        bool require_affinity) -> disposal_report {
     const std::set<std::uint64_t> wanted{ids.begin(), ids.end()};
@@ -1491,6 +1484,8 @@ auto scope::unwind_ids(std::span<const std::uint64_t> ids,
         },
         require_affinity);
 }
+
+auto scope::unwind_all() -> disposal_report { return unwind_all(true); }
 
 auto scope::unwind_all(bool require_affinity) -> disposal_report {
     return unwind_matching([](const effect_entry &) { return true; },

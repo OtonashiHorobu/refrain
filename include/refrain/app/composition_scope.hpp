@@ -6,6 +6,7 @@
 
 #include <montage/activation.hpp>
 #include <montage/scope.hpp>
+#include <refrain/core/config.hpp>
 #include <refrain/mod/config_overlay.hpp>
 #include <refrain/mod/host.hpp>
 
@@ -33,7 +34,7 @@ class scoped_composition {
     ~scoped_composition();
 
     [[nodiscard]] auto domain() const noexcept -> montage::scope_domain;
-    [[nodiscard]] auto scope() noexcept -> montage::scope &;
+    [[nodiscard]] auto scope() noexcept -> montage::scope & { return *scope_; }
     [[nodiscard]] auto root() noexcept -> montage::scope & { return *scope_; }
     [[nodiscard]] auto activations() noexcept -> montage::activation_manager & {
         return activations_;
@@ -63,13 +64,14 @@ class scoped_composition {
 
   private:
     friend class composition_scope;
-    explicit scoped_composition(montage::scope &scope);
-    void detach_scope() noexcept { scope_ = nullptr; }
+    explicit scoped_composition(std::shared_ptr<montage::scope> scope);
+    [[nodiscard]] auto teardown_locked(bool require_affinity) -> status;
     [[nodiscard]] auto teardown_for_destruction() -> status;
 
-    montage::scope *scope_;
+    std::shared_ptr<montage::scope> scope_;
     montage::activation_manager activations_;
     std::optional<mod::config_overlay> overlay_{};
+    mutable std::mutex lifecycle_mutex_{};
 };
 
 /// Composition-root adapter that mounts built-in subsystems and external mod
@@ -81,15 +83,18 @@ class composition_scope {
     explicit composition_scope(
         const refrain::kernel::service_registry &registry,
         montage::affinity aff = montage::affinity::current(),
-        const montage::contract_catalog *contracts = nullptr);
+        const montage::contract_catalog *contracts = nullptr,
+        refrain::core::config::store *config_store = nullptr);
 
     composition_scope(const composition_scope &) = delete;
     auto operator=(const composition_scope &) -> composition_scope & = delete;
     composition_scope(composition_scope &&) = delete;
     auto operator=(composition_scope &&) -> composition_scope & = delete;
     /// Destroys remaining world and session scopes and unwinds their effects
-    /// on the destructor thread. Callers that need owner-thread disposal call
-    /// destroy_world()/destroy_session() on each scope's affinity thread first.
+    /// on the destructor thread. A disposer of a worker-affine scope therefore
+    /// runs on this thread, not its affinity thread: stop worker threads before
+    /// destroying the composition scope, or call destroy_world()/
+    /// destroy_session() on each scope's affinity thread first.
     ~composition_scope();
 
     /// Mount a built-in subsystem as one activation. Its apply callback owns
@@ -104,9 +109,11 @@ class composition_scope {
     [[nodiscard]] auto mount_builtin(montage::submod_descriptor descriptor)
         -> status;
 
-    /// Mount every external loaded mod as one default submod activation with
-    /// the mod's own id as the submod id. No package, signature or version
-    /// identity is attached to the submod.
+    /// Mount every external loaded mod. A mod with manifest submods mounts
+    /// those submods; otherwise it mounts one default activation under its own
+    /// id. Overlay configuration for a manifest submod is applied to the host
+    /// config store namespace `mod/<mod_id>/submod/<local>` when a store is
+    /// attached; an overlay config with no store fails closed.
     [[nodiscard]] auto
     mount_external_mods(std::span<const mod::loaded_mod> mods) -> status;
 
@@ -123,15 +130,15 @@ class composition_scope {
     [[nodiscard]] auto world_scope(
         std::string_view name,
         std::optional<montage::affinity> override_affinity = std::nullopt)
-        -> result<scoped_composition *>;
+        -> result<std::shared_ptr<scoped_composition>>;
     [[nodiscard]] auto session_scope(
         std::string_view name,
         std::optional<montage::affinity> override_affinity = std::nullopt)
-        -> result<scoped_composition *>;
+        -> result<std::shared_ptr<scoped_composition>>;
     [[nodiscard]] auto find_world(std::string_view name) const
-        -> const scoped_composition *;
+        -> std::shared_ptr<scoped_composition>;
     [[nodiscard]] auto find_session(std::string_view name) const
-        -> const scoped_composition *;
+        -> std::shared_ptr<scoped_composition>;
 
     /// Tear down and remove a world or session scope. Must run on that
     /// scope's affinity thread; off-owner calls return `permission_denied`
@@ -171,6 +178,7 @@ class composition_scope {
     montage::scope root_;
     montage::activation_manager activations_;
     std::optional<mod::config_overlay> overlay_{};
+    refrain::core::config::store *config_store_{nullptr};
     /// Guards `worlds_` and `sessions_`: the root thread creates and looks up
     /// scopes while an owner thread may destroy its own scope.
     mutable std::mutex scopes_mutex_{};
