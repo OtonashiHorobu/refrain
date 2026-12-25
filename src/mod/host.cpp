@@ -1319,6 +1319,37 @@ auto host::load_one(const composition &plan, const package_source &package,
 host::~host() {
     unload_external_mods();
     remove_materialized_entries();
+    clear_tracked_submod_configs();
+}
+
+void host::track_submod_config(std::string name) {
+    if (std::find(tracked_submod_config_.begin(), tracked_submod_config_.end(),
+                  name) == tracked_submod_config_.end()) {
+        tracked_submod_config_.push_back(std::move(name));
+    }
+}
+
+void host::clear_submod_config(std::string_view name) {
+    if (config_ != nullptr) {
+        static_cast<void>(config_->clear_document(name));
+    }
+    std::erase_if(tracked_submod_config_,
+                  [name](const auto &entry) { return entry == name; });
+}
+
+void host::clear_tracked_submod_configs() noexcept {
+    try {
+        for (const auto &name : tracked_submod_config_) {
+            if (config_ != nullptr) {
+                static_cast<void>(config_->clear_document(name));
+            }
+        }
+        tracked_submod_config_.clear();
+    } catch (...) {
+        // Shutdown-only cleanup must not terminate the host; record the
+        // failure with the bounded unload exception counter.
+        g_unload_exceptions.record();
+    }
 }
 
 void host::unload_external_mods() noexcept {

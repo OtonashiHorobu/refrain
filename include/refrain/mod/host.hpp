@@ -620,6 +620,14 @@ class host {
     [[nodiscard]] auto config() const noexcept -> core::config::store * {
         return config_;
     }
+    /// Record an in-memory submod config namespace published before host load
+    /// so it can be rolled back on load failure or cleared when the host is
+    /// destroyed without a composition activation taking over cleanup.
+    void track_submod_config(std::string name);
+    /// Clear one tracked submod config namespace.
+    void clear_submod_config(std::string_view name);
+    /// Clear all tracked submod config namespaces left after load or shutdown.
+    void clear_tracked_submod_configs() noexcept;
 
     /// Stable multi-line dump for `refrain-tools mods load` / server startup.
     [[nodiscard]] auto format() const -> std::string;
@@ -980,6 +988,7 @@ class host {
     /// an installed package. Empty until the first external native load.
     std::string materialized_dir_{};
     core::config::store *config_{nullptr};
+    std::vector<std::string> tracked_submod_config_{};
     /// External native mods in load order (libraries + unload hooks).
     std::vector<external_mod_state> external_mods_{};
     /// Retired native mappings, kept mapped until process exit. Never
