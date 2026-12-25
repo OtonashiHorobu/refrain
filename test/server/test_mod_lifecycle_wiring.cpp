@@ -334,7 +334,7 @@ struct wired_host {
     };
     if (!fixture.host
              .register_sealed_provider("refrain:host.core", host_core_api,
-                                       "1.1.0")
+                                       "1.2.0")
              .has_value()) {
         expect(false) << "sealed host core registration failed";
         return false;

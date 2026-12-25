@@ -24,7 +24,7 @@ struct status_view {
     u32 max_players;
 }
 
-service session_status : 1.0.0 {
+service session_status : 1.1.0 {
     side = server;
     thread = worker;
     composition = instanced;
@@ -38,4 +38,3 @@ service session_status : 1.0.0 {
     #[thread(worker)]
     fn status(in status_request request, out status_view view) -> bool;
 }
-

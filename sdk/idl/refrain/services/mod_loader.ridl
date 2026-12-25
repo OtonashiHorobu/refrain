@@ -114,7 +114,7 @@ struct mod_load_request {
     mod_entry_manifest manifest;
 }
 
-service mod_loader : 1.2.0 {
+service mod_loader : 1.3.0 {
     side = server;
     thread = main;
     composition = instanced;

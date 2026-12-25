@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: a707115dd11573a5
+// Schema hash: b6b155890d7d998d
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_HOST_KERNEL_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_HOST_KERNEL_ABI_H
@@ -44,7 +44,7 @@ typedef void (*refrain_host_kernel_event_callback)(void * userdata, void * paylo
 
 #define REFRAIN_HOST_KERNEL_SERVICE_ID "refrain:host.kernel"
 #define REFRAIN_HOST_KERNEL_ABI_MAJOR 1u
-#define REFRAIN_HOST_KERNEL_ABI_MINOR 1u
+#define REFRAIN_HOST_KERNEL_ABI_MINOR 2u
 #define REFRAIN_HOST_KERNEL_ABI_PATCH 0u
 #define REFRAIN_HOST_KERNEL_SIDE REFRAIN_SIDE_BOTH
 #define REFRAIN_HOST_KERNEL_THREAD REFRAIN_THREAD_ANY

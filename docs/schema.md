@@ -62,7 +62,7 @@ registers its only provider, and a gamepack or mod cannot select or replace it
 A service block may also declare its binding scope and isolation flag:
 
 ```ridl
-service world : 1.2.0 {
+service world : 1.3.0 {
     side = server;
     thread = sim;
     scope = per_world;

@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: a707115dd11573a5
+// Schema hash: b6b155890d7d998d
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_HOST_CORE_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_HOST_CORE_ABI_H
@@ -81,7 +81,7 @@ struct refrain_host_core_provider_handle {
 
 #define REFRAIN_HOST_CORE_SERVICE_ID "refrain:host.core"
 #define REFRAIN_HOST_CORE_ABI_MAJOR 1u
-#define REFRAIN_HOST_CORE_ABI_MINOR 1u
+#define REFRAIN_HOST_CORE_ABI_MINOR 2u
 #define REFRAIN_HOST_CORE_ABI_PATCH 0u
 #define REFRAIN_HOST_CORE_SIDE REFRAIN_SIDE_BOTH
 #define REFRAIN_HOST_CORE_THREAD REFRAIN_THREAD_ANY

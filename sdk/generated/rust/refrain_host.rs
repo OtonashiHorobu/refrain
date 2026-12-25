@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: a707115dd11573a5
+// Schema hash: b6b155890d7d998d
 
 // Rust bindings for the sealed Refrain host contracts.
 // C ABI layout is authoritative; this file mirrors it.
@@ -126,7 +126,7 @@ pub mod core {
 
     pub const REFRAIN_HOST_CORE_SERVICE_ID: &str = "refrain:host.core";
     pub const REFRAIN_HOST_CORE_ABI_MAJOR: u32 = 1;
-    pub const REFRAIN_HOST_CORE_ABI_MINOR: u32 = 1;
+    pub const REFRAIN_HOST_CORE_ABI_MINOR: u32 = 2;
     pub const REFRAIN_HOST_CORE_ABI_PATCH: u32 = 0;
 
 } // pub mod core
@@ -173,7 +173,7 @@ pub mod kernel {
 
     pub const REFRAIN_HOST_KERNEL_SERVICE_ID: &str = "refrain:host.kernel";
     pub const REFRAIN_HOST_KERNEL_ABI_MAJOR: u32 = 1;
-    pub const REFRAIN_HOST_KERNEL_ABI_MINOR: u32 = 1;
+    pub const REFRAIN_HOST_KERNEL_ABI_MINOR: u32 = 2;
     pub const REFRAIN_HOST_KERNEL_ABI_PATCH: u32 = 0;
 
 } // pub mod kernel
@@ -281,7 +281,7 @@ pub mod metadata {
 
     pub const REFRAIN_HOST_METADATA_SERVICE_ID: &str = "refrain:host.metadata";
     pub const REFRAIN_HOST_METADATA_ABI_MAJOR: u32 = 1;
-    pub const REFRAIN_HOST_METADATA_ABI_MINOR: u32 = 0;
+    pub const REFRAIN_HOST_METADATA_ABI_MINOR: u32 = 1;
     pub const REFRAIN_HOST_METADATA_ABI_PATCH: u32 = 0;
 
 } // pub mod metadata
@@ -337,7 +337,7 @@ pub mod platform {
 
     pub const REFRAIN_HOST_PLATFORM_SERVICE_ID: &str = "refrain:host.platform";
     pub const REFRAIN_HOST_PLATFORM_ABI_MAJOR: u32 = 1;
-    pub const REFRAIN_HOST_PLATFORM_ABI_MINOR: u32 = 0;
+    pub const REFRAIN_HOST_PLATFORM_ABI_MINOR: u32 = 1;
     pub const REFRAIN_HOST_PLATFORM_ABI_PATCH: u32 = 0;
 
 } // pub mod platform

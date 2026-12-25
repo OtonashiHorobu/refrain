@@ -58,7 +58,7 @@ struct contract_info {
     u32 method_count;
 }
 
-service metadata : 1.0.0 {
+service metadata : 1.1.0 {
     side = both;
     thread = any;
     composition = sealed;

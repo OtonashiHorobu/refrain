@@ -80,7 +80,7 @@ struct zstd_policy {
     i32 mid_radius;
 }
 
-service world : 1.2.0 {
+service world : 1.3.0 {
     side = server;
     thread = sim;
     scope = per_world;

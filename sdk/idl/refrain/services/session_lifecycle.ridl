@@ -17,7 +17,7 @@ struct player_info {
     string world;
 }
 
-service session_lifecycle : 1.0.0 {
+service session_lifecycle : 1.1.0 {
     side = server;
     thread = sim;
     composition = instanced;

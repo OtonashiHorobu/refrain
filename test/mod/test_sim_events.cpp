@@ -269,7 +269,7 @@ sim = "refrain.sim.vanilla@^1.0.0"
                 .abi_major = REFRAIN_HOST_KERNEL_ABI_MAJOR,
             };
             expect(static_cast<bool>(host.register_sealed_provider(
-                "refrain:host.kernel", kernel_api, "1.1.0")));
+                "refrain:host.kernel", kernel_api, "1.2.0")));
             const auto resolver{
                 [&](const mod::candidate &candidate)
                     -> refrain::result<std::unique_ptr<mod::package_source>> {

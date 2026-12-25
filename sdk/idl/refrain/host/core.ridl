@@ -81,7 +81,7 @@ struct provider_handle {
     u64 epoch;
 }
 
-service core : 1.1.0 {
+service core : 1.2.0 {
     side = both;
     thread = any;
     composition = sealed;

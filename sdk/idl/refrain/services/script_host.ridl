@@ -70,7 +70,7 @@ struct script_call_result {
     i32 value;
 }
 
-service script_host : 1.1.0 {
+service script_host : 1.2.0 {
     side = server;
     thread = main;
     composition = sealed;
