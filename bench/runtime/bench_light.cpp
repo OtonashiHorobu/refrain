@@ -390,13 +390,13 @@ struct emit_fn {
     // One distinct cell per edit, stacked above the surface cell the height
     // probe found. Reject a workload that would leave the build range instead
     // of clamping several edits onto the same top cell.
-    const auto lowest_probe{*std::min_element(edit_ys.begin(), edit_ys.end())};
-    const auto headroom{overworld_top_y - lowest_probe};
+    const auto highest_probe{*std::max_element(edit_ys.begin(), edit_ys.end())};
+    const auto headroom{overworld_top_y - highest_probe};
     if (config.edits > headroom) {
         fmt::print(stderr,
                    "bench-light: --edits {} exceeds the {} distinct air cells "
-                   "above the lowest surface probe y={}\n",
-                   config.edits, headroom, lowest_probe);
+                   "above the highest surface probe y={}\n",
+                   config.edits, headroom, highest_probe);
         return false;
     }
     const auto edit_cell = [&](std::size_t index, std::int32_t edit) {

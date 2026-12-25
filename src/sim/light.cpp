@@ -1362,6 +1362,9 @@ struct light_engine::impl {
     /// relit columns with the same bounded `run()` as its incremental updates.
     /// Returns false when the column has no block section, so it carries no
     /// light layer and needs no pass.
+    ///
+    /// Callers that reset a column in the middle of a batch must first call
+    /// `enqueue_neighbour_decreases()`.
     [[nodiscard]] auto prepare_column_relight(chunk &column, bool mark_dirty,
                                               bool notify_sections) -> bool {
         clear_cache();
@@ -1389,6 +1392,99 @@ struct light_engine::impl {
         // that removes neighbouring sources cannot wipe freshly seeded light.
         pending_relight_seed_.push_back(column.pos);
         return true;
+    }
+
+    /// Clear light in adjacent columns that this column's old arrays could
+    /// have supplied. Resetting a relit column zeroes its own layers without a
+    /// decrease wave: neighbouring arrays would otherwise keep stale light
+    /// from emitters the same batch removed, and `seed_border_light()` would
+    /// read that ghost light back into the relit column. Cells whose current
+    /// level is sustained by their own source need no decrease.
+    void enqueue_neighbour_decreases(const chunk &column) {
+        auto *state{find_column(column.pos.x, column.pos.z)};
+        if (state == nullptr) {
+            return;
+        }
+        clear_cache();
+        const auto bottom{block_bottom(*state)};
+        const auto top{block_top(*state)};
+        const auto base_x{column.pos.x * section_edge};
+        const auto base_z{column.pos.z * section_edge};
+        for (auto y{top}; y >= bottom; --y) {
+            for (auto lateral{0}; lateral < section_edge; ++lateral) {
+                const std::array<node_pos, 4> inside{{
+                    {.x = base_x,
+                     .y = static_cast<std::int16_t>(y),
+                     .z = base_z + lateral},
+                    {.x = base_x + section_edge - 1,
+                     .y = static_cast<std::int16_t>(y),
+                     .z = base_z + lateral},
+                    {.x = base_x + lateral,
+                     .y = static_cast<std::int16_t>(y),
+                     .z = base_z},
+                    {.x = base_x + lateral,
+                     .y = static_cast<std::int16_t>(y),
+                     .z = base_z + section_edge - 1},
+                }};
+                const std::array<node_pos, 4> outside{{
+                    {.x = inside[0].x - 1, .y = inside[0].y, .z = inside[0].z},
+                    {.x = inside[1].x + 1, .y = inside[1].y, .z = inside[1].z},
+                    {.x = inside[2].x, .y = inside[2].y, .z = inside[2].z - 1},
+                    {.x = inside[3].x, .y = inside[3].y, .z = inside[3].z + 1},
+                }};
+                for (std::size_t side{0}; side < inside.size(); ++side) {
+                    auto *neighbour{
+                        find_column(section_coord(outside[side].x),
+                                    section_coord(outside[side].z))};
+                    if (neighbour == nullptr ||
+                        outside[side].y < block_bottom(*neighbour) ||
+                        outside[side].y > block_top(*neighbour) ||
+                        neighbour->layer(section_coord(outside[side].y)) ==
+                            nullptr) {
+                        continue;
+                    }
+                    if (shape_occludes(
+                            block_state_at(inside[side].x, inside[side].y,
+                                           inside[side].z),
+                            block_state_at(outside[side].x, outside[side].y,
+                                           outside[side].z),
+                            side_directions[side])) {
+                        continue;
+                    }
+                    const auto cost{opacity(outside[side].x, outside[side].y,
+                                            outside[side].z)};
+                    for (const auto which :
+                         {light_layer::sky, light_layer::block}) {
+                        const auto inside_level{level_at(inside[side], which)};
+                        if (inside_level <= cost) {
+                            continue;
+                        }
+                        const auto outside_level{
+                            level_at(outside[side], which)};
+                        const auto intrinsic{
+                            intrinsic_level(outside[side], which)};
+                        if (outside_level == 0 || outside_level <= intrinsic) {
+                            continue;
+                        }
+                        if (conservative_decrease_ ||
+                            outside_level <= inside_level - cost) {
+                            set_level(outside[side], which, 0);
+                            enqueue_decrease(which, outside[side],
+                                             outside_level);
+                            if (intrinsic > 0) {
+                                enqueue_increase(which, outside[side],
+                                                 intrinsic);
+                            }
+                        } else {
+                            // A surviving source sustains the neighbour; let
+                            // it re-propagate into the relit column.
+                            enqueue_increase(which, outside[side],
+                                             outside_level);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Seed the sources of columns whose layers a batch reset. Called between
@@ -1708,34 +1804,39 @@ void light_engine::block_changed(const block_pos &pos) {
 void light_engine::blocks_changed(std::span<const block_pos> positions) {
     std::vector<node_pos> pending{};
     pending.reserve(positions.size());
+    std::unordered_set<node_pos, node_pos_hash> seen{};
+    seen.reserve(impl_->check_queue_.size() + positions.size());
+    for (const auto &node : impl_->check_queue_) {
+        static_cast<void>(seen.insert(node));
+    }
     for (const auto &pos : positions) {
         ++impl_->block_edits_;
         const chunk_pos changed_column{section_coord(pos.x),
                                        section_coord(pos.z)};
         impl_->mark_light_dirty(changed_column);
         auto *column{impl_->find_column(changed_column.x, changed_column.z)};
+        const node_pos node{.x = pos.x, .y = pos.y, .z = pos.z};
         if (column != nullptr && impl_->section_set_changed(*column)) {
+            // The column's old light disappears on reset, so clear any stale
+            // light it supplied to neighbours before the layers are zeroed.
+            static_cast<void>(seen.insert(node));
+            impl_->enqueue_neighbour_decreases(*column->record);
             static_cast<void>(
                 impl_->prepare_column_relight(*column->record, true, true));
             continue;
         }
-        pending.push_back(node_pos{.x = pos.x, .y = pos.y, .z = pos.z});
+        pending.push_back(node);
     }
     // All block writes are already applied when the drain runs, so one check
     // per distinct cell suffices. Deduplication uses a hash set for membership
     // only; the check queue keeps first-seen order.
-    std::unordered_set<node_pos, node_pos_hash> seen{};
-    seen.reserve(impl_->check_queue_.size() + pending.size());
-    for (const auto &node : impl_->check_queue_) {
-        static_cast<void>(seen.insert(node));
-    }
     for (const auto &node : pending) {
         if (seen.insert(node).second) {
             impl_->check_queue_.push_back(node);
         }
     }
-    // More than one distinct pending edit in one drain can remove overlapping
-    // sources, so its decrease pass uses the conservative clear.
+    // More than one distinct edit in one drain, including edits in relit
+    // columns, can remove overlapping sources: use the conservative clear.
     if (seen.size() > 1) {
         impl_->conservative_decrease_ = true;
     }
