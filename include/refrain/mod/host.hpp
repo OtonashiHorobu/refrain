@@ -36,6 +36,8 @@ class builtin_image;
 
 namespace refrain::mod {
 
+class config_overlay;
+
 /// The host allocation table handed to every mod in `refrain_mod_init`.
 ///
 /// Memory that crosses the mod boundary must come from here: the host frees
@@ -354,6 +356,17 @@ class host {
     /// that publish the same composition epoch-level state produce the same
     /// digest; it is the audit/replay identity of the hot composition.
     [[nodiscard]] auto composition_digest() const -> std::string;
+
+    /// Install the effective configuration overlay whose canonical text enters
+    /// `composition_digest()`. Only effective deviations (a disabled submod or
+    /// a non-empty configuration) contribute, so a shadowed or no-op layer
+    /// leaves the digest unchanged. Call while no commit is in flight.
+    void set_config_overlay(const config_overlay &overlay);
+    void clear_config_overlay() noexcept;
+    [[nodiscard]] auto config_overlay_text() const noexcept
+        -> std::string_view {
+        return config_overlay_text_;
+    }
 
     /// Lifecycle snapshot per loaded mod, sorted by id.
     [[nodiscard]] auto lifecycle_records() const
@@ -967,6 +980,9 @@ class host {
     /// Committed composition and its epoch (1 after a successful load).
     composition plan_{};
     std::uint64_t epoch_{0};
+    /// Canonical effective-configuration text included in the composition
+    /// digest; empty when no overlay changes the effective composition.
+    std::string config_overlay_text_{};
     /// Last generation handed out per mod id; kept after removal so a
     /// reinstall continues the sequence instead of reusing generation 1.
     std::map<std::string, std::uint64_t> mod_generations_{};

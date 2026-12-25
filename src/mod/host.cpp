@@ -4,6 +4,8 @@
 
 #include <refrain/mod/host.hpp>
 
+#include <refrain/mod/config_overlay.hpp>
+
 #include <algorithm>
 #include <new>
 
@@ -3037,6 +3039,9 @@ auto host::composition_digest_text() const -> std::string {
         fmt::format("refrain-mod-composition/1\nepoch {}\ngamepack "
                     "{} {}\n",
                     epoch_, plan_.spec.id, plan_.spec.version)};
+    if (!config_overlay_text_.empty()) {
+        text += config_overlay_text_;
+    }
     for (const auto &declared : plan_.loaders) {
         text += fmt::format("loader {} provider {}\n", declared.id,
                             declared.provider);
@@ -3080,6 +3085,12 @@ auto host::composition_digest() const -> std::string {
     const auto text{composition_digest_text()};
     return data::to_hex(data::blake3(std::as_bytes(std::span{text})));
 }
+
+void host::set_config_overlay(const config_overlay &overlay) {
+    config_overlay_text_ = overlay.canonical_text();
+}
+
+void host::clear_config_overlay() noexcept { config_overlay_text_.clear(); }
 
 namespace {
 
