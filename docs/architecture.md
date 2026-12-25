@@ -108,6 +108,15 @@ them in activation order with the refreshed service handles. A disposer that
 fails still lets the remaining effects unwind; the activation whose teardown
 failed becomes quarantined while unrelated activations keep running.
 
+Each built-in submod declares a generated configuration schema under
+`schema/server/submods.rsc`. Its apply callback parses the effective overlay
+configuration table and applies it to the registrations it owns: the console
+submod gates command registration, the session submod gates join and leave
+observers, the status, tab and command submods gate their provider slots (the
+tab submod gates its encoder slot separately), the broadcast submod sets the
+world-time tick interval, and the chunk submod sets the chunk tick interval. A
+zero tick interval is rejected at activation instead of disabling the hook.
+
 ### Scopes and configuration overlays
 
 The composition scope tree gives each world and each player session its own
@@ -134,6 +143,15 @@ deviations (a disabled submod or a non-empty configuration) enter the
 composition digest used by world identity and audit, so the digest changes only
 when the effective composition changes; a shadowed or no-op layer leaves it
 alone, and a digest mismatch fails closed.
+
+An external mod with manifest submods receives its effective overlay
+configuration through the host config store namespace
+`mod/<mod_id>/submod/<local>`, leaving the existing file-backed `mod/<mod_id>`
+namespace untouched; the namespace is cleared when the submod activation stops.
+An overlay configuration for an external manifest submod fails closed when no
+host config store is attached. An external mod whose manifest submods are all
+disabled is removed from the load plan before host activation, so none of its
+provider slots become active.
 
 ## Network
 

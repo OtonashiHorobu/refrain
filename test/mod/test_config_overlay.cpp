@@ -800,7 +800,9 @@ suite<"mod/config-overlay"> config_overlay_tests = [] {
             return;
         }
         kernel::service_registry registry{};
-        app::composition_scope composed{registry};
+        core::config::store store{};
+        app::composition_scope composed{registry, montage::affinity::current(),
+                                        nullptr, &store};
         composed.set_config_overlay(*built);
         mod::loaded_mod external{};
         external.id = "com.example.ext";
@@ -1032,6 +1034,209 @@ suite<"mod/config-overlay"> config_overlay_tests = [] {
                 host.apply_config_overlay(*built, built->digest()).has_value());
             expect(host.config_overlay_state() != nullptr);
             expect(host.composition_digest() != before);
+        };
+
+    "built-in server submod configuration validates through its generated "
+    "schema"_test = [] {
+        const auto descriptors{app::builtin_server_submod_descriptors()};
+        expect(descriptors.size() == 7U);
+        for (const auto &descriptor : descriptors) {
+            expect(!descriptor.config_schema.empty()) << descriptor.id;
+        }
+        auto layer{
+            make_layer(overlay::config_layer_kind::user,
+                       "[submods.\"refrain.server.vanilla:console\"]\n"
+                       "[submods.\"refrain.server.vanilla:console\".config]\n"
+                       "register_command = false\n"
+                       "[submods.\"refrain.server.vanilla:broadcast\"]\n"
+                       "[submods.\"refrain.server.vanilla:broadcast\".config]\n"
+                       "world_time_interval_ticks = 5\n")};
+        expect(static_cast<bool>(layer));
+        if (!layer) {
+            return;
+        }
+        std::vector<overlay::config_layer> layers{*layer};
+        auto built{overlay::config_overlay::build(layers, descriptors)};
+        expect(static_cast<bool>(built));
+        if (built) {
+            expect(built->config("refrain.server.vanilla:console").has_value());
+            expect(
+                built->config("refrain.server.vanilla:broadcast").has_value());
+        }
+        auto invalid{
+            make_layer(overlay::config_layer_kind::user,
+                       "[submods.\"refrain.server.vanilla:console\"]\n"
+                       "[submods.\"refrain.server.vanilla:console\".config]\n"
+                       "unknown_field = true\n")};
+        expect(static_cast<bool>(invalid));
+        if (!invalid) {
+            return;
+        }
+        std::vector<overlay::config_layer> bad_layers{*invalid};
+        auto rejected{overlay::config_overlay::build(bad_layers, descriptors)};
+        expect(!rejected.has_value());
+        if (!rejected) {
+            expect(rejected.error().message.find("unknown field") !=
+                   std::string::npos);
+        }
+    };
+
+    "external manifest submod overlay config is readable through the host "
+    "config store"_test = [] {
+        std::vector<montage::submod_descriptor> submods{
+            montage::submod_descriptor{.id = "com.example.ext:alpha",
+                                       .mod_id = "com.example.ext",
+                                       .config_schema =
+                                           std::string{block_pos_schema}},
+            montage::submod_descriptor{.id = "com.example.ext:beta",
+                                       .mod_id = "com.example.ext"}};
+        auto layer{make_layer(overlay::config_layer_kind::user,
+                              "[submods.\"com.example.ext:alpha\"]\n"
+                              "[submods.\"com.example.ext:alpha\".config]\n"
+                              "x = 1\ny = 2\nz = 3\n")};
+        expect(static_cast<bool>(layer));
+        if (!layer) {
+            return;
+        }
+        std::vector<overlay::config_layer> layers{*layer};
+        auto built{overlay::config_overlay::build(layers, submods)};
+        expect(static_cast<bool>(built));
+        if (!built) {
+            return;
+        }
+        core::config::store store{};
+        auto base_document{
+            core::config::document::parse_text("name = \"base\"\n")};
+        expect(static_cast<bool>(base_document));
+        if (!base_document) {
+            return;
+        }
+        expect(store.apply_document("mod/com.example.ext", *base_document)
+                   .has_value());
+        kernel::service_registry registry{};
+        app::composition_scope composed{registry, montage::affinity::current(),
+                                        nullptr, &store};
+        composed.set_config_overlay(*built);
+        mod::loaded_mod external{};
+        external.id = "com.example.ext";
+        external.version = "1.0.0";
+        external.external = true;
+        external.submods = submods;
+        expect(composed
+                   .mount_external_mods(
+                       std::span<const mod::loaded_mod>{&external, 1})
+                   .has_value());
+        expect(composed.activate().has_value());
+        auto alpha_view{store.module("mod/com.example.ext/submod/alpha")};
+        expect(static_cast<bool>(alpha_view));
+        if (alpha_view) {
+            expect(alpha_view->valid());
+            expect(alpha_view->get_int64("x", 0) == 1);
+            expect(alpha_view->get_int64("y", 0) == 2);
+            expect(alpha_view->get_int64("z", 0) == 3);
+        }
+        auto base_view{store.module("mod/com.example.ext")};
+        expect(static_cast<bool>(base_view));
+        if (base_view) {
+            expect(base_view->get_string("name", "") == "base");
+        }
+        expect(composed.activations().stop("com.example.ext:alpha").ok());
+        auto cleared{store.module("mod/com.example.ext/submod/alpha")};
+        expect(static_cast<bool>(cleared));
+        if (cleared) {
+            expect(!cleared->contains("x"));
+        }
+    };
+
+    "external manifest submod overlay config without a host config store "
+    "fails closed"_test = [] {
+        std::vector<montage::submod_descriptor> submods{
+            montage::submod_descriptor{.id = "com.example.ext:alpha",
+                                       .mod_id = "com.example.ext",
+                                       .config_schema =
+                                           std::string{block_pos_schema}}};
+        auto layer{make_layer(overlay::config_layer_kind::user,
+                              "[submods.\"com.example.ext:alpha\"]\n"
+                              "[submods.\"com.example.ext:alpha\".config]\n"
+                              "x = 1\ny = 2\nz = 3\n")};
+        expect(static_cast<bool>(layer));
+        if (!layer) {
+            return;
+        }
+        std::vector<overlay::config_layer> layers{*layer};
+        auto built{overlay::config_overlay::build(layers, submods)};
+        expect(static_cast<bool>(built));
+        if (!built) {
+            return;
+        }
+        kernel::service_registry registry{};
+        app::composition_scope composed{registry};
+        composed.set_config_overlay(*built);
+        mod::loaded_mod external{};
+        external.id = "com.example.ext";
+        external.version = "1.0.0";
+        external.external = true;
+        external.submods = submods;
+        expect(composed
+                   .mount_external_mods(
+                       std::span<const mod::loaded_mod>{&external, 1})
+                   .has_value());
+        auto activated{composed.activate()};
+        expect(!activated.has_value());
+        if (!activated) {
+            expect(activated.error().code == error_code::unsupported);
+        }
+        const auto *activation{
+            composed.activations().find("com.example.ext:alpha")};
+        expect(activation != nullptr);
+        if (activation != nullptr) {
+            expect(activation->state() == montage::activation_state::pending);
+        }
+    };
+
+    "external manifest submod apply callback receives the overlay config"_test =
+        [] {
+            std::string applied{};
+            std::vector<montage::submod_descriptor> submods{
+                montage::submod_descriptor{
+                    .id = "com.example.ext:alpha",
+                    .mod_id = "com.example.ext",
+                    .config_schema = std::string{block_pos_schema},
+                    .apply = [&applied](montage::scope &,
+                                        std::string_view config) -> status {
+                        applied = std::string{config};
+                        return status_ok();
+                    }}};
+            auto layer{make_layer(overlay::config_layer_kind::user,
+                                  "[submods.\"com.example.ext:alpha\"]\n"
+                                  "[submods.\"com.example.ext:alpha\".config]\n"
+                                  "x = 4\ny = 5\nz = 6\n")};
+            expect(static_cast<bool>(layer));
+            if (!layer) {
+                return;
+            }
+            std::vector<overlay::config_layer> layers{*layer};
+            auto built{overlay::config_overlay::build(layers, submods)};
+            expect(static_cast<bool>(built));
+            if (!built) {
+                return;
+            }
+            kernel::service_registry registry{};
+            app::composition_scope composed{registry};
+            composed.set_config_overlay(*built);
+            mod::loaded_mod external{};
+            external.id = "com.example.ext";
+            external.version = "1.0.0";
+            external.external = true;
+            external.submods = submods;
+            expect(composed
+                       .mount_external_mods(
+                           std::span<const mod::loaded_mod>{&external, 1})
+                       .has_value());
+            expect(composed.activate().has_value());
+            expect(applied.find("x = 4") != std::string::npos) << applied;
+            expect(applied.find("y = 5") != std::string::npos) << applied;
+            expect(applied.find("z = 6") != std::string::npos) << applied;
         };
 };
 

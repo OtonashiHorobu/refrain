@@ -1793,7 +1793,8 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
                           ? std::string{}
                           : ", provides " + mod.provides_summary);
     }
-    s.composed.emplace(s.mods.services());
+    s.composed.emplace(s.mods.services(), montage::affinity::current(), nullptr,
+                       &s.config_store);
     if (const auto *overlay{s.mods.config_overlay_state()};
         overlay != nullptr) {
         (*s.composed).set_config_overlay(*overlay);

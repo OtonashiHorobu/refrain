@@ -1045,8 +1045,15 @@ it is not C++ `reflect<T>`. Rust bindings for the sealed host contracts are
 generated under `sdk/generated/rust/refrain_host.rs`. `refrain-server --config-dir <dir>` mounts `refrain.toml` as `host`, the
 sibling `<name>.toml` files as their namespaces and `mods/<id>.toml` as
 `mod/<id>`; without the option no namespace is mounted and config reads return
-`unsupported`. A sealed service is not a gamepack provider: a mod cannot
-declare it in `[provides]` or replace it through `register_provider`. The C ABI
+`unsupported`. The effective overlay configuration of an external mod's
+manifest submod is exposed as the in-memory namespace
+`mod/<mod_id>/submod/<local>` for the lifetime of that submod activation, while
+`mod/<mod_id>` keeps its file-backed namespace; a mod reads both with the same
+`config_get_*` calls. Built-in server submods declare their configuration
+schemas under `schema/server/submods.rsc` and apply the effective overlay table
+to the registrations they own. A sealed service is not a gamepack provider: a
+mod cannot declare it in `[provides]` or replace it through
+`register_provider`. The C ABI
 and C++ wrapper are generated from `sdk/idl/refrain/host/core.ridl`, so host
 code and mods share the same versioned contract definitions.
 

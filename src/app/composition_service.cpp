@@ -183,12 +183,23 @@ auto activate_server_mods(mod::host &host, const mod::composition &composition,
     if (composition.overlay.has_value()) {
         const auto &overlay{*composition.overlay};
         // A disabled default external submod is the mod's only activation
-        // unit; skip loading it so its provider slots never become active.
-        std::erase_if(effective.load_order,
-                      [&overlay](const mod::candidate &entry) {
-                          return entry.is_external() && entry.submods.empty() &&
-                                 !overlay.enabled(entry.id, true);
-                      });
+        // unit, and a mod whose manifest submods are all disabled has no
+        // remaining activation; skip loading either so its provider slots
+        // never become active.
+        std::erase_if(
+            effective.load_order, [&overlay](const mod::candidate &entry) {
+                if (!entry.is_external()) {
+                    return false;
+                }
+                if (entry.submods.empty()) {
+                    return !overlay.enabled(entry.id, true);
+                }
+                return std::ranges::all_of(
+                    entry.submods,
+                    [&overlay](const montage::submod_descriptor &submod) {
+                        return !overlay.enabled(submod.id, true);
+                    });
+            });
         if (auto applied{
                 host.apply_config_overlay(overlay, composition.overlay_digest)};
             !applied) {
