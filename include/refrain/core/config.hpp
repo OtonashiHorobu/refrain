@@ -46,6 +46,16 @@ enum class schema_kind : std::uint8_t {
     unsupported,
 };
 
+/// Constraint applied to a string schema. `identifier` accepts the
+/// `[namespace:]path` resource-location form (lowercase ASCII, `/`-separated
+/// path segments without `.` or `..`); `uuid` accepts the canonical 36
+/// character hyphenated hexadecimal form.
+enum class string_format : std::uint8_t {
+    any,
+    identifier,
+    uuid,
+};
+
 struct schema;
 using schema_ptr = std::shared_ptr<const schema>;
 
@@ -66,6 +76,8 @@ struct schema {
     std::int64_t integer_max{std::numeric_limits<std::int64_t>::max()};
     /// When non-empty, only these integers are accepted (enumeration types).
     std::vector<std::int64_t> integer_allowed{};
+    /// String constraint checked after the value is known to be a string.
+    string_format format{string_format::any};
     std::string unsupported_type{};
 };
 
@@ -77,7 +89,8 @@ struct schema {
 [[nodiscard]] auto make_enum_schema(std::vector<std::int64_t> allowed_values)
     -> schema_ptr;
 [[nodiscard]] auto make_floating_schema() -> schema_ptr;
-[[nodiscard]] auto make_string_schema() -> schema_ptr;
+[[nodiscard]] auto make_string_schema(string_format format = string_format::any)
+    -> schema_ptr;
 [[nodiscard]] auto make_any_schema() -> schema_ptr;
 [[nodiscard]] auto make_array_schema(schema_ptr element) -> schema_ptr;
 [[nodiscard]] auto make_table_schema(std::vector<schema_field> fields)

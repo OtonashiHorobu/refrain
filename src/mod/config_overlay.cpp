@@ -4,6 +4,7 @@
 
 #include <refrain/mod/config_overlay.hpp>
 
+#include <refrain/data/checksum.hpp>
 #include <refrain/metadata.hpp>
 
 #include <algorithm>
@@ -114,6 +115,31 @@ namespace {
     return nullptr;
 }
 
+/// Resolve a configuration schema reference. A generated C++ type id is used
+/// directly; otherwise the reference is a schema resource path such as
+/// `schema/storage/chunk.rsc` and must name exactly one generated type.
+[[nodiscard]] auto find_schema_type(std::string_view reference)
+    -> const metadata::type_entry * {
+    if (const auto *type{find_type(reference)}; type != nullptr) {
+        return type;
+    }
+#if defined(REFRAIN_METADATA_HAS_SCHEMA_SOURCES)
+    const metadata::type_entry *match{nullptr};
+    for (const auto &source : metadata::schema_sources) {
+        if (source.path != reference) {
+            continue;
+        }
+        if (match != nullptr) {
+            return nullptr;
+        }
+        match = find_type(source.type_id);
+    }
+    return match;
+#else
+    return nullptr;
+#endif
+}
+
 [[nodiscard]] auto is_wrapped_type(std::string_view type,
                                    std::string_view wrapper,
                                    std::string_view &inner) -> bool {
@@ -139,8 +165,14 @@ namespace {
     if (id == "f32" || id == "f64") {
         return make_floating_schema();
     }
-    if (id == "string" || id == "identifier" || id == "uuid") {
+    if (id == "string") {
         return make_string_schema();
+    }
+    if (id == "identifier") {
+        return make_string_schema(string_format::identifier);
+    }
+    if (id == "uuid") {
+        return make_string_schema(string_format::uuid);
     }
     if (const auto range{integer_range(id)}; range.has_value()) {
         return make_integer_schema(range->first, range->second);
@@ -160,13 +192,13 @@ namespace {
         id == "mut_bytes") {
         return make_unsupported_schema(std::string{id});
     }
-    const auto *type{find_type(id)};
+    const auto *type{find_schema_type(id)};
     if (type == nullptr) {
         return make_unsupported_schema(std::string{id});
     }
     if (type->kind == 1 || type->kind == 2) {
         // An enumeration accepts exactly its declared values; flags are a
-        // bitmask over the full signed range because combinations are valid.
+        // non-negative bitmask bounded by the declared underlying width.
         if (type->kind == 1 && !type->values.empty()) {
             std::vector<std::int64_t> allowed{};
             allowed.reserve(type->values.size());
@@ -175,15 +207,37 @@ namespace {
             }
             return make_enum_schema(std::move(allowed));
         }
+        if (type->kind == 2) {
+            switch (type->size) {
+            case 1:
+                return make_integer_schema(0, 255);
+            case 2:
+                return make_integer_schema(0, 65535);
+            case 4:
+                return make_integer_schema(0, 4294967295LL);
+            case 8:
+                return make_integer_schema(
+                    0, std::numeric_limits<std::int64_t>::max());
+            default:
+                return make_integer_schema(
+                    0, std::numeric_limits<std::int64_t>::max());
+            }
+        }
         return make_integer_schema();
     }
     std::vector<schema_field> fields{};
     fields.reserve(type->fields.size());
     for (const auto &field : type->fields) {
+        auto field_schema{schema_for_type(field.type_id, depth + 1)};
+        const bool optional{
+            std::string_view{field.type_id}.starts_with("optional<")};
+        const bool required{!optional &&
+                            field_schema->kind !=
+                                core::config::schema_kind::unsupported};
         fields.push_back(schema_field{
             .name = std::string{field.name},
-            .type = schema_for_type(field.type_id, depth + 1),
-            .required = false,
+            .type = std::move(field_schema),
+            .required = required,
         });
     }
     return make_table_schema(std::move(fields));
@@ -315,7 +369,8 @@ struct layer_entry {
                 return std::unexpected{layer_failure(
                     kind, document,
                     fmt::format("submods.{}.config: configuration schema '{}' "
-                                "is not a generated type",
+                                "is not a generated type or a schema path "
+                                "naming one type",
                                 id, descriptor.config_schema))};
             }
             if (expected->kind != core::config::schema_kind::table) {
@@ -455,14 +510,31 @@ auto config_overlay::canonical_text() const -> std::string {
             text = fmt::format("refrain-config-overlay/1\nlayer-order {}\n",
                                layer_order_text());
         }
-        text += fmt::format("submod {} enabled {} config-bytes {}\n", state.id,
-                            state.enabled ? 1 : 0, state.config_text.size());
+        if (!state.enabled) {
+            // A disabled submod is skipped at mount, so its configuration is
+            // not part of the effective composition.
+            text +=
+                fmt::format("submod {} enabled 0 config-bytes 0\n", state.id);
+            continue;
+        }
+        text += fmt::format("submod {} enabled 1 config-bytes {}\n", state.id,
+                            state.config_text.size());
         text += state.config_text;
         if (!state.config_text.empty() && state.config_text.back() != '\n') {
             text += '\n';
         }
     }
     return text;
+}
+
+auto config_overlay::digest() const -> std::string {
+    const auto text{canonical_text()};
+    if (text.empty()) {
+        return {};
+    }
+    const auto hash{data::blake3(
+        std::as_bytes(std::span<const char>{text.data(), text.size()}))};
+    return data::to_hex(hash);
 }
 
 auto verify_composition_digest(std::string_view expected,

@@ -7,6 +7,7 @@
 #include <refrain/core/config.hpp>
 #include <refrain/core/error.hpp>
 #include <refrain/kernel/service_registry.hpp>
+#include <refrain/mod/config_overlay.hpp>
 #include <refrain/mod/discovery.hpp>
 #include <refrain/mod/entry.h>
 #include <refrain/mod/lifecycle.hpp>
@@ -35,8 +36,6 @@ class builtin_image;
 } // namespace refrain::data
 
 namespace refrain::mod {
-
-class config_overlay;
 
 /// The host allocation table handed to every mod in `refrain_mod_init`.
 ///
@@ -362,7 +361,17 @@ class host {
     /// a non-empty configuration) contribute, so a shadowed or no-op layer
     /// leaves the digest unchanged. Call while no commit is in flight.
     void set_config_overlay(const config_overlay &overlay);
+    /// Install the overlay and fail closed when its digest does not match
+    /// `expected_digest` (the identity recorded in the world lock). An empty
+    /// expected digest accepts the overlay without comparison.
+    [[nodiscard]] auto apply_config_overlay(const config_overlay &overlay,
+                                            std::string_view expected_digest)
+        -> status;
     void clear_config_overlay() noexcept;
+    [[nodiscard]] auto config_overlay_state() const noexcept
+        -> const config_overlay * {
+        return config_overlay_ ? &*config_overlay_ : nullptr;
+    }
     [[nodiscard]] auto config_overlay_text() const noexcept
         -> std::string_view {
         return config_overlay_text_;
@@ -983,6 +992,7 @@ class host {
     /// Canonical effective-configuration text included in the composition
     /// digest; empty when no overlay changes the effective composition.
     std::string config_overlay_text_{};
+    std::optional<config_overlay> config_overlay_{};
     /// Last generation handed out per mod id; kept after removal so a
     /// reinstall continues the sequence instead of reusing generation 1.
     std::map<std::string, std::uint64_t> mod_generations_{};

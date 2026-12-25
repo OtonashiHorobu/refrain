@@ -138,6 +138,7 @@ using detail::toml_string;
     mod.provides = std::move(manifest->provides);
     mod.contracts = std::move(manifest->contracts);
     mod.contract_requires = std::move(manifest->contract_requires);
+    mod.submods = std::move(manifest->submods);
     mod.entry = std::move(manifest->entry);
     return mod;
 }
@@ -733,6 +734,7 @@ auto scan_builtin_image(std::span<const std::byte> image)
                                  .contracts = std::move(manifest->contracts),
                                  .contract_requires =
                                      std::move(manifest->contract_requires),
+                                 .submods = std::move(manifest->submods),
                                  .path = fmt::format("<builtin>/{}", path),
                                  .manifest_hash = data::blake3(*bytes),
                                  .required = std::move(manifest->required),
@@ -1118,6 +1120,7 @@ auto scan_installed(std::span<const std::string> store_roots,
                 .provides = std::move(manifest->provides),
                 .contracts = std::move(manifest->contracts),
                 .contract_requires = std::move(manifest->contract_requires),
+                .submods = std::move(manifest->submods),
                 .path = path,
                 .manifest_hash = receipt->manifest_blake3,
                 .required = std::move(manifest->required),

@@ -484,12 +484,14 @@ auto run_mods_lock(const mods_lock_options &options) -> int {
         options.force_auto_scan ||
         ((*spec).auto_scan && !options.no_auto_scan)};
     auto plan{resolve_server_mods(
-        *spec, server_mods_options{.installed_stores = options.roots,
-                                   .builtin_image = image_span,
-                                   .required_services = required_services,
-                                   .auto_scan = effective_auto_scan,
-                                   .discovery = mod::discover_options{
-                                       .require_mods_dir = false}})};
+        *spec,
+        server_mods_options{
+            .installed_stores = options.roots,
+            .builtin_image = image_span,
+            .required_services = required_services,
+            .auto_scan = effective_auto_scan,
+            .discovery = mod::discover_options{.require_mods_dir = false},
+            .config_dir = options.config_dir})};
     if (!plan) {
         return report_error(plan.error());
     }

@@ -3088,9 +3088,26 @@ auto host::composition_digest() const -> std::string {
 
 void host::set_config_overlay(const config_overlay &overlay) {
     config_overlay_text_ = overlay.canonical_text();
+    config_overlay_ = overlay;
 }
 
-void host::clear_config_overlay() noexcept { config_overlay_text_.clear(); }
+auto host::apply_config_overlay(const config_overlay &overlay,
+                                std::string_view expected_digest) -> status {
+    const auto digest{overlay.digest()};
+    if (!expected_digest.empty()) {
+        if (auto checked{verify_composition_digest(expected_digest, digest)};
+            !checked) {
+            return checked;
+        }
+    }
+    set_config_overlay(overlay);
+    return status_ok();
+}
+
+void host::clear_config_overlay() noexcept {
+    config_overlay_text_.clear();
+    config_overlay_.reset();
+}
 
 namespace {
 

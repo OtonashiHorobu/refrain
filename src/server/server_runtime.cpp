@@ -1932,6 +1932,12 @@ void define_world_state_publisher(
                                          ? options.mod_host->services()
                                          : rt.standalone_services};
     rt.composed.emplace(composition_services, montage::affinity::current(1));
+    if (options.mod_host != nullptr) {
+        if (const auto *overlay{options.mod_host->config_overlay_state()};
+            overlay != nullptr) {
+            rt.composed->set_config_overlay(*overlay);
+        }
+    }
     std::string status_instance{};
     std::string tab_instance{};
     std::string lifecycle_instance{};

@@ -4,8 +4,12 @@
 
 #include <refrain/app/composition_scope.hpp>
 #include <refrain/mod/config_overlay.hpp>
+#include <refrain/mod/discovery.hpp>
 #include <refrain/mod/host.hpp>
+#include <refrain/mod/manifest.hpp>
 #include <refrain/mod/static_mod.hpp>
+
+#include "support/scratch_directory.hpp"
 
 #include <boost/ut.hpp>
 #include <fmt/format.h>
@@ -52,7 +56,7 @@ suite<"mod/config-overlay"> config_overlay_tests = [] {
             const auto world{make_layer(overlay::config_layer_kind::world,
                                         "[submods.\"com.example.pos\"]\n"
                                         "[submods.\"com.example.pos\".config]\n"
-                                        "x = 9\n")};
+                                        "x = 9\ny = 8\nz = 7\n")};
             expect(static_cast<bool>(world));
             if (!world) {
                 return;
@@ -72,9 +76,9 @@ suite<"mod/config-overlay"> config_overlay_tests = [] {
             expect(config.has_value());
             if (config.has_value()) {
                 // The world layer replaced the whole table: the distribution
-                // y and z entries are gone instead of being deep-merged.
-                expect(config->find("y") == std::string_view::npos);
-                expect(config->find("z") == std::string_view::npos);
+                // y and z entries are replaced instead of being deep-merged.
+                expect(config->find("y = 8") != std::string_view::npos);
+                expect(config->find("z = 7") != std::string_view::npos);
                 expect(config->find("x = 9") != std::string_view::npos);
             }
             expect(built->enabled("com.example.pos"));
@@ -122,6 +126,9 @@ suite<"mod/config-overlay"> config_overlay_tests = [] {
                 {"integer outside the field range",
                  "[submods.\"com.example.a\"]\n"
                  "[submods.\"com.example.a\".config]\nx = 2147483648\n"},
+                {"missing required field",
+                 "[submods.\"com.example.a\"]\n"
+                 "[submods.\"com.example.a\".config]\nx = 1\n"},
         };
         for (const auto &[label, text] : invalid_layers) {
             auto layer{make_layer(overlay::config_layer_kind::server, text)};
@@ -161,6 +168,11 @@ suite<"mod/config-overlay"> config_overlay_tests = [] {
             if (label == "integer outside the field range") {
                 expect(message.find("[-2147483648, 2147483647]") !=
                        std::string::npos)
+                    << label << ": " << message;
+            }
+            if (label == "missing required field") {
+                expect(message.find("submods.com.example.a.config.y: missing "
+                                    "required field") != std::string::npos)
                     << label << ": " << message;
             }
         }
@@ -378,7 +390,7 @@ suite<"mod/config-overlay"> config_overlay_tests = [] {
                            "[submods.\"com.example.on\"]\n"
                            "enabled = true\n"
                            "[submods.\"com.example.on\".config]\n"
-                           "x = 5\n"
+                           "x = 5\ny = 6\nz = 7\n"
                            "[submods.\"com.example.off\"]\n"
                            "enabled = false\n")};
             expect(static_cast<bool>(overlay_layer));
@@ -417,19 +429,21 @@ suite<"mod/config-overlay"> config_overlay_tests = [] {
             const auto distribution{
                 make_layer(overlay::config_layer_kind::distribution,
                            "[submods.\"com.example.pos\"]\n"
-                           "[submods.\"com.example.pos\".config]\nx = 1\n")};
+                           "[submods.\"com.example.pos\".config]\n"
+                           "x = 1\ny = 0\nz = 0\n")};
             const auto server{
                 make_layer(overlay::config_layer_kind::server,
                            "[submods.\"com.example.pos\"]\n"
-                           "[submods.\"com.example.pos\".config]\nx = 2\n")};
-            const auto world{
-                make_layer(overlay::config_layer_kind::world,
-                           "[submods.\"com.example.pos\"]\n"
-                           "[submods.\"com.example.pos\".config]\nx = 3\n")};
-            const auto user{
-                make_layer(overlay::config_layer_kind::user,
-                           "[submods.\"com.example.pos\"]\n"
-                           "[submods.\"com.example.pos\".config]\nx = 4\n")};
+                           "[submods.\"com.example.pos\".config]\n"
+                           "x = 2\ny = 0\nz = 0\n")};
+            const auto world{make_layer(overlay::config_layer_kind::world,
+                                        "[submods.\"com.example.pos\"]\n"
+                                        "[submods.\"com.example.pos\".config]\n"
+                                        "x = 3\ny = 0\nz = 0\n")};
+            const auto user{make_layer(overlay::config_layer_kind::user,
+                                       "[submods.\"com.example.pos\"]\n"
+                                       "[submods.\"com.example.pos\".config]\n"
+                                       "x = 4\ny = 0\nz = 0\n")};
             expect(static_cast<bool>(distribution));
             expect(static_cast<bool>(server));
             expect(static_cast<bool>(world));
@@ -490,15 +504,16 @@ suite<"mod/config-overlay"> config_overlay_tests = [] {
         auto from_distribution{
             build_with(overlay::config_layer_kind::distribution,
                        "[submods.\"com.example.pos\"]\n"
-                       "[submods.\"com.example.pos\".config]\nx = 1\n")};
+                       "[submods.\"com.example.pos\".config]\n"
+                       "x = 1\ny = 2\nz = 3\n")};
         auto from_user{build_with(overlay::config_layer_kind::user,
                                   "[submods.\"com.example.pos\"]\n"
                                   "[submods.\"com.example.pos\".config]\n"
-                                  "x = 1\n")};
+                                  "x = 1\ny = 2\nz = 3\n")};
         auto changed{build_with(overlay::config_layer_kind::user,
                                 "[submods.\"com.example.pos\"]\n"
                                 "[submods.\"com.example.pos\".config]\n"
-                                "x = 2\n")};
+                                "x = 2\ny = 2\nz = 3\n")};
         expect(static_cast<bool>(from_distribution));
         expect(static_cast<bool>(from_user));
         expect(static_cast<bool>(changed));
@@ -547,6 +562,278 @@ suite<"mod/config-overlay"> config_overlay_tests = [] {
                 << message;
         }
     };
+
+    "a real schema resource path validates the configuration table"_test = [] {
+        constexpr std::string_view schema_path{
+            "schema/protocol/777/handshake_serverbound.rsc"};
+        std::vector<montage::submod_descriptor> submods{
+            montage::submod_descriptor{.id = "com.example.handshake",
+                                       .mod_id = "com.example.handshake",
+                                       .config_schema =
+                                           std::string{schema_path}}};
+        auto valid{make_layer(overlay::config_layer_kind::server,
+                              "[submods.\"com.example.handshake\"]\n"
+                              "[submods.\"com.example.handshake\".config]"
+                              "\nprotocol = 777\nhost = \"localhost\"\n"
+                              "port = 25565\nnext = 2\n")};
+        expect(static_cast<bool>(valid));
+        if (!valid) {
+            return;
+        }
+        std::vector<overlay::config_layer> layers{*valid};
+        auto built{overlay::config_overlay::build(layers, submods)};
+        expect(static_cast<bool>(built));
+        if (built) {
+            const auto config{built->config("com.example.handshake")};
+            expect(config.has_value());
+            if (config.has_value()) {
+                expect(config->find("port = 25565") != std::string_view::npos)
+                    << *config;
+            }
+        }
+
+        auto invalid{make_layer(overlay::config_layer_kind::server,
+                                "[submods.\"com.example.handshake\"]\n"
+                                "[submods.\"com.example.handshake\".config]"
+                                "\nport = 70000\n")};
+        expect(static_cast<bool>(invalid));
+        if (!invalid) {
+            return;
+        }
+        std::vector<overlay::config_layer> bad_layers{*invalid};
+        auto rejected{overlay::config_overlay::build(bad_layers, submods)};
+        expect(!rejected.has_value());
+        if (!rejected) {
+            expect(rejected.error().message.find(
+                       "submods.com.example.handshake.config.port") !=
+                   std::string::npos)
+                << rejected.error().message;
+        }
+
+        // A schema file declaring several types is ambiguous and fails
+        // closed instead of picking one arbitrarily.
+        std::vector<montage::submod_descriptor> ambiguous{
+            montage::submod_descriptor{.id = "com.example.handshake",
+                                       .mod_id = "com.example.handshake",
+                                       .config_schema =
+                                           "schema/storage/chunk.rsc"}};
+        auto ambiguous_result{
+            overlay::config_overlay::build(bad_layers, ambiguous)};
+        expect(!ambiguous_result.has_value());
+    };
+
+    "a manifest submod configuration schema validates through the overlay"_test =
+        [] {
+            auto parsed{
+                mod::parse_mod_manifest(*core::config::document::parse_text(
+                    "[mod]\nid = \"com.example.manifest\"\nversion = "
+                    "\"1.0.0\"\nabi = 1\n\n"
+                    "[submods.handshake]\nconfig = "
+                    "\"schema/protocol/777/handshake_serverbound.rsc\"\n"))};
+            expect(static_cast<bool>(parsed));
+            if (!parsed) {
+                return;
+            }
+            expect(parsed->submods.size() == 1U);
+            auto configured{
+                make_layer(overlay::config_layer_kind::user,
+                           "[submods.\"com.example.manifest:handshake\"]\n"
+                           "[submods.\"com.example.manifest:handshake\".config]"
+                           "\nprotocol = 777\nhost = \"localhost\"\n"
+                           "port = 25565\nnext = 2\n")};
+            expect(static_cast<bool>(configured));
+            if (!configured) {
+                return;
+            }
+            std::vector<overlay::config_layer> layers{*configured};
+            auto built{overlay::config_overlay::build(layers, parsed->submods)};
+            expect(static_cast<bool>(built));
+            if (built) {
+                expect(built->config("com.example.manifest:handshake")
+                           .has_value());
+            }
+        };
+
+    "a disabled submod configuration does not change the digest"_test = [] {
+        std::vector<montage::submod_descriptor> submods{
+            montage::submod_descriptor{.id = "com.example.a",
+                                       .mod_id = "com.example.a",
+                                       .config_schema =
+                                           std::string{block_pos_schema}}};
+        auto disabled{make_layer(overlay::config_layer_kind::user,
+                                 "[submods.\"com.example.a\"]\n"
+                                 "enabled = false\n")};
+        auto disabled_with_config{
+            make_layer(overlay::config_layer_kind::user,
+                       "[submods.\"com.example.a\"]\n"
+                       "enabled = false\n"
+                       "[submods.\"com.example.a\".config]\n"
+                       "x = 1\ny = 2\nz = 3\n")};
+        expect(static_cast<bool>(disabled));
+        expect(static_cast<bool>(disabled_with_config));
+        if (!disabled || !disabled_with_config) {
+            return;
+        }
+        std::vector<overlay::config_layer> plain_layers{*disabled};
+        std::vector<overlay::config_layer> configured_layers{
+            *disabled_with_config};
+        auto plain{overlay::config_overlay::build(plain_layers, submods)};
+        auto configured{
+            overlay::config_overlay::build(configured_layers, submods)};
+        expect(static_cast<bool>(plain));
+        expect(static_cast<bool>(configured));
+        if (!plain || !configured) {
+            return;
+        }
+        expect(plain->digest() == configured->digest());
+        expect(configured->canonical_text().find("config-bytes 0") !=
+               std::string::npos);
+        expect(configured->canonical_text().find("x = 1") == std::string::npos);
+    };
+
+    "generated schema validates identifier and optional uuid fields"_test = [] {
+        std::vector<montage::submod_descriptor> submods{
+            montage::submod_descriptor{
+                .id = "com.example.cookie",
+                .mod_id = "com.example.cookie",
+                .config_schema = "refrain::protocol::v777::configuration::"
+                                 "clientbound::cookie_request"},
+            montage::submod_descriptor{
+                .id = "com.example.pop",
+                .mod_id = "com.example.pop",
+                .config_schema = "refrain::protocol::v777::configuration::"
+                                 "clientbound::resource_pack_pop"}};
+
+        auto valid_identifier{
+            make_layer(overlay::config_layer_kind::server,
+                       "[submods.\"com.example.cookie\"]\n"
+                       "[submods.\"com.example.cookie\".config]\n"
+                       "key = \"minecraft:brand\"\n")};
+        auto invalid_identifier{
+            make_layer(overlay::config_layer_kind::server,
+                       "[submods.\"com.example.cookie\"]\n"
+                       "[submods.\"com.example.cookie\".config]\n"
+                       "key = \"Minecraft:Brand\"\n")};
+        auto missing_identifier{
+            make_layer(overlay::config_layer_kind::server,
+                       "[submods.\"com.example.cookie\"]\n"
+                       "[submods.\"com.example.cookie\".config]\n")};
+        expect(static_cast<bool>(valid_identifier));
+        expect(static_cast<bool>(invalid_identifier));
+        expect(static_cast<bool>(missing_identifier));
+        if (!valid_identifier || !invalid_identifier || !missing_identifier) {
+            return;
+        }
+        std::vector<overlay::config_layer> valid_layers{*valid_identifier};
+        expect(static_cast<bool>(
+            overlay::config_overlay::build(valid_layers, submods)));
+        std::vector<overlay::config_layer> invalid_layers{*invalid_identifier};
+        auto rejected{overlay::config_overlay::build(invalid_layers, submods)};
+        expect(!rejected.has_value());
+        if (!rejected) {
+            expect(rejected.error().message.find(
+                       "submods.com.example.cookie.config.key") !=
+                   std::string::npos)
+                << rejected.error().message;
+        }
+        std::vector<overlay::config_layer> missing_layers{*missing_identifier};
+        auto missing{overlay::config_overlay::build(missing_layers, submods)};
+        expect(!missing.has_value());
+        if (!missing) {
+            expect(missing.error().message.find("missing required field") !=
+                   std::string::npos)
+                << missing.error().message;
+        }
+
+        auto valid_uuid{
+            make_layer(overlay::config_layer_kind::user,
+                       "[submods.\"com.example.pop\"]\n"
+                       "[submods.\"com.example.pop\".config]\n"
+                       "id = \"12345678-1234-1234-1234-123456789abc\"\n")};
+        auto invalid_uuid{make_layer(overlay::config_layer_kind::user,
+                                     "[submods.\"com.example.pop\"]\n"
+                                     "[submods.\"com.example.pop\".config]\n"
+                                     "id = \"not-a-uuid\"\n")};
+        auto omitted_uuid{make_layer(overlay::config_layer_kind::user,
+                                     "[submods.\"com.example.pop\"]\n"
+                                     "[submods.\"com.example.pop\".config]\n")};
+        expect(static_cast<bool>(valid_uuid));
+        expect(static_cast<bool>(invalid_uuid));
+        expect(static_cast<bool>(omitted_uuid));
+        if (!valid_uuid || !invalid_uuid || !omitted_uuid) {
+            return;
+        }
+        std::vector<overlay::config_layer> uuid_layers{*valid_uuid};
+        expect(static_cast<bool>(
+            overlay::config_overlay::build(uuid_layers, submods)));
+        std::vector<overlay::config_layer> bad_uuid_layers{*invalid_uuid};
+        auto bad_uuid{overlay::config_overlay::build(bad_uuid_layers, submods)};
+        expect(!bad_uuid.has_value());
+        if (!bad_uuid) {
+            expect(bad_uuid.error().message.find(
+                       "submods.com.example.pop.config.id") !=
+                   std::string::npos)
+                << bad_uuid.error().message;
+        }
+        std::vector<overlay::config_layer> empty_layers{*omitted_uuid};
+        expect(static_cast<bool>(
+            overlay::config_overlay::build(empty_layers, submods)));
+    };
+
+    "the overlay digest enters the world lock identity and fails closed"_test =
+        [] {
+            std::vector<montage::submod_descriptor> submods{
+                plain_submod("com.example.a")};
+            auto layer{make_layer(overlay::config_layer_kind::user,
+                                  "[submods.\"com.example.a\"]\n"
+                                  "enabled = false\n")};
+            expect(static_cast<bool>(layer));
+            if (!layer) {
+                return;
+            }
+            std::vector<overlay::config_layer> layers{*layer};
+            auto built{overlay::config_overlay::build(layers, submods)};
+            expect(static_cast<bool>(built));
+            if (!built) {
+                return;
+            }
+            mod::mod_lock baseline{};
+            baseline.gamepack_id = "test.gamepack";
+            baseline.gamepack_version = "1.0.0";
+            const auto base_digest{baseline.fingerprint()};
+            auto with_overlay{baseline};
+            with_overlay.overlay_digest = built->digest();
+            expect(with_overlay.fingerprint() != base_digest);
+            expect(with_overlay.canonical_text().find(
+                       "overlay=" + built->digest()) != std::string::npos);
+            expect(with_overlay.to_toml().find("overlay = \"" +
+                                               built->digest() + "\"") !=
+                   std::string::npos);
+
+            test_support::scratch_directory directory{};
+            const auto lock_path{directory.path() / "mods.lock"};
+            expect(mod::write_mod_lock(lock_path.string(), with_overlay)
+                       .has_value());
+            auto loaded{mod::read_mod_lock(lock_path.string())};
+            expect(static_cast<bool>(loaded));
+            if (loaded) {
+                expect(loaded->overlay_digest == built->digest());
+                expect(loaded->fingerprint() == with_overlay.fingerprint());
+            }
+
+            mod::static_mod_registry static_registry{};
+            mod::host host{static_registry};
+            auto mismatch{host.apply_config_overlay(*built, "deadbeef")};
+            expect(!mismatch.has_value());
+            if (!mismatch) {
+                expect(mismatch.error().code == error_code::version_mismatch);
+            }
+            const auto before{host.composition_digest()};
+            expect(
+                host.apply_config_overlay(*built, built->digest()).has_value());
+            expect(host.config_overlay_state() != nullptr);
+            expect(host.composition_digest() != before);
+        };
 };
 
 } // namespace

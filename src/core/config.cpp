@@ -854,9 +854,10 @@ auto make_floating_schema() -> schema_ptr {
     return node;
 }
 
-auto make_string_schema() -> schema_ptr {
+auto make_string_schema(string_format format) -> schema_ptr {
     auto node{std::make_shared<schema>()};
     node->kind = schema_kind::string;
+    node->format = format;
     return node;
 }
 
@@ -914,6 +915,88 @@ namespace {
         return "unsupported";
     }
     return "value";
+}
+
+[[nodiscard]] auto is_valid_identifier_namespace(std::string_view text) noexcept
+    -> bool {
+    if (text.empty()) {
+        return false;
+    }
+    for (const char character : text) {
+        const bool valid = (character >= 'a' && character <= 'z') ||
+                           (character >= '0' && character <= '9') ||
+                           character == '_' || character == '-' ||
+                           character == '.';
+        if (!valid) {
+            return false;
+        }
+    }
+    return true;
+}
+
+[[nodiscard]] auto is_valid_identifier_path(std::string_view text) noexcept
+    -> bool {
+    if (text.empty() || text.front() == '/' || text.back() == '/') {
+        return false;
+    }
+    std::size_t start{0};
+    while (start <= text.size()) {
+        const auto end{text.find('/', start)};
+        const auto segment{text.substr(start, end == std::string_view::npos
+                                                  ? std::string_view::npos
+                                                  : end - start)};
+        if (segment.empty() || segment == "." || segment == "..") {
+            return false;
+        }
+        for (const char character : segment) {
+            const bool valid = (character >= 'a' && character <= 'z') ||
+                               (character >= '0' && character <= '9') ||
+                               character == '_' || character == '-' ||
+                               character == '.';
+            if (!valid) {
+                return false;
+            }
+        }
+        if (end == std::string_view::npos) {
+            break;
+        }
+        start = end + 1;
+    }
+    return true;
+}
+
+[[nodiscard]] auto is_valid_identifier(std::string_view text) noexcept -> bool {
+    const auto colon{text.find(':')};
+    if (colon == std::string_view::npos) {
+        return is_valid_identifier_path(text);
+    }
+    if (text.find(':', colon + 1) != std::string_view::npos) {
+        return false;
+    }
+    return is_valid_identifier_namespace(text.substr(0, colon)) &&
+           is_valid_identifier_path(text.substr(colon + 1));
+}
+
+[[nodiscard]] auto is_valid_uuid(std::string_view text) noexcept -> bool {
+    if (text.size() != 36) {
+        return false;
+    }
+    for (std::size_t index{0}; index < text.size(); ++index) {
+        if (index == 8 || index == 13 || index == 18 || index == 23) {
+            if (text[index] != '-') {
+                return false;
+            }
+            continue;
+        }
+        const char character{text[index]};
+        const bool hex = (character >= '0' && character <= '9') ||
+                         (character >= 'a' && character <= 'f') ||
+                         (character >= 'A' && character <= 'F');
+        if (!hex) {
+            return false;
+        }
+    }
+    return true;
 }
 
 [[nodiscard]] auto value_kind_name(value_kind kind) noexcept
@@ -1071,6 +1154,20 @@ template <typename Table>
                                   fmt::format("expected {}, found {}",
                                               schema_kind_name(expected.kind),
                                               value_kind_name(actual)));
+        }
+        if (expected.format != string_format::any) {
+            const auto &text{std::get<std::string>(node.data)};
+            if (expected.format == string_format::identifier &&
+                !is_valid_identifier(text)) {
+                return schema_failure(
+                    origin, path,
+                    "expected a resource identifier in [namespace:]path form");
+            }
+            if (expected.format == string_format::uuid &&
+                !is_valid_uuid(text)) {
+                return schema_failure(
+                    origin, path, "expected a hyphenated 36-character uuid");
+            }
         }
         return status_ok();
     case schema_kind::array: {

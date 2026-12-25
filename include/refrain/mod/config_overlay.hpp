@@ -71,7 +71,10 @@ class config_overlay {
     /// Build the effective state for `submods` from `layers`. Layers are
     /// ordered `distribution < server < world < user`; a duplicate kind is
     /// rejected. Every config table is validated against the generated
-    /// schema named by `submod_descriptor::config_schema`.
+    /// schema named by `submod_descriptor::config_schema`: a generated C++
+    /// type id or a schema resource path declaring exactly one type. Generated
+    /// fields are required unless their type is `optional<...>` or a field
+    /// type the validator cannot represent.
     [[nodiscard]] static auto
     build(std::span<const config_layer> layers,
           std::span<const montage::submod_descriptor> submods)
@@ -97,8 +100,14 @@ class config_overlay {
     /// precedence order plus every submod whose effective state differs from
     /// the default (disabled or carrying a non-empty configuration). Shadowed
     /// layers, no-op layers and comments never appear, so this text changes
-    /// only when the effective composition changes.
+    /// only when the effective composition changes. Configuration of a
+    /// disabled submod is not applied and therefore does not appear.
     [[nodiscard]] auto canonical_text() const -> std::string;
+
+    /// Lowercase BLAKE3 hex digest of `canonical_text()`, empty when the
+    /// overlay has no effective deviation. This is the identity that enters
+    /// the composition digest and the world lock.
+    [[nodiscard]] auto digest() const -> std::string;
 
   private:
     std::vector<submod_config_state> states_{};

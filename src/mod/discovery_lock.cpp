@@ -149,9 +149,9 @@ using detail::toml_string;
         return std::unexpected{
             parse_error_context(path, "missing or malformed [lock] table")};
     }
-    constexpr std::array<std::string_view, 6> allowed_lock_keys{
-        "format_version", "gamepack_id", "gamepack_version",
-        "fingerprint",    "profile",     "build_id"};
+    constexpr std::array<std::string_view, 7> allowed_lock_keys{
+        "format_version", "gamepack_id", "gamepack_version", "fingerprint",
+        "profile",        "build_id",    "overlay"};
     if (auto keys{reject_unknown_keys(*doc, lock_path, allowed_lock_keys, path,
                                       "[lock]")};
         !keys) {
@@ -208,6 +208,20 @@ using detail::toml_string;
             path, "lock.gamepack_version is not valid SemVer")};
     }
     lock.gamepack_version = std::move(*gamepack_version);
+    const std::array<std::string_view, 2> overlay_path{"lock", "overlay"};
+    if (doc->contains_at(overlay_path)) {
+        auto overlay{require_string(*doc, overlay_path, path)};
+        if (!overlay) {
+            return std::unexpected{std::move(overlay.error())};
+        }
+        const auto parsed_overlay{data::parse_digest(*overlay)};
+        if (!parsed_overlay) {
+            return std::unexpected{parse_error_context(
+                path, fmt::format("lock.overlay: {}",
+                                  parsed_overlay.error().message))};
+        }
+        lock.overlay_digest = std::move(*overlay);
+    }
     auto fingerprint{require_string(
         *doc, std::array<std::string_view, 2>{"lock", "fingerprint"}, path)};
     if (!fingerprint) {
@@ -437,6 +451,9 @@ auto mod_lock::canonical_text() const -> std::string {
     text += "refrain-mods-lock\n";
     text += "format_version=" + std::to_string(format_version) + "\n";
     text += "gamepack=" + gamepack_id + "@" + gamepack_version + "\n";
+    if (!overlay_digest.empty()) {
+        text += "overlay=" + overlay_digest + "\n";
+    }
     for (const auto &mod : ordered) {
         text += "mod=" + mod.id + "\t" + mod.version + "\t" +
                 std::to_string(mod.abi) + "\t" +
@@ -475,6 +492,9 @@ auto mod_lock::to_toml() const -> std::string {
     out += "gamepack_version = " + toml_string(gamepack_version) + "\n";
     out += "profile = " + toml_string(profile) + "\n";
     out += "build_id = " + toml_string(build_id) + "\n";
+    if (!overlay_digest.empty()) {
+        out += "overlay = " + toml_string(overlay_digest) + "\n";
+    }
     out += "fingerprint = " + toml_string(fingerprint()) + "\n";
     for (const auto &mod : ordered) {
         out += "\n[mods." + toml_string(mod.id) + "]\n";
@@ -522,6 +542,14 @@ auto format_lock_drift(const mod_lock &stored, const mod_lock &resolved)
             fmt::format("gamepack drift: lock says '{}@{}', resolved '{}@{}'",
                         stored.gamepack_id, stored.gamepack_version,
                         resolved.gamepack_id, resolved.gamepack_version));
+    }
+    if (stored.overlay_digest != resolved.overlay_digest) {
+        lines.push_back(fmt::format(
+            "overlay drift: lock says '{}', resolved '{}'",
+            stored.overlay_digest.empty() ? std::string{"<none>"}
+                                          : stored.overlay_digest,
+            resolved.overlay_digest.empty() ? std::string{"<none>"}
+                                            : resolved.overlay_digest));
     }
 
     const auto describe{[](const locked_mod &mod) {

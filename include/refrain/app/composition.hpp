@@ -37,6 +37,11 @@ struct server_mods_options {
     std::optional<bool> auto_scan{};
     /// Catalog options (e.g. `require_mods_dir` for explicit store roots).
     mod::discover_options discovery{};
+    /// Configuration directory searched for the ordered overlay layers
+    /// `mods.distribution.toml`, `mods.server.toml`, `mods.world.toml` and
+    /// `mods.user.toml`. Missing files are skipped; a present invalid layer
+    /// fails resolution with its field path.
+    std::string config_dir{"config"};
 };
 
 /// One loaded server composition: the resolved plan plus the activated host.

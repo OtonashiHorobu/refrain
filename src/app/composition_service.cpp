@@ -5,9 +5,12 @@
 #include <refrain/app/composition.hpp>
 
 #include <refrain/app/dynamic_modules.hpp>
+#include <refrain/core/io.hpp>
+#include <refrain/data/path.hpp>
 #include <refrain/mod/loader.hpp>
 #include <refrain/script/loaders.hpp>
 
+#include <array>
 #include <string_view>
 #include <utility>
 
@@ -18,13 +21,53 @@ namespace refrain::app {
 auto resolve_server_mods(const mod::gamepack_spec &spec,
                          const server_mods_options &options)
     -> result<mod::composition> {
-    return mod::resolve_installed_composition(
+    auto composition{mod::resolve_installed_composition(
         spec, options.installed_stores,
         mod::composition_load_options{.builtin_image = options.builtin_image,
                                       .required_services =
                                           options.required_services,
                                       .discovery = options.discovery,
-                                      .auto_scan = options.auto_scan});
+                                      .auto_scan = options.auto_scan})};
+    if (!composition) {
+        return composition;
+    }
+    constexpr std::array<std::pair<mod::config_layer_kind, std::string_view>, 4>
+        layer_files{{
+            {mod::config_layer_kind::distribution, "mods.distribution.toml"},
+            {mod::config_layer_kind::server, "mods.server.toml"},
+            {mod::config_layer_kind::world, "mods.world.toml"},
+            {mod::config_layer_kind::user, "mods.user.toml"},
+        }};
+    std::vector<mod::config_layer> layers{};
+    if (!options.config_dir.empty()) {
+        for (const auto &[kind, filename] : layer_files) {
+            const auto path{data::join_path(options.config_dir, filename)};
+            if (!core::io::exists(path)) {
+                continue;
+            }
+            auto layer{mod::load_config_layer_file(kind, path)};
+            if (!layer) {
+                return std::unexpected{std::move(layer.error())};
+            }
+            layers.push_back(std::move(*layer));
+        }
+    }
+    if (layers.empty()) {
+        return composition;
+    }
+    std::vector<montage::submod_descriptor> descriptors{};
+    for (const auto &candidate : composition->load_order) {
+        for (const auto &descriptor : candidate.submods) {
+            descriptors.push_back(descriptor);
+        }
+    }
+    auto overlay{mod::config_overlay::build(layers, descriptors)};
+    if (!overlay) {
+        return std::unexpected{std::move(overlay.error())};
+    }
+    composition->overlay_digest = overlay->digest();
+    composition->overlay = std::move(*overlay);
+    return composition;
 }
 
 auto register_script_loaders(mod::host &host) -> status {
@@ -88,6 +131,13 @@ auto activate_server_mods(mod::host &host, const mod::composition &composition,
     // tooling) stay correct.
     if (auto registered{register_dynamic_modules()}; !registered) {
         return registered;
+    }
+    if (composition.overlay.has_value()) {
+        if (auto applied{host.apply_config_overlay(*composition.overlay,
+                                                   composition.overlay_digest)};
+            !applied) {
+            return applied;
+        }
     }
     return host.load(composition, image);
 }

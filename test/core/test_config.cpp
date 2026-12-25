@@ -1107,6 +1107,78 @@ unknown = 1
                 << rejected.error().message;
         }
     };
+
+    "config/validate checks identifier strings"_test = [] {
+        const auto accepts = [](std::string_view text) {
+            auto doc{document::parse_text(
+                "id = \"" + std::string{text} + "\"\n", "unit.toml")};
+            if (!doc) {
+                return false;
+            }
+            auto schema{config::make_table_schema({config::schema_field{
+                .name = "id",
+                .type = config::make_string_schema(
+                    config::string_format::identifier)}})};
+            return doc->validate(*schema).has_value();
+        };
+        expect(accepts("minecraft:block/stone"));
+        expect(accepts("block/stone"));
+        expect(!accepts("Minecraft:stone"));
+        expect(!accepts("minecraft:stone:extra"));
+        expect(!accepts("minecraft:../stone"));
+        expect(!accepts("minecraft:"));
+        expect(!accepts(""));
+
+        auto doc{document::parse_text("id = \"Not Valid!\"\n", "unit.toml")};
+        expect(static_cast<bool>(doc));
+        if (!doc) {
+            return;
+        }
+        auto schema{config::make_table_schema(
+            {config::schema_field{.name = "id",
+                                  .type = config::make_string_schema(
+                                      config::string_format::identifier)}})};
+        auto rejected{doc->validate(*schema)};
+        expect(!rejected.has_value());
+        if (!rejected) {
+            expect(rejected.error().message.find("id") != std::string::npos);
+            expect(rejected.error().message.find("resource identifier") !=
+                   std::string::npos)
+                << rejected.error().message;
+        }
+    };
+
+    "config/validate checks uuid strings"_test = [] {
+        const auto accepts = [](std::string_view text) {
+            auto doc{document::parse_text(
+                "id = \"" + std::string{text} + "\"\n", "unit.toml")};
+            if (!doc) {
+                return false;
+            }
+            auto schema{config::make_table_schema(
+                {config::schema_field{.name = "id",
+                                      .type = config::make_string_schema(
+                                          config::string_format::uuid)}})};
+            return doc->validate(*schema).has_value();
+        };
+        expect(accepts("12345678-1234-1234-1234-123456789abc"));
+        expect(accepts("12345678-1234-1234-1234-123456789ABC"));
+        expect(!accepts("12345678123412341234123456789abc"));
+        expect(!accepts("12345678-1234-1234-1234-123456789ab"));
+        expect(!accepts("12345678-1234-1234-1234-123456789abg"));
+        expect(!accepts("12345678-1234-1234-1234-12345678-abc"));
+    };
+
+    "config/validate keeps untyped strings unconstrained"_test = [] {
+        auto doc{document::parse_text("id = \"Not Valid!\"\n", "unit.toml")};
+        expect(static_cast<bool>(doc));
+        if (!doc) {
+            return;
+        }
+        auto schema{config::make_table_schema({config::schema_field{
+            .name = "id", .type = config::make_string_schema()}})};
+        expect(doc->validate(*schema).has_value());
+    };
 };
 
 } // namespace

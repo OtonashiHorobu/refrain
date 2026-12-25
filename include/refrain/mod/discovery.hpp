@@ -6,6 +6,7 @@
 
 #include <refrain/core/error.hpp>
 #include <refrain/data/checksum.hpp>
+#include <refrain/mod/config_overlay.hpp>
 #include <refrain/mod/gamepack.hpp>
 #include <refrain/mod/mod_ref.hpp>
 #include <refrain/mod/origin.hpp>
@@ -126,6 +127,10 @@ struct candidate {
     std::vector<mod::contract_definition> contracts{};
     /// Manifest `[contract_requires]` custom service requirements.
     std::vector<mod::contract_requirement> contract_requires{};
+    /// Manifest `[submods]` activation descriptors (no apply callback; the
+    /// host or composition scope supplies that). Configuration overlays
+    /// validate their layers against these descriptors.
+    std::vector<montage::submod_descriptor> submods{};
     std::string path{};
     data::digest32 manifest_hash{};
     std::vector<mod::mod_requirement> required{};
@@ -285,6 +290,10 @@ struct mod_lock {
     std::string build_id{};
     /// Selected mods, sorted by id.
     std::vector<locked_mod> mods{};
+    /// Lowercase BLAKE3 hex digest of the effective configuration overlay,
+    /// empty when no overlay changes the effective composition. It is part of
+    /// `canonical_text()` and therefore of the composition identity.
+    std::string overlay_digest{};
     /// Resolution warnings (shadowed candidates, optional deps), audit only:
     /// emitted as comments in the TOML and not covered by the fingerprint.
     std::vector<std::string> warnings{};
@@ -347,6 +356,9 @@ struct composition : public mod_lock {
     /// gamepack's declared list only, used by `gamepack check|dump` and
     /// `--dump-gamepack`. Never fed to the host.
     bool preview{false};
+    /// Effective configuration overlay resolved for this composition, when
+    /// the configuration directory supplied any layer.
+    std::optional<config_overlay> overlay{};
 
     [[nodiscard]] auto provider(std::string_view service) const noexcept
         -> const mod::resolved_provider *;
