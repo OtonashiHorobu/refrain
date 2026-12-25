@@ -1227,6 +1227,46 @@ unknown = 1
             expect(
                 !store.apply_document("bad namespace", *document).has_value());
         };
+
+    "config/apply_document preserves unsaved user layer changes"_test = [] {
+        const auto root{make_temp_dir()};
+        write_text_file(root / "mod.toml", "kept = 7\n");
+        config::store store;
+        expect(static_cast<bool>(store.mount(
+            {.name = "mod/example", .path = (root / "mod.toml").string()})));
+        expect(static_cast<bool>(store.load_all()));
+        expect(store.set_int64("mod/example", "edited", 9).has_value());
+        expect(store.dirty("mod/example"));
+
+        auto document{config::document::parse_text("overlay = 3\n")};
+        expect(static_cast<bool>(document));
+        if (!document) {
+            return;
+        }
+        expect(store.apply_document("mod/example", *document).has_value());
+        expect(store.dirty("mod/example"));
+        expect(store.save_all().has_value());
+        const auto saved{
+            config::document::parse_file((root / "mod.toml").string())};
+        expect(static_cast<bool>(saved));
+        if (saved) {
+            expect(saved->get_int64("edited", 0) == 9);
+            expect(!saved->contains("overlay"));
+        }
+        expect(!store.dirty("mod/example"));
+
+        expect(store.set_int64("mod/example", "edited", 11).has_value());
+        expect(store.dirty("mod/example"));
+        expect(store.clear_document("mod/example").has_value());
+        expect(store.dirty("mod/example"));
+        expect(store.save_all().has_value());
+        const auto cleared{
+            config::document::parse_file((root / "mod.toml").string())};
+        expect(static_cast<bool>(cleared));
+        if (cleared) {
+            expect(cleared->get_int64("edited", 0) == 11);
+        }
+    };
 };
 
 } // namespace

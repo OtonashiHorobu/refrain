@@ -1494,7 +1494,8 @@ auto store::apply_document(std::string_view name, const document &source)
         entry->name = std::string{name};
     }
     entry->overrides = std::move(values);
-    entry->dirty = false;
+    // An in-memory overlay layer never changes the file-backed user layer, so
+    // an unsaved user edit must stay dirty for save_all().
     impl::rebuild(*entry);
     return status_ok();
 }
@@ -1506,7 +1507,6 @@ auto store::clear_document(std::string_view name) -> status {
         return status_ok();
     }
     entry->overrides.clear();
-    entry->dirty = false;
     impl::rebuild(*entry);
     return status_ok();
 }
