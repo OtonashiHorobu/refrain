@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b6b155890d7d998d
+// Schema hash: b13ee3fa60548ede
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_METADATA_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_METADATA_HPP
@@ -1634,6 +1634,29 @@ inline constexpr std::array<field_entry, 3> refrain_protocol_v777_wire_wire_vec3
     field_entry{"y" , "i32", 0, 0, 0},
     field_entry{"z" , "i32", 0, 0, 0},
 };
+inline constexpr std::array<field_entry, 1> refrain_server_submods_console_config_fields{
+    field_entry{"register_command" , "optional<bool>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_server_submods_session_config_fields{
+    field_entry{"join_events" , "optional<bool>", 0, 0, 0},
+    field_entry{"leave_events" , "optional<bool>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_server_submods_status_config_fields{
+    field_entry{"provider_slot" , "optional<bool>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_server_submods_tab_config_fields{
+    field_entry{"provider_slot" , "optional<bool>", 0, 0, 0},
+    field_entry{"encoder_slot" , "optional<bool>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_server_submods_broadcast_config_fields{
+    field_entry{"world_time_interval_ticks" , "optional<u32>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_server_submods_chunks_config_fields{
+    field_entry{"tick_interval" , "optional<u32>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_server_submods_commands_config_fields{
+    field_entry{"bridge" , "optional<bool>", 0, 0, 0},
+};
 inline constexpr std::array<enum_value_entry, 3> refrain_services_data_packs_pack_kind_values{
     enum_value_entry{"data" , 0},
     enum_value_entry{"resource" , 1},
@@ -2214,7 +2237,7 @@ inline constexpr std::array<field_entry, 19> refrain_storage_chunk_fields{
 };
 } // namespace detail
 
-inline constexpr std::array<type_entry, 420> types{
+inline constexpr std::array<type_entry, 427> types{
     type_entry{"refrain::core::core_error", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_core_core_error_values}},
     type_entry{"refrain::core::chunk_status", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_core_chunk_status_values}},
     type_entry{"refrain::core::block_face", 1, 1, 1, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_core_block_face_values}},
@@ -2550,6 +2573,13 @@ inline constexpr std::array<type_entry, 420> types{
     type_entry{"refrain::protocol::v777::wire::wire_position_move_rotation", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_position_move_rotation_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::protocol::v777::wire::wire_vec3", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_vec3_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::protocol::v777::wire::wire_vec3i", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_vec3i_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::submods::console_config", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_submods_console_config_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::submods::session_config", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_submods_session_config_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::submods::status_config", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_submods_status_config_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::submods::tab_config", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_submods_tab_config_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::submods::broadcast_config", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_submods_broadcast_config_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::submods::chunks_config", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_submods_chunks_config_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::submods::commands_config", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_submods_commands_config_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::data_packs::pack_kind", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_services_data_packs_pack_kind_values}},
     type_entry{"refrain::services::data_packs::pack_error", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_services_data_packs_pack_error_values}},
     type_entry{"refrain::services::data_packs::pack_source", 0, 32, 8, std::span<const field_entry>{detail::refrain_services_data_packs_pack_source_fields}, std::span<const enum_value_entry>{}},
@@ -2637,7 +2667,7 @@ inline constexpr std::array<type_entry, 420> types{
     type_entry{"refrain::storage::chunk", 3, 0, 0, std::span<const field_entry>{detail::refrain_storage_chunk_fields}, std::span<const enum_value_entry>{}},
 };
 
-inline constexpr std::array<schema_source_entry, 420> schema_sources{
+inline constexpr std::array<schema_source_entry, 427> schema_sources{
     schema_source_entry{"idl/refrain/core.ridl", "refrain::core::block_change"},
     schema_source_entry{"idl/refrain/core.ridl", "refrain::core::block_face"},
     schema_source_entry{"idl/refrain/core.ridl", "refrain::core::block_pos"},
@@ -3048,6 +3078,13 @@ inline constexpr std::array<schema_source_entry, 420> schema_sources{
     schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_vec3"},
     schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_vec3i"},
     schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_weighted_entry"},
+    schema_source_entry{"schema/server/submods.rsc", "refrain::server::submods::broadcast_config"},
+    schema_source_entry{"schema/server/submods.rsc", "refrain::server::submods::chunks_config"},
+    schema_source_entry{"schema/server/submods.rsc", "refrain::server::submods::commands_config"},
+    schema_source_entry{"schema/server/submods.rsc", "refrain::server::submods::console_config"},
+    schema_source_entry{"schema/server/submods.rsc", "refrain::server::submods::session_config"},
+    schema_source_entry{"schema/server/submods.rsc", "refrain::server::submods::status_config"},
+    schema_source_entry{"schema/server/submods.rsc", "refrain::server::submods::tab_config"},
     schema_source_entry{"schema/storage/chunk.rsc", "refrain::storage::block_pos"},
     schema_source_entry{"schema/storage/chunk.rsc", "refrain::storage::chunk"},
     schema_source_entry{"schema/storage/chunk.rsc", "refrain::storage::chunk_status"},
@@ -3097,30 +3134,30 @@ inline constexpr std::array<event_entry, 13> events{
 }
 
 inline constexpr std::array<contract_entry, 21> contracts{
-    contract_entry{"refrain:host.core", 1, 2, 0, "b6b155890d7d998d", 14, "global", false},
-    contract_entry{"refrain:host.kernel", 1, 2, 0, "b6b155890d7d998d", 8, "global", false},
-    contract_entry{"refrain:host.metadata", 1, 1, 0, "b6b155890d7d998d", 8, "global", false},
-    contract_entry{"refrain:host.platform", 1, 1, 0, "b6b155890d7d998d", 12, "global", false},
-    contract_entry{"refrain:data.packs", 1, 0, 0, "b6b155890d7d998d", 4, "global", true},
-    contract_entry{"refrain:mod.loader", 1, 3, 0, "b6b155890d7d998d", 5, "instanced", true},
-    contract_entry{"refrain:net.protocol", 2, 2, 0, "b6b155890d7d998d", 14, "instanced", true},
-    contract_entry{"refrain:net.session", 1, 0, 0, "b6b155890d7d998d", 6, "global", true},
-    contract_entry{"refrain:net.translator", 1, 0, 0, "b6b155890d7d998d", 2, "global", true},
-    contract_entry{"refrain:permissions", 1, 0, 0, "b6b155890d7d998d", 5, "global", true},
-    contract_entry{"refrain:runtime", 2, 1, 0, "b6b155890d7d998d", 1, "global", true},
-    contract_entry{"refrain:script.host", 1, 2, 0, "b6b155890d7d998d", 1, "global", false},
-    contract_entry{"refrain:session.lifecycle", 1, 1, 0, "b6b155890d7d998d", 3, "instanced", true},
-    contract_entry{"refrain:session.status", 1, 1, 0, "b6b155890d7d998d", 1, "instanced", true},
-    contract_entry{"refrain:session.tab", 1, 1, 0, "b6b155890d7d998d", 1, "instanced", true},
-    contract_entry{"refrain:sim", 1, 1, 0, "b6b155890d7d998d", 18, "global", true},
-    contract_entry{"refrain:storage", 1, 0, 0, "b6b155890d7d998d", 6, "global", true},
-    contract_entry{"refrain:transport", 1, 1, 0, "b6b155890d7d998d", 9, "instanced", true},
-    contract_entry{"refrain:world", 1, 3, 0, "b6b155890d7d998d", 12, "per_world", true},
-    contract_entry{"refrain:world.migration", 1, 0, 0, "b6b155890d7d998d", 3, "global", true},
-    contract_entry{"refrain:worldgen", 1, 0, 0, "b6b155890d7d998d", 4, "global", true},
+    contract_entry{"refrain:host.core", 1, 2, 0, "b13ee3fa60548ede", 14, "global", false},
+    contract_entry{"refrain:host.kernel", 1, 2, 0, "b13ee3fa60548ede", 8, "global", false},
+    contract_entry{"refrain:host.metadata", 1, 1, 0, "b13ee3fa60548ede", 8, "global", false},
+    contract_entry{"refrain:host.platform", 1, 1, 0, "b13ee3fa60548ede", 12, "global", false},
+    contract_entry{"refrain:data.packs", 1, 0, 0, "b13ee3fa60548ede", 4, "global", true},
+    contract_entry{"refrain:mod.loader", 1, 3, 0, "b13ee3fa60548ede", 5, "instanced", true},
+    contract_entry{"refrain:net.protocol", 2, 2, 0, "b13ee3fa60548ede", 14, "instanced", true},
+    contract_entry{"refrain:net.session", 1, 0, 0, "b13ee3fa60548ede", 6, "global", true},
+    contract_entry{"refrain:net.translator", 1, 0, 0, "b13ee3fa60548ede", 2, "global", true},
+    contract_entry{"refrain:permissions", 1, 0, 0, "b13ee3fa60548ede", 5, "global", true},
+    contract_entry{"refrain:runtime", 2, 1, 0, "b13ee3fa60548ede", 1, "global", true},
+    contract_entry{"refrain:script.host", 1, 2, 0, "b13ee3fa60548ede", 1, "global", false},
+    contract_entry{"refrain:session.lifecycle", 1, 1, 0, "b13ee3fa60548ede", 3, "instanced", true},
+    contract_entry{"refrain:session.status", 1, 1, 0, "b13ee3fa60548ede", 1, "instanced", true},
+    contract_entry{"refrain:session.tab", 1, 1, 0, "b13ee3fa60548ede", 1, "instanced", true},
+    contract_entry{"refrain:sim", 1, 1, 0, "b13ee3fa60548ede", 18, "global", true},
+    contract_entry{"refrain:storage", 1, 0, 0, "b13ee3fa60548ede", 6, "global", true},
+    contract_entry{"refrain:transport", 1, 1, 0, "b13ee3fa60548ede", 9, "instanced", true},
+    contract_entry{"refrain:world", 1, 3, 0, "b13ee3fa60548ede", 12, "per_world", true},
+    contract_entry{"refrain:world.migration", 1, 0, 0, "b13ee3fa60548ede", 3, "global", true},
+    contract_entry{"refrain:worldgen", 1, 0, 0, "b13ee3fa60548ede", 4, "global", true},
 };
 
-inline constexpr std::string_view schema_hash = "b6b155890d7d998d";
+inline constexpr std::string_view schema_hash = "b13ee3fa60548ede";
 
 } // namespace refrain::metadata
 

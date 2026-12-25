@@ -23,19 +23,33 @@ auto builtin_server_submod_descriptors()
     -> std::span<const montage::submod_descriptor> {
     static const std::array<montage::submod_descriptor, 7> descriptors{{
         {.id = "refrain.server.vanilla:console",
-         .mod_id = "refrain.server.vanilla"},
+         .mod_id = "refrain.server.vanilla",
+         .config_schema = "schema/server/submods.rsc#refrain::server::submods::"
+                          "console_config"},
         {.id = "refrain.server.vanilla:session",
-         .mod_id = "refrain.server.vanilla"},
+         .mod_id = "refrain.server.vanilla",
+         .config_schema = "schema/server/submods.rsc#refrain::server::submods::"
+                          "session_config"},
         {.id = "refrain.server.vanilla:status",
-         .mod_id = "refrain.server.vanilla"},
+         .mod_id = "refrain.server.vanilla",
+         .config_schema = "schema/server/submods.rsc#refrain::server::submods::"
+                          "status_config"},
         {.id = "refrain.server.vanilla:tab",
-         .mod_id = "refrain.server.vanilla"},
+         .mod_id = "refrain.server.vanilla",
+         .config_schema = "schema/server/submods.rsc#refrain::server::submods::"
+                          "tab_config"},
         {.id = "refrain.server.vanilla:broadcast",
-         .mod_id = "refrain.server.vanilla"},
+         .mod_id = "refrain.server.vanilla",
+         .config_schema = "schema/server/submods.rsc#refrain::server::submods::"
+                          "broadcast_config"},
         {.id = "refrain.server.vanilla:chunks",
-         .mod_id = "refrain.server.vanilla"},
+         .mod_id = "refrain.server.vanilla",
+         .config_schema = "schema/server/submods.rsc#refrain::server::submods::"
+                          "chunks_config"},
         {.id = "refrain.server.vanilla:commands",
-         .mod_id = "refrain.server.vanilla"},
+         .mod_id = "refrain.server.vanilla",
+         .config_schema = "schema/server/submods.rsc#refrain::server::submods::"
+                          "commands_config"},
     }};
     return descriptors;
 }

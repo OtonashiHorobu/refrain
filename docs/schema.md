@@ -88,7 +88,9 @@ The generator also emits `metadata::schema_sources`, mapping each
 repository-relative schema resource path (`schema/...` or `idl/...`) to the
 generated types declared in that file. A manifest submod `config` reference is
 a generated type id, a schema resource path that declares exactly one type, or
-`path#<type-id>` selecting one declaration of a multi-type schema file.
+`path#<type-id>` selecting one declaration of a multi-type schema file. The
+built-in server submods declare their configuration schemas in
+`schema/server/submods.rsc`, one table type per submod.
 
 ```ridl
 service world : 1.0.0 {

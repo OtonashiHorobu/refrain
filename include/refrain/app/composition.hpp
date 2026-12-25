@@ -46,8 +46,9 @@ struct server_mods_options {
 };
 
 /// Stable descriptors of the built-in server submods mounted by the server
-/// runtime. They declare no configuration schema, so an overlay can only
-/// toggle their enabled state. The returned descriptors are process-static.
+/// runtime. Each declares the generated configuration schema the server
+/// runtime reads for its overlay configuration table, in addition to the
+/// enabled toggle. The returned descriptors are process-static.
 [[nodiscard]] auto builtin_server_submod_descriptors()
     -> std::span<const montage::submod_descriptor>;
 
