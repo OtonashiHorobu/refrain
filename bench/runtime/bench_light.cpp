@@ -387,13 +387,23 @@ struct emit_fn {
     for (const auto &position : positions) {
         edit_ys.push_back(edit_height(owner, position));
     }
-    // One cell per edit, stacked above the surface cell the height probe found.
+    // One distinct cell per edit, stacked above the surface cell the height
+    // probe found. Reject a workload that would leave the build range instead
+    // of clamping several edits onto the same top cell.
+    const auto lowest_probe{*std::min_element(edit_ys.begin(), edit_ys.end())};
+    const auto headroom{overworld_top_y - lowest_probe};
+    if (config.edits > headroom) {
+        fmt::print(stderr,
+                   "bench-light: --edits {} exceeds the {} distinct air cells "
+                   "above the lowest surface probe y={}\n",
+                   config.edits, headroom, lowest_probe);
+        return false;
+    }
     const auto edit_cell = [&](std::size_t index, std::int32_t edit) {
         const auto &position = positions[index];
         return world::block_pos{
             .x = position.x * world::section_edge + 8,
-            .y = static_cast<std::int16_t>(
-                std::min(edit_ys[index] + 1 + edit, overworld_top_y)),
+            .y = static_cast<std::int16_t>(edit_ys[index] + 1 + edit),
             .z = position.z * world::section_edge + 8};
     };
     // The odd indices break a torch, so the setup has to place one. This runs

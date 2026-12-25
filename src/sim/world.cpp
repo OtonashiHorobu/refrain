@@ -523,7 +523,8 @@ auto world::block_at(const block_pos &pos) const noexcept -> block_state_id {
     return found->blocks[block_index(pos.y, pos.z, pos.x)];
 }
 
-auto world::apply_block(const block_pos &pos, block_state_id value) -> status {
+auto world::apply_block(const block_pos &pos, block_state_id value)
+    -> result<block_state_id> {
     // The runtime world serves exactly the section range the chunk packet
     // carries. The storage model accepts a wider, dimension-agnostic range, so
     // an edit above `build_max_y()` would be persisted and never sent; reject
@@ -545,7 +546,7 @@ auto world::apply_block(const block_pos &pos, block_state_id value) -> status {
         [section_y](const section &entry) { return entry.y == section_y; })};
     if (found == (*column)->sections.end()) {
         if (value == air_block) {
-            return status_ok();
+            return air_block;
         }
         section created{};
         created.y = static_cast<std::int8_t>(section_y);
@@ -580,38 +581,37 @@ auto world::apply_block(const block_pos &pos, block_state_id value) -> status {
     }
     const auto index{block_index(pos.y, pos.z, pos.x)};
     if (found->uniform) {
-        if (found->value == value) {
-            return status_ok();
-        }
-        if (value == air_block && found->value == air_block) {
-            return status_ok();
+        const auto previous{found->value};
+        if (previous == value) {
+            return previous;
         }
         found->blocks.assign(world_ns::section_volume, found->value);
         found->uniform = false;
         found->value = air_block;
     }
-    if (found->blocks[index] == value) {
-        return status_ok();
+    const auto previous{found->blocks[index]};
+    if (previous == value) {
+        return previous;
     }
     found->blocks[index] = value;
     update_heightmaps(**column, pos, value);
     found->dirty = true;
     (*column)->dirty = true;
     ++(*column)->revision;
-    return status_ok();
+    return previous;
 }
 
 auto world::set_block(const block_pos &pos, block_state_id value) -> status {
-    const auto previous{block_at(pos)};
-    if (previous == value) {
-        return status_ok();
+    auto previous{apply_block(pos, value)};
+    if (!previous) {
+        return std::unexpected{std::move(previous.error())};
     }
-    if (auto status{apply_block(pos, value)}; !status) {
-        return status;
+    if (*previous == value) {
+        return status_ok();
     }
     light_.block_changed(pos);
     static_cast<void>(light_.run());
-    record_block_edit(pos, previous, value);
+    record_block_edit(pos, *previous, value);
     return status_ok();
 }
 
@@ -629,20 +629,20 @@ auto world::set_blocks(std::span<const block_change> changes)
         static_cast<void>(light_.run());
     };
     for (const auto &change : changes) {
-        const auto before{block_at(change.pos)};
-        if (before == change.new_state) {
-            continue;
-        }
-        if (auto status{apply_block(change.pos, change.new_state)}; !status) {
+        auto before{apply_block(change.pos, change.new_state)};
+        if (!before) {
             // Edits applied before the failure still need consistent light.
             settle_light();
-            return std::unexpected{status.error()};
+            return std::unexpected{std::move(before.error())};
+        }
+        if (*before == change.new_state) {
+            continue;
         }
         applied.push_back(block_change{.pos = change.pos,
-                                       .old_state = before,
+                                       .old_state = *before,
                                        .new_state = change.new_state});
         edited.push_back(change.pos);
-        record_block_edit(change.pos, before, change.new_state);
+        record_block_edit(change.pos, *before, change.new_state);
     }
     settle_light();
     if (!applied.empty()) {

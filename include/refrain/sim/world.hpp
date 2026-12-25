@@ -331,6 +331,10 @@ class world {
     /// that actually modified the world, and return their count. Any light work
     /// left past the drain budget stays queued for the tick backstop while the
     /// affected columns conservatively keep their light-correct mark cleared.
+    /// Applying a further edit while a queue larger than one drain budget is
+    /// still in flight can end with different light than settling between
+    /// edits; callers that require batch-exact equivalence should wait until
+    /// `light().pending()` is false before issuing the next edit.
     [[nodiscard]] auto set_blocks(std::span<const block_change> changes)
         -> result<std::size_t>;
 
@@ -797,9 +801,11 @@ class world {
     [[nodiscard]] auto decode_chunk(storage_chunk storage, const chunk_pos &pos)
         -> result<chunk>;
     /// Validate, allocate and write one block without queueing or draining a
-    /// light update. Callers are responsible for notifying the light engine.
+    /// light update. Returns the block state the cell held before the write,
+    /// which may be air from an absent section; callers compare it with `value`
+    /// to detect a no-op and are responsible for notifying the light engine.
     [[nodiscard]] auto apply_block(const block_pos &pos, block_state_id value)
-        -> status;
+        -> result<block_state_id>;
     /// Restore game time and weather from the world store. Missing saved data
     /// is not an error: the level age seeds the clock and the weather starts
     /// clear.

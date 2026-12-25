@@ -344,6 +344,7 @@ cheaper but makes the chunk-ready numbers less representative.
 | `--chunks` | columns to generate and adopt, rounded up to a square (default 64) |
 | `--tile-size` | generator tile edge in chunks (default 8, the production unit) |
 | `--edits` | torch place/break edits per column (default 8) |
+| `--mode` | `both` (default), `individual` or `batch`; which storm paths to measure |
 | `--repeat` | workload repeats, each on a fresh world (default 1) |
 | `--target` | `full` (default, the served chunk path) or `terrain` |
 

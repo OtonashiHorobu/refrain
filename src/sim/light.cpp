@@ -435,6 +435,12 @@ struct light_engine::impl {
     std::vector<chunk_pos> pending_border_seed_{};
     std::vector<chunk_pos> pending_relight_seed_{};
     std::optional<chunk_pos> suppressed_origin_{};
+    /// True while a drain must clear lit neighbours unconditionally: several
+    /// edits can remove overlapping sources in one drain, so a neighbour's
+    /// current level cannot identify the source that sustained it. Cleared
+    /// once every decrease queue has emptied. A single edit keeps the cheaper
+    /// surviving-source boundary.
+    bool conservative_decrease_{false};
     std::unordered_map<block_state_id, block_light_property> properties_{};
 
     /// Observation counters. The engine is single-threaded, so these are plain
@@ -1173,13 +1179,13 @@ struct light_engine::impl {
                 continue;
             }
             const auto cost{opacity(neighbour.x, neighbour.y, neighbour.z)};
-            // A batch of block edits can remove several overlapping emissive
-            // sources in one drain, so `neighbour_level` cannot tell which
-            // source sustained the neighbour: clear it and let the increase
-            // pass rebuild from the emitters that survive. Sky light has a
-            // source at every open cell, so its cheaper heuristic stays.
-            if (which == light_layer::sky && old_level > cost &&
-                neighbour_level > old_level - cost) {
+            // Sky light has a source at every open cell, so its surviving-
+            // source boundary is always cheaper and sound. Block light keeps
+            // that boundary for a single edit; a multi-edit batch clears
+            // instead, because a neighbour's surviving level may still include
+            // light from emitters the same batch removed.
+            if ((which == light_layer::sky || !conservative_decrease_) &&
+                old_level > cost && neighbour_level > old_level - cost) {
                 enqueue_increase(which, neighbour, neighbour_level);
                 continue;
             }
@@ -1436,6 +1442,13 @@ struct light_engine::impl {
                     note_pending();
                 }
             }
+        }
+        // No further decrease can be enqueued in this drain once the check
+        // queue and both decrease queues are empty; the admit and increase
+        // passes only enqueue increases.
+        if (check_queue_.empty() && queues_[0].decrease.empty() &&
+            queues_[1].decrease.empty()) {
+            conservative_decrease_ = false;
         }
         // A column this drain relit seeds its sources only once every decrease
         // has cleared the light of the sources the batch removed; seeding
@@ -1720,6 +1733,11 @@ void light_engine::blocks_changed(std::span<const block_pos> positions) {
         if (seen.insert(node).second) {
             impl_->check_queue_.push_back(node);
         }
+    }
+    // More than one distinct pending edit in one drain can remove overlapping
+    // sources, so its decrease pass uses the conservative clear.
+    if (seen.size() > 1) {
+        impl_->conservative_decrease_ = true;
     }
 }
 
