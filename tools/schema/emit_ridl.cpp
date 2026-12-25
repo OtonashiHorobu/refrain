@@ -1659,6 +1659,10 @@ void emit_service_query_slot(code_writer &writer, const decl_model &decl) {
         // instances may be active for this service at runtime.
         writer.line("#define {}_COMPOSITION {}", upper_prefix,
                     c_composition_macro(decl.service.composition));
+        writer.line("#define {}_SCOPE \"{}\"", upper_prefix,
+                    emit::escape_text(decl.service.scope));
+        writer.line("#define {}_ISOLATABLE {}", upper_prefix,
+                    decl.service.isolatable ? "1u" : "0u");
         writer.line("#define {}_CAPABILITIES \"{}\"", upper_prefix,
                     emit::escape_text(join(decl.service.capabilities, ",")));
         writer.line("#define {}_REQUIRES \"{}\"", upper_prefix,
@@ -1957,6 +1961,10 @@ void emit_service_query_slot(code_writer &writer, const decl_model &decl) {
                     "composition = "
                     "::refrain::contracts::composition_kind::{};",
                     cpp_composition_name(decl.service.composition));
+        writer.line("inline constexpr std::string_view scope = \"{}\";",
+                    emit::escape_text(decl.service.scope));
+        writer.line("inline constexpr bool isolatable = {};",
+                    decl.service.isolatable ? "true" : "false");
         writer.line("inline constexpr std::string_view capabilities = \"{}\";",
                     emit::escape_text(join(decl.service.capabilities, ",")));
         writer.line(
@@ -2418,6 +2426,8 @@ auto emit_metadata(const model &program, std::string_view schema_hash)
     writer.line("    std::uint32_t abi_patch;");
     writer.line("    std::string_view schema_hash;");
     writer.line("    std::uint32_t method_count;");
+    writer.line("    std::string_view scope;");
+    writer.line("    bool isolatable;");
     writer.line("}};");
     writer.blank();
     writer.line("struct event_entry {{");
@@ -2634,10 +2644,13 @@ auto emit_metadata(const model &program, std::string_view schema_hash)
                 static_cast<std::uint32_t>(&module - program.modules.data()),
                 decl)};
             contract_entries.push_back(std::format(
-                "    contract_entry{{\"{}\", {}, {}, {}, \"{}\", {}}},",
+                "    contract_entry{{\"{}\", {}, {}, {}, \"{}\", {}, \"{}\", "
+                "{}}},",
                 emit::escape_text(id), decl.service_version_major,
                 decl.service_version_minor, decl.service_version_patch,
-                emit::escape_text(schema_hash), decl.methods.size()));
+                emit::escape_text(schema_hash), decl.methods.size(),
+                emit::escape_text(decl.service.scope),
+                decl.service.isolatable ? "true" : "false"));
         }
     }
     writer.line("inline constexpr std::array<contract_entry, {}> contracts{{",

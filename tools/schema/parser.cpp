@@ -711,6 +711,20 @@ class parser_impl {
                 service_declaration.service.thread = value;
             } else if (key == "composition") {
                 service_declaration.service.composition = value;
+            } else if (key == "scope") {
+                service_declaration.service.scope = value;
+            } else if (key == "isolatable") {
+                if (value == "true") {
+                    service_declaration.service.isolatable = true;
+                } else if (value == "false") {
+                    service_declaration.service.isolatable = false;
+                } else {
+                    diagnostics_.error(
+                        key_location,
+                        std::format("invalid isolatable value '{}' (expected "
+                                    "'true' or 'false')",
+                                    value));
+                }
             } else {
                 diagnostics_.error(key_location,
                                    std::format("unknown metadata '{}'", key));

@@ -44,6 +44,7 @@ service platform : 1.0.0 {
     side = both;
     thread = any;
     composition = sealed;
+    isolatable = false;
     provides = [ "refrain:host.platform" ];
     requires = [ "refrain:core>=1.0.0" ];
     capabilities = [ "file", "mmap", "crash" ];

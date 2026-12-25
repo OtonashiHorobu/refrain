@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 3deb6f0cc8737609
+// Schema hash: a707115dd11573a5
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_NET_SESSION_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_NET_SESSION_ABI_H
@@ -136,6 +136,8 @@ struct refrain_services_net_session_menu_click_result {
 #define REFRAIN_SERVICES_NET_SESSION_SIDE REFRAIN_SIDE_SERVER
 #define REFRAIN_SERVICES_NET_SESSION_THREAD REFRAIN_THREAD_ANY
 #define REFRAIN_SERVICES_NET_SESSION_COMPOSITION REFRAIN_COMPOSITION_EXCLUSIVE
+#define REFRAIN_SERVICES_NET_SESSION_SCOPE "global"
+#define REFRAIN_SERVICES_NET_SESSION_ISOLATABLE 1u
 #define REFRAIN_SERVICES_NET_SESSION_CAPABILITIES "offline-profile,online-profile,container-menus"
 #define REFRAIN_SERVICES_NET_SESSION_REQUIRES "refrain:core>=1.0.0"
 #define REFRAIN_SERVICES_NET_SESSION_SERVICE_IDS "refrain:net.session"

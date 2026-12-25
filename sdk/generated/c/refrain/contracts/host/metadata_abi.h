@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 3deb6f0cc8737609
+// Schema hash: a707115dd11573a5
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_HOST_METADATA_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_HOST_METADATA_ABI_H
@@ -88,6 +88,8 @@ struct refrain_host_metadata_contract_info {
 #define REFRAIN_HOST_METADATA_SIDE REFRAIN_SIDE_BOTH
 #define REFRAIN_HOST_METADATA_THREAD REFRAIN_THREAD_ANY
 #define REFRAIN_HOST_METADATA_COMPOSITION REFRAIN_COMPOSITION_SEALED
+#define REFRAIN_HOST_METADATA_SCOPE "global"
+#define REFRAIN_HOST_METADATA_ISOLATABLE 0u
 #define REFRAIN_HOST_METADATA_CAPABILITIES "types,contracts"
 #define REFRAIN_HOST_METADATA_REQUIRES "refrain:core>=1.0.0"
 #define REFRAIN_HOST_METADATA_SERVICE_IDS "refrain:host.metadata"

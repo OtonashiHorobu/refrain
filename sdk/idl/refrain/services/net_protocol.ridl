@@ -124,6 +124,7 @@ service net_protocol : 2.1.0 {
     side = server;
     thread = net;
     composition = instanced;
+    scope = instanced;
     provides = [ "refrain:net.protocol" ];
     requires = [ "refrain:core>=1.0.0" ];
     capabilities = [ "frame-compression", "registry-sync" ];

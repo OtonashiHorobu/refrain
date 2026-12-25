@@ -28,6 +28,7 @@ service session_status : 1.0.0 {
     side = server;
     thread = worker;
     composition = instanced;
+    scope = instanced;
     provides = [ "refrain:session.status" ];
     requires = [ "refrain:core>=1.0.0" ];
     capabilities = [ "dynamic-motd", "dynamic-player-count" ];

@@ -118,6 +118,7 @@ service mod_loader : 1.2.0 {
     side = server;
     thread = main;
     composition = instanced;
+    scope = instanced;
     provides = [ "refrain:mod.loader" ];
     requires = [ "refrain:core>=1.0.0" ];
     capabilities = [ "builtin", "native", "sandboxed", "hot-install" ];
