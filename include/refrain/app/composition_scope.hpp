@@ -29,7 +29,7 @@ class scoped_composition {
     auto operator=(const scoped_composition &) -> scoped_composition & = delete;
     scoped_composition(scoped_composition &&) = delete;
     auto operator=(scoped_composition &&) -> scoped_composition & = delete;
-    ~scoped_composition() = default;
+    ~scoped_composition();
 
     [[nodiscard]] auto domain() const noexcept -> montage::scope_domain;
     [[nodiscard]] auto scope() noexcept -> montage::scope &;
@@ -55,9 +55,15 @@ class scoped_composition {
     [[nodiscard]] auto retry_quarantined() -> status;
     [[nodiscard]] auto snapshot() const -> std::string;
 
+    /// Stop every activation and unwind every effect on the scope's affinity
+    /// thread. Off-owner calls fail with `permission_denied` without clearing
+    /// the pending effects, so the owner thread can still dispose them.
+    [[nodiscard]] auto teardown() -> status;
+
   private:
     friend class composition_scope;
     explicit scoped_composition(montage::scope &scope);
+    void detach_scope() noexcept { scope_ = nullptr; }
 
     montage::scope *scope_;
     montage::activation_manager activations_;
@@ -79,6 +85,7 @@ class composition_scope {
     auto operator=(const composition_scope &) -> composition_scope & = delete;
     composition_scope(composition_scope &&) = delete;
     auto operator=(composition_scope &&) -> composition_scope & = delete;
+    ~composition_scope();
 
     /// Mount a built-in subsystem as one activation. Its apply callback owns
     /// the reversible registrations it creates on the scope.
@@ -120,6 +127,12 @@ class composition_scope {
         -> const scoped_composition *;
     [[nodiscard]] auto find_session(std::string_view name) const noexcept
         -> const scoped_composition *;
+
+    /// Tear down and remove a world or session scope. Must run on that
+    /// scope's affinity thread; off-owner calls return `permission_denied`
+    /// and leave the scope mounted.
+    [[nodiscard]] auto destroy_world(std::string_view name) -> status;
+    [[nodiscard]] auto destroy_session(std::string_view name) -> status;
 
     /// Install the effective configuration overlay used by subsequent mounts.
     /// It participates in `mod::host::composition_digest()` when installed on

@@ -263,7 +263,10 @@ scope::~scope() {
     // Children are destroyed before this scope's own effects, so nested
     // registrations unwind from the innermost scope outwards.
     try {
-        children_.clear();
+        {
+            const std::lock_guard lock{children_mutex_};
+            children_.clear();
+        }
         (void)unwind_all();
     } catch (...) {
         record_callback_failure(refrain::error_code::unknown,
@@ -325,7 +328,10 @@ auto scope::create_child(std::string_view name, scope_domain domain,
     created->contracts_ = contracts_;
     created->domain_ = domain;
     auto &reference{*created};
-    children_.push_back(std::move(created));
+    {
+        const std::lock_guard lock{children_mutex_};
+        children_.push_back(std::move(created));
+    }
     return &reference;
 }
 
@@ -372,12 +378,55 @@ auto scope::session(std::string_view name,
 }
 
 auto scope::find_child(std::string_view name) const noexcept -> const scope * {
+    const std::lock_guard lock{children_mutex_};
     for (const auto &candidate : children_) {
         if (candidate->name_ == name) {
             return candidate.get();
         }
     }
     return nullptr;
+}
+
+auto scope::destroy_child(std::string_view name) -> refrain::status {
+    scope *target{nullptr};
+    {
+        const std::lock_guard lock{children_mutex_};
+        for (const auto &candidate : children_) {
+            if (candidate->name_ == name) {
+                target = candidate.get();
+                break;
+            }
+        }
+    }
+    if (target == nullptr) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::not_found,
+            fmt::format("scope '{}': no child named '{}'", name_, name))};
+    }
+    if (auto checked{target->check_affinity()}; !checked) {
+        return checked;
+    }
+    auto report{target->unwind_all()};
+    if (!report.ok()) {
+        return report.result();
+    }
+    std::unique_ptr<scope> removed{};
+    {
+        const std::lock_guard lock{children_mutex_};
+        for (auto it{children_.begin()}; it != children_.end(); ++it) {
+            if (it->get() == target) {
+                removed = std::move(*it);
+                children_.erase(it);
+                break;
+            }
+        }
+    }
+    if (!removed) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::not_found,
+            fmt::format("scope '{}': no child named '{}'", name_, name))};
+    }
+    return refrain::status_ok();
 }
 
 auto scope::validate_contract_placement(std::string_view service,
@@ -451,23 +500,24 @@ auto scope::normalize_instance(std::string_view instance) -> std::string_view {
 
 auto scope::find_binding(std::string_view service,
                          std::string_view instance) const
-    -> const service_binding * {
+    -> std::optional<service_binding> {
     const auto wanted{normalize_instance(instance)};
     for (const scope *current{this}; current != nullptr;
          current = current->parent_) {
+        const std::lock_guard lock{current->bindings_mutex_};
         const bool isolated{current->is_isolated(service)};
         for (const auto &binding : current->bindings_) {
             if (binding.service == service &&
                 normalize_instance(binding.instance) == wanted) {
-                return &binding;
+                return binding;
             }
         }
         if (isolated) {
             // An isolated key never falls back to the parent scope.
-            return nullptr;
+            return std::nullopt;
         }
     }
-    return nullptr;
+    return std::nullopt;
 }
 
 auto scope::validate_binding(const service_binding &binding,
@@ -521,6 +571,7 @@ auto scope::bind(service_binding binding) -> refrain::status {
             fmt::format("scope: binding for '{}' is stale: {}", binding.key(),
                         checked.error().message))};
     }
+    const std::lock_guard lock{bindings_mutex_};
     const auto wanted{normalize_instance(binding.instance)};
     for (auto &existing : bindings_) {
         if (existing.service == binding.service &&
@@ -537,6 +588,7 @@ auto scope::refresh_bindings() -> refrain::status {
     if (auto checked{check_affinity()}; !checked) {
         return checked;
     }
+    const std::lock_guard lock{bindings_mutex_};
     for (auto &binding : bindings_) {
         auto queried{registry_.query(binding.service, binding.instance)};
         if (!queried) {
@@ -606,8 +658,8 @@ auto scope::resolve(std::string_view service, std::string_view range,
         !checked) {
         return std::unexpected{std::move(checked.error())};
     }
-    const auto *found{find_binding(service, instance)};
-    if (found == nullptr) {
+    const auto found{find_binding(service, instance)};
+    if (!found.has_value()) {
         return std::unexpected{refrain::make_error(
             refrain::error_code::not_found,
             fmt::format(
@@ -828,11 +880,14 @@ auto scope::register_provider_slot(std::string_view service,
                                    std::string_view owner) -> registration {
     const auto wanted{normalize_instance(binding.instance)};
     std::optional<service_binding> previous{};
-    for (const auto &existing : bindings_) {
-        if (existing.service == binding.service &&
-            normalize_instance(existing.instance) == wanted) {
-            previous = existing;
-            break;
+    {
+        const std::lock_guard lock{bindings_mutex_};
+        for (const auto &existing : bindings_) {
+            if (existing.service == binding.service &&
+                normalize_instance(existing.instance) == wanted) {
+                previous = existing;
+                break;
+            }
         }
     }
     if (auto checked{bind(binding)}; !checked) {
@@ -841,6 +896,7 @@ auto scope::register_provider_slot(std::string_view service,
     const auto slot{binding.key()};
     auto disposer{[this, previous, service = binding.service,
                    wanted = std::string{wanted}]() -> refrain::status {
+        const std::lock_guard lock{bindings_mutex_};
         if (previous) {
             for (auto &existing : bindings_) {
                 if (existing.service == service &&

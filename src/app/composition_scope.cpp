@@ -19,6 +19,27 @@ namespace refrain::app {
 scoped_composition::scoped_composition(montage::scope &scope)
     : scope_{&scope}, activations_{scope} {}
 
+scoped_composition::~scoped_composition() {
+    if (scope_ != nullptr) {
+        (void)teardown();
+    }
+}
+
+auto scoped_composition::teardown() -> status {
+    if (scope_ == nullptr) {
+        return status_ok();
+    }
+    if (auto checked{scope_->check_affinity()}; !checked) {
+        return checked;
+    }
+    auto stopped{activations_.stop_all()};
+    auto unwound{scope_->unwind_all()};
+    if (!stopped.ok()) {
+        return stopped.result();
+    }
+    return unwound.result();
+}
+
 auto scoped_composition::domain() const noexcept -> montage::scope_domain {
     return scope_->domain();
 }
@@ -172,7 +193,9 @@ auto composition_scope::world_scope(
     if (!created) {
         return std::unexpected{std::move(created.error())};
     }
-    worlds_.emplace_back(new scoped_composition(**created));
+    auto child{
+        std::unique_ptr<scoped_composition>{new scoped_composition(**created)}};
+    worlds_.push_back(std::move(child));
     return worlds_.back().get();
 }
 
@@ -183,8 +206,57 @@ auto composition_scope::session_scope(
     if (!created) {
         return std::unexpected{std::move(created.error())};
     }
-    sessions_.emplace_back(new scoped_composition(**created));
+    auto child{
+        std::unique_ptr<scoped_composition>{new scoped_composition(**created)}};
+    sessions_.push_back(std::move(child));
     return sessions_.back().get();
+}
+
+auto composition_scope::destroy_world(std::string_view name) -> status {
+    for (auto it{worlds_.begin()}; it != worlds_.end(); ++it) {
+        if ((*it)->scope_->name() == name) {
+            if (auto torn{(*it)->teardown()}; !torn) {
+                return torn;
+            }
+            if (auto removed{root_.destroy_child(name)}; !removed) {
+                return removed;
+            }
+            (*it)->detach_scope();
+            worlds_.erase(it);
+            return status_ok();
+        }
+    }
+    return std::unexpected{make_error(
+        error_code::not_found,
+        fmt::format("composition scope: no world scope named '{}'", name))};
+}
+
+auto composition_scope::destroy_session(std::string_view name) -> status {
+    for (auto it{sessions_.begin()}; it != sessions_.end(); ++it) {
+        if ((*it)->scope_->name() == name) {
+            if (auto torn{(*it)->teardown()}; !torn) {
+                return torn;
+            }
+            if (auto removed{root_.destroy_child(name)}; !removed) {
+                return removed;
+            }
+            (*it)->detach_scope();
+            sessions_.erase(it);
+            return status_ok();
+        }
+    }
+    return std::unexpected{make_error(
+        error_code::not_found,
+        fmt::format("composition scope: no session scope named '{}'", name))};
+}
+
+composition_scope::~composition_scope() {
+    for (auto &world : worlds_) {
+        (void)world->teardown();
+    }
+    for (auto &session : sessions_) {
+        (void)session->teardown();
+    }
 }
 
 auto composition_scope::find_world(std::string_view name) const noexcept

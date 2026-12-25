@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -298,6 +299,10 @@ class scope {
     /// name, or null when none exists.
     [[nodiscard]] auto find_child(std::string_view name) const noexcept
         -> const scope *;
+    /// Destroy a direct child scope on its affinity thread: unwind its
+    /// effects and remove it from this scope. Off-owner calls fail with
+    /// `permission_denied` and leave the child mounted.
+    [[nodiscard]] auto destroy_child(std::string_view name) -> refrain::status;
 
     /// Derive a child scope that never falls back to the parent for `service`.
     /// The child can bind its own slot for that key; while unbound, resolution
@@ -521,7 +526,7 @@ class scope {
                    command_handler command = {}) -> registration;
     [[nodiscard]] auto find_binding(std::string_view service,
                                     std::string_view instance) const
-        -> const service_binding *;
+        -> std::optional<service_binding>;
     [[nodiscard]] auto
     create_child(std::string_view name, scope_domain domain,
                  std::optional<montage::affinity> override_affinity)
@@ -544,8 +549,14 @@ class scope {
     const contract_catalog *contracts_{nullptr};
     scope_domain domain_{scope_domain::server};
     std::vector<std::unique_ptr<scope>> children_{};
+    /// Guards `children_` when a child scope is destroyed on its own affinity
+    /// thread while its parent scope lives on another thread.
+    mutable std::mutex children_mutex_{};
     std::vector<std::string> isolated_{};
     std::vector<service_binding> bindings_{};
+    /// Guards `bindings_` against a child scope resolving inherited bindings
+    /// on another thread while this scope rebinds or refreshes them.
+    mutable std::mutex bindings_mutex_{};
     std::vector<effect_entry> effects_{};
     disposal_report disposal_report_{};
     std::vector<std::string> disposal_trace_{};

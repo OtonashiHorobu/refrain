@@ -41,14 +41,23 @@ activation_manager::~activation_manager() {
     // Unwind active activations in reverse topological order before the scope
     // itself is destroyed, so disposers still see resources their callbacks
     // captured outside the scope.
+    (void)stop_all();
+}
+
+auto activation_manager::stop_all() -> disposal_report {
+    disposal_report report{};
     auto ordered{topological_order()};
     if (!ordered) {
-        (void)root_.unwind_all();
-        return;
+        return root_.unwind_all();
     }
     for (auto it{ordered->rbegin()}; it != ordered->rend(); ++it) {
-        (void)activations_[*it]->stop();
+        auto stopped{activations_[*it]->stop()};
+        report.executed += stopped.executed;
+        report.errors.insert(report.errors.end(),
+                             std::make_move_iterator(stopped.errors.begin()),
+                             std::make_move_iterator(stopped.errors.end()));
     }
+    return report;
 }
 
 auto activation::prepare() -> refrain::status {
@@ -125,6 +134,13 @@ auto activation::stop() -> disposal_report {
     if (state_ == activation_state::stopped ||
         (state_ == activation_state::quarantined && effect_ids_.empty())) {
         return {};
+    }
+    if (auto checked{owner_.check_affinity()}; !checked) {
+        // Off-owner teardown must not clear the effect ids: the owner thread
+        // still owns their disposal and must be able to unwind them later.
+        disposal_report report{};
+        report.errors.push_back(std::move(checked.error()));
+        return report;
     }
     const bool was_quarantined{state_ == activation_state::quarantined};
     set_state(activation_state::stopping);

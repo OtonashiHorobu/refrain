@@ -182,6 +182,10 @@ class activation_manager {
     /// id returns a `not_found` report.
     [[nodiscard]] auto stop(std::string_view id) -> disposal_report;
 
+    /// Stop every registered activation in reverse topological order on the
+    /// owner thread. Returns the aggregated disposal report.
+    [[nodiscard]] auto stop_all() -> disposal_report;
+
     /// Deterministic topological order of all registered activations.
     [[nodiscard]] auto order() const -> std::vector<std::string>;
 

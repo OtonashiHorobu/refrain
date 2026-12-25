@@ -1685,6 +1685,243 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
             expect(world_scope != nullptr);
             expect(log == std::vector<std::string>{"apply:tick", "activated"});
         };
+
+    "world and session siblings do not inherit each other's bindings"_test =
+        [] {
+            service_registry registry;
+            expect(install_provider(registry, "refrain:alpha", "alpha@1",
+                                    "1.0.0") == 1U);
+            scope root{registry, affinity::current()};
+            auto first{root.world("overworld")};
+            auto second{root.world("nether")};
+            auto session{root.session("player-1")};
+            expect(first.has_value());
+            expect(second.has_value());
+            expect(session.has_value());
+            if (!first || !second || !session) {
+                return;
+            }
+            expect((*first)->bind_current("refrain:alpha").has_value());
+            expect((*first)->resolve("refrain:alpha", "^1.0.0").has_value());
+            expect(code_of((*second)->resolve("refrain:alpha", "^1.0.0")) ==
+                   error_code::not_found);
+            expect(code_of((*session)->resolve("refrain:alpha", "^1.0.0")) ==
+                   error_code::not_found);
+            expect(code_of(root.resolve("refrain:alpha", "^1.0.0")) ==
+                   error_code::not_found);
+        };
+
+    "concurrent inherited lookup observes parent rebinds safely"_test = [] {
+        service_registry registry;
+        expect(install_provider(registry, "refrain:alpha", "alpha@1",
+                                "1.0.0") == 1U);
+        scope root{registry, affinity::current(7)};
+        expect(root.bind_current("refrain:alpha").has_value());
+        std::atomic_bool started{false};
+        std::atomic_bool stop{false};
+        std::atomic<std::uint64_t> resolved{0};
+        std::atomic<std::uint64_t> failed{0};
+        std::thread::id owner{};
+        std::atomic<scope *> world_scope{nullptr};
+        std::thread worker{[&]() {
+            owner = std::this_thread::get_id();
+            started.store(true);
+            while (!stop.load()) {
+                auto *current{world_scope.load()};
+                if (current == nullptr) {
+                    std::this_thread::yield();
+                    continue;
+                }
+                if (current->resolve("refrain:alpha", "^1.0.0").has_value()) {
+                    resolved.fetch_add(1);
+                } else {
+                    failed.fetch_add(1);
+                }
+            }
+        }};
+        while (!started.load()) {
+            std::this_thread::yield();
+        }
+        auto created{root.world("tick", affinity{owner, 7})};
+        expect(created.has_value());
+        if (created) {
+            world_scope.store(*created);
+        }
+        for (std::size_t index{0}; index < 500; ++index) {
+            expect(root.bind_current("refrain:alpha").has_value());
+        }
+        stop.store(true);
+        worker.join();
+        expect(world_scope.load() != nullptr);
+        expect(resolved.load() > 0U);
+        expect(failed.load() == 0U);
+    };
+
+    "world and session scopes tear down on their owner thread"_test = [] {
+        service_registry registry;
+        expect(install_provider(registry, "refrain:alpha", "alpha@1",
+                                "1.0.0") == 1U);
+        app::composition_scope composed{registry};
+        expect(composed.root().bind_current("refrain:alpha").has_value());
+        std::atomic_bool started{false};
+        std::atomic_bool activated{false};
+        std::atomic_bool destroy_now{false};
+        std::atomic_bool finished{false};
+        std::thread::id owner{};
+        std::vector<std::string> log{};
+        std::atomic<app::scoped_composition *> world{nullptr};
+        std::thread worker{[&]() {
+            owner = std::this_thread::get_id();
+            started.store(true);
+            while (!activated.load()) {
+                auto *current{world.load()};
+                if (current == nullptr) {
+                    std::this_thread::yield();
+                    continue;
+                }
+                auto mounted{current->mount_submod(montage::submod_descriptor{
+                    .id = "com.example.tick",
+                    .mod_id = "com.example.tick",
+                    .required = {requirement("refrain:alpha")},
+                    .apply = [&log](montage::scope &frame,
+                                    std::string_view) -> status {
+                        auto effect{frame.effect(
+                            [&log]() -> status {
+                                log.emplace_back("dispose:tick");
+                                return status_ok();
+                            },
+                            montage::registration_kind::listener, "tick",
+                            "com.example.tick")};
+                        if (!effect) {
+                            return std::unexpected{*effect.failure()};
+                        }
+                        return frame.retain(std::move(effect));
+                    }})};
+                if (!mounted || !current->activate().has_value()) {
+                    finished.store(true);
+                    return;
+                }
+                log.emplace_back("activated");
+                activated.store(true);
+            }
+            while (!destroy_now.load()) {
+                std::this_thread::yield();
+            }
+            if (auto destroyed{composed.destroy_world("tick")}; !destroyed) {
+                log.emplace_back("destroy-failed");
+            }
+            finished.store(true);
+        }};
+        while (!started.load()) {
+            std::this_thread::yield();
+        }
+        auto created{composed.world_scope("tick", affinity{owner, 0})};
+        expect(created.has_value());
+        if (created) {
+            world.store(*created);
+        }
+        while (!activated.load()) {
+            std::this_thread::yield();
+        }
+        // The parent thread cannot dispose a worker-affine scope: the call
+        // fails closed and leaves the scope mounted for its owner.
+        auto off_owner{composed.destroy_world("tick")};
+        expect(!off_owner.has_value());
+        if (!off_owner) {
+            expect(off_owner.error().code == error_code::permission_denied);
+        }
+        expect(composed.find_world("tick") != nullptr);
+        destroy_now.store(true);
+        worker.join();
+        expect(finished.load());
+        expect(log == (std::vector<std::string>{"activated", "dispose:tick"}));
+        expect(composed.find_world("tick") == nullptr);
+        expect(composed.root().find_child("tick") == nullptr);
+        // The destroyed name can be reused for a new world scope.
+        expect(composed.world_scope("tick").has_value());
+    };
+
+    "a session scope tears down on its owner thread"_test = [] {
+        service_registry registry;
+        expect(install_provider(registry, "refrain:alpha", "alpha@1",
+                                "1.0.0") == 1U);
+        app::composition_scope composed{registry};
+        expect(composed.root().bind_current("refrain:alpha").has_value());
+        std::atomic_bool started{false};
+        std::atomic_bool activated{false};
+        std::atomic_bool destroy_now{false};
+        std::atomic_bool finished{false};
+        std::thread::id owner{};
+        std::vector<std::string> log{};
+        std::atomic<app::scoped_composition *> session{nullptr};
+        std::thread worker{[&]() {
+            owner = std::this_thread::get_id();
+            started.store(true);
+            while (!activated.load()) {
+                auto *current{session.load()};
+                if (current == nullptr) {
+                    std::this_thread::yield();
+                    continue;
+                }
+                auto mounted{current->mount_submod(montage::submod_descriptor{
+                    .id = "com.example.menu",
+                    .mod_id = "com.example.menu",
+                    .required = {requirement("refrain:alpha")},
+                    .apply = [&log](montage::scope &frame,
+                                    std::string_view) -> status {
+                        auto effect{frame.effect(
+                            [&log]() -> status {
+                                log.emplace_back("dispose:menu");
+                                return status_ok();
+                            },
+                            montage::registration_kind::command, "menu",
+                            "com.example.menu")};
+                        if (!effect) {
+                            return std::unexpected{*effect.failure()};
+                        }
+                        return frame.retain(std::move(effect));
+                    }})};
+                if (!mounted || !current->activate().has_value()) {
+                    finished.store(true);
+                    return;
+                }
+                log.emplace_back("activated");
+                activated.store(true);
+            }
+            while (!destroy_now.load()) {
+                std::this_thread::yield();
+            }
+            if (auto destroyed{composed.destroy_session("player-1")};
+                !destroyed) {
+                log.emplace_back("destroy-failed");
+            }
+            finished.store(true);
+        }};
+        while (!started.load()) {
+            std::this_thread::yield();
+        }
+        auto created{composed.session_scope("player-1", affinity{owner, 0})};
+        expect(created.has_value());
+        if (created) {
+            session.store(*created);
+        }
+        while (!activated.load()) {
+            std::this_thread::yield();
+        }
+        auto off_owner{composed.destroy_session("player-1")};
+        expect(!off_owner.has_value());
+        if (!off_owner) {
+            expect(off_owner.error().code == error_code::permission_denied);
+        }
+        expect(composed.find_session("player-1") != nullptr);
+        destroy_now.store(true);
+        worker.join();
+        expect(finished.load());
+        expect(log == (std::vector<std::string>{"activated", "dispose:menu"}));
+        expect(composed.find_session("player-1") == nullptr);
+        expect(composed.root().find_child("player-1") == nullptr);
+        expect(composed.session_scope("player-1").has_value());
+    };
 };
 
 } // namespace
