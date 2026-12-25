@@ -347,10 +347,13 @@ cheaper but makes the chunk-ready numbers less representative.
 | `--repeat` | workload repeats, each on a fresh world (default 1) |
 | `--target` | `full` (default, the served chunk path) or `terrain` |
 
-Each repeat prints `RESULT scenario=...` lines. The edit storm places a torch
-in the air cell above the highest block of every chunk's centre column and
-breaks it again, so every edit changes the cell and exercises both the increase
-and the decrease path. Read the fields as follows:
+Each repeat prints `RESULT scenario=...` lines. The edit storm touches
+`--edits` distinct cells stacked above the highest block of every chunk's centre
+column: even indices place a torch, odd indices break a torch the setup placed
+there, so no edit repeats a cell and the storm covers both the increase and the
+decrease path. Both modes apply the same effective edit sequence and drain to a
+settled queue inside the measured window, so the edit count and `light_digest`
+agree and only the drain statistics differ. Read the fields as follows:
 
 - `columns_lit` is the number of columns whose initial light pass ran;
   `initial_nodes` and `initial_nodes_per_column` are the queue entries that
@@ -367,6 +370,10 @@ and the decrease path. Read the fields as follows:
   `drain_ns`.
 - `pending_peak` is the highest queue length observed while the phase drained,
   so it shows how close the workload came to the drain budget.
+- `light_digest` hashes the stored light arrays of the edited columns in
+  ascending position order. The two modes print the same digest for the same
+  repeat when the batched drain ends on the light the per-edit drains produce;
+  a difference means the two paths disagree on the result, not only on cost.
 - `tick_backstop_nodes` is the work the tick's backstop drain still had left
   after the edit storm; a non-zero value means an edit left queued work behind.
 

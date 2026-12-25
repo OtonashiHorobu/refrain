@@ -14,17 +14,21 @@
 // prints a skip line and exits successfully, so it can live in a CI image that
 // does not ship game data.
 //
-// The block-edit storm places and breaks a torch in the air cell above the
-// highest block of the centre column of every chunk. A torch is a light source
-// with a fourteen-block reach, so each edit relaxes the open air around it:
-// the same deterministic workload on every machine, independent of the terrain
-// the seed happens to produce.
+// The block-edit storm touches `edits` distinct cells stacked above the highest
+// block of the centre column of every chunk: even indices place a torch, odd
+// indices break a torch the setup placed there, so an edit never repeats a
+// cell. A torch is a light source with a fourteen-block reach, so each edit
+// relaxes the open air around it: the same deterministic workload on every
+// machine, independent of the terrain the seed happens to produce.
 //
 // The storm runs in two modes on identical freshly generated worlds:
 // `individual` applies each edit with `set_block` and drains its light update
 // inline; `batch` applies all edits in one `set_blocks` call and drains the
-// combined update once. The `edit_storm` result carries `mode=` so a single
-// invocation records the improvement directly.
+// combined update once. Both modes therefore apply the same effective edit
+// sequence and only the drain structure differs; the benchmark fails the run
+// when the applied edit count of a mode disagrees with the storm. The
+// `edit_storm` result carries `mode=` so a single invocation records the
+// improvement directly.
 //
 // Example:
 //   REFRAIN_VANILLA_WORLDGEN=content/vanilla/26.3/data
@@ -43,6 +47,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -217,6 +222,51 @@ enum class storm_mode {
     return 100;
 }
 
+/// Upper bound of the drain calls one mode may need to settle its queue. A
+/// drain processes at most `sim::light_engine::default_budget` entries, so the
+/// cap only catches a queue that never empties.
+constexpr int max_settle_calls{1 << 16};
+
+constexpr std::uint64_t fnv_offset_basis{14695981039346656037ULL};
+constexpr std::uint64_t fnv_prime{1099511628211ULL};
+
+[[nodiscard]] auto hash_bytes(std::uint64_t hash,
+                              std::span<const std::byte> bytes)
+    -> std::uint64_t {
+    for (const auto byte : bytes) {
+        hash ^= static_cast<std::uint64_t>(std::to_integer<std::uint8_t>(byte));
+        hash *= fnv_prime;
+    }
+    hash ^= bytes.size();
+    hash *= fnv_prime;
+    return hash;
+}
+
+/// Digest of the light arrays of the given columns, in ascending position
+/// order, so the two storm modes prove they ended on the same light and not
+/// only on the same edit sequence.
+[[nodiscard]] auto light_digest(sim::world &owner,
+                                std::span<const world::chunk_pos> positions)
+    -> std::uint64_t {
+    std::vector<world::chunk_pos> ordered{positions.begin(), positions.end()};
+    std::sort(ordered.begin(), ordered.end());
+    std::uint64_t digest{fnv_offset_basis};
+    for (const auto &position : ordered) {
+        const auto *column{owner.find_chunk(position)};
+        if (column == nullptr) {
+            continue;
+        }
+        for (const auto &layer : column->storage.light_sections) {
+            const std::array<std::byte, 1> section_y{
+                static_cast<std::byte>(layer.y)};
+            digest = hash_bytes(digest, section_y);
+            digest = hash_bytes(digest, layer.sky_light);
+            digest = hash_bytes(digest, layer.block_light);
+        }
+    }
+    return digest;
+}
+
 struct emit_fn {
     std::ostream *stream{nullptr};
 
@@ -337,21 +387,60 @@ struct emit_fn {
     for (const auto &position : positions) {
         edit_ys.push_back(edit_height(owner, position));
     }
+    // One cell per edit, stacked above the surface cell the height probe found.
+    const auto edit_cell = [&](std::size_t index, std::int32_t edit) {
+        const auto &position = positions[index];
+        return world::block_pos{
+            .x = position.x * world::section_edge + 8,
+            .y = static_cast<std::int16_t>(
+                std::min(edit_ys[index] + 1 + edit, overworld_top_y)),
+            .z = position.z * world::section_edge + 8};
+    };
+    // The odd indices break a torch, so the setup has to place one. This runs
+    // before the measured window and drains to completion, so both modes start
+    // from the same settled light.
+    std::vector<sim::block_change> pending_breaks{};
+    for (std::size_t index{0}; index < positions.size(); ++index) {
+        for (std::int32_t edit{0}; edit < config.edits; ++edit) {
+            if (edit % 2 == 0) {
+                continue;
+            }
+            pending_breaks.push_back(
+                sim::block_change{.pos = edit_cell(index, edit),
+                                  .old_state = air,
+                                  .new_state = torch});
+        }
+    }
+    if (auto placed{owner.set_blocks(pending_breaks)}; !placed) {
+        fmt::print(stderr, "bench-light: storm setup failed: {}\n",
+                   placed.error().message);
+        return false;
+    }
+    const auto settle = [&owner] {
+        for (auto calls{0}; owner.light().pending(); ++calls) {
+            if (calls == max_settle_calls) {
+                return false;
+            }
+            static_cast<void>(owner.light().run());
+        }
+        return true;
+    };
+    if (!settle()) {
+        fmt::print(stderr, "bench-light: storm setup did not settle\n");
+        return false;
+    }
     owner.light().reset_stats();
     const auto edit_begin{clock_type::now()};
     std::uint64_t applied{0};
     if (mode == storm_mode::individual) {
         for (std::size_t index{0}; index < positions.size(); ++index) {
-            const auto &position = positions[index];
-            const world::block_pos cell{
-                .x = position.x * world::section_edge + 8,
-                .y = edit_ys[index],
-                .z = position.z * world::section_edge + 8};
             for (std::int32_t edit{0}; edit < config.edits; ++edit) {
                 // Place on even edits and break on odd ones, so every edit
                 // changes the cell and the storm covers both the increase and
                 // the decrease path.
                 const auto value{edit % 2 == 0 ? torch : air};
+                const auto cell{edit_cell(index, edit)};
+                const auto before{owner.block_at(cell)};
                 auto status{owner.set_block(cell, value)};
                 if (!status) {
                     fmt::print(
@@ -361,7 +450,21 @@ struct emit_fn {
                         cell.x, cell.y, cell.z, status.error().message);
                     return false;
                 }
-                ++applied;
+                if (before != value) {
+                    ++applied;
+                }
+                // An edit whose light update is larger than one drain budget
+                // would otherwise meet the next edit mid-update; settling
+                // here is what a tick with time to spare does, and it keeps
+                // the two modes comparable.
+                if (!settle()) {
+                    fmt::print(
+                        stderr,
+                        "bench-light: the update of the edit at ({}, {}, {}) "
+                        "did not settle\n",
+                        cell.x, cell.y, cell.z);
+                    return false;
+                }
             }
         }
     } else {
@@ -369,17 +472,21 @@ struct emit_fn {
         changes.reserve(positions.size() *
                         static_cast<std::size_t>(config.edits));
         for (std::size_t index{0}; index < positions.size(); ++index) {
-            const auto &position = positions[index];
-            const world::block_pos cell{
-                .x = position.x * world::section_edge + 8,
-                .y = edit_ys[index],
-                .z = position.z * world::section_edge + 8};
             for (std::int32_t edit{0}; edit < config.edits; ++edit) {
                 const auto value{edit % 2 == 0 ? torch : air};
-                changes.push_back(
-                    sim::block_change{.pos = cell,
-                                      .old_state = owner.block_at(cell),
-                                      .new_state = value});
+                const auto cell{edit_cell(index, edit)};
+                // The batch applies its changes in order, so each entry
+                // describes the state the previous entry of the same cell
+                // leaves behind. Reading the live world for every entry would
+                // hand `set_blocks` the state before the storm for all of
+                // them, and the no-op entries it skips would shrink the batch
+                // workload.
+                const auto current{owner.block_at(cell)};
+                if (current == value) {
+                    continue;
+                }
+                changes.push_back(sim::block_change{
+                    .pos = cell, .old_state = current, .new_state = value});
             }
         }
         const auto result{owner.set_blocks(changes)};
@@ -390,21 +497,44 @@ struct emit_fn {
         }
         applied = *result;
     }
+    // Both modes settle the same effective edit sequence: the individual mode
+    // drains its update inline per edit, the batch mode drains the combined
+    // update once, and either may need the tick backstop to finish a queue
+    // larger than one drain budget. Measuring to a settled state makes the two
+    // totals describe the same work.
+    const auto settled{settle()};
+    if (!settled) {
+        fmt::print(stderr, "bench-light: the edit storm did not settle\n");
+        return false;
+    }
+    // Both modes have to apply the same number of effective edits, or the
+    // measured work per mode would describe different storms.
+    const auto expected_edits{positions.size() *
+                              static_cast<std::size_t>(config.edits)};
+    if (applied != expected_edits) {
+        fmt::print(stderr, "bench-light: {} mode applied {} of {} edits\n",
+                   mode == storm_mode::individual ? "individual" : "batch",
+                   applied, expected_edits);
+        return false;
+    }
     const auto edit_wall{clock_type::now() - edit_begin};
     const auto edits{owner.light().stats()};
     const auto edit_count{static_cast<double>(applied)};
+    // Both modes end on the same light, so equal digests prove the comparison
+    // measured the same result as well as the same edit sequence.
+    const auto digest{light_digest(owner, positions)};
     emit(fmt::format(
         "RESULT scenario=edit_storm mode={} repeat={} seed={} chunks={} "
         "edits_per_column="
         "{} edits={} block_edits={} drain_calls={} drain_nodes={} "
         "drain_nodes_per_edit={:.1f} drain_ns={} drain_ns_per_edit={:.0f} "
-        "pending_peak={} edit_wall_ms={:.1f}",
+        "pending_peak={} edit_wall_ms={:.1f} light_digest={:016x}",
         mode == storm_mode::individual ? "individual" : "batch", repeat_index,
         config.seed, positions.size(), config.edits, applied, edits.block_edits,
         edits.drain_calls, edits.drain_nodes,
         static_cast<double>(edits.drain_nodes) / edit_count, edits.drain_ns,
         static_cast<double>(edits.drain_ns) / edit_count, edits.pending_peak,
-        milliseconds(edit_wall)));
+        milliseconds(edit_wall), digest));
 
     // --- tick backstop ----------------------------------------------------
     // Every block edit drained its update inline, so the backstop the tick
