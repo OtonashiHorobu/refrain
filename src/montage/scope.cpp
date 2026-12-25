@@ -16,6 +16,86 @@
 
 namespace montage {
 
+auto to_string(contract_scope value) noexcept -> std::string_view {
+    switch (value) {
+    case contract_scope::global:
+        return "global";
+    case contract_scope::instanced:
+        return "instanced";
+    case contract_scope::per_world:
+        return "per_world";
+    case contract_scope::per_session:
+        return "per_session";
+    }
+    return "unknown";
+}
+
+auto parse_contract_scope(std::string_view text)
+    -> refrain::result<contract_scope> {
+    if (text == "global") {
+        return contract_scope::global;
+    }
+    if (text == "instanced") {
+        return contract_scope::instanced;
+    }
+    if (text == "per_world") {
+        return contract_scope::per_world;
+    }
+    if (text == "per_session") {
+        return contract_scope::per_session;
+    }
+    return std::unexpected{refrain::make_error(
+        refrain::error_code::invalid_argument,
+        fmt::format("scope: unknown contract scope '{}'", text))};
+}
+
+auto to_string(scope_domain value) noexcept -> std::string_view {
+    switch (value) {
+    case scope_domain::server:
+        return "server";
+    case scope_domain::world:
+        return "world";
+    case scope_domain::session:
+        return "session";
+    }
+    return "unknown";
+}
+
+contract_catalog::contract_catalog(std::span<const contract_rule> rules) {
+    for (const auto &rule : rules) {
+        add(rule);
+    }
+}
+
+void contract_catalog::add(contract_rule rule) {
+    if (rule.service.empty()) {
+        return;
+    }
+    const auto less{[](const contract_rule &lhs, const contract_rule &rhs) {
+        return lhs.service < rhs.service;
+    }};
+    auto found{std::lower_bound(rules_.begin(), rules_.end(), rule, less)};
+    if (found != rules_.end() && found->service == rule.service) {
+        *found = std::move(rule);
+        return;
+    }
+    rules_.insert(found, std::move(rule));
+}
+
+auto contract_catalog::policy(std::string_view service) const noexcept
+    -> contract_policy {
+    const auto found{
+        std::lower_bound(rules_.begin(), rules_.end(), service,
+                         [](const contract_rule &lhs, std::string_view rhs) {
+                             return lhs.service < rhs;
+                         })};
+    if (found == rules_.end() || found->service != service) {
+        return contract_policy{};
+    }
+    return contract_policy{.kind = found->kind,
+                           .isolatable = found->isolatable};
+}
+
 auto to_string(registration_kind kind) noexcept -> std::string_view {
     switch (kind) {
     case registration_kind::command:
@@ -176,8 +256,8 @@ auto effect_frame::unwind() -> disposal_report {
 }
 
 scope::scope(const refrain::kernel::service_registry &registry,
-             montage::affinity aff)
-    : affinity_{aff}, registry_{registry} {}
+             montage::affinity aff, const contract_catalog *contracts)
+    : affinity_{aff}, registry_{registry}, contracts_{contracts} {}
 
 scope::~scope() {
     // Children are destroyed before this scope's own effects, so nested
@@ -219,8 +299,8 @@ void scope::record_callback_failure(refrain::error_code code,
     }
 }
 
-auto scope::child(std::string_view name,
-                  std::optional<montage::affinity> override_affinity)
+auto scope::create_child(std::string_view name, scope_domain domain,
+                         std::optional<montage::affinity> override_affinity)
     -> refrain::result<scope *> {
     if (auto checked{check_affinity()}; !checked) {
         return std::unexpected{std::move(checked.error())};
@@ -242,9 +322,93 @@ auto scope::child(std::string_view name,
     auto created{std::make_unique<scope>(registry_, aff)};
     created->name_ = std::string{name};
     created->parent_ = this;
+    created->contracts_ = contracts_;
+    created->domain_ = domain;
     auto &reference{*created};
     children_.push_back(std::move(created));
     return &reference;
+}
+
+auto scope::child(std::string_view name,
+                  std::optional<montage::affinity> override_affinity)
+    -> refrain::result<scope *> {
+    return create_child(name, domain_, override_affinity);
+}
+
+auto scope::world(std::string_view name,
+                  std::optional<montage::affinity> override_affinity)
+    -> refrain::result<scope *> {
+    if (parent_ != nullptr || domain_ != scope_domain::server) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::invalid_argument,
+            fmt::format("scope '{}': a world scope must be a direct child of "
+                        "the server scope",
+                        name_))};
+    }
+    if (find_child(name) != nullptr) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::already_exists,
+            fmt::format("scope '{}': child '{}' already exists", name_, name))};
+    }
+    return create_child(name, scope_domain::world, override_affinity);
+}
+
+auto scope::session(std::string_view name,
+                    std::optional<montage::affinity> override_affinity)
+    -> refrain::result<scope *> {
+    if (parent_ != nullptr || domain_ != scope_domain::server) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::invalid_argument,
+            fmt::format("scope '{}': a session scope must be a direct child "
+                        "of the server scope",
+                        name_))};
+    }
+    if (find_child(name) != nullptr) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::already_exists,
+            fmt::format("scope '{}': child '{}' already exists", name_, name))};
+    }
+    return create_child(name, scope_domain::session, override_affinity);
+}
+
+auto scope::find_child(std::string_view name) const noexcept -> const scope * {
+    for (const auto &candidate : children_) {
+        if (candidate->name_ == name) {
+            return candidate.get();
+        }
+    }
+    return nullptr;
+}
+
+auto scope::validate_contract_placement(std::string_view service,
+                                        std::string_view action) const
+    -> refrain::status {
+    const auto policy{contract_policy_for(service)};
+    const auto mismatch{[&]() -> refrain::status {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::permission_denied,
+            fmt::format("scope '{}' ({}): {} for '{}' service '{}' is only "
+                        "allowed in a {} scope",
+                        name_, to_string(domain_), action,
+                        to_string(policy.kind), service,
+                        to_string(policy.kind)))};
+    }};
+    switch (policy.kind) {
+    case contract_scope::global:
+    case contract_scope::instanced:
+        return refrain::status_ok();
+    case contract_scope::per_world:
+        if (domain_ != scope_domain::world) {
+            return mismatch();
+        }
+        return refrain::status_ok();
+    case contract_scope::per_session:
+        if (domain_ != scope_domain::session) {
+            return mismatch();
+        }
+        return refrain::status_ok();
+    }
+    return refrain::status_ok();
 }
 
 auto scope::isolate(std::string_view service,
@@ -255,7 +419,18 @@ auto scope::isolate(std::string_view service,
             refrain::make_error(refrain::error_code::invalid_argument,
                                 "scope: isolated service key is empty")};
     }
-    auto created{child(fmt::format("isolate:{}", service), override_affinity)};
+    if (!contract_policy_for(service).isolatable) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::permission_denied,
+            fmt::format("scope '{}': service '{}' cannot be isolated", name_,
+                        service))};
+    }
+    if (auto checked{validate_contract_placement(service, "isolation")};
+        !checked) {
+        return std::unexpected{std::move(checked.error())};
+    }
+    auto created{create_child(fmt::format("isolate:{}", service), domain_,
+                              override_affinity)};
     if (!created) {
         return created;
     }
@@ -336,6 +511,10 @@ auto scope::bind(service_binding binding) -> refrain::status {
             refrain::make_error(refrain::error_code::invalid_argument,
                                 "scope: cannot bind an empty service key")};
     }
+    if (auto checked{validate_contract_placement(binding.service, "binding")};
+        !checked) {
+        return checked;
+    }
     if (auto checked{registry_.validate(binding.handle)}; !checked) {
         return std::unexpected{refrain::make_error(
             refrain::error_code::stale,
@@ -382,6 +561,10 @@ auto scope::bind_current(std::string_view service,
     if (auto checked{check_affinity()}; !checked) {
         return std::unexpected{std::move(checked.error())};
     }
+    if (auto checked{validate_contract_placement(service, "binding")};
+        !checked) {
+        return std::unexpected{std::move(checked.error())};
+    }
     auto queried{registry_.query(service, instance)};
     if (!queried) {
         return std::unexpected{refrain::make_error(
@@ -419,6 +602,10 @@ auto scope::resolve(std::string_view service, std::string_view range,
                     refrain::contracts::composition_kind mode,
                     std::string_view instance) const
     -> refrain::result<service_binding> {
+    if (auto checked{validate_contract_placement(service, "resolution")};
+        !checked) {
+        return std::unexpected{std::move(checked.error())};
+    }
     const auto *found{find_binding(service, instance)};
     if (found == nullptr) {
         return std::unexpected{refrain::make_error(

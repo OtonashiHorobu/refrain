@@ -1331,6 +1331,360 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
             }
             expect(disposed);
         };
+
+    "a per-world binding is rejected outside a world scope"_test = [] {
+        const std::array<contract_rule, 2> rules{{
+            contract_rule{.service = "refrain:world.chunk",
+                          .kind = contract_scope::per_world},
+            contract_rule{.service = "refrain:session.metrics",
+                          .kind = contract_scope::per_session},
+        }};
+        contract_catalog catalog{rules};
+        service_registry registry;
+        expect(install_provider(registry, "refrain:world.chunk", "chunk@1",
+                                "1.0.0") == 1U);
+        expect(install_provider(registry, "refrain:session.metrics",
+                                "metrics@1", "1.0.0") == 1U);
+        scope root{registry, affinity::current(), &catalog};
+        // The server scope rejects both scoped services at binding,
+        // resolution and isolation before any registry lookup.
+        expect(code_of(root.bind_current("refrain:world.chunk")) ==
+               error_code::permission_denied);
+        expect(code_of(root.bind_current("refrain:session.metrics")) ==
+               error_code::permission_denied);
+        expect(code_of(root.resolve("refrain:world.chunk", "^1.0.0")) ==
+               error_code::permission_denied);
+        expect(code_of(root.resolve("refrain:session.metrics", "^1.0.0")) ==
+               error_code::permission_denied);
+        expect(code_of(root.isolate("refrain:world.chunk")) ==
+               error_code::permission_denied);
+        // A world scope accepts the per-world service and still rejects the
+        // per-session one.
+        auto world{root.world("overworld")};
+        expect(world.has_value());
+        if (!world) {
+            return;
+        }
+        expect((*world)->bind_current("refrain:world.chunk").has_value());
+        expect(code_of((*world)->bind_current("refrain:session.metrics")) ==
+               error_code::permission_denied);
+        expect(
+            code_of((*world)->resolve("refrain:session.metrics", "^1.0.0")) ==
+            error_code::permission_denied);
+        expect(code_of((*world)->isolate("refrain:session.metrics")) ==
+               error_code::permission_denied);
+        // An isolated per-world lookup starts unbound and never falls back to
+        // the parent world scope until the isolated child binds its own slot.
+        auto isolated_world{(*world)->isolate("refrain:world.chunk")};
+        expect(isolated_world.has_value());
+        if (isolated_world) {
+            expect((*isolated_world)->domain() == scope_domain::world);
+            expect(code_of((*isolated_world)
+                               ->resolve("refrain:world.chunk", "^1.0.0")) ==
+                   error_code::not_found);
+            expect((*isolated_world)
+                       ->bind_current("refrain:world.chunk")
+                       .has_value());
+            expect((*isolated_world)
+                       ->resolve("refrain:world.chunk", "^1.0.0")
+                       .has_value());
+        }
+        // The session scope is the mirror image.
+        auto session{root.session("player-1")};
+        expect(session.has_value());
+        if (!session) {
+            return;
+        }
+        expect((*session)->bind_current("refrain:session.metrics").has_value());
+        expect(code_of((*session)->bind_current("refrain:world.chunk")) ==
+               error_code::permission_denied);
+        expect(code_of((*session)->resolve("refrain:world.chunk", "^1.0.0")) ==
+               error_code::permission_denied);
+        auto isolated_session{(*session)->isolate("refrain:session.metrics")};
+        expect(isolated_session.has_value());
+        if (isolated_session) {
+            expect((*isolated_session)->domain() == scope_domain::session);
+            expect(code_of((*isolated_session)
+                               ->resolve("refrain:session.metrics",
+                                         "^1.0.0")) == error_code::not_found);
+            expect((*isolated_session)
+                       ->bind_current("refrain:session.metrics")
+                       .has_value());
+        }
+    };
+
+    "world and session scopes are children of the server scope"_test = [] {
+        service_registry registry;
+        contract_catalog catalog{};
+        scope root{registry, affinity::current(), &catalog};
+        expect(root.domain() == scope_domain::server);
+        auto world{root.world("overworld")};
+        auto session{root.session("player-1")};
+        expect(world.has_value());
+        expect(session.has_value());
+        if (!world || !session) {
+            return;
+        }
+        expect((*world)->domain() == scope_domain::world);
+        expect((*session)->domain() == scope_domain::session);
+        expect(root.find_child("overworld") == *world);
+        expect(root.find_child("player-1") == *session);
+        expect(root.find_child("absent") == nullptr);
+        // A derived child inherits its parent's domain, so a world scope
+        // never spawns another world or session scope.
+        auto world_child{(*world)->child("worker")};
+        expect(world_child.has_value());
+        if (!world_child) {
+            return;
+        }
+        expect((*world_child)->domain() == scope_domain::world);
+        expect(code_of((*world_child)->world("nested")) ==
+               error_code::invalid_argument);
+        expect(code_of((*world_child)->session("nested")) ==
+               error_code::invalid_argument);
+        // A non-root child of the server scope cannot create world or session
+        // scopes either: those are direct children of the server scope only.
+        auto server_child{root.child("derived")};
+        expect(server_child.has_value());
+        if (server_child) {
+            expect(code_of((*server_child)->world("nested")) ==
+                   error_code::invalid_argument);
+            expect(code_of((*server_child)->session("nested")) ==
+                   error_code::invalid_argument);
+        }
+        // A world or session name identifies one scope and cannot repeat.
+        expect(code_of(root.world("overworld")) == error_code::already_exists);
+        expect(code_of(root.session("player-1")) == error_code::already_exists);
+        // An affinity override may name another thread but stays inside the
+        // determinism domain.
+        auto foreign{root.world("foreign", affinity{std::thread::id{}, 99})};
+        expect(code_of(foreign) == error_code::invalid_argument);
+    };
+
+    "a non-isolatable service cannot be isolated"_test = [] {
+        const std::array<contract_rule, 2> rules{{
+            contract_rule{.service = "refrain:host.core",
+                          .kind = contract_scope::global,
+                          .isolatable = false},
+            contract_rule{.service = "refrain:data.packs",
+                          .kind = contract_scope::global,
+                          .isolatable = true},
+        }};
+        contract_catalog catalog{rules};
+        service_registry registry;
+        scope root{registry, affinity::current(), &catalog};
+        expect(code_of(root.isolate("refrain:host.core")) ==
+               error_code::permission_denied);
+        // A service missing from the catalog stays isolatable.
+        expect(root.isolate("refrain:unknown").has_value());
+        expect(root.isolate("refrain:data.packs").has_value());
+    };
+
+    "per-world and per-session providers coexist and rebuild independently"_test =
+        [] {
+            const std::array<contract_rule, 2> rules{{
+                contract_rule{.service = "refrain:world.chunk",
+                              .kind = contract_scope::per_world},
+                contract_rule{.service = "refrain:session.metrics",
+                              .kind = contract_scope::per_session},
+            }};
+            contract_catalog catalog{rules};
+            service_registry registry;
+            expect(install_provider(registry, "refrain:world.chunk", "chunk@1",
+                                    "1.0.0") == 1U);
+            expect(install_provider(registry, "refrain:session.metrics",
+                                    "metrics@1", "1.0.0") == 1U);
+            scope root{registry, affinity::current(), &catalog};
+            auto overworld{root.world("overworld")};
+            auto nether{root.world("nether")};
+            auto session{root.session("player-1")};
+            expect(overworld.has_value());
+            expect(nether.has_value());
+            expect(session.has_value());
+            if (!overworld || !nether || !session) {
+                return;
+            }
+            expect(
+                (*overworld)->bind_current("refrain:world.chunk").has_value());
+            expect((*nether)->bind_current("refrain:world.chunk").has_value());
+            expect((*session)
+                       ->bind_current("refrain:session.metrics")
+                       .has_value());
+
+            const auto recorder = [](std::vector<int> *generations) {
+                return [generations](scope &s, std::string_view) -> status {
+                    const auto cached{s.binding(0)};
+                    if (!cached) {
+                        return std::unexpected{
+                            make_error(error_code::stale,
+                                       "apply did not see a cached binding")};
+                    }
+                    generations->push_back(
+                        static_cast<int>(cached->generation()));
+                    return status_ok();
+                };
+            };
+            std::vector<int> overworld_generations{};
+            std::vector<int> nether_generations{};
+            std::vector<int> session_generations{};
+            activation_manager overworld_manager{**overworld};
+            activation_manager nether_manager{**nether};
+            activation_manager session_manager{**session};
+            expect(bool(overworld_manager.register_submod(submod_descriptor{
+                .id = "com.example.overworld",
+                .mod_id = "com.example.overworld",
+                .required = {requirement("refrain:world.chunk")},
+                .apply = recorder(&overworld_generations)})));
+            expect(bool(nether_manager.register_submod(submod_descriptor{
+                .id = "com.example.nether",
+                .mod_id = "com.example.nether",
+                .required = {requirement("refrain:world.chunk")},
+                .apply = recorder(&nether_generations)})));
+            expect(bool(session_manager.register_submod(submod_descriptor{
+                .id = "com.example.metrics",
+                .mod_id = "com.example.metrics",
+                .required = {requirement("refrain:session.metrics")},
+                .apply = recorder(&session_generations)})));
+            expect(overworld_manager.activate().has_value());
+            expect(nether_manager.activate().has_value());
+            expect(session_manager.activate().has_value());
+            expect(overworld_generations == std::vector<int>{1});
+            expect(nether_generations == std::vector<int>{1});
+            expect(session_generations == std::vector<int>{1});
+
+            // Replace the chunk provider; only the overworld scope commits
+            // the new epoch, so the nether scope keeps its generation-1
+            // binding and stays active until it commits on its own schedule.
+            expect(install_provider(registry, "refrain:world.chunk", "chunk@2",
+                                    "1.0.0") == 2U);
+            const auto overworld_report{overworld_manager.commit_epoch(2)};
+            expect(overworld_report.published);
+            expect(overworld_report.reapplied ==
+                   std::vector<std::string>{"com.example.overworld"});
+            expect(overworld_generations == std::vector<int>{1, 2});
+            auto *nether_activation{nether_manager.find("com.example.nether")};
+            expect(nether_activation != nullptr);
+            if (nether_activation == nullptr) {
+                return;
+            }
+            expect(nether_activation->state() == activation_state::active);
+            expect(nether_activation->bindings().size() == 1U);
+            expect(nether_activation->bindings()[0].generation() == 1U);
+            expect(nether_generations == std::vector<int>{1});
+
+            // The nether scope rebuilds later, independently.
+            const auto nether_report{nether_manager.commit_epoch(2)};
+            expect(nether_report.published);
+            expect(nether_report.reapplied ==
+                   std::vector<std::string>{"com.example.nether"});
+            expect(nether_generations == std::vector<int>{1, 2});
+            // The session scope never observed the chunk provider change.
+            auto *session_activation{
+                session_manager.find("com.example.metrics")};
+            expect(session_activation != nullptr);
+            if (session_activation != nullptr) {
+                expect(session_activation->state() == activation_state::active);
+            }
+            expect(session_generations == std::vector<int>{1});
+        };
+
+    "activation rejects a requirement that lives in another scope"_test = [] {
+        const std::array<contract_rule, 1> rules{
+            {contract_rule{.service = "refrain:session.metrics",
+                           .kind = contract_scope::per_session}}};
+        contract_catalog catalog{rules};
+        service_registry registry;
+        expect(install_provider(registry, "refrain:session.metrics",
+                                "metrics@1", "1.0.0") == 1U);
+        scope root{registry, affinity::current(), &catalog};
+        auto world{root.world("overworld")};
+        expect(world.has_value());
+        if (!world) {
+            return;
+        }
+        activation_manager manager{**world};
+        auto registered{manager.register_submod(submod_descriptor{
+            .id = "com.example.cross",
+            .mod_id = "com.example.cross",
+            .required = {requirement("refrain:session.metrics")},
+            .apply = [](scope &, std::string_view) -> status {
+                return status_ok();
+            }})};
+        expect(registered.has_value());
+        auto activated{manager.activate()};
+        expect(!activated.has_value());
+        if (!activated) {
+            expect(activated.error().code == error_code::permission_denied);
+        }
+        expect(registered.value()->state() == activation_state::pending);
+    };
+
+    "a per-world scope runs its activation on another thread of its domain"_test =
+        [] {
+            // The per-world runtime keeps one thread per world: the world
+            // scope may name that thread as its affinity, so activation and
+            // commit run there without changing the composition threading
+            // model.
+            service_registry registry;
+            expect(install_provider(registry, "refrain:alpha", "alpha@1",
+                                    "1.0.0") == 1U);
+            scope root{registry, affinity::current(7)};
+            expect(root.bind_current("refrain:alpha").has_value());
+
+            std::atomic_bool started{false};
+            std::atomic_bool proceed{false};
+            std::atomic_bool finished{false};
+            std::thread::id owner{};
+            std::vector<std::string> log{};
+            scope *world_scope{nullptr};
+            std::thread worker{[&]() {
+                owner = std::this_thread::get_id();
+                started.store(true);
+                while (!proceed.load()) {
+                    std::this_thread::yield();
+                }
+                if (world_scope == nullptr) {
+                    finished.store(true);
+                    return;
+                }
+                // The world scope names this thread as its affinity, so the
+                // binding, activation and commit run here.
+                if (!world_scope->bind_current("refrain:alpha")) {
+                    finished.store(true);
+                    return;
+                }
+                activation_manager manager{*world_scope};
+                auto registered{manager.register_submod(submod_descriptor{
+                    .id = "com.example.tick",
+                    .mod_id = "com.example.tick",
+                    .required = {requirement("refrain:alpha")},
+                    .apply = [&log](scope &, std::string_view) -> status {
+                        log.emplace_back("apply:tick");
+                        return status_ok();
+                    }})};
+                if (!registered || !manager.activate().has_value()) {
+                    finished.store(true);
+                    return;
+                }
+                log.emplace_back("activated");
+                finished.store(true);
+            }};
+            while (!started.load()) {
+                std::this_thread::yield();
+            }
+            // Derivation stays on the root scope's owner thread; the override
+            // only names the world's tick thread inside the same domain.
+            auto created{root.world("tick", affinity{owner, 7})};
+            expect(created.has_value());
+            if (created) {
+                world_scope = *created;
+            }
+            proceed.store(true);
+            worker.join();
+            expect(finished.load());
+            expect(world_scope != nullptr);
+            expect(log == std::vector<std::string>{"apply:tick", "activated"});
+        };
 };
 
 } // namespace

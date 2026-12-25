@@ -30,6 +30,67 @@ class executor;
 
 namespace montage {
 
+/// Where a contract's bindings may be installed. `global` and `instanced`
+/// bindings are resolved on the server scope or inherited by any child scope;
+/// `per_world` bindings live only in a world scope and `per_session` bindings
+/// only in a session scope. A scope inherits its parent's domain, so an
+/// isolated or otherwise derived child of a world scope is still a world
+/// scope, while server-scope siblings never see a world's bindings.
+enum class contract_scope : std::uint8_t {
+    global,
+    instanced,
+    per_world,
+    per_session,
+};
+
+[[nodiscard]] auto to_string(contract_scope value) noexcept -> std::string_view;
+[[nodiscard]] auto parse_contract_scope(std::string_view text)
+    -> refrain::result<contract_scope>;
+
+/// Resolved contract metadata used by the scope resolver.
+struct contract_policy {
+    contract_scope kind{contract_scope::global};
+    bool isolatable{true};
+};
+
+/// One contract metadata row: service id plus its binding policy.
+struct contract_rule {
+    std::string service{};
+    contract_scope kind{contract_scope::global};
+    bool isolatable{true};
+};
+
+/// Deterministic lookup table from service id to binding policy. A scope
+/// given no catalog treats every service as `global` and isolatable, which
+/// keeps the kernel usable without generated contract metadata.
+class contract_catalog {
+  public:
+    contract_catalog() = default;
+    explicit contract_catalog(std::span<const contract_rule> rules);
+
+    /// Insert or replace one rule. Rules stay sorted by service id.
+    void add(contract_rule rule);
+
+    [[nodiscard]] auto policy(std::string_view service) const noexcept
+        -> contract_policy;
+    [[nodiscard]] auto size() const noexcept -> std::size_t {
+        return rules_.size();
+    }
+
+  private:
+    std::vector<contract_rule> rules_{};
+};
+
+/// Domain of a scope in the composition tree. The root is the server scope;
+/// world and session scopes are its direct children.
+enum class scope_domain : std::uint8_t {
+    server,
+    world,
+    session,
+};
+
+[[nodiscard]] auto to_string(scope_domain value) noexcept -> std::string_view;
+
 /// Thread and determinism domain a scope is bound to. Registration, activation,
 /// epoch commit and dispatch happen on the owner thread; the affinity thread is
 /// checked at runtime with `permission_denied`, while the determinism domain is
@@ -162,8 +223,11 @@ class scope {
   public:
     /// Construct a root scope over `registry`. `registry` must outlive the
     /// scope; it is the existing binary boundary and is never modified here.
+    /// `contracts`, when present, supplies the per-service binding scope and
+    /// isolatable flag; it must outlive the scope and all of its children.
     explicit scope(const refrain::kernel::service_registry &registry,
-                   affinity aff = affinity::current());
+                   affinity aff = affinity::current(),
+                   const contract_catalog *contracts = nullptr);
     ~scope();
 
     scope(const scope &) = delete;
@@ -189,6 +253,18 @@ class scope {
         -> const refrain::kernel::service_registry & {
         return registry_;
     }
+    [[nodiscard]] auto domain() const noexcept -> scope_domain {
+        return domain_;
+    }
+    [[nodiscard]] auto contracts() const noexcept -> const contract_catalog * {
+        return contracts_;
+    }
+    [[nodiscard]] auto
+    contract_policy_for(std::string_view service) const noexcept
+        -> contract_policy {
+        return contracts_ != nullptr ? contracts_->policy(service)
+                                     : contract_policy{};
+    }
 
     /// Check that the caller is on the scope's affinity thread and in its
     /// determinism domain.
@@ -200,6 +276,28 @@ class scope {
     child(std::string_view name,
           std::optional<montage::affinity> override_affinity = std::nullopt)
         -> refrain::result<scope *>;
+
+    /// Derive a world scope (a direct child of the server scope). The new
+    /// scope inherits the parent's bindings and determinism domain; its
+    /// affinity thread defaults to its parent's and may name another thread
+    /// in the same domain, so a per-world tick thread can own the scope
+    /// without changing the composition threading model.
+    [[nodiscard]] auto
+    world(std::string_view name,
+          std::optional<montage::affinity> override_affinity = std::nullopt)
+        -> refrain::result<scope *>;
+
+    /// Derive a session scope (a direct child of the server scope), with the
+    /// same inheritance and affinity rules as `world()`.
+    [[nodiscard]] auto
+    session(std::string_view name,
+            std::optional<montage::affinity> override_affinity = std::nullopt)
+        -> refrain::result<scope *>;
+
+    /// Find a direct child by name; returns the first declaration with that
+    /// name, or null when none exists.
+    [[nodiscard]] auto find_child(std::string_view name) const noexcept
+        -> const scope *;
 
     /// Derive a child scope that never falls back to the parent for `service`.
     /// The child can bind its own slot for that key; while unbound, resolution
@@ -425,6 +523,14 @@ class scope {
                                     std::string_view instance) const
         -> const service_binding *;
     [[nodiscard]] auto
+    create_child(std::string_view name, scope_domain domain,
+                 std::optional<montage::affinity> override_affinity)
+        -> refrain::result<scope *>;
+    [[nodiscard]] auto
+    validate_contract_placement(std::string_view service,
+                                std::string_view action) const
+        -> refrain::status;
+    [[nodiscard]] auto
     validate_binding(const service_binding &binding, std::string_view range,
                      refrain::contracts::composition_kind mode) const
         -> refrain::status;
@@ -435,6 +541,8 @@ class scope {
     const scope *parent_{nullptr};
     montage::affinity affinity_{};
     const refrain::kernel::service_registry &registry_;
+    const contract_catalog *contracts_{nullptr};
+    scope_domain domain_{scope_domain::server};
     std::vector<std::unique_ptr<scope>> children_{};
     std::vector<std::string> isolated_{};
     std::vector<service_binding> bindings_{};
