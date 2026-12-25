@@ -147,7 +147,9 @@ alone, and a digest mismatch fails closed.
 An external mod with manifest submods receives its effective overlay
 configuration through the host config store namespace
 `mod/<mod_id>/submod/<local>`, leaving the existing file-backed `mod/<mod_id>`
-namespace untouched; the namespace is cleared when the submod activation stops.
+namespace untouched. The namespace is published before the host loads the mod,
+so a mod can read it during initialization, and its override layer is cleared
+when the submod activation stops while the namespace stays mounted.
 An overlay configuration for an external manifest submod fails closed when no
 host config store is attached. An external mod whose manifest submods are all
 disabled is removed from the load plan before host activation, so none of its

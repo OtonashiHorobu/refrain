@@ -5,6 +5,7 @@
 #pragma once
 
 #include <montage/submod.hpp>
+#include <refrain/core/config.hpp>
 #include <refrain/mod/discovery.hpp>
 #include <refrain/mod/gamepack.hpp>
 #include <refrain/mod/host.hpp>
@@ -51,6 +52,23 @@ struct server_mods_options {
 /// enabled toggle. The returned descriptors are process-static.
 [[nodiscard]] auto builtin_server_submod_descriptors()
     -> std::span<const montage::submod_descriptor>;
+
+/// Host config namespace for one external mod's manifest submod:
+/// `mod/<mod_id>/submod/<local>`, keeping the file-backed `mod/<mod_id>`
+/// namespace untouched.
+[[nodiscard]] auto external_submod_config_namespace(std::string_view mod_id,
+                                                    std::string_view submod_id)
+    -> result<std::string>;
+
+/// Publish one manifest submod's effective overlay configuration table to its
+/// in-memory config namespace before the mod's entry point runs. A submod with
+/// no overlay configuration is a no-op; an overlay configuration without a
+/// config store fails closed with `unsupported`.
+[[nodiscard]] auto
+publish_external_submod_config(refrain::core::config::store *store,
+                               std::string_view mod_id,
+                               const montage::submod_descriptor &submod,
+                               const mod::config_overlay &overlay) -> status;
 
 /// One loaded server composition: the resolved plan plus the activated host.
 struct server_mods {

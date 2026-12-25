@@ -205,6 +205,20 @@ auto activate_server_mods(mod::host &host, const mod::composition &composition,
             !applied) {
             return applied;
         }
+        // Publish effective submod overlay configuration before host load so a
+        // mod reading its namespace in on_load observes the overlay values.
+        for (const auto &entry : effective.load_order) {
+            if (!entry.is_external()) {
+                continue;
+            }
+            for (const auto &submod : entry.submods) {
+                if (auto published{publish_external_submod_config(
+                        host.config(), entry.id, submod, overlay)};
+                    !published) {
+                    return published;
+                }
+            }
+        }
     }
     return host.load(effective, image);
 }

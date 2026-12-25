@@ -193,6 +193,7 @@ struct clean_loader_state {
     int unload_calls{0};
     std::uint64_t next_handle{1};
     std::vector<std::unique_ptr<int>> selves{};
+    std::optional<std::int64_t> load_alpha_config{};
 
     [[nodiscard]] auto register_guest() -> bool {
         auto self{std::make_unique<int>(0)};
@@ -234,6 +235,14 @@ auto clean_load(void *self,
     if (request == nullptr || state.owner == nullptr) {
         return static_cast<refrain_status>(
             REFRAIN_SERVICES_MOD_LOADER_MOD_LOADER_ERROR_INVALID_ARGUMENT);
+    }
+    if (const auto *store{state.owner->config()}; store != nullptr) {
+        const auto ns{fmt::format(
+            "mod/{}/submod/alpha",
+            refrain::contracts::as_string_view(request->manifest.mod_id))};
+        if (const auto view{store->module(ns)}; view && view->contains("x")) {
+            state.load_alpha_config = view->get_int64("x", 0);
+        }
     }
     if (request->manifest.activate_code == 0) {
         return REFRAIN_STATUS_OK;
@@ -716,6 +725,89 @@ const suite mod_lifecycle_wiring_tests = [] {
                    .has_value());
         expect(plain_fixture.loader.load_calls == 1);
         expect(plain_fixture.host.find(leaf_id) != nullptr);
+    };
+
+    "mod lifecycle wiring/external manifest submod overlay config is "
+    "readable during mod load"_test = [] {
+        scratch_directory scratch{};
+        const std::string manifest{fmt::format("[mod]\n"
+                                               "id = \"{}\"\n"
+                                               "version = \"1.0.0\"\n"
+                                               "abi = \"1\"\n"
+                                               "side = \"server\"\n"
+                                               "\n[provides]\n"
+                                               "services = [\"refrain:leaf\"]\n"
+                                               "\n[entry]\n"
+                                               "loader = \"{}\"\n"
+                                               "\n[submods.alpha]\n"
+                                               "config = "
+                                               "\"refrain::core::block_pos\"\n",
+                                               leaf_id, clean_loader_id)};
+        auto archive{pack_mod(scratch, "leaf-load-config", manifest)};
+        expect(archive.has_value());
+        if (!archive) {
+            return;
+        }
+        auto store_root{
+            install_archive(scratch, *archive, "store-load-config")};
+        expect(store_root.has_value());
+        if (!store_root) {
+            return;
+        }
+        auto spec{parse_spec(fmt::format("[gamepack]\n"
+                                         "id = \"refrain.test.wire\"\n"
+                                         "version = \"1.0.0\"\n"
+                                         "side = \"server\"\n"
+                                         "abi = \"1\"\n"
+                                         "auto_scan = false\n"
+                                         "\n[mods]\n"
+                                         "list = [\"{}@1.0.0\"]\n",
+                                         leaf_id))};
+        expect(static_cast<bool>(spec));
+        if (!spec) {
+            return;
+        }
+        const auto config_dir{scratch.path() / "load-config-overlay"};
+        expect(write_text(config_dir / "mods.user.toml",
+                          "[submods.\"refrain.test.wire.leaf:alpha\"]\n"
+                          "[submods.\"refrain.test.wire.leaf:alpha\".config]\n"
+                          "x = 42\ny = 7\nz = 9\n"));
+        const std::vector<std::string> roots{*store_root};
+        refrain::app::server_mods_options options{};
+        options.installed_stores = roots;
+        options.config_dir = config_dir.string();
+        auto plan{refrain::app::resolve_server_mods(*spec, options)};
+        expect(static_cast<bool>(plan))
+            << (plan ? std::string{"resolved"} : plan.error().message);
+        if (!plan) {
+            return;
+        }
+        config::store store{};
+        wired_host fixture{};
+        fixture.host.set_config(store);
+        if (!register_clean_loader(fixture.host, fixture.loader)) {
+            expect(false) << "clean loader registration failed";
+            return;
+        }
+        const mod::provider_api host_core_api{
+            .vtable = &refrain::host::core_vtable(),
+            .self = &fixture.context,
+            .abi_major = REFRAIN_HOST_CORE_ABI_MAJOR,
+        };
+        expect(fixture.host
+                   .register_sealed_provider("refrain:host.core", host_core_api,
+                                             "1.2.0")
+                   .has_value());
+        auto activated{refrain::app::activate_server_mods(
+            fixture.host, *plan, std::span<const std::byte>{})};
+        expect(static_cast<bool>(activated))
+            << (activated ? std::string{"activated"}
+                          : activated.error().message);
+        expect(fixture.loader.load_calls == 1);
+        // The loader reads the submod namespace during host load, before any
+        // composition activation runs.
+        expect(fixture.loader.load_alpha_config.has_value());
+        expect(fixture.loader.load_alpha_config.value_or(0) == 42);
     };
 
     boost::ut::tag("slow") /
