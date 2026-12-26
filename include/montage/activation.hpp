@@ -211,6 +211,12 @@ class activation_manager {
                                          std::string_view reason)
         -> refrain::status;
 
+    /// Abandon every activation without stopping tasks or invoking disposers.
+    /// Effects on the owner scope are marked inactive so later scope
+    /// destruction does not invoke them either. Used when a quarantined native
+    /// instance may still be executing and must never be called again.
+    void abandon() noexcept;
+
     /// Deterministic topological order of all registered activations.
     [[nodiscard]] auto order() const -> std::vector<std::string>;
 

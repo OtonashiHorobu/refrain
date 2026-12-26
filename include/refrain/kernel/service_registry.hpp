@@ -169,7 +169,7 @@ class provider_lease {
 /// Quiescing and draining: `quiesce()` stops new leases for a slot;
 /// `drain()` waits a bounded time for outstanding leases to release and fails
 /// with `error_code::timeout` when they do not. The lifecycle layer treats a
-/// drain timeout and a failed `on_unload` as quarantine conditions.
+/// drain timeout and a failed effect disposal as quarantine conditions.
 ///
 /// Thread safety: every operation is internally synchronized; queries return
 /// *copies* (`std::optional<provider_info>`, `std::vector<...>`), never
@@ -232,11 +232,13 @@ class service_registry {
     /// new candidate, and publish it in the active slot with the next slot
     /// generation. The slot is not marked dirty and the epoch is not
     /// advanced, so a dependency rebuild that re-registers a provider stays in
-    /// the composition epoch it was committed in. Fails with
-    /// `invalid_argument` for an empty service/provider id or a service
-    /// mismatch, `not_found` when `previous_serial` is unknown,
-    /// `already_exists` for a duplicate candidate, and `unsupported` when
-    /// frozen or the service is sealed.
+    /// the composition epoch it was committed in. Failure before the
+    /// replacement is installed leaves the previous provider, active slot and
+    /// candidate table unchanged: `invalid_argument` for an empty
+    /// service/provider id or a service mismatch, `not_found` when
+    /// `previous_serial` is unknown, `already_exists` for a duplicate
+    /// candidate, `out_of_memory` on allocation failure, and `unsupported`
+    /// when frozen or the service is sealed.
     [[nodiscard]] auto replace_active_provider(std::uint64_t previous_serial,
                                                provider_info info,
                                                std::string_view instance = {})

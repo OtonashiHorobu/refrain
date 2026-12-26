@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: cd2635272bb7a7b7
+// Schema hash: 6f1a9b12ce0f549f
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_HOST_CORE_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_HOST_CORE_ABI_H
@@ -187,10 +187,12 @@ typedef struct refrain_host_core_vtable {
     // attributes: #[thread(main)] #[can_fail]
     refrain_status (*register_effect)(void *self, refrain_host_core_effect_cleanup cleanup, void * context, refrain_host_core_handle_registration *out_value);
     // Release one effect registered by the current submod before its
-    // activation stops. A handle owned by another mod or submod, or released
-    // off the owning thread, reports `permission_denied` and stays live for
-    // retry; an unknown or already released handle reports `stale`. A failed
-    // cleanup is recorded and quarantines the activation.
+    // activation stops. Only legal while the owning submod's `apply` is
+    // running: a handle owned by another mod or submod, a release outside the
+    // active apply context, or a release off the owning thread reports
+    // `permission_denied` and stays live for retry; an unknown or already
+    // released handle reports `stale`. A failed cleanup is recorded and
+    // quarantines the activation.
     // attributes: #[thread(main)] #[can_fail]
     refrain_status (*release_effect)(void *self, refrain_host_core_handle_registration handle);
 } refrain_host_core_vtable; // service refrain:host.core

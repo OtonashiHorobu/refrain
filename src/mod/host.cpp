@@ -2613,8 +2613,14 @@ auto host::release_effect(std::uint64_t handle) -> status {
             fail(error_code::stale,
                  fmt::format("native effect handle {} is not active", handle))};
     }
-    if (current_native_scope_ == nullptr ||
-        found->second.scope != current_native_scope_ ||
+    if (current_native_scope_ == nullptr) {
+        return std::unexpected{fail(
+            error_code::permission_denied,
+            fmt::format("native effect handle {} can only be released while "
+                        "the owning submod's apply is running",
+                        handle))};
+    }
+    if (found->second.scope != current_native_scope_ ||
         found->second.mod_handle != current_native_handle_ ||
         found->second.submod_id != current_native_submod_) {
         return std::unexpected{fail(
@@ -3004,6 +3010,35 @@ void host::detach_native_scope(external_mod_state &state) noexcept {
         // cleanup-only: a failed detach only delays releasing the child until
         // the host root scope is destroyed.
     }
+}
+
+void host::quarantine_native_instance(external_mod_state &state) noexcept {
+    if (state.released) {
+        return;
+    }
+    state.released = true;
+    state.quarantined = true;
+    try {
+        if (state.activations != nullptr) {
+            state.activations->abandon();
+        }
+    } catch (...) {
+        // cleanup-only: abandonment is best effort on the quarantine path; the
+        // effects are marked inactive before destruction either way.
+    }
+    if (state.scope != nullptr) {
+        for (auto it{effect_handles_.begin()}; it != effect_handles_.end();) {
+            if (it->second.scope == state.scope.get()) {
+                it = effect_handles_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    detach_native_scope(state);
+    state.activations.reset();
+    state.scope.reset();
+    retire_native_library(state);
 }
 
 auto host::retire_native_library(external_mod_state &state) noexcept -> void {
@@ -4663,6 +4698,12 @@ auto host::commit_epoch() -> result<composition_commit> {
         if (forced != forced_quarantine.end()) {
             record_quarantine(mod.id, forced->second);
             committed.quarantined.push_back(mod.id);
+            if (mod.loader == native_loader_id) {
+                if (auto *state{find_external_mod(mod.instance_handle)};
+                    state != nullptr) {
+                    quarantine_native_instance(*state);
+                }
+            }
         } else {
             auto unloaded{dispatch_loader_unload(mod, reason)};
             if (!unloaded) {
@@ -5337,6 +5378,33 @@ auto host::register_provider(std::string_view service,
             provider_apis_.pop_back();
             return std::unexpected{std::move(serial.error())};
         }
+        const auto update_record{[&](std::vector<loaded_mod> &records) {
+            for (auto &mod : records) {
+                if (mod.id != current_mod_) {
+                    continue;
+                }
+                bool matched{false};
+                for (auto &slot : mod.provided_slots) {
+                    const bool same_serial{previous_serial != 0 &&
+                                           slot.serial == previous_serial};
+                    const bool same_slot{previous_serial == 0 &&
+                                         slot.service == service &&
+                                         slot.instance == resolved_instance};
+                    if (same_serial || same_slot) {
+                        slot.serial = *serial;
+                        matched = true;
+                    }
+                }
+                if (!matched && previous_serial == 0) {
+                    mod.provided_slots.push_back(
+                        provided_slot{.service = std::string{service},
+                                      .instance = resolved_instance,
+                                      .serial = *serial});
+                }
+            }
+        }};
+        update_record(mods_);
+        update_record(staged_mods_);
         current_mod_registered_slots_.push_back(
             provided_slot{.service = std::string{service},
                           .instance = resolved_instance,

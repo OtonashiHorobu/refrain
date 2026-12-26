@@ -1585,6 +1585,100 @@ const suite mod_lifecycle_native_tests = [] {
                 "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE"));
         };
 
+    "mod_lifecycle/native drain timeout quarantines without invoking the retired generation"_test =
+        [] {
+            native_fixture fixture{};
+            expect(boot_native_with(fixture, native_submods_manifest))
+                << "native submod fixture must install";
+            if (fixture.plan.load_order.empty()) {
+                return;
+            }
+            const auto trace{fixture.scratch.path() / "drain_timeout.trace"};
+            static_cast<void>(refrain::platform::set_environment_variable(
+                "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE", trace.string()));
+            {
+                mod::static_mod_registry registry{};
+                mod::host host{registry};
+                refrain::app::host_context context{host};
+                expect(register_host_core(host, context));
+                auto loaded{
+                    host.load(fixture.plan, std::span<const std::byte>{})};
+                expect(static_cast<bool>(loaded))
+                    << (loaded ? std::string{"load ok"}
+                               : loaded.error().message);
+                if (loaded) {
+                    auto lease{host.services().acquire("refrain:data.packs")};
+                    expect(lease.has_value());
+                    auto resolver{make_package_resolver_for({})};
+                    auto staged{host.stage_composition(
+                        fixture.plan, resolver,
+                        mod::stage_options{
+                            .reload = {"refrain.test.life.native"},
+                            .drain_timeout = std::chrono::milliseconds{20}})};
+                    expect(static_cast<bool>(staged))
+                        << (staged ? std::string{"staged"}
+                                   : staged.error().message);
+                    if (staged) {
+                        auto committed{host.commit_epoch()};
+                        expect(static_cast<bool>(committed))
+                            << (committed ? std::string{"committed"}
+                                          : committed.error().message);
+                        if (committed) {
+                            expect(committed->quarantined ==
+                                   std::vector<std::string>{
+                                       "refrain.test.life.native"});
+                            expect(committed->reloaded ==
+                                   std::vector<std::string>{
+                                       "refrain.test.life.native"});
+                        }
+                        // The old scope is detached and abandoned; the new
+                        // generation keeps the single live child scope.
+                        expect(host.native_scope_count() == 1U);
+                        expect(host.retired_native_generations(
+                                   "refrain.test.life.native") == 1U);
+                        expect(host.quarantined_mods().size() == 1U);
+                        expect(host.services()
+                                   .active_provider("refrain:data.packs")
+                                   .has_value());
+                        const auto before_destroy{read_trace(trace)};
+                        expect(count_lines(before_destroy, "apply") == 2U)
+                            << before_destroy;
+                        expect(count_occurrences(before_destroy,
+                                                 "apply:consumer") == 3U)
+                            << before_destroy;
+                        expect(count_lines(before_destroy, "dispose:first") ==
+                               0U)
+                            << before_destroy;
+                        expect(count_lines(before_destroy, "dispose:second") ==
+                               0U)
+                            << before_destroy;
+                        expect(count_occurrences(before_destroy,
+                                                 "dispose:consumer") == 1U)
+                            << before_destroy;
+                    }
+                    if (lease) {
+                        lease->release();
+                    }
+                    expect(host.services().in_flight("refrain:data.packs") ==
+                           0U);
+                }
+            }
+            // Host destruction disposes only the new generation's effects;
+            // the quarantined generation never runs its disposers.
+            const auto after_destroy{read_trace(trace)};
+            expect(count_lines(after_destroy, "apply") == 2U) << after_destroy;
+            expect(count_occurrences(after_destroy, "apply:consumer") == 3U)
+                << after_destroy;
+            expect(count_lines(after_destroy, "dispose:first") == 1U)
+                << after_destroy;
+            expect(count_lines(after_destroy, "dispose:second") == 1U)
+                << after_destroy;
+            expect(count_occurrences(after_destroy, "dispose:consumer") == 2U)
+                << after_destroy;
+            static_cast<void>(refrain::platform::unset_environment_variable(
+                "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE"));
+        };
+
     "mod_lifecycle/native explicit effect release failure quarantines the staged activation"_test =
         [] {
             native_fixture fixture{};

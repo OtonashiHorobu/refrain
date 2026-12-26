@@ -12,6 +12,7 @@
 #include <fmt/format.h>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <shared_mutex>
 #include <string>
@@ -302,51 +303,83 @@ auto service_registry::replace_active_provider(std::uint64_t previous_serial,
                             previous_serial, previous->info.service,
                             info.service))};
         }
-        for (auto it{active_.begin()}; it != active_.end();) {
-            if (it->second.serial == previous_serial) {
-                dirty_.erase(it->first);
-                quiescing_.erase(it->first);
-                it = active_.erase(it);
-            } else {
-                ++it;
-            }
-        }
-        for (auto it{staged_.begin()}; it != staged_.end();) {
-            if (it->second.has_value() && *it->second == previous_serial) {
-                it = staged_.erase(it);
-            } else {
-                ++it;
-            }
-        }
-        std::erase_if(candidates_,
-                      [previous_serial](const candidate_entry &entry) {
-                          return entry.serial == previous_serial;
-                      });
     }
-    if (find_candidate_locked(info.service, info.id, info.version) != nullptr) {
+    const auto duplicate{[&](const candidate_entry &entry) {
+        return entry.serial != previous_serial &&
+               entry.info.service == info.service && entry.info.id == info.id &&
+               (info.version.empty() || entry.info.version == info.version);
+    }};
+    if (std::any_of(candidates_.begin(), candidates_.end(), duplicate)) {
         return std::unexpected{make_error(
             error_code::already_exists,
             "provider '" + info.id + "' for service '" + info.service +
                 "' version '" + info.version + "' is already registered")};
     }
-    const auto serial{next_serial_++};
-    candidates_.push_back(
-        candidate_entry{.info = std::move(info), .serial = serial});
-    const auto key{key_of(candidates_.back().info.service, instance)};
-    auto &generation{slot_generations_[key]};
-    ++generation;
-    if (generation == 0) {
-        generation = 1;
+
+    const auto key{key_of(info.service, instance)};
+    const auto serial{next_serial_};
+    bool inserted_active{false};
+    try {
+        if (!slot_generations_.contains(key)) {
+            slot_generations_.emplace(key, std::uint64_t{0});
+        }
+        if (!in_flight_.contains(key)) {
+            in_flight_.emplace(
+                key,
+                std::make_shared<std::atomic<std::uint64_t>>(std::uint64_t{0}));
+        }
+        auto active_it{active_.find(key)};
+        if (active_it == active_.end()) {
+            active_it = active_.try_emplace(key, active_entry{}).first;
+            inserted_active = true;
+        }
+        candidate_entry candidate{.info = std::move(info), .serial = serial};
+        candidates_.push_back(std::move(candidate));
+        next_serial_ = serial + 1;
+
+        // Allocations are complete: withdraw the previous serial and install
+        // the replacement without throwing away the running provider on a
+        // duplicate or allocation failure.
+        if (previous_serial != 0) {
+            for (auto it{active_.begin()}; it != active_.end();) {
+                if (it != active_it && it->second.serial == previous_serial) {
+                    dirty_.erase(it->first);
+                    quiescing_.erase(it->first);
+                    it = active_.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            for (auto it{staged_.begin()}; it != staged_.end();) {
+                if (it->second.has_value() && *it->second == previous_serial) {
+                    it = staged_.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            std::erase_if(candidates_,
+                          [previous_serial](const candidate_entry &entry) {
+                              return entry.serial == previous_serial;
+                          });
+        }
+        auto &generation{slot_generations_[key]};
+        ++generation;
+        if (generation == 0) {
+            generation = 1;
+        }
+        active_it->second =
+            active_entry{.serial = serial, .generation = generation};
+        quiescing_.erase(key);
+        staged_.erase(key);
+        dirty_.erase(key);
+    } catch (const std::bad_alloc &) {
+        if (inserted_active) {
+            active_.erase(key);
+        }
+        return std::unexpected{make_error(
+            error_code::out_of_memory,
+            "service registry cannot allocate a replacement provider entry")};
     }
-    active_.insert_or_assign(
-        key, active_entry{.serial = serial, .generation = generation});
-    if (!in_flight_.contains(key)) {
-        in_flight_[key] =
-            std::make_shared<std::atomic<std::uint64_t>>(std::uint64_t{0});
-    }
-    quiescing_.erase(key);
-    staged_.erase(key);
-    dirty_.erase(key);
     return serial;
 }
 

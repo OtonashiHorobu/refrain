@@ -539,7 +539,11 @@ class host {
         -> result<std::uint64_t>;
 
     /// Release one effect registered by a native submod before its activation
-    /// stops. An unknown or already released handle reports `stale`.
+    /// stops. Only legal while the owning submod's `apply` is running: a
+    /// handle owned by another mod or submod, or a release outside the active
+    /// apply context or off the owning thread, reports `permission_denied`
+    /// that leaves the handle live for retry. An unknown or already released
+    /// handle reports `stale`; a failed cleanup quarantines the activation.
     [[nodiscard]] auto release_effect(std::uint64_t handle) -> status;
 
     /// Register the process-owned provider for a `composition = sealed`
@@ -851,6 +855,12 @@ class host {
     /// the last owner destroys it immediately instead of retaining it until
     /// host destruction.
     void detach_native_scope(external_mod_state &state) noexcept;
+    /// Quarantine a native instance whose in-flight generation did not drain:
+    /// mark it released, abandon its activation effects without invoking any
+    /// disposer, detach and release its child scope, and retire the mapping so
+    /// the generation is counted against the retire cap and never invoked
+    /// again.
+    void quarantine_native_instance(external_mod_state &state) noexcept;
 
     /// Rebuild native activations whose required service generation changed
     /// at the committed epoch. Newly quarantined mod ids are appended to

@@ -341,6 +341,21 @@ auto activation_manager::find(std::string_view id) const noexcept
     return it == activations_.end() ? nullptr : it->get();
 }
 
+void activation_manager::abandon() noexcept {
+    try {
+        for (auto &item : activations_) {
+            item->tasks_.abandon();
+            item->effect_ids_.clear();
+            item->state_ = activation_state::quarantined;
+        }
+        activations_.clear();
+        root_.abandon_effects();
+    } catch (...) {
+        // cleanup-only: abandonment must not propagate from a noexcept
+        // quarantine path; remaining state is released on destruction.
+    }
+}
+
 auto activation_manager::quarantine_submod(std::string_view id,
                                            std::string_view reason)
     -> refrain::status {

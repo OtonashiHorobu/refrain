@@ -1107,9 +1107,10 @@ lookup/registration and reversible effect registration/release. During a native
 submod `apply`, provider registrations and `register_effect` cleanup callbacks
 belong to that activation and unwind in last-in-first-out order when it stops;
 a disposer failure is recorded and quarantines the activation instead of
-skipping the remaining disposers. Releasing an effect handle from another mod
-or submod, or off the owning thread, reports `permission_denied` and leaves the
-handle live for retry. A mod that keeps a provider lookup across ticks uses
+skipping the remaining disposers. Releasing an effect handle is legal only
+from the owning submod's `apply`; a release from another mod or submod, outside
+the active apply context, or off the owning thread reports `permission_denied`
+and leaves the handle live for retry. A mod that keeps a provider lookup across ticks uses
 `query_service_handle`, which returns the provider table together with the
 committed `(service, instance)` generation, and re-checks it with
 `validate_handle` at each tick boundary. A replaced or retired generation

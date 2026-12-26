@@ -257,6 +257,12 @@ class task_group {
     /// their captured generation and cannot mutate the new one.
     void reopen() noexcept;
 
+    /// Drop the group's runtime state without cancelling, waiting or invoking
+    /// callbacks. Used when an untrusted implementation is quarantined; any
+    /// operation already holding the detached state finishes without touching
+    /// the new group state.
+    void abandon() noexcept;
+
     [[nodiscard]] auto cancelled() const noexcept -> bool;
     [[nodiscard]] auto active() const noexcept -> bool;
     [[nodiscard]] auto generation() const noexcept -> std::uint64_t;

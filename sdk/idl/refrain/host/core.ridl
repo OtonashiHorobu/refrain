@@ -199,10 +199,12 @@ service core : 1.3.0 {
         -> result<registration, host_error>;
 
     /// Release one effect registered by the current submod before its
-    /// activation stops. A handle owned by another mod or submod, or released
-    /// off the owning thread, reports `permission_denied` and stays live for
-    /// retry; an unknown or already released handle reports `stale`. A failed
-    /// cleanup is recorded and quarantines the activation.
+    /// activation stops. Only legal while the owning submod's `apply` is
+    /// running: a handle owned by another mod or submod, a release outside the
+    /// active apply context, or a release off the owning thread reports
+    /// `permission_denied` and stays live for retry; an unknown or already
+    /// released handle reports `stale`. A failed cleanup is recorded and
+    /// quarantines the activation.
     #[thread(main)] #[can_fail]
     fn release_effect(registration handle) -> result<void, host_error>;
 }

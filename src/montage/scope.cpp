@@ -1548,6 +1548,12 @@ auto scope::unwind_all(bool require_affinity) -> disposal_report {
                            require_affinity);
 }
 
+void scope::abandon_effects() noexcept {
+    for (auto &entry : effects_) {
+        entry.active = false;
+    }
+}
+
 auto scope::effect_snapshot(bool include_payload) const
     -> std::vector<std::string> {
     std::vector<const effect_entry *> active{};

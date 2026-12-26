@@ -593,6 +593,10 @@ class scope {
     /// `kind:owner:key[:payload]` lines, ordered by declaration index.
     [[nodiscard]] auto effect_snapshot(bool include_payload = false) const
         -> std::vector<std::string>;
+    /// Mark every registered effect inactive without invoking any disposer.
+    /// Later unwinding and scope destruction skip these entries; used for a
+    /// quarantined native activation whose code may still be executing.
+    void abandon_effects() noexcept;
 
     /// Attach a job pool used by `parallel` dispatches. Null uses the shared
     /// fallback pool in the core event runtime.
