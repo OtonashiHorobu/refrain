@@ -53,6 +53,8 @@
 
 #include <montage/scope.hpp>
 
+#include <fmt/format.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -496,6 +498,198 @@ open_world_and_tables([[maybe_unused]] runtime_context &rt,
     return 0;
 }
 
+namespace {
+
+[[nodiscard]] auto block_to_column(std::int32_t value) noexcept
+    -> std::int32_t {
+    return value >= 0 ? value / 16 : (value - 15) / 16;
+}
+
+[[nodiscard]] auto spawn_chunk_of(const refrain::world::level_info &level)
+    -> refrain::sim::chunk_pos {
+    return refrain::sim::chunk_pos{block_to_column(level.spawn_x),
+                                   block_to_column(level.spawn_z)};
+}
+
+constexpr std::int32_t spawn_search_radius{3};
+constexpr std::int32_t spawn_wide_search_radius{5};
+
+[[nodiscard]] auto search_square_stored(refrain::world::world_store &store,
+                                        const refrain::sim::chunk_pos &center,
+                                        std::int32_t radius) -> bool {
+    for (std::int32_t dz{-radius}; dz <= radius; ++dz) {
+        for (std::int32_t dx{-radius}; dx <= radius; ++dx) {
+            if (!store.contains(
+                    refrain::sim::chunk_pos{center.x + dx, center.z + dz})) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/// Replace the persisted or placeholder spawn with a safe surface position.
+/// A fresh world always selects one from the generated columns; an existing
+/// world keeps its spawn unless the player body there overlaps solid blocks or
+/// liquid. Returns the resolved spawn or the store error.
+[[nodiscard]] auto resolve_world_spawn(runtime_context &rt, world_port &world,
+                                       bool fresh_world) -> status {
+    auto *sim_level{world.sim_world()};
+    if (sim_level == nullptr) {
+        if (fresh_world) {
+            log_world.warn("the world port cannot inspect stored columns, so "
+                           "the fresh world spawn is not relocated to a safe "
+                           "surface");
+        }
+        // TODO: resolve and persist a safe surface spawn through the contract
+        // world port once `refrain:world` exposes a level-record write and a
+        // way to read stored columns that are not loaded yet; this path keeps
+        // the persisted spawn.
+        return status_ok();
+    }
+    const auto &level{rt.boot_projection->level};
+    const auto center{spawn_chunk_of(level)};
+    auto chosen{std::optional<refrain::sim::world::surface_spawn>{}};
+    if (fresh_world) {
+        if (!rt.boot_projection->has_chunks) {
+            auto located{
+                sim_level->locate_surface_spawn(center, spawn_search_radius)};
+            if (!located) {
+                return std::unexpected{located.error()};
+            }
+            chosen = *located;
+        }
+        if (!chosen.has_value()) {
+            // Seven by seven chunks held no supported free surface; widen to
+            // the reference eleven by eleven search square before giving up.
+            if (!search_square_stored(sim_level->store(), center,
+                                      spawn_wide_search_radius)) {
+                auto widened{refrain::server::generate_spawn_area(
+                    world,
+                    refrain::server::world_bootstrap_config{
+                        .data_root = rt.datapack_root,
+                        .templates_root = rt.templates_root,
+                        .seed = level.seed,
+                        .radius = spawn_wide_search_radius,
+                    },
+                    center)};
+                if (!widened) {
+                    return std::unexpected{make_error(
+                        widened.error().code,
+                        fmt::format("failed to widen the spawn search around "
+                                    "chunk {},{}: {}",
+                                    center.x, center.z,
+                                    widened.error().message))};
+                }
+                log_world.info("generated {} spawn chunks for a wider spawn "
+                               "search around chunk {},{}",
+                               *widened, center.x, center.z);
+            }
+            auto resized{sim_level->locate_surface_spawn(
+                center, spawn_wide_search_radius)};
+            if (!resized) {
+                return std::unexpected{resized.error()};
+            }
+            chosen = *resized;
+        }
+        if (!chosen.has_value()) {
+            return std::unexpected{make_error(
+                error_code::not_found,
+                fmt::format("no safe surface spawn with solid support was "
+                            "found in the 11 by 11 chunks around chunk {},{}",
+                            center.x, center.z))};
+        }
+    } else {
+        if (!sim_level->store().contains(center)) {
+            auto generated{refrain::server::generate_spawn_area(
+                world,
+                refrain::server::world_bootstrap_config{
+                    .data_root = rt.datapack_root,
+                    .templates_root = rt.templates_root,
+                    .seed = level.seed,
+                    .radius = 0,
+                },
+                center)};
+            if (!generated) {
+                return std::unexpected{make_error(
+                    generated.error().code,
+                    fmt::format("failed to generate the missing spawn chunk "
+                                "around chunk {},{} needed to verify the "
+                                "persisted spawn: {}",
+                                center.x, center.z,
+                                generated.error().message))};
+            }
+            log_world.info("generated {} spawn chunks around the missing "
+                           "spawn chunk at {},{}",
+                           *generated, center.x, center.z);
+        }
+        auto obstructed{level.spawn_y < refrain::sim::world::build_min_y() ||
+                        level.spawn_y > refrain::sim::world::build_max_y()};
+        if (!obstructed) {
+            auto free{sim_level->stored_spawn_free(refrain::sim::block_pos{
+                level.spawn_x, static_cast<std::int16_t>(level.spawn_y),
+                level.spawn_z})};
+            if (!free) {
+                return std::unexpected{free.error()};
+            }
+            if (!free->has_value()) {
+                return std::unexpected{make_error(
+                    error_code::io_error,
+                    fmt::format("could not verify the persisted spawn at ({}, "
+                                "{}, {}): chunk {},{} is not stored",
+                                level.spawn_x, level.spawn_y, level.spawn_z,
+                                center.x, center.z))};
+            }
+            obstructed = !**free;
+        }
+        if (obstructed) {
+            auto located{sim_level->locate_surface_spawn(
+                center, spawn_wide_search_radius)};
+            if (!located) {
+                return std::unexpected{located.error()};
+            }
+            chosen = *located;
+            if (!chosen.has_value()) {
+                return std::unexpected{make_error(
+                    error_code::not_found,
+                    fmt::format("the persisted spawn at ({}, {}, {}) is "
+                                "obstructed and no safe surface spawn with "
+                                "solid support was found around chunk {},{}",
+                                level.spawn_x, level.spawn_y, level.spawn_z,
+                                center.x, center.z))};
+            }
+        }
+    }
+    if (fresh_world) {
+        if (auto written{sim_level->store().write_resolved_spawn(
+                chosen->x, chosen->y, chosen->z)};
+            !written) {
+            return written;
+        }
+        log_world.info("selected spawn at {}, {}, {}", chosen->x, chosen->y,
+                       chosen->z);
+        return status_ok();
+    }
+    if (!chosen.has_value()) {
+        return status_ok();
+    }
+    if (chosen->x == level.spawn_x && chosen->y == level.spawn_y &&
+        chosen->z == level.spawn_z) {
+        return status_ok();
+    }
+    if (auto written{
+            sim_level->store().write_spawn(chosen->x, chosen->y, chosen->z)};
+        !written) {
+        return written;
+    }
+    log_world.info("relocated obstructed spawn at {}, {}, {} to {}, {}, {}",
+                   level.spawn_x, level.spawn_y, level.spawn_z, chosen->x,
+                   chosen->y, chosen->z);
+    return status_ok();
+}
+
+} // namespace
+
 [[nodiscard]] auto bootstrap_spawn_and_chunks(
     [[maybe_unused]] runtime_context &rt,
     [[maybe_unused]] const server_run_options &options,
@@ -506,24 +700,46 @@ open_world_and_tables([[maybe_unused]] runtime_context &rt,
         return report_error(loaded_boot_projection.error());
     }
     rt.boot_projection = std::move(*loaded_boot_projection);
-    if (!rt.boot_projection->has_chunks) {
+    const auto fresh_chunks{!rt.boot_projection->has_chunks};
+    auto pending_spawn{false};
+    if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
+        auto pending{sim_level->store().spawn_resolution_pending()};
+        if (!pending) {
+            return report_error(pending.error());
+        }
+        pending_spawn = *pending;
+        if (fresh_chunks && !pending_spawn) {
+            if (auto marked{
+                    sim_level->store().set_spawn_resolution_pending(true)};
+                !marked) {
+                return report_error(marked.error());
+            }
+            pending_spawn = true;
+        }
+    }
+    if (fresh_chunks) {
         // The store holds no chunk yet, so this is a fresh world: fill the
         // spawn area before the listener accepts joins.
         const auto seed{rt.boot_projection->level.seed};
-        const auto spawn{refrain::world::chunk_pos{0, 0}};
+        const auto spawn{spawn_chunk_of(rt.boot_projection->level)};
         auto generated{refrain::server::generate_spawn_area(
             world,
             refrain::server::world_bootstrap_config{
                 .data_root = rt.datapack_root,
                 .templates_root = rt.templates_root,
                 .seed = seed,
-                .radius = 3,
+                .radius = spawn_search_radius,
             },
             spawn)};
         if (!generated) {
             return report_error(generated.error());
         }
         log_world.info("generated {} spawn chunks", *generated);
+    }
+    if (auto resolved{
+            resolve_world_spawn(rt, world, fresh_chunks || pending_spawn)};
+        !resolved) {
+        return report_error(resolved.error());
     }
     // Columns the viewport needs but the store does not hold are generated on
     // a fixed worker pool, so walking past the spawn area keeps streaming
@@ -625,13 +841,7 @@ void seed_spawn_tickets([[maybe_unused]] runtime_context &rt,
     // Ticket seeding: the spawn column plus its 3x3 neighbourhood. The
     // tick loop keeps them loaded; a missing chunk in a sparse imported world
     // is a warning, not a fatal startup error.
-    const auto spawn_chunk{refrain::sim::chunk_pos{
-        rt.projection->level.spawn_x >= 0
-            ? rt.projection->level.spawn_x / 16
-            : (rt.projection->level.spawn_x - 15) / 16,
-        rt.projection->level.spawn_z >= 0
-            ? rt.projection->level.spawn_z / 16
-            : (rt.projection->level.spawn_z - 15) / 16}};
+    const auto spawn_chunk{spawn_chunk_of(rt.projection->level)};
     for (std::int32_t dx{-1}; dx <= 1; ++dx) {
         for (std::int32_t dz{-1}; dz <= 1; ++dz) {
             const refrain::sim::chunk_pos pos{spawn_chunk.x + dx,
@@ -1207,10 +1417,8 @@ void configure_network_base(
             return (*encoder)(header, footer);
         };
     }
-    rt.spawn_chunk_x =
-        static_cast<std::int32_t>(rt.projection->level.spawn_x / 16);
-    rt.spawn_chunk_z =
-        static_cast<std::int32_t>(rt.projection->level.spawn_z / 16);
+    rt.spawn_chunk_x = block_to_column(rt.projection->level.spawn_x);
+    rt.spawn_chunk_z = block_to_column(rt.projection->level.spawn_z);
 }
 
 void install_join_leave_callbacks(

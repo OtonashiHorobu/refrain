@@ -324,6 +324,22 @@ auto world::decode_chunk(storage_chunk storage, const chunk_pos &pos)
     return out;
 }
 
+auto world::stored_column(const chunk_pos &pos)
+    -> result<std::optional<chunk>> {
+    if (!store_ref().contains(pos)) {
+        return std::optional<chunk>{};
+    }
+    auto payload{store_ref().read_chunk(pos)};
+    if (!payload) {
+        return std::unexpected{std::move(payload.error())};
+    }
+    auto decoded{decode_chunk(std::move(*payload), pos)};
+    if (!decoded) {
+        return std::unexpected{std::move(decoded.error())};
+    }
+    return std::optional<chunk>{std::move(*decoded)};
+}
+
 auto world::spawn_column_entities(chunk &column) -> status {
     return spawn_column_entities(column, {});
 }
@@ -1764,6 +1780,49 @@ enum class heightmap_kind : std::uint8_t {
     return std::nullopt;
 }
 
+/// Highest matching block y stored in one named heightmap record, or nullopt
+/// when the column has no valid record for that name.
+[[nodiscard]] auto
+stored_heightmap_highest(const chunk &column, std::string_view name,
+                         std::int32_t local_x, std::int32_t local_z)
+    -> std::optional<std::int32_t> {
+    if (local_x < 0 || local_x >= 16 || local_z < 0 || local_z >= 16) {
+        return std::nullopt;
+    }
+    const auto index{static_cast<std::size_t>(local_z * 16 + local_x)};
+    for (const auto &record : column.storage.heightmaps) {
+        if (record.name != name || record.bits_per_entry != heightmap_bits ||
+            record.data.size() < heightmap_words) {
+            continue;
+        }
+        return static_cast<std::int32_t>(heightmap_value(record.data, index)) +
+               column.y_pos * 16 - 1;
+    }
+    return std::nullopt;
+}
+
+/// Block state inside a decoded chunk column; outside its sections reads as
+/// air.
+[[nodiscard]] auto block_in_column(const chunk &column, std::int32_t x,
+                                   std::int32_t y, std::int32_t z) noexcept
+    -> block_state_id {
+    const auto section_y{section_y_for(y)};
+    for (const auto &entry : column.sections) {
+        if (entry.y != section_y) {
+            continue;
+        }
+        if (entry.uniform) {
+            return entry.value;
+        }
+        const auto index{block_index(y, z, x)};
+        if (index >= entry.blocks.size()) {
+            return air_block;
+        }
+        return entry.blocks[index];
+    }
+    return air_block;
+}
+
 /// Collision shape heights the runtime understands besides a full cube. The
 /// storage model has no `VoxelShape` table, so the classification is derived
 /// from the block-state key and covers the shapes step-up exists for.
@@ -2112,6 +2171,222 @@ auto world::player_box_collides(const player_aabb &box) const noexcept -> bool {
         }
     }
     return false;
+}
+
+auto world::body_free_in_column(const chunk &column, double x, double y,
+                                double z) const noexcept -> bool {
+    const auto box{player_box(x, y, z)};
+    const auto min_y{static_cast<std::int32_t>(block_y_of(box.min_y))};
+    const auto max_y{
+        static_cast<std::int32_t>(block_y_of(box.max_y - collision_epsilon))};
+    const auto min_x{static_cast<std::int32_t>(std::floor(box.min_x))};
+    const auto max_x{
+        static_cast<std::int32_t>(std::floor(box.max_x - collision_epsilon))};
+    const auto min_z{static_cast<std::int32_t>(std::floor(box.min_z))};
+    const auto max_z{
+        static_cast<std::int32_t>(std::floor(box.max_z - collision_epsilon))};
+    for (std::int32_t yy{min_y}; yy <= max_y; ++yy) {
+        for (std::int32_t zz{min_z}; zz <= max_z; ++zz) {
+            for (std::int32_t xx{min_x}; xx <= max_x; ++xx) {
+                const auto state{block_in_column(column, xx, yy, zz)};
+                const auto &shape{collision_of(state)};
+                const auto overlaps_x{box.min_x <
+                                          static_cast<double>(xx) + 1.0 &&
+                                      box.max_x > static_cast<double>(xx)};
+                const auto overlaps_z{box.min_z <
+                                          static_cast<double>(zz) + 1.0 &&
+                                      box.max_z > static_cast<double>(zz)};
+                if (!overlaps_x || !overlaps_z) {
+                    continue;
+                }
+                if (shape.fluid != fluid_kind::none &&
+                    box.min_y < static_cast<double>(yy) + 1.0 &&
+                    box.max_y > static_cast<double>(yy)) {
+                    return false;
+                }
+                if (!shape.passable &&
+                    box.min_y < static_cast<double>(yy) + shape.box_max_y &&
+                    box.max_y > static_cast<double>(yy) + shape.box_min_y) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+auto world::stored_spawn_free(const block_pos &pos)
+    -> result<std::optional<bool>> {
+    const chunk_pos column_pos{chunk_coord(pos.x), chunk_coord(pos.z)};
+    auto column{stored_column(column_pos)};
+    if (!column) {
+        return std::unexpected{std::move(column.error())};
+    }
+    if (!column->has_value()) {
+        return std::optional<bool>{};
+    }
+    if (pos.y < build_min_y() || pos.y > build_max_y()) {
+        return std::optional<bool>{false};
+    }
+    return std::optional<bool>{body_free_in_column(
+        **column, static_cast<double>(pos.x) + 0.5, static_cast<double>(pos.y),
+        static_cast<double>(pos.z) + 0.5)};
+}
+
+auto world::locate_surface_spawn(const chunk_pos &center,
+                                 std::int32_t chunk_radius)
+    -> result<std::optional<surface_spawn>> {
+    constexpr std::int32_t max_search_radius{32};
+    chunk_radius = std::clamp(chunk_radius, std::int32_t{0}, max_search_radius);
+    const auto centered_column =
+        [](const world &level, const chunk &column, std::int32_t world_x,
+           std::int32_t world_z) -> std::optional<std::int32_t> {
+        const auto local_x{world_x - column.pos.x * 16};
+        const auto local_z{world_z - column.pos.z * 16};
+        const auto column_min_y{column.y_pos * 16};
+        auto motion{stored_heightmap_highest(column, "MOTION_BLOCKING", local_x,
+                                             local_z)};
+        auto surface{stored_heightmap_highest(column, "WORLD_SURFACE", local_x,
+                                              local_z)};
+        auto floor{
+            stored_heightmap_highest(column, "OCEAN_FLOOR", local_x, local_z)};
+        if (!motion || !surface || !floor) {
+            const auto top{level.build_max_y()};
+            const auto bottom{level.build_min_y()};
+            std::int32_t found_motion{column_min_y - 1};
+            std::int32_t found_surface{column_min_y - 1};
+            std::int32_t found_floor{column_min_y - 1};
+            for (auto y{top}; y >= bottom; --y) {
+                const auto state{block_in_column(column, world_x, y, world_z)};
+                const auto name{state_name(level.registry().key(state))};
+                const auto air{name == "minecraft:air" ||
+                               name == "minecraft:cave_air" ||
+                               name == "minecraft:void_air"};
+                const auto &shape{level.collision_of(state)};
+                const auto solid{!shape.passable};
+                if (found_surface < column_min_y && !air) {
+                    found_surface = y;
+                }
+                if (found_motion < column_min_y &&
+                    (solid || shape.fluid != fluid_kind::none)) {
+                    found_motion = y;
+                }
+                if (found_floor < column_min_y && solid) {
+                    found_floor = y;
+                }
+                if (found_surface >= column_min_y &&
+                    found_motion >= column_min_y &&
+                    found_floor >= column_min_y) {
+                    break;
+                }
+            }
+            motion = found_motion;
+            surface = found_surface;
+            floor = found_floor;
+        }
+        const auto top_y{*motion};
+        if (top_y < level.build_min_y()) {
+            return std::nullopt;
+        }
+        if (*surface <= top_y && *surface > *floor) {
+            return std::nullopt;
+        }
+        const auto start_y{
+            std::min<std::int32_t>(top_y + 1, level.build_max_y())};
+        for (auto y{start_y}; y >= level.build_min_y(); --y) {
+            const auto state{block_in_column(column, world_x, y, world_z)};
+            const auto &shape{level.collision_of(state)};
+            if (shape.fluid != fluid_kind::none) {
+                break;
+            }
+            if (shape.passable) {
+                continue;
+            }
+            const auto candidate_y{y + 1};
+            if (candidate_y < level.build_min_y() ||
+                candidate_y > level.build_max_y()) {
+                return std::nullopt;
+            }
+            if (level.body_free_in_column(column,
+                                          static_cast<double>(world_x) + 0.5,
+                                          static_cast<double>(candidate_y),
+                                          static_cast<double>(world_z) + 0.5)) {
+                return candidate_y;
+            }
+            return std::nullopt;
+        }
+        return std::nullopt;
+    };
+
+    const auto span{chunk_radius * 2 + 1};
+    const auto candidates{static_cast<std::int64_t>(span) *
+                          static_cast<std::int64_t>(span)};
+    std::int32_t x_offset{0};
+    std::int32_t z_offset{0};
+    std::int32_t delta_x{0};
+    std::int32_t delta_z{-1};
+    for (std::int64_t index{0}; index < candidates; ++index) {
+        if (x_offset >= -chunk_radius && x_offset <= chunk_radius &&
+            z_offset >= -chunk_radius && z_offset <= chunk_radius) {
+            const chunk_pos column_pos{center.x + x_offset,
+                                       center.z + z_offset};
+            auto column{stored_column(column_pos)};
+            if (!column) {
+                return std::unexpected{std::move(column.error())};
+            }
+            if (column->has_value()) {
+                const auto base_x{column_pos.x * 16};
+                const auto base_z{column_pos.z * 16};
+                for (std::int32_t local_x{0}; local_x < 16; ++local_x) {
+                    for (std::int32_t local_z{0}; local_z < 16; ++local_z) {
+                        const auto world_x{base_x + local_x};
+                        const auto world_z{base_z + local_z};
+                        if (auto found{centered_column(*this, **column, world_x,
+                                                       world_z)}) {
+                            return surface_spawn{
+                                .x = world_x, .y = *found, .z = world_z};
+                        }
+                    }
+                }
+            }
+        }
+        if (x_offset == z_offset || (x_offset < 0 && x_offset == -z_offset) ||
+            (x_offset > 0 && x_offset == 1 - z_offset)) {
+            const auto previous_x{delta_x};
+            delta_x = -delta_z;
+            delta_z = previous_x;
+        }
+        x_offset += delta_x;
+        z_offset += delta_z;
+    }
+
+    auto center_column{stored_column(center)};
+    if (!center_column) {
+        return std::unexpected{std::move(center_column.error())};
+    }
+    if (!center_column->has_value()) {
+        return std::optional<surface_spawn>{};
+    }
+    const auto &column{**center_column};
+    const auto world_x{center.x * 16 + 8};
+    const auto world_z{center.z * 16 + 8};
+    for (auto y{build_max_y() - 1}; y >= build_min_y(); --y) {
+        const auto state{block_in_column(column, world_x, y, world_z)};
+        const auto &shape{collision_of(state)};
+        if (shape.fluid != fluid_kind::none || shape.passable) {
+            continue;
+        }
+        const auto candidate_y{y + 1};
+        if (candidate_y < build_min_y() || candidate_y > build_max_y()) {
+            continue;
+        }
+        if (body_free_in_column(column, static_cast<double>(world_x) + 0.5,
+                                static_cast<double>(candidate_y),
+                                static_cast<double>(world_z) + 0.5)) {
+            return surface_spawn{.x = world_x, .y = candidate_y, .z = world_z};
+        }
+    }
+    return std::optional<surface_spawn>{};
 }
 
 auto world::player_box_grounded(const player_aabb &box) const noexcept -> bool {

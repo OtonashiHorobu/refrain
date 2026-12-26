@@ -217,6 +217,31 @@ class world_store {
     /// with other writes to the same world.
     [[nodiscard]] auto write_level_time(std::int64_t time) -> status;
 
+    /// Replace `meta.level.spawn.pos` with `(x, y, z)` and atomically rewrite
+    /// `meta.rfw`; every other tag, including the remaining fields of the
+    /// `spawn` compound, and the single-record container are left intact. A
+    /// missing `meta.rfw` or `level` compound is an error (the store never
+    /// creates a world here). Callers serialize this with other writes to the
+    /// same world.
+    [[nodiscard]] auto write_spawn(std::int32_t x, std::int32_t y,
+                                   std::int32_t z) -> status;
+
+    /// Replace `meta.level.spawn.pos` with `(x, y, z)` and clear the
+    /// pending-spawn-resolution marker in one atomic `meta.rfw` rewrite. Used
+    /// once a fresh world's surface spawn has been selected from generated
+    /// terrain.
+    [[nodiscard]] auto write_resolved_spawn(std::int32_t x, std::int32_t y,
+                                            std::int32_t z) -> status;
+
+    /// True when the top-level `meta.rfw` marker records an unfinished
+    /// fresh-world surface spawn resolution. An absent marker reads as false;
+    /// missing meta is an error, and a non-byte marker is a parse error.
+    [[nodiscard]] auto spawn_resolution_pending() -> result<bool>;
+
+    /// Set or clear the top-level pending-spawn-resolution marker and rewrite
+    /// `meta.rfw`; all other tags are preserved.
+    [[nodiscard]] auto set_spawn_resolution_pending(bool pending) -> status;
+
     /// Strict identity validation of `meta.level`: DataVersion, spawn.pos,
     /// Time and LevelName must exist with the expected NBT types; a
     /// `world_gen_settings.dat` that exists must parse and carry `data.seed`.
@@ -268,6 +293,9 @@ class world_store {
   private:
     struct impl;
     explicit world_store(std::unique_ptr<impl> state);
+    [[nodiscard]] auto write_spawn_record(std::int32_t x, std::int32_t y,
+                                          std::int32_t z, bool clear_pending)
+        -> status;
 
     std::unique_ptr<impl> impl_;
 };

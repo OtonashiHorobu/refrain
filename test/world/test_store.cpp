@@ -564,8 +564,103 @@ suite world_store_gameplay = [] {
         if (!written) {
             expect(written.error().code == refrain::error_code::not_found);
         }
+        const auto spawn_written{store->write_spawn(1, 70, 2)};
+        expect(!spawn_written);
+        if (!spawn_written) {
+            expect(spawn_written.error().code ==
+                   refrain::error_code::not_found);
+        }
         expect(!io::exists(meta_path(*store)));
     };
+
+    "write_spawn_updates_the_position_and_keeps_other_tags"_test = [] {
+        const temp_directory directory;
+        auto store{world::world_store::create(directory.sub("world-spawn"))};
+        expect(static_cast<bool>(store));
+        if (!store) {
+            return;
+        }
+        auto level{make_level()};
+        auto *spawn{level.get("spawn")};
+        expect(spawn != nullptr);
+        if (spawn == nullptr) {
+            return;
+        }
+        set(*spawn, "dimension", nbt::make_string("minecraft:overworld"));
+        set(*spawn, "yaw", nbt::make_float(12.5F));
+        set(level, "custom_flag", nbt::make_byte(7));
+        expect(write_meta(*store, make_meta(std::move(level))));
+        auto before{read_meta(*store)};
+        expect(before.has_value());
+        if (!before) {
+            return;
+        }
+
+        expect(static_cast<bool>(store->write_spawn(-12, 80, 34)));
+        const auto projected{store->level()};
+        expect(static_cast<bool>(projected));
+        if (projected) {
+            expect(projected->spawn_x == -12);
+            expect(projected->spawn_y == 80);
+            expect(projected->spawn_z == 34);
+        }
+        auto expected{*before};
+        auto *expected_level{expected.get("level")};
+        expect(expected_level != nullptr);
+        if (expected_level != nullptr) {
+            auto *expected_spawn{expected_level->get("spawn")};
+            expect(expected_spawn != nullptr);
+            if (expected_spawn != nullptr) {
+                expect(static_cast<bool>(expected_spawn->set(
+                    "pos", nbt::make_int_array({-12, 80, 34}))));
+            }
+        }
+        const auto after{read_meta(*store)};
+        expect(after.has_value());
+        if (after) {
+            expect(*after == expected);
+        }
+    };
+
+    "spawn resolution marker roundtrips and resolved spawn clears it"_test =
+        [] {
+            const temp_directory directory;
+            auto store{
+                world::world_store::create(directory.sub("world-marker"))};
+            expect(static_cast<bool>(store));
+            if (!store) {
+                return;
+            }
+            expect(write_meta(*store, make_meta(make_level())));
+            expect(
+                static_cast<bool>(store->set_spawn_resolution_pending(true)));
+            const auto pending{store->spawn_resolution_pending()};
+            expect(pending.has_value());
+            if (pending) {
+                expect(*pending);
+            }
+            const auto resolved{store->write_resolved_spawn(3, 71, -4)};
+            expect(static_cast<bool>(resolved));
+            const auto cleared{store->spawn_resolution_pending()};
+            expect(cleared.has_value());
+            if (cleared) {
+                expect(!*cleared);
+            }
+            const auto level{store->level()};
+            expect(static_cast<bool>(level));
+            if (level) {
+                expect(level->spawn_x == 3);
+                expect(level->spawn_y == 71);
+                expect(level->spawn_z == -4);
+            }
+            expect(
+                static_cast<bool>(store->set_spawn_resolution_pending(false)));
+            const auto still_cleared{store->spawn_resolution_pending()};
+            expect(still_cleared.has_value());
+            if (still_cleared) {
+                expect(!*still_cleared);
+            }
+        };
 };
 
 suite world_store_region_eviction = [] {
