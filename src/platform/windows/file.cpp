@@ -4,6 +4,8 @@
 
 #include <refrain/platform/file.hpp>
 
+#include "../file_staging.hpp"
+
 #if defined(_WIN32)
 
 #include <refrain/core/error.hpp>
@@ -103,25 +105,29 @@ namespace {
     return suffix;
 }
 
-/// Exclusively create a sibling staging file. CREATE_NEW refuses any existing
-/// path, including a symbolic link or other reparse point planted in the
-/// destination directory, instead of opening and truncating it; it never
-/// follows a reparse point. ERROR_FILE_EXISTS/ERROR_ALREADY_EXISTS reports a
-/// name collision so the caller picks a fresh suffix and retries.
+/// Exclusively create a sibling staging file. CREATE_NEW alone follows a
+/// dangling symbolic link at the final component and creates its target, so
+/// FILE_FLAG_OPEN_REPARSE_POINT is required: with both flags any existing path,
+/// including a live or dangling link, fails with ERROR_FILE_EXISTS (or
+/// ERROR_ALREADY_EXISTS) instead of being opened or followed. Callers retry
+/// those errors with a fresh suffix.
 [[nodiscard]] auto
 create_staging_file(const std::filesystem::path &path) noexcept -> HANDLE {
     return ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-                         FILE_ATTRIBUTE_NORMAL, nullptr);
+                         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+                         nullptr);
 }
 
 /// Create a fresh sibling staging file and write `data` into it, returning the
 /// created path for the caller's atomic move.
-[[nodiscard]] auto write_temp_file(const std::filesystem::path &target,
-                                   std::span<const std::byte> data)
+[[nodiscard]] auto
+write_temp_file(const std::filesystem::path &target,
+                std::span<const std::byte> data,
+                const detail::staging_suffix_source &next_suffix)
     -> result<std::filesystem::path> {
     constexpr int max_attempts{32};
     for (int attempt{0}; attempt < max_attempts; ++attempt) {
-        const std::filesystem::path staging{target.wstring() + temp_suffix()};
+        const std::filesystem::path staging{target.wstring() + next_suffix()};
         const HANDLE handle = create_staging_file(staging);
         if (handle == INVALID_HANDLE_VALUE) {
             const DWORD native_error{::GetLastError()};
@@ -378,7 +384,9 @@ auto read_only_file::read(std::span<std::byte> out) -> result<std::size_t> {
     return static_cast<std::size_t>(count);
 }
 
-auto atomic_replace(std::string_view path, std::span<const std::byte> data)
+auto detail::atomic_replace_with_suffix(std::string_view path,
+                                        std::span<const std::byte> data,
+                                        staging_suffix_source next_suffix)
     -> status {
     if (path.empty()) {
         return std::unexpected{
@@ -391,7 +399,7 @@ auto atomic_replace(std::string_view path, std::span<const std::byte> data)
     }
     // Atomic: two threads replacing the same path concurrently must never pick
     // the same temporary name.
-    auto staging = write_temp_file(target, data);
+    auto staging = write_temp_file(target, data, next_suffix);
     if (!staging) {
         return std::unexpected{std::move(staging.error())};
     }
@@ -426,6 +434,12 @@ auto atomic_replace(std::string_view path, std::span<const std::byte> data)
         io_failure("failed to replace file", path, ::GetLastError())};
     (void)::DeleteFileW(staging->c_str());
     return std::unexpected{failure};
+}
+
+auto atomic_replace(std::string_view path, std::span<const std::byte> data)
+    -> status {
+    return detail::atomic_replace_with_suffix(path, data,
+                                              [] { return temp_suffix(); });
 }
 
 auto temp_directory() -> std::string {

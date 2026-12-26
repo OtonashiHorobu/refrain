@@ -112,7 +112,9 @@ class read_only_file {
 /// flush the parent directory entry on POSIX. The temporary file is created
 /// exclusively, so a pre-existing path at its name (including a symbolic link
 /// planted by another writer with access to the parent directory) is never
-/// opened or truncated; name collisions generate a fresh suffix and retry.
+/// opened or truncated; Windows also opens the reparse point itself so even a
+/// dangling link is refused instead of creating its target. Name collisions
+/// generate a fresh suffix and retry.
 /// Readers observe either the old or the new content, never a torn file.
 /// Temporary files are cleaned up on error.
 ///

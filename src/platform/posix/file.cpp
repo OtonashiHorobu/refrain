@@ -4,6 +4,8 @@
 
 #include <refrain/platform/file.hpp>
 
+#include "../file_staging.hpp"
+
 #if !defined(_WIN32)
 
 #include <array>
@@ -148,8 +150,9 @@ struct descriptor_guard {
 /// Exclusively create a sibling staging file. `O_CREAT | O_EXCL` refuses any
 /// pre-existing path, including a symlink planted in the destination directory
 /// by another writer, and `O_NOFOLLOW` (where available) makes the refusal
-/// atomic with the open. EEXIST/ELOOP means the generated name collided, so
-/// the caller picks a fresh suffix and retries instead of opening that path.
+/// atomic with the open; POSIX guarantees even a dangling symlink is not
+/// followed when `O_EXCL` is set. Callers inspect errno immediately to tell a
+/// staging name collision from a parent-path failure.
 [[nodiscard]] auto create_staging_file(const std::string &path,
                                        mode_t mode) noexcept -> int {
     int flags{O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC};
@@ -159,6 +162,24 @@ struct descriptor_guard {
     return open_retry(path.c_str(), flags, mode);
 }
 
+/// True when the failed exclusive open hit the generated staging name rather
+/// than a symlink loop in a parent component of the target path. EEXIST always
+/// names the final component; ELOOP is ambiguous, so lstat() checks whether
+/// the staging entry itself exists before the caller retries.
+[[nodiscard]] auto is_staging_collision(const std::string &staging) noexcept
+    -> bool {
+    if (errno == EEXIST) {
+        return true;
+    }
+#if defined(O_NOFOLLOW)
+    if (errno == ELOOP) {
+        struct stat status{};
+        return ::lstat(staging.c_str(), &status) == 0;
+    }
+#endif
+    return false;
+}
+
 /// Create a fresh sibling staging file and write `data` into it, returning the
 /// created path for the caller's atomic rename. For an existing regular target,
 /// `mode` is the mode to preserve and is forced with fchmod() (the caller owns
@@ -166,23 +187,19 @@ struct descriptor_guard {
 /// symlink target, `mode` is nullopt: the file is created with 0666 and *not*
 /// fchmod()ed, so the normal create semantics (0666 & ~umask) apply -
 /// fchmod(0666) would silently defeat a restrictive umask such as 077.
-[[nodiscard]] auto write_temp_file(const std::string &path,
-                                   std::span<const std::byte> data,
-                                   std::optional<mode_t> mode)
+[[nodiscard]] auto
+write_temp_file(const std::string &path, std::span<const std::byte> data,
+                std::optional<mode_t> mode,
+                const detail::staging_suffix_source &next_suffix)
     -> result<std::string> {
     constexpr mode_t default_mode{0666};
     constexpr int max_attempts{32};
     for (int attempt{0}; attempt < max_attempts; ++attempt) {
-        const std::string staging{path + temp_suffix()};
+        const std::string staging{path + next_suffix()};
         const int descriptor =
             create_staging_file(staging, mode.value_or(default_mode));
         if (descriptor < 0) {
-            const bool collision{errno == EEXIST
-#if defined(O_NOFOLLOW)
-                                 || errno == ELOOP
-#endif
-            };
-            if (collision) {
+            if (is_staging_collision(staging)) {
                 continue;
             }
             return std::unexpected{
@@ -354,7 +371,9 @@ auto read_only_file::read(std::span<std::byte> out) -> result<std::size_t> {
     return done;
 }
 
-auto atomic_replace(std::string_view path, std::span<const std::byte> data)
+auto detail::atomic_replace_with_suffix(std::string_view path,
+                                        std::span<const std::byte> data,
+                                        staging_suffix_source next_suffix)
     -> status {
     if (path.empty()) {
         return std::unexpected{
@@ -363,7 +382,7 @@ auto atomic_replace(std::string_view path, std::span<const std::byte> data)
     const std::string target{path};
     const auto mode = replacement_mode(target);
 
-    auto staging = write_temp_file(target, data, mode);
+    auto staging = write_temp_file(target, data, mode, next_suffix);
     if (!staging) {
         return std::unexpected{std::move(staging.error())};
     }
@@ -373,6 +392,12 @@ auto atomic_replace(std::string_view path, std::span<const std::byte> data)
     }
     sync_parent_directory(target);
     return status_ok();
+}
+
+auto atomic_replace(std::string_view path, std::span<const std::byte> data)
+    -> status {
+    return detail::atomic_replace_with_suffix(path, data,
+                                              [] { return temp_suffix(); });
 }
 
 auto temp_directory() -> std::string {
