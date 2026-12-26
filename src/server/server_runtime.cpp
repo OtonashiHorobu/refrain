@@ -848,8 +848,8 @@ void initialize_mod_management(
     rt.command_environment->mods = &(*rt.mods_management);
     // The permission service is authoritative when the composition provides
     // it: the command filter, the explicit denial path and the tree cache all
-    // read through this binding. Without a provider the command nodes fall
-    // back to their declared op levels.
+    // read through this binding. Without a provider every player gets the
+    // everyone fallback, so only everyone-level nodes are available.
     if (services.permissions != nullptr &&
         services.permissions_self != nullptr) {
         refrain::server::bind_permissions(rt.command_environment,
@@ -892,9 +892,9 @@ void initialize_mod_management(
                 : services.permissions_provider,
             rt.command_environment->permission_revision());
     } else {
-        log_permissions.info(
-            "no permission provider is active; commands fall back to their "
-            "declared op levels");
+        log_permissions.warn(
+            "no permission provider is active, every player is limited to "
+            "everyone fallback nodes");
     }
     if (services.permissions_admin != nullptr) {
         rt.command_environment->permissions.admin = services.permissions_admin;

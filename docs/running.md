@@ -599,9 +599,16 @@ them operators, or into a `[grants]` entry to allow one player one node. A stale
 `[admin]` table is ignored with a warning at startup.
 
 A composition without the `refrain:permissions` provider (for example a
-gamepack that does not select `refrain.permissions`) keeps the vanilla
-op-level semantics: every command node declares a fallback level next to its
-node, and a player at or above that level may use the command.
+gamepack that does not select `refrain.permissions`) has no operator list and
+no persisted vanilla op level. Every player receives the `everyone` fallback
+level, so only command nodes declared at `everyone`, such as `/help`, `/list`,
+`/me` and `/msg`, are announced and executable. Every command with a higher
+declared fallback level, including `/gamemode`, `/give`, `/tp`, `/hardcore`,
+`/mods` and `/permissions`, is hidden from players and denied at execution.
+The server console retains its own console commands. An embedding that needs a
+different fallback can set `command_environment::permission` explicitly; an
+active `refrain:permissions` provider is authoritative and replaces the
+fallback for every player.
 
 `refrain:permissions` is a chain, and a gamepack may name wrapper providers in
 front of the built-in resolver:
@@ -657,9 +664,10 @@ the server resend the tree to every player in play without a restart.
 The console line `permissions ...` and the in-game `/permissions` tree share one
 implementation, so both frontends print the same lines, report the same errors
 and write the same audit records. Every in-game node requires the
-`refrain.permissions.admin` permission and falls back to the admin level in a
-composition without the service; the console holds every node and can always run
-the commands.
+`refrain.permissions.admin` permission and declares the admin fallback level.
+Without a provider every player source is at `everyone`, so the `/permissions`
+tree is hidden and denied for players; only the console or an explicit embedding
+override can reach it.
 
 | Command | Effect |
 |---|---|
@@ -766,10 +774,11 @@ is derived from the command source, the world tick and the command text, so a
 replay reproduces it. The full grammar and the v1 limits are in
 [Commands](commands.md#entity-selectors).
 
-Every in-game command declares a stable permission node. The policy decides who
-holds it; the fallback level is what a composition without the permission
-service compares a player's vanilla op level against. The console ignores the
-nodes and may run every console command.
+Every in-game command declares a stable permission node and a vanilla ladder
+fallback level. With an active provider the policy decides who holds the node;
+without a provider every player is at the `everyone` fallback level, so only
+the nodes listed as `everyone` below are visible and runnable. The console
+ignores the nodes and may run every console command.
 
 | Command | Permission node | Fallback level |
 |---|---|---|
@@ -894,9 +903,9 @@ Who holds the node is decided in `config/permissions.toml`: list the player in
 `[ops].players` to make them an operator, or grant the node to one player in
 `[grants]`. The old `[admin] operators` list of `config/mods_admin.toml` is not
 read; move its entries to `[ops].players` (or a `[grants]` rule) when upgrading.
-A composition without the permission service falls back to the command's
-declared admin level, so a provider-less development build keeps the previous
-behaviour.
+A composition without the permission service gives every player the `everyone`
+fallback level, so `/mods` is hidden and denied for all players and remains
+available only on the server console.
 
 Installing and uninstalling change the content store immediately. Whether the
 running composition also changes is controlled by `hot_install`; with it off
