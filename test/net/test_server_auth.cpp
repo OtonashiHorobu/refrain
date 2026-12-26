@@ -389,6 +389,19 @@ struct fixture {
              encode_payload(packet, login_sb::encode_key));
     }
 
+    /// Send an encryption response with caller-provided ciphertext fields so a
+    /// test can supply a block that is malformed or the wrong length.
+    void send_key_bytes(std::uint64_t connection,
+                        std::span<const std::byte> keybytes,
+                        std::span<const std::byte> encrypted_challenge) {
+        login_sb::key packet{};
+        packet.keybytes.assign(keybytes.begin(), keybytes.end());
+        packet.encrypted_challenge.assign(encrypted_challenge.begin(),
+                                          encrypted_challenge.end());
+        feed(connection, login_sb::key::packet_id,
+             encode_payload(packet, login_sb::encode_key));
+    }
+
     [[nodiscard]] auto disconnect_reason(std::uint64_t connection)
         -> std::string {
         const auto packets{codec->sent(connection)};
@@ -606,9 +619,89 @@ suite<"net/auth"> server_auth_tests = [] {
             expect(!test.codec->live(connection));
             // A mismatched token is rejected before the session verifier runs.
             expect(calls == 0);
-            expect(test.disconnect_reason(connection)
-                       .find("Invalid verify token") != std::string::npos);
+            expect(test.disconnect_reason(connection) ==
+                   R"({"text":"Protocol error"})");
         };
+
+    "net/server sends the same protocol error for every encryption response "
+    "failure"_test = [] {
+        std::atomic<int> calls{0};
+        net::session_verifier verifier = [&calls](std::string_view /*name*/,
+                                                  std::string_view /*hash*/)
+            -> refrain::result<net::session_profile> {
+            ++calls;
+            return expected_profile();
+        };
+        fixture test{verifier};
+        expect(static_cast<bool>(test.running));
+        if (!test.running) {
+            return;
+        }
+        constexpr std::string_view expected_reason{
+            R"({"text":"Protocol error"})"};
+        std::vector<std::string> reasons{};
+        reasons.reserve(5);
+        const auto fail_encryption = [&](std::uint64_t connection,
+                                         auto send_response) {
+            test.open(connection);
+            const auto challenge{test.join_to_hello(connection, "AuthTester")};
+            expect(challenge.size() == 4U);
+            if (challenge.size() != 4U) {
+                return;
+            }
+            send_response(connection, challenge);
+            expect(!test.codec->live(connection));
+            expect(!test.has_packet(connection,
+                                    login_cb::login_finished::packet_id));
+            expect(calls == 0);
+            const auto reason{test.disconnect_reason(connection)};
+            expect(reason == expected_reason) << reason;
+            reasons.push_back(reason);
+        };
+        // A block shorter than an RSA ciphertext fails decryption.
+        fail_encryption(400, [&](std::uint64_t connection,
+                                 std::span<const std::byte> challenge) {
+            std::vector<std::byte> short_block(net::rsa_ciphertext_bytes - 1U,
+                                               std::byte{0x5A});
+            test.send_key_bytes(connection, short_block,
+                                test.encrypt(challenge));
+        });
+        // The same decryption failure for the encrypted verify token block.
+        fail_encryption(401, [&](std::uint64_t connection,
+                                 std::span<const std::byte> /*challenge*/) {
+            std::vector<std::byte> short_block(net::rsa_ciphertext_bytes - 1U,
+                                               std::byte{0x5A});
+            test.send_key_bytes(connection, test.encrypt(shared_secret()),
+                                short_block);
+        });
+        // A well-formed encryption of the wrong token fails the comparison.
+        fail_encryption(402, [&](std::uint64_t connection,
+                                 std::span<const std::byte> /*challenge*/) {
+            const std::array<std::byte, 4> wrong{
+                std::byte{0xDE}, std::byte{0xAD}, std::byte{0xBE},
+                std::byte{0xEF}};
+            test.send_key(connection, wrong, shared_secret());
+        });
+        // A well-formed token with a shared secret of the wrong length.
+        fail_encryption(403, [&](std::uint64_t connection,
+                                 std::span<const std::byte> challenge) {
+            std::vector<std::byte> short_secret(net::aes128_key_bytes - 1U,
+                                                std::byte{0x7F});
+            test.send_key(connection, challenge, short_secret);
+        });
+        // A truncated key packet fails to decode.
+        fail_encryption(404, [&](std::uint64_t connection,
+                                 std::span<const std::byte> /*challenge*/) {
+            test.feed(connection, login_sb::key::packet_id, {});
+        });
+        expect(reasons.size() == 5U);
+        expect(!reasons.empty());
+        if (!reasons.empty()) {
+            for (const auto &reason : reasons) {
+                expect(reason == reasons.front());
+            }
+        }
+    };
 
     "net/server throttles repeated login attempts from one address"_test = [] {
         net::session_verifier verifier =

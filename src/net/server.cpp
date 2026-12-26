@@ -1634,10 +1634,19 @@ void server::impl::complete_login(std::uint64_t id) {
 }
 
 void server::impl::handle_login_key(std::uint64_t id, reader &in) {
+    // Every failure to validate the encryption response sends the same
+    // generic protocol error to the client so the disconnect reason cannot be
+    // used to tell RSA unpadding, verify-token and shared-secret failures
+    // apart. The specific cause stays in the server log through `reject`.
+    constexpr std::string_view protocol_error{"Protocol error"};
+    const auto reject_encryption = [this, id,
+                                    protocol_error](std::string_view cause) {
+        send_login_disconnect(id, protocol_error);
+        reject(id, cause);
+    };
     login_sb::key packet{};
     if (auto decoded{login_sb::decode_key(in, packet)}; !decoded) {
-        send_login_disconnect(id, "Malformed encryption response");
-        reject(id, "malformed or unexpected packet");
+        reject_encryption("failed to decode the encryption response packet");
         return;
     }
     bool pending{false};
@@ -1678,46 +1687,41 @@ void server::impl::handle_login_key(std::uint64_t id, reader &in) {
         return;
     }
     if (!challenge_present) {
-        send_login_disconnect(id, "Invalid verify token");
-        reject(id, "malformed or unexpected packet");
+        reject_encryption(
+            "encryption response has no outstanding login challenge");
         return;
     }
     auto secret{server_key->decrypt_pkcs1_v1_5(packet.keybytes)};
     auto token{server_key->decrypt_pkcs1_v1_5(packet.encrypted_challenge)};
     if (!secret || !token) {
-        send_login_disconnect(id, "Malformed encryption response");
-        reject(id, "malformed or unexpected packet");
+        reject_encryption(!secret ? "failed to decrypt the shared secret"
+                                  : "failed to decrypt the verify token");
         return;
     }
     secret_buffer shared_secret{std::move(*secret)};
     secret_buffer decrypted_token{std::move(*token)};
     if (!constant_time_equal(decrypted_token.span(), expected_token.span())) {
-        send_login_disconnect(id, "Invalid verify token");
-        reject(id, "malformed or unexpected packet");
+        reject_encryption("verify token does not match the login challenge");
         return;
     }
     if (shared_secret.size() != aes128_key_bytes) {
-        send_login_disconnect(id, "Invalid shared secret");
-        reject(id, "malformed or unexpected packet");
+        reject_encryption("shared secret is not a 16-byte key");
         return;
     }
     auto cipher{
         aes128_cfb8::create(shared_secret.span(), shared_secret.span())};
     if (!cipher) {
-        send_login_disconnect(id, "Encryption is unavailable");
-        reject(id, "malformed or unexpected packet");
+        reject_encryption("failed to initialize the encryption cipher");
         return;
     }
     auto public_key{server_key->public_key_der()};
     if (!public_key) {
-        send_login_disconnect(id, "Encryption is unavailable");
-        reject(id, "malformed or unexpected packet");
+        reject_encryption("failed to encode the server public key");
         return;
     }
     auto digest{minecraft_server_hash("", shared_secret.span(), *public_key)};
     if (!digest) {
-        send_login_disconnect(id, "Encryption is unavailable");
-        reject(id, "malformed or unexpected packet");
+        reject_encryption("failed to compute the login digest");
         return;
     }
     std::string name;
