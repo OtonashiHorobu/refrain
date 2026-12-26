@@ -1033,7 +1033,8 @@ auto make_command_bridge(std::shared_ptr<command_environment> environment)
 
     // Install the injected permission filter after registration, so every
     // node that declares a node is also checked by it. Without a provider the
-    // filter stays unset and every node falls back to its declared op level.
+    // filter stays unset and each node's declared fallback level is compared
+    // against the source ladder.
     if (environment->permission_query) {
         // The dispatcher lives inside the environment, so the filter borrows
         // the environment instead of owning it: a captured `shared_ptr` here

@@ -94,7 +94,8 @@ struct command_environment {
 
     /// Tri-state permission query over the active `refrain:permissions`
     /// provider, injected by `bind_permissions()`. Empty means the composition
-    /// has no provider and the dispatcher falls back to the declared op level.
+    /// has no provider and each node's declared fallback level is compared
+    /// against the source ladder.
     std::function<refrain::command::permission_decision(
         const refrain::command::source &, std::string_view node)>
         permission_query{};
@@ -163,8 +164,8 @@ struct command_environment {
 /// the query the dispatcher filter, the bridge's explicit denial and the tree
 /// cache read. Called by the composition root after the provider is active and
 /// before `make_command_bridge()`, which installs the filter over the
-/// registered nodes; without it the command tree falls back to the declared op
-/// levels.
+/// registered nodes; without it each node's declared fallback level is compared
+/// against the source ladder.
 void bind_permissions(std::shared_ptr<command_environment> environment,
                       const refrain_services_permissions_vtable &vtable,
                       void *self);

@@ -664,9 +664,10 @@ the server resend the tree to every player in play without a restart.
 The console line `permissions ...` and the in-game `/permissions` tree share one
 implementation, so both frontends print the same lines, report the same errors
 and write the same audit records. Every in-game node requires the
-`refrain.permissions.admin` permission and falls back to the admin level in a
-composition without the service; the console holds every node and can always run
-the commands.
+`refrain.permissions.admin` permission and declares the admin fallback level.
+Without a provider every player source is at `everyone`, so the `/permissions`
+tree is hidden and denied for players; only the console or an explicit embedding
+override can reach it.
 
 | Command | Effect |
 |---|---|
