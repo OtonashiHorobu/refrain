@@ -204,6 +204,12 @@ class activation_manager {
     /// Stop every registered activation in reverse topological order on the
     /// owner thread. Returns the aggregated disposal report.
     [[nodiscard]] auto stop_all() -> disposal_report;
+    /// Mark one registered activation quarantined with a reason and record the
+    /// transition without unwinding its effects. Used when an explicit effect
+    /// release reports a cleanup failure while the activation is still active.
+    [[nodiscard]] auto quarantine_submod(std::string_view id,
+                                         std::string_view reason)
+        -> refrain::status;
 
     /// Deterministic topological order of all registered activations.
     [[nodiscard]] auto order() const -> std::vector<std::string>;

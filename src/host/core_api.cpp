@@ -468,13 +468,13 @@ auto core_vtable() noexcept -> const refrain_host_core_vtable & {
         .config_get_string = &host_config_string,
         .query_service = &host_query_service,
         .register_provider = &host_register_provider,
-        .register_effect = &host_register_effect,
-        .release_effect = &host_release_effect,
         .alloc = &host_alloc,
         .free = &host_free,
         .last_error_message = &host_last_error_message,
         .query_service_handle = &host_query_service_handle,
         .validate_handle = &host_validate_handle,
+        .register_effect = &host_register_effect,
+        .release_effect = &host_release_effect,
     };
     return table;
 }

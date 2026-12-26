@@ -219,6 +219,29 @@ class service_registry {
     /// that is not registered is `not_found`.
     [[nodiscard]] auto remove_provider(std::uint64_t serial) -> status;
 
+    /// Remove a candidate and every active or staged reference to it without
+    /// advancing the committed epoch. An active slot that referenced the
+    /// serial is erased (a later activation receives the next generation);
+    /// staged references are dropped with the candidate. Used when a native
+    /// activation rolls back or a provider is withdrawn at a rebuild boundary.
+    /// A serial that is not registered is `not_found`.
+    [[nodiscard]] auto withdraw_provider(std::uint64_t serial) -> status;
+
+    /// Replace the active provider for one slot at the current committed
+    /// epoch: withdraw `previous_serial` when non-zero, install `info` as a
+    /// new candidate, and publish it in the active slot with the next slot
+    /// generation. The slot is not marked dirty and the epoch is not
+    /// advanced, so a dependency rebuild that re-registers a provider stays in
+    /// the composition epoch it was committed in. Fails with
+    /// `invalid_argument` for an empty service/provider id or a service
+    /// mismatch, `not_found` when `previous_serial` is unknown,
+    /// `already_exists` for a duplicate candidate, and `unsupported` when
+    /// frozen or the service is sealed.
+    [[nodiscard]] auto replace_active_provider(std::uint64_t previous_serial,
+                                               provider_info info,
+                                               std::string_view instance = {})
+        -> result<std::uint64_t>;
+
     /// Activate `provider_id` for `service` on `instance` (the default instance
     /// when empty), or update the provider already active there.
     ///

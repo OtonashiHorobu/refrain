@@ -150,21 +150,6 @@ service core : 1.3.0 {
     fn register_provider(string service, string instance, provider_ref ref)
         -> result<void, host_error>;
 
-    /// Register one reversible host effect owned by the current submod
-    /// activation. Only legal while a native submod `apply` is running. The
-    /// host invokes `cleanup(context)` when the effect is released early or
-    /// when the activation stops, in last-in-first-out order; a failed
-    /// cleanup is recorded and quarantines the activation.
-    #[thread(main)] #[can_fail]
-    fn register_effect(effect_cleanup cleanup, opaque_ptr context)
-        -> result<registration, host_error>;
-
-    /// Release one effect registered by the current submod before its
-    /// activation stops. An unknown or already released handle reports
-    /// `stale`.
-    #[thread(main)] #[can_fail]
-    fn release_effect(registration handle) -> result<void, host_error>;
-
     /// Allocate a host-owned block. The caller releases it with `free`.
     #[thread(any)] #[can_fail]
     fn alloc(u64 size, u64 alignment) -> result<mut_bytes, host_error>;
@@ -203,4 +188,21 @@ service core : 1.3.0 {
     #[thread(any)] #[can_fail]
     fn validate_handle(string service, string instance, u64 generation)
         -> result<void, host_error>;
+
+    /// Register one reversible host effect owned by the current submod
+    /// activation. Only legal while a native submod `apply` is running. The
+    /// host invokes `cleanup(context)` when the effect is released early or
+    /// when the activation stops, in last-in-first-out order; a failed
+    /// cleanup is recorded and quarantines the activation.
+    #[thread(main)] #[can_fail]
+    fn register_effect(effect_cleanup cleanup, opaque_ptr context)
+        -> result<registration, host_error>;
+
+    /// Release one effect registered by the current submod before its
+    /// activation stops. A handle owned by another mod or submod, or released
+    /// off the owning thread, reports `permission_denied` and stays live for
+    /// retry; an unknown or already released handle reports `stale`. A failed
+    /// cleanup is recorded and quarantines the activation.
+    #[thread(main)] #[can_fail]
+    fn release_effect(registration handle) -> result<void, host_error>;
 }

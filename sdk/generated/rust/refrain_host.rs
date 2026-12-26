@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: e69c7fe145566682
+// Schema hash: cd2635272bb7a7b7
 
 // Rust bindings for the sealed Refrain host contracts.
 // C ABI layout is authoritative; this file mirrors it.
@@ -122,13 +122,13 @@ pub mod core {
         pub config_get_string: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, ns: RefrainStr, key: RefrainStr, out_value: *mut RefrainStr) -> RefrainStatus>,
         pub query_service: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, service: RefrainStr, instance: RefrainStr, out_value: *mut provider_ref) -> RefrainStatus>,
         pub register_provider: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, service: RefrainStr, instance: RefrainStr, r#ref: *const provider_ref) -> RefrainStatus>,
-        pub register_effect: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, cleanup: effect_cleanup, context: *mut ::core::ffi::c_void, out_value: *mut registration) -> RefrainStatus>,
-        pub release_effect: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, handle: registration) -> RefrainStatus>,
         pub alloc: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, size: u64, alignment: u64, out_value: *mut RefrainMutBytes) -> RefrainStatus>,
         pub free: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, block: RefrainMutBytes) -> ()>,
         pub last_error_message: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, out_value: *mut RefrainStr) -> RefrainStatus>,
         pub query_service_handle: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, service: RefrainStr, instance: RefrainStr, out_value: *mut provider_handle) -> RefrainStatus>,
         pub validate_handle: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, service: RefrainStr, instance: RefrainStr, generation: u64) -> RefrainStatus>,
+        pub register_effect: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, cleanup: effect_cleanup, context: *mut ::core::ffi::c_void, out_value: *mut registration) -> RefrainStatus>,
+        pub release_effect: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, handle: registration) -> RefrainStatus>,
     }
 
     pub const REFRAIN_HOST_CORE_SERVICE_ID: &str = "refrain:host.core";

@@ -400,6 +400,12 @@ class scope {
     [[nodiscard]] auto find_child(std::string_view name) const
         -> std::shared_ptr<scope>;
 
+    /// Detach one exact child without unwinding it and clear its parent link.
+    /// Returns the exclusively owned handle; the caller is responsible for its
+    /// lifetime and must not keep using it through the parent afterwards.
+    [[nodiscard]] auto detach_child(const scope *target)
+        -> refrain::result<std::shared_ptr<scope>>;
+
     /// Derive a child scope that never falls back to the parent for `service`.
     /// The child can bind its own slot for that key; while unbound, resolution
     /// fails with `not_found` (no parent lookup).
@@ -616,10 +622,6 @@ class scope {
     /// affinity thread and the child must have no active effects.
     [[nodiscard]] auto discard_child(std::string_view name)
         -> refrain::result<std::shared_ptr<scope>>;
-    /// Detach one exact child without unwinding it and clear its parent.
-    [[nodiscard]] auto detach_child(const scope *target)
-        -> refrain::result<std::shared_ptr<scope>>;
-
     [[nodiscard]] auto release_effect(std::uint64_t id) -> refrain::status;
     [[nodiscard]] auto release_effect_if_active(std::uint64_t id)
         -> refrain::status;

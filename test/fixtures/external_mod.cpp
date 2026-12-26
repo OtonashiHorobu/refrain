@@ -119,6 +119,11 @@ auto apply(const refrain_mod_scope *scope, refrain_str config)
         status_effect =
             scope->host_core->release_effect(scope->host_core_self, first);
         if (status_effect != REFRAIN_STATUS_OK) {
+            trace("release:failed");
+            if (env_enabled(
+                    "REFRAIN_TEST_EXTERNAL_MOD_IGNORE_RELEASE_FAILURE")) {
+                return REFRAIN_STATUS_OK;
+            }
             return status_effect;
         }
     }
@@ -161,6 +166,34 @@ auto apply_consumer(const refrain_mod_scope *scope, refrain_str config)
         return 5;
     }
     return REFRAIN_STATUS_OK;
+}
+
+auto apply_base(const refrain_mod_scope *scope, refrain_str config)
+    -> refrain_status {
+    static_cast<void>(config);
+    if (scope == nullptr || scope->host_core == nullptr ||
+        scope->host_core_self == nullptr ||
+        scope->abi_major != REFRAIN_MOD_SCOPE_ABI_MAJOR) {
+        return 1;
+    }
+    trace("apply:base");
+    refrain_host_core_provider_ref ref{};
+    ref.struct_size =
+        static_cast<std::uint32_t>(sizeof(refrain_host_core_provider_ref));
+    ref.vtable = &g_vtable;
+    ref.self = &g_self;
+    ref.abi_major = 1;
+    const auto service{to_str("refrain:leaf")};
+    const refrain_str instance{};
+    const auto status{scope->host_core->register_provider(
+        scope->host_core_self, service, instance, &ref)};
+    if (status != REFRAIN_STATUS_OK) {
+        return status;
+    }
+    refrain_host_core_handle_registration effect{};
+    return scope->host_core->register_effect(
+        scope->host_core_self, &effect_cleanup, const_cast<char *>("base"),
+        &effect);
 }
 
 const refrain_mod_desc g_desc{
@@ -269,6 +302,131 @@ const refrain_mod_desc g_duplicate_submods_desc{
     .reserved = 0,
     .apply = nullptr,
 };
+const refrain_mod_service_requirement g_provider_requires_leaf[] = {
+    {
+        .struct_size =
+            static_cast<std::uint32_t>(sizeof(refrain_mod_service_requirement)),
+        .mode = REFRAIN_COMPOSITION_EXCLUSIVE,
+        .optional = 0,
+        .reserved = 0,
+        .service = to_str("refrain:leaf"),
+        .version_range = to_str(">=1.0.0"),
+        .instance = {nullptr, 0},
+    },
+};
+
+const refrain_str g_leaf_provides[] = {
+    to_str("refrain:leaf"),
+};
+
+const refrain_mod_submod_desc g_provider_rebuild_submods[] = {
+    {
+        .struct_size =
+            static_cast<std::uint32_t>(sizeof(refrain_mod_submod_desc)),
+        .reserved = 0,
+        .id = to_str("base"),
+        .requirements = nullptr,
+        .requirement_count = 0,
+        .reserved2 = 0,
+        .provides = g_leaf_provides,
+        .provides_count = 1,
+        .reserved3 = 0,
+        .config_schema = {nullptr, 0},
+        .apply = &apply_base,
+    },
+    {
+        .struct_size =
+            static_cast<std::uint32_t>(sizeof(refrain_mod_submod_desc)),
+        .reserved = 0,
+        .id = to_str("provider"),
+        .requirements = g_provider_requires_leaf,
+        .requirement_count = 1,
+        .reserved2 = 0,
+        .provides = g_provider_provides,
+        .provides_count = 1,
+        .reserved3 = 0,
+        .config_schema = {nullptr, 0},
+        .apply = &apply,
+    },
+    {
+        .struct_size =
+            static_cast<std::uint32_t>(sizeof(refrain_mod_submod_desc)),
+        .reserved = 0,
+        .id = to_str("consumer"),
+        .requirements = g_consumer_requires,
+        .requirement_count = 1,
+        .reserved2 = 0,
+        .provides = nullptr,
+        .provides_count = 0,
+        .reserved3 = 0,
+        .config_schema = to_str("refrain::core::block_pos"),
+        .apply = &apply_consumer,
+    },
+};
+
+const refrain_mod_desc g_provider_rebuild_desc{
+    .struct_size = static_cast<std::uint32_t>(sizeof(refrain_mod_desc)),
+    .abi_major = REFRAIN_MOD_ABI_MAJOR,
+    .submods = g_provider_rebuild_submods,
+    .submod_count = 3,
+    .reserved = 0,
+    .apply = nullptr,
+};
+const refrain_mod_submod_desc g_bad_requirement_count_submods[] = {
+    {
+        .struct_size =
+            static_cast<std::uint32_t>(sizeof(refrain_mod_submod_desc)),
+        .reserved = 0,
+        .id = to_str("refrain.test.life.native"),
+        .requirements = nullptr,
+        .requirement_count = 0xFFFFFFFFu,
+        .reserved2 = 0,
+        .provides = nullptr,
+        .provides_count = 0,
+        .reserved3 = 0,
+        .config_schema = {nullptr, 0},
+        .apply = &apply,
+    },
+};
+
+const refrain_mod_desc g_bad_requirement_count_desc{
+    .struct_size = static_cast<std::uint32_t>(sizeof(refrain_mod_desc)),
+    .abi_major = REFRAIN_MOD_ABI_MAJOR,
+    .submods = g_bad_requirement_count_submods,
+    .submod_count = 1,
+    .reserved = 0,
+    .apply = nullptr,
+};
+
+const refrain_str g_null_provides[] = {
+    {nullptr, 8},
+};
+
+const refrain_mod_submod_desc g_null_provides_submods[] = {
+    {
+        .struct_size =
+            static_cast<std::uint32_t>(sizeof(refrain_mod_submod_desc)),
+        .reserved = 0,
+        .id = to_str("refrain.test.life.native"),
+        .requirements = nullptr,
+        .requirement_count = 0,
+        .reserved2 = 0,
+        .provides = g_null_provides,
+        .provides_count = 1,
+        .reserved3 = 0,
+        .config_schema = {nullptr, 0},
+        .apply = &apply,
+    },
+};
+
+const refrain_mod_desc g_null_provides_desc{
+    .struct_size = static_cast<std::uint32_t>(sizeof(refrain_mod_desc)),
+    .abi_major = REFRAIN_MOD_ABI_MAJOR,
+    .submods = g_null_provides_submods,
+    .submod_count = 1,
+    .reserved = 0,
+    .apply = nullptr,
+};
 
 } // namespace
 
@@ -302,6 +460,23 @@ refrain_mod_main_duplicate_submods(const refrain_mod_init *init)
     -> const refrain_mod_desc * {
     static_cast<void>(init);
     return &g_duplicate_submods_desc;
+}
+REFRAIN_EXPORT auto
+refrain_mod_main_provider_rebuild(const refrain_mod_init *init)
+    -> const refrain_mod_desc * {
+    static_cast<void>(init);
+    return &g_provider_rebuild_desc;
+}
+REFRAIN_EXPORT auto
+refrain_mod_main_bad_requirement_count(const refrain_mod_init *init)
+    -> const refrain_mod_desc * {
+    static_cast<void>(init);
+    return &g_bad_requirement_count_desc;
+}
+REFRAIN_EXPORT auto refrain_mod_main_null_provides(const refrain_mod_init *init)
+    -> const refrain_mod_desc * {
+    static_cast<void>(init);
+    return &g_null_provides_desc;
 }
 }
 

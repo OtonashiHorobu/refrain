@@ -401,6 +401,13 @@ class host {
         return quarantined_mods_;
     }
 
+    /// Number of native activation child scopes currently mounted on the host
+    /// root scope. Each live native mod generation owns one; stopping or
+    /// failing an instance detaches it so reloads do not accumulate scopes.
+    [[nodiscard]] auto native_scope_count() const noexcept -> std::size_t {
+        return host_scope_.children().size();
+    }
+
     /// Retired native mappings kept alive (never dlclose'd): total and per mod.
     [[nodiscard]] auto retired_native_generations() const noexcept
         -> std::size_t {
@@ -782,7 +789,19 @@ class host {
     /// One registered native effect handle owned by the host.
     struct native_effect_entry {
         montage::scope *scope{nullptr};
+        std::uint64_t mod_handle{0};
+        std::string submod_id{};
         montage::registration handle{};
+    };
+
+    /// Phase of a dependency rebuild at a committed composition boundary.
+    /// Stopping defers withdrawal of a still-active provider slot so the
+    /// replacement apply can swap it in place; applying publishes the new
+    /// provider directly in the current epoch.
+    enum class native_rebuild_phase : std::uint8_t {
+        none,
+        stopping,
+        applying,
     };
 
     /// State of one yielded in-flight generation; a staged load appends to
@@ -827,6 +846,11 @@ class host {
 
     /// Move the mapping of a released native instance to the retired list.
     void retire_native_library(external_mod_state &state) noexcept;
+
+    /// Detach one native instance's child scope from the host root so dropping
+    /// the last owner destroys it immediately instead of retaining it until
+    /// host destruction.
+    void detach_native_scope(external_mod_state &state) noexcept;
 
     /// Rebuild native activations whose required service generation changed
     /// at the committed epoch. Newly quarantined mod ids are appended to
@@ -1171,6 +1195,9 @@ class host {
     montage::scope *current_native_scope_{nullptr};
     std::uint64_t current_native_handle_{0};
     std::string current_native_submod_{};
+    native_rebuild_phase native_rebuild_phase_{native_rebuild_phase::none};
+    std::map<std::pair<std::string, std::string>, std::uint64_t>
+        deferred_provider_retirements_{};
     /// Handles of generic native effects registered by the current activation
     /// or still live on their activation scope.
     std::map<std::uint64_t, native_effect_entry> effect_handles_{};

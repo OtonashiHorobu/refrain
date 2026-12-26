@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: e69c7fe145566682
+// Schema hash: cd2635272bb7a7b7
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_HOST_CORE_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_HOST_CORE_HPP
@@ -226,29 +226,6 @@ class provider final {
         return {};
     }
 
-    /// Register one reversible host effect owned by the current submod
-    /// activation. Only legal while a native submod `apply` is running. The
-    /// host invokes `cleanup(context)` when the effect is released early or
-    /// when the activation stops, in last-in-first-out order; a failed
-    /// cleanup is recorded and quarantines the activation.
-    [[nodiscard]] auto register_effect(::refrain::host::core::effect_cleanup cleanup, void * context) const -> std::expected<::refrain::host::core::registration, ::refrain::host::core::host_error> {
-        ::refrain_host_core_handle_registration value{};
-        if (const auto code = table_->register_effect(self_, static_cast<refrain_host_core_effect_cleanup>(cleanup), context, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::core::host_error>(code));
-        }
-        return ::refrain::host::core::registration{value};
-    }
-
-    /// Release one effect registered by the current submod before its
-    /// activation stops. An unknown or already released handle reports
-    /// `stale`.
-    [[nodiscard]] auto release_effect(::refrain::host::core::registration handle) const -> std::expected<void, ::refrain::host::core::host_error> {
-        if (const auto code = table_->release_effect(self_, handle.raw()); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::core::host_error>(code));
-        }
-        return {};
-    }
-
     /// Allocate a host-owned block. The caller releases it with `free`.
     [[nodiscard]] auto alloc(std::uint64_t size, std::uint64_t alignment) const -> std::expected<std::span<std::uint8_t>, ::refrain::host::core::host_error> {
         ::refrain_mut_bytes value{};
@@ -302,6 +279,31 @@ class provider final {
     /// passes the same `service` and `instance` it queried with.
     [[nodiscard]] auto validate_handle(std::string_view service, std::string_view instance, std::uint64_t generation) const -> std::expected<void, ::refrain::host::core::host_error> {
         if (const auto code = table_->validate_handle(self_, ::refrain::contracts::to_borrowed(service), ::refrain::contracts::to_borrowed(instance), generation); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::host::core::host_error>(code));
+        }
+        return {};
+    }
+
+    /// Register one reversible host effect owned by the current submod
+    /// activation. Only legal while a native submod `apply` is running. The
+    /// host invokes `cleanup(context)` when the effect is released early or
+    /// when the activation stops, in last-in-first-out order; a failed
+    /// cleanup is recorded and quarantines the activation.
+    [[nodiscard]] auto register_effect(::refrain::host::core::effect_cleanup cleanup, void * context) const -> std::expected<::refrain::host::core::registration, ::refrain::host::core::host_error> {
+        ::refrain_host_core_handle_registration value{};
+        if (const auto code = table_->register_effect(self_, static_cast<refrain_host_core_effect_cleanup>(cleanup), context, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::host::core::host_error>(code));
+        }
+        return ::refrain::host::core::registration{value};
+    }
+
+    /// Release one effect registered by the current submod before its
+    /// activation stops. A handle owned by another mod or submod, or released
+    /// off the owning thread, reports `permission_denied` and stays live for
+    /// retry; an unknown or already released handle reports `stale`. A failed
+    /// cleanup is recorded and quarantines the activation.
+    [[nodiscard]] auto release_effect(::refrain::host::core::registration handle) const -> std::expected<void, ::refrain::host::core::host_error> {
+        if (const auto code = table_->release_effect(self_, handle.raw()); code != REFRAIN_STATUS_OK) {
             return std::unexpected(static_cast<::refrain::host::core::host_error>(code));
         }
         return {};

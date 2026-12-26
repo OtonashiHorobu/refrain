@@ -1091,6 +1091,13 @@ are stopped and re-applied in dependency order. The shared library stays mapped
 for the process lifetime and retired mappings are counted per mod, which is the
 loader's `retire` semantics.
 
+A first-time staged install of a multi-submod native mod whose submod requires a
+service provided by a sibling submod that is not already active in the
+committed composition is refused; install it at startup or reload after the
+provider is active. Staged reloads of an already active service bind the
+committed provider during staging and rebuild the dependent submods after the
+commit.
+
 ## Host runtime
 
 The server exposes a stable runtime API to mods through sealed services.
@@ -1100,7 +1107,9 @@ lookup/registration and reversible effect registration/release. During a native
 submod `apply`, provider registrations and `register_effect` cleanup callbacks
 belong to that activation and unwind in last-in-first-out order when it stops;
 a disposer failure is recorded and quarantines the activation instead of
-skipping the remaining disposers. A mod that keeps a provider lookup across ticks uses
+skipping the remaining disposers. Releasing an effect handle from another mod
+or submod, or off the owning thread, reports `permission_denied` and leaves the
+handle live for retry. A mod that keeps a provider lookup across ticks uses
 `query_service_handle`, which returns the provider table together with the
 committed `(service, instance)` generation, and re-checks it with
 `validate_handle` at each tick boundary. A replaced or retired generation
@@ -1331,10 +1340,11 @@ is configurable by the embedding (`host::set_native_retire_limit`).
 
 A mod whose effect disposal reports a failure, or whose in-flight calls do not
 drain within the bounded wait, is **quarantined**: the host records the
-disposal failure, skips the remaining teardown path, never calls the mod again,
-and refuses to install or reload that id until the process restarts. A drain
-timeout quarantines instead of silently continuing to call an implementation
-whose lifetime can no longer be proven.
+disposal failure, still unwinds the remaining effects in reverse order after a
+failed disposer, never calls the mod again, and refuses to install or reload
+that id until the process restarts. A drain timeout quarantines instead of
+silently continuing to call an implementation whose lifetime can no longer be
+proven.
 
 Script loaders declare `clean` unload: destroying the guest runtime releases
 its state completely, so they never accumulate retired mappings. The `wasm`

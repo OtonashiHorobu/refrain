@@ -125,6 +125,18 @@ auto activation::apply_impl(std::string_view config) -> refrain::status {
             fmt::format("submod '{}': apply failed: {}", descriptor_.id,
                         applied.error().message))};
     }
+    if (state_ == activation_state::quarantined) {
+        (void)frame.unwind();
+        effect_ids_.clear();
+        tasks_.retire();
+        if (last_error_.has_value()) {
+            return std::unexpected{*last_error_};
+        }
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::mod_error,
+            fmt::format("submod '{}' was quarantined during apply",
+                        descriptor_.id))};
+    }
     frame.capture_ids();
     frame.dismiss();
     effect_ids_.assign(frame.ids().begin(), frame.ids().end());
@@ -329,6 +341,25 @@ auto activation_manager::find(std::string_view id) const noexcept
     return it == activations_.end() ? nullptr : it->get();
 }
 
+auto activation_manager::quarantine_submod(std::string_view id,
+                                           std::string_view reason)
+    -> refrain::status {
+    if (auto checked{root_.check_affinity()}; !checked) {
+        return checked;
+    }
+    for (auto &item : activations_) {
+        if (item->id() != id) {
+            continue;
+        }
+        item->quarantine(reason);
+        record(*item, activation_state::quarantined, reason);
+        return refrain::status_ok();
+    }
+    return std::unexpected{refrain::make_error(
+        refrain::error_code::not_found,
+        fmt::format("activation: submod '{}' is not registered", id))};
+}
+
 auto activation_manager::run_apply(activation &item, bool quarantine_on_failure)
     -> refrain::status {
     item.set_state(activation_state::rebuilding);
@@ -337,6 +368,8 @@ auto activation_manager::run_apply(activation &item, bool quarantine_on_failure)
         auto failure{std::move(prepared.error())};
         if (quarantine_on_failure) {
             item.quarantine(failure.message);
+            record(item, activation_state::quarantined, failure.message);
+        } else if (item.state() == activation_state::quarantined) {
             record(item, activation_state::quarantined, failure.message);
         } else {
             item.set_state(activation_state::pending);
@@ -348,6 +381,8 @@ auto activation_manager::run_apply(activation &item, bool quarantine_on_failure)
         auto failure{std::move(applied.error())};
         if (quarantine_on_failure) {
             item.quarantine(failure.message);
+            record(item, activation_state::quarantined, failure.message);
+        } else if (item.state() == activation_state::quarantined) {
             record(item, activation_state::quarantined, failure.message);
         } else {
             item.set_state(activation_state::pending);

@@ -227,6 +227,129 @@ auto service_registry::remove_provider(std::uint64_t serial) -> status {
     return status_ok();
 }
 
+auto service_registry::withdraw_provider(std::uint64_t serial) -> status {
+    std::unique_lock lock{mutex_};
+    if (frozen_) {
+        return std::unexpected{make_error(
+            error_code::unsupported,
+            std::string_view{
+                "service registry is frozen: cannot withdraw a provider"})};
+    }
+    const auto *candidate{find_serial_locked(serial)};
+    if (candidate == nullptr) {
+        return std::unexpected{make_error(
+            error_code::not_found,
+            fmt::format("provider serial {} is not registered", serial))};
+    }
+    for (auto it{active_.begin()}; it != active_.end();) {
+        if (it->second.serial == serial) {
+            dirty_.erase(it->first);
+            quiescing_.erase(it->first);
+            it = active_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto it{staged_.begin()}; it != staged_.end();) {
+        if (it->second.has_value() && *it->second == serial) {
+            it = staged_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    std::erase_if(candidates_, [serial](const candidate_entry &entry) {
+        return entry.serial == serial;
+    });
+    return status_ok();
+}
+
+auto service_registry::replace_active_provider(std::uint64_t previous_serial,
+                                               provider_info info,
+                                               std::string_view instance)
+    -> result<std::uint64_t> {
+    if (info.service.empty() || info.id.empty()) {
+        return std::unexpected{make_error(
+            error_code::invalid_argument,
+            std::string_view{
+                "provider requires a non-empty service name and provider id"})};
+    }
+    std::unique_lock lock{mutex_};
+    if (frozen_) {
+        return std::unexpected{
+            make_error(error_code::unsupported,
+                       "service registry is frozen: cannot replace provider '" +
+                           info.id + "' for service '" + info.service + "'")};
+    }
+    if (sealed_services_.contains(info.service)) {
+        return std::unexpected{make_error(
+            error_code::unsupported,
+            "service '" + info.service +
+                "' is sealed: only the host bootstrap may provide it")};
+    }
+    if (previous_serial != 0) {
+        const auto *previous{find_serial_locked(previous_serial)};
+        if (previous == nullptr) {
+            return std::unexpected{
+                make_error(error_code::not_found,
+                           fmt::format("provider serial {} is not registered",
+                                       previous_serial))};
+        }
+        if (previous->info.service != info.service) {
+            return std::unexpected{make_error(
+                error_code::invalid_argument,
+                fmt::format("provider serial {} belongs to service '{}', not "
+                            "'{}'",
+                            previous_serial, previous->info.service,
+                            info.service))};
+        }
+        for (auto it{active_.begin()}; it != active_.end();) {
+            if (it->second.serial == previous_serial) {
+                dirty_.erase(it->first);
+                quiescing_.erase(it->first);
+                it = active_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (auto it{staged_.begin()}; it != staged_.end();) {
+            if (it->second.has_value() && *it->second == previous_serial) {
+                it = staged_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        std::erase_if(candidates_,
+                      [previous_serial](const candidate_entry &entry) {
+                          return entry.serial == previous_serial;
+                      });
+    }
+    if (find_candidate_locked(info.service, info.id, info.version) != nullptr) {
+        return std::unexpected{make_error(
+            error_code::already_exists,
+            "provider '" + info.id + "' for service '" + info.service +
+                "' version '" + info.version + "' is already registered")};
+    }
+    const auto serial{next_serial_++};
+    candidates_.push_back(
+        candidate_entry{.info = std::move(info), .serial = serial});
+    const auto key{key_of(candidates_.back().info.service, instance)};
+    auto &generation{slot_generations_[key]};
+    ++generation;
+    if (generation == 0) {
+        generation = 1;
+    }
+    active_.insert_or_assign(
+        key, active_entry{.serial = serial, .generation = generation});
+    if (!in_flight_.contains(key)) {
+        in_flight_[key] =
+            std::make_shared<std::atomic<std::uint64_t>>(std::uint64_t{0});
+    }
+    quiescing_.erase(key);
+    staged_.erase(key);
+    dirty_.erase(key);
+    return serial;
+}
+
 auto service_registry::select_active(std::string_view service,
                                      std::string_view provider_id,
                                      std::string_view version,

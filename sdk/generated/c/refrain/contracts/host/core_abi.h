@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: e69c7fe145566682
+// Schema hash: cd2635272bb7a7b7
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_HOST_CORE_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_HOST_CORE_ABI_H
@@ -147,18 +147,6 @@ typedef struct refrain_host_core_vtable {
     // activation stops or rolls back.
     // attributes: #[thread(main)] #[can_fail]
     refrain_status (*register_provider)(void *self, refrain_str service, refrain_str instance, const refrain_host_core_provider_ref *ref);
-    // Register one reversible host effect owned by the current submod
-    // activation. Only legal while a native submod `apply` is running. The
-    // host invokes `cleanup(context)` when the effect is released early or
-    // when the activation stops, in last-in-first-out order; a failed
-    // cleanup is recorded and quarantines the activation.
-    // attributes: #[thread(main)] #[can_fail]
-    refrain_status (*register_effect)(void *self, refrain_host_core_effect_cleanup cleanup, void * context, refrain_host_core_handle_registration *out_value);
-    // Release one effect registered by the current submod before its
-    // activation stops. An unknown or already released handle reports
-    // `stale`.
-    // attributes: #[thread(main)] #[can_fail]
-    refrain_status (*release_effect)(void *self, refrain_host_core_handle_registration handle);
     // Allocate a host-owned block. The caller releases it with `free`.
     // attributes: #[thread(any)] #[can_fail]
     refrain_status (*alloc)(void *self, uint64_t size, uint64_t alignment, refrain_mut_bytes *out_value);
@@ -191,6 +179,20 @@ typedef struct refrain_host_core_vtable {
     // passes the same `service` and `instance` it queried with.
     // attributes: #[thread(any)] #[can_fail]
     refrain_status (*validate_handle)(void *self, refrain_str service, refrain_str instance, uint64_t generation);
+    // Register one reversible host effect owned by the current submod
+    // activation. Only legal while a native submod `apply` is running. The
+    // host invokes `cleanup(context)` when the effect is released early or
+    // when the activation stops, in last-in-first-out order; a failed
+    // cleanup is recorded and quarantines the activation.
+    // attributes: #[thread(main)] #[can_fail]
+    refrain_status (*register_effect)(void *self, refrain_host_core_effect_cleanup cleanup, void * context, refrain_host_core_handle_registration *out_value);
+    // Release one effect registered by the current submod before its
+    // activation stops. A handle owned by another mod or submod, or released
+    // off the owning thread, reports `permission_denied` and stays live for
+    // retry; an unknown or already released handle reports `stale`. A failed
+    // cleanup is recorded and quarantines the activation.
+    // attributes: #[thread(main)] #[can_fail]
+    refrain_status (*release_effect)(void *self, refrain_host_core_handle_registration handle);
 } refrain_host_core_vtable; // service refrain:host.core
 
 #define REFRAIN_HOST_CORE_VTABLE_SIZE ((uint32_t)sizeof(refrain_host_core_vtable))
