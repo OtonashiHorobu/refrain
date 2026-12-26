@@ -1164,8 +1164,7 @@ void print_startup_banner([[maybe_unused]] CLI::App &app,
           refrain::platform::stdout_is_terminal()))) {
         const auto rendered{refrain::core::banner::render(
             {.terminal_width = refrain::platform::stdout_terminal_width(),
-             .utf8 = refrain::platform::stdout_supports_utf8(),
-             .version = refrain::version::string()})};
+             .utf8 = refrain::platform::stdout_supports_utf8()})};
         if (!rendered.empty()) {
             fmt::print(stdout, "{}", rendered);
             std::fflush(stdout);

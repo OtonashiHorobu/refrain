@@ -1251,12 +1251,13 @@ NO_COLOR=1 ./refrain-server ...                           # plain auto output
 
 ### Startup banner
 
-An accepted start prints a plain monochrome banner to stdout before the startup
-summary: a half-block katakana `リフレイン` wordmark, a wide-tracked `REFRAIN`
-line and the same version string as `--version`. It contains no ANSI colour or
-escape sequences and no decorative frame. A terminal without UTF-8 gets a
-plain ASCII wordmark, and a terminal narrower than the banner gets a compact
-one-line form instead of wrapping.
+An accepted start prints a plain monochrome, left-aligned banner to stdout
+before the startup summary: a half-block katakana `リフレイン` wordmark and a
+wide-tracked `REFRAIN` line. The startup log already emits the complete version
+string, so the banner does not repeat it. The banner contains no ANSI colour or
+escape sequences and no decorative frame. A terminal without UTF-8 gets a plain
+ASCII wordmark, and a terminal narrower than the banner gets a compact one-line
+`REFRAIN` form instead of wrapping.
 
 The banner goes straight to stdout and never enters the logger, the
 `logs/refrain.log` file or `refrain-tools`. `banner = "auto"` prints it only
