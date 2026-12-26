@@ -234,6 +234,37 @@ struct storage_provider {
                          REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED);
     }
 
+    static auto write_chunk_level(void *self,
+                                  refrain_core_handle_storage_world handle,
+                                  const refrain_services_storage_chunk_key *key,
+                                  refrain_bytes payload,
+                                  std::int32_t zstd_level) -> refrain_status {
+        auto *provider{static_cast<storage_provider *>(self)};
+        if (provider == nullptr || key == nullptr) {
+            return REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_IO_ERROR;
+        }
+        auto *world{provider->find(handle)};
+        if (world == nullptr) {
+            return REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_NOT_FOUND;
+        }
+        const auto bytes{abi::to_span(payload)};
+        auto chunk{refrain::world::decode_chunk(std::span<const std::byte>{
+            reinterpret_cast<const std::byte *>(bytes.data()), bytes.size()})};
+        if (!chunk) {
+            return abi::to_status(
+                chunk.error(), storage_statuses,
+                REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED);
+        }
+        auto written{world->store.write_chunk(
+            refrain::world::chunk_pos{key->pos.x, key->pos.z}, *chunk,
+            static_cast<int>(zstd_level))};
+        return written
+                   ? REFRAIN_STATUS_OK
+                   : abi::to_status(
+                         written.error(), storage_statuses,
+                         REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED);
+    }
+
     static auto sync(void *self, refrain_core_handle_storage_world handle)
         -> refrain_status {
         auto *provider{static_cast<storage_provider *>(self)};
@@ -269,6 +300,7 @@ auto storage_vtable() -> const refrain_services_storage_vtable & {
         .close_world = &storage_provider::close_world,
         .read_chunk = &storage_provider::read_chunk,
         .write_chunk = &storage_provider::write_chunk,
+        .write_chunk_level = &storage_provider::write_chunk_level,
         .sync = &storage_provider::sync,
         .is_open = &storage_provider::is_open,
     };

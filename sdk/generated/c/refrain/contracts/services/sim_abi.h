@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 6f1a9b12ce0f549f
+// Schema hash: c9007283dd739257
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_SIM_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_SIM_ABI_H
@@ -23,6 +23,8 @@ extern "C" {
 typedef struct refrain_services_sim_sim_config refrain_services_sim_sim_config;
 typedef struct refrain_services_sim_player_info refrain_services_sim_player_info;
 typedef struct refrain_services_sim_player_registration refrain_services_sim_player_registration;
+typedef struct refrain_services_sim_inventory_enchantment refrain_services_sim_inventory_enchantment;
+typedef struct refrain_services_sim_inventory_item refrain_services_sim_inventory_item;
 
 typedef uint32_t refrain_services_sim_sim_error; // enum 'sim_error'
 #define REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE ((refrain_services_sim_sim_error)(1))
@@ -33,6 +35,12 @@ typedef uint32_t refrain_services_sim_sim_error; // enum 'sim_error'
 #define REFRAIN_SERVICES_SIM_SIM_ERROR_OUT_OF_BOUNDS ((refrain_services_sim_sim_error)(6))
 #define REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT ((refrain_services_sim_sim_error)(7))
 #define REFRAIN_SERVICES_SIM_SIM_ERROR_STORAGE_UNAVAILABLE ((refrain_services_sim_sim_error)(8))
+
+// Outcome of one use of an inventory stack.
+typedef uint8_t refrain_services_sim_damage_result; // enum 'damage_result'
+#define REFRAIN_SERVICES_SIM_DAMAGE_RESULT_UNCHANGED ((refrain_services_sim_damage_result)(0))
+#define REFRAIN_SERVICES_SIM_DAMAGE_RESULT_DAMAGED ((refrain_services_sim_damage_result)(1))
+#define REFRAIN_SERVICES_SIM_DAMAGE_RESULT_BROKEN ((refrain_services_sim_damage_result)(2))
 
 typedef uint64_t refrain_services_sim_handle_sim_world;
 #define REFRAIN_SERVICES_SIM_HANDLE_SIM_WORLD_INVALID ((refrain_services_sim_handle_sim_world)(REFRAIN_HANDLE_INVALID))
@@ -88,6 +96,11 @@ typedef struct refrain_services_sim_entity_removed {
 #define REFRAIN_SERVICES_SIM_EVENT_ENTITY_REMOVED_TYPE ((uint64_t)0xa8d216d1efdcebd0ULL)
 #define REFRAIN_SERVICES_SIM_EVENT_ENTITY_REMOVED_DISPATCH REFRAIN_EVENT_DISPATCH_EMIT
 #define REFRAIN_SERVICES_SIM_EVENT_ENTITY_REMOVED_DISPATCH_NAME "emit"
+
+typedef struct refrain_services_sim_slice_inventory_enchantment {
+    const refrain_services_sim_inventory_enchantment *data;
+    uint64_t len;
+} refrain_services_sim_slice_inventory_enchantment; // slice<inventory_enchantment>
 
 struct refrain_services_sim_sim_config {
     uint32_t struct_size;
@@ -165,9 +178,32 @@ struct refrain_services_sim_player_registration {
 }; // refrain_services_sim_player_registration size = 96
 #define REFRAIN_SERVICES_SIM_PLAYER_REGISTRATION_SIZE ((uint32_t)sizeof(refrain_services_sim_player_registration))
 
+// One enchantment entry in an inventory stack projection.
+struct refrain_services_sim_inventory_enchantment {
+    uint32_t struct_size;
+    uint8_t reserved_0[4];
+    refrain_str name;
+    uint32_t level;
+    uint8_t reserved_1[4];
+}; // refrain_services_sim_inventory_enchantment size = 32
+#define REFRAIN_SERVICES_SIM_INVENTORY_ENCHANTMENT_SIZE ((uint32_t)sizeof(refrain_services_sim_inventory_enchantment))
+
+// Projection of one inventory stack. The item, custom name and enchantment
+// strings are borrowed for the duration of the call.
+struct refrain_services_sim_inventory_item {
+    uint32_t struct_size;
+    uint8_t reserved_0[4];
+    refrain_str item;
+    uint32_t count;
+    uint32_t damage;
+    refrain_str custom_name;
+    refrain_services_sim_slice_inventory_enchantment enchantments;
+}; // refrain_services_sim_inventory_item size = 64
+#define REFRAIN_SERVICES_SIM_INVENTORY_ITEM_SIZE ((uint32_t)sizeof(refrain_services_sim_inventory_item))
+
 #define REFRAIN_SERVICES_SIM_SERVICE_ID "refrain:sim"
 #define REFRAIN_SERVICES_SIM_ABI_MAJOR 1u
-#define REFRAIN_SERVICES_SIM_ABI_MINOR 1u
+#define REFRAIN_SERVICES_SIM_ABI_MINOR 2u
 #define REFRAIN_SERVICES_SIM_ABI_PATCH 0u
 #define REFRAIN_SERVICES_SIM_SIDE REFRAIN_SIDE_SERVER
 #define REFRAIN_SERVICES_SIM_THREAD REFRAIN_THREAD_SIM
@@ -261,6 +297,54 @@ typedef struct refrain_services_sim_vtable {
     // Make the player jump when it stands on the ground.
     // attributes: #[thread(sim)] #[can_fail]
     refrain_status (*jump)(void *self, refrain_services_sim_handle_sim_world world, uint64_t connection);
+    // Reseed the provider's deterministic RNG stream.
+    // attributes: #[thread(sim)]
+    void (*seed)(void *self, refrain_services_sim_handle_sim_world world, uint64_t value);
+    // Set the spawn point the provider respawns players at.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*set_spawn_point)(void *self, refrain_services_sim_handle_sim_world world, double x, double y, double z, float yaw, float pitch);
+    // Set the difficulty level (0 peaceful .. 3 hard).
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*set_difficulty)(void *self, refrain_services_sim_handle_sim_world world, uint32_t value);
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*set_hardcore)(void *self, refrain_services_sim_handle_sim_world world, uint8_t value);
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*set_player_on_ground)(void *self, refrain_services_sim_handle_sim_world world, uint64_t connection, uint8_t value);
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*set_player_health)(void *self, refrain_services_sim_handle_sim_world world, uint64_t connection, float health);
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*set_player_game_mode)(void *self, refrain_services_sim_handle_sim_world world, uint64_t connection, uint32_t mode);
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*set_player_input)(void *self, refrain_services_sim_handle_sim_world world, uint64_t connection, uint8_t flags);
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*set_player_flying)(void *self, refrain_services_sim_handle_sim_world world, uint64_t connection, uint8_t value);
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*set_player_selected_slot)(void *self, refrain_services_sim_handle_sim_world world, uint64_t connection, uint8_t slot);
+    // Apply one damage hit and report whether it changed health.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*damage_player)(void *self, refrain_services_sim_handle_sim_world world, uint64_t connection, uint32_t source, float amount, uint64_t attacker, uint8_t *out_value);
+    // Respawn one dead player at the given position.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*respawn_player)(void *self, refrain_services_sim_handle_sim_world world, uint64_t connection, double x, double y, double z, float yaw, float pitch);
+    // Number of inventory slots the player record holds.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*player_inventory_count)(void *self, refrain_services_sim_handle_sim_world world, uint64_t connection, uint32_t *out_value);
+    // One inventory stack by slot index.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*player_inventory_at)(void *self, refrain_services_sim_handle_sim_world world, uint64_t connection, uint32_t index, refrain_services_sim_inventory_item *entry);
+    // Replace one inventory stack by slot index.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*set_player_inventory_at)(void *self, refrain_services_sim_handle_sim_world world, uint64_t connection, uint32_t index, const refrain_services_sim_inventory_item *entry);
+    // Add items to the player's inventory.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*add_item)(void *self, refrain_services_sim_handle_sim_world world, uint64_t connection, refrain_str item, uint32_t count);
+    // Remove plain items from the player's inventory; returns false when the
+    // inventory cannot supply the whole count.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*remove_item)(void *self, refrain_services_sim_handle_sim_world world, uint64_t connection, refrain_str item, uint32_t count, uint8_t *out_value);
+    // Apply one use to the stack in `index` and report the damage outcome.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*damage_item)(void *self, refrain_services_sim_handle_sim_world world, uint64_t connection, uint32_t index, uint32_t amount, refrain_services_sim_damage_result *out_value);
 } refrain_services_sim_vtable; // service refrain:sim
 
 #define REFRAIN_SERVICES_SIM_VTABLE_SIZE ((uint32_t)sizeof(refrain_services_sim_vtable))

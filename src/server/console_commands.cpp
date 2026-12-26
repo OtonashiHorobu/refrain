@@ -342,13 +342,6 @@ void execute_console_permissions_command(
     return std::nullopt;
 }
 
-/// The in-process table, or null when the active provider keeps it. Commands
-/// that touch the inventory need the table and name the gap otherwise.
-[[nodiscard]] auto player_table_of(world_port &world)
-    -> refrain::sim::player_table * {
-    return world.players();
-}
-
 } // namespace
 
 void tick_metrics::record(std::uint64_t work_ns) {
@@ -640,22 +633,17 @@ void console_commands::execute(std::string_view line,
             log_server.warn("no player is connected");
             return;
         }
-        auto *players{player_table_of(world)};
-        if (players == nullptr) {
-            log_server.warn("the active world provider exposes no player "
-                            "inventory");
+        auto inventory{world.player_inventory(selected->connection)};
+        if (!inventory) {
+            log_server.warn("failed to read the inventory of {}: {}",
+                            selected->name, inventory.error().message);
             return;
         }
-        const auto *player{players->find(selected->id)};
-        if (player == nullptr) {
-            log_server.warn("no player is connected");
-            return;
-        }
-        if (player->inventory.empty()) {
-            log_server.info("the inventory of {} is empty", player->name);
+        if (inventory->empty()) {
+            log_server.info("the inventory of {} is empty", selected->name);
         } else {
-            for (const auto &stack : player->inventory) {
-                log_server.info("{} holds {} x{}", player->name, stack.item,
+            for (const auto &stack : *inventory) {
+                log_server.info("{} holds {} x{}", selected->name, stack.item,
                                 stack.count);
             }
         }
@@ -752,40 +740,41 @@ void console_commands::execute(std::string_view line,
                             "spectator");
             return;
         }
-        auto *record{selected_record(named ? tokens[2] : "")};
-        if (record == nullptr) {
+        const auto selected{select_player(world, named ? tokens[2] : "")};
+        if (!selected) {
             log_server.warn("no player is connected");
             return;
         }
-        auto *sim_level{world.sim_world()};
-        if (sim_level == nullptr) {
-            log_server.warn("the active world provider keeps no in-process "
-                            "player state");
+        auto changed{world.set_player_game_mode(selected->connection, mode)};
+        if (!changed) {
+            log_server.warn("failed to change the game mode of {}: {}",
+                            selected->name, changed.error().message);
             return;
         }
-        refrain::sim::set_player_game_mode(*sim_level, *record, mode);
         if (dependencies_.listener != nullptr &&
-            record->connection != refrain::sim::synthetic_connection) {
+            selected->connection != refrain::sim::synthetic_connection) {
             dependencies_.listener->set_player_game_mode(
-                record->connection, static_cast<refrain::net::game_mode>(mode));
+                selected->connection,
+                static_cast<refrain::net::game_mode>(mode));
         }
-        log_server.info("{} now plays in game mode {}", record->name,
+        log_server.info("{} now plays in game mode {}", selected->name,
                         names[mode]);
         return;
     }
     if ((tokens.size() == 1 || tokens.size() == 2) && tokens[0] == "heal") {
-        auto *record{selected_record(tokens.size() == 2 ? tokens[1] : "")};
-        auto *sim_level{world.sim_world()};
-        if (record == nullptr || sim_level == nullptr) {
+        const auto selected{
+            select_player(world, tokens.size() == 2 ? tokens[1] : "")};
+        if (!selected) {
             log_server.warn("no player is connected");
             return;
         }
-        if (record->dead) {
-            log_server.warn("{} is dead; respawn before healing", record->name);
+        auto healed{world.set_player_health(selected->connection, 20.0F)};
+        if (!healed) {
+            log_server.warn("failed to heal {}: {}", selected->name,
+                            healed.error().message);
             return;
         }
-        record->health = 20.0F;
-        log_server.info("{} is at full health", record->name);
+        log_server.info("{} is at full health", selected->name);
         return;
     }
     if ((tokens.size() == 2 || tokens.size() == 3) && tokens[0] == "food") {
@@ -814,17 +803,19 @@ void console_commands::execute(std::string_view line,
             log_server.warn("damage expects a positive amount");
             return;
         }
-        auto *record{selected_record(named ? tokens[1] : "")};
-        auto *sim_level{world.sim_world()};
-        if (record == nullptr || sim_level == nullptr) {
+        const auto selected{select_player(world, named ? tokens[1] : "")};
+        if (!selected) {
             log_server.warn("no player is connected");
             return;
         }
-        static_cast<void>(sim_level->damage_player(
-            *record, refrain::sim::damage_source::generic,
-            static_cast<float>(amount)));
-        log_server.info("{} took {} damage and is at {} health", record->name,
-                        amount, record->health);
+        auto damaged{world.damage_player(selected->connection, 0,
+                                         static_cast<float>(amount), 0)};
+        if (!damaged) {
+            log_server.warn("failed to damage {}: {}", selected->name,
+                            damaged.error().message);
+            return;
+        }
+        log_server.info("{} took {} damage", selected->name, amount);
         return;
     }
     if ((tokens.size() == 2 || tokens.size() == 3) && tokens[0] == "xp") {
@@ -858,24 +849,13 @@ void console_commands::execute(std::string_view line,
             return;
         }
         const auto item{tokens[named ? 2 : 1]};
-        auto *players{player_table_of(world)};
-        if (players == nullptr) {
-            log_server.warn("the active world provider exposes no player "
-                            "inventory");
-            return;
-        }
-        auto *player{players->find(selected->id)};
-        if (player == nullptr) {
-            log_server.warn("no player is connected");
-            return;
-        }
-        auto added{world.add_item(*player, item, count)};
+        auto added{world.add_item(selected->connection, item, count)};
         if (!added) {
-            log_server.warn("failed to give {} to {}: {}", item, player->name,
+            log_server.warn("failed to give {} to {}: {}", item, selected->name,
                             added.error().message);
             return;
         }
-        log_server.info("{} received {} x{}", player->name, item, count);
+        log_server.info("{} received {} x{}", selected->name, item, count);
         return;
     }
     if (tokens.size() == 5 && tokens[0] == "spawn") {
@@ -995,7 +975,13 @@ void console_commands::execute(std::string_view line,
                 gained = std::string{world.block_key(existing)};
             }
         } else if (tokens[0] == "place") {
-            value = world.intern_block(std::string{tokens[4]});
+            auto interned{world.intern_block(std::string{tokens[4]})};
+            if (!interned) {
+                log_server.warn("failed to resolve {}: {}", tokens[4],
+                                interned.error().message);
+                return;
+            }
+            value = *interned;
         }
         auto applied{world.set_block(
             refrain::sim::block_pos{x, static_cast<std::int16_t>(y), z},
@@ -1006,17 +992,11 @@ void console_commands::execute(std::string_view line,
                             applied.error().message);
             return;
         }
-        // The block change is the contract-served part; the inventory side
-        // effects below need the in-process table.
-        // TODO: item operations are a separate contract surface, so a
-        // provider-backed composition cannot apply the console's inventory
-        // effects of a dig or a place yet.
-        auto *players{player_table_of(world)};
-        auto *player{players != nullptr ? players->first() : nullptr};
-        if (gained && player != nullptr) {
-            (void)world.add_item(*player, *gained, 1);
+        const auto player{select_player(world, "")};
+        if (gained && player) {
+            (void)world.add_item(player->connection, *gained, 1);
         }
-        if (tokens[0] == "dig" && player != nullptr) {
+        if (tokens[0] == "dig" && player) {
             // Mining is the console player's use of its tool. There is no
             // selected hotbar slot yet, so the first damageable stack stands
             // in for the main hand.
@@ -1026,20 +1006,26 @@ void console_commands::execute(std::string_view line,
             // block-break path, which does not pass the acting connection.
             const auto *items{world.items()};
             if (items != nullptr) {
-                for (std::size_t index{0}; index < player->inventory.size();
-                     ++index) {
-                    if (refrain::sim::stack_max_damage(player->inventory[index],
-                                                       *items) != 0) {
-                        (void)world.damage_item(*player, index);
-                        break;
+                auto inventory{world.player_inventory(player->connection)};
+                if (!inventory) {
+                    log_server.warn("failed to read the inventory of {}: {}",
+                                    player->name, inventory.error().message);
+                } else {
+                    for (std::size_t index{0}; index < inventory->size();
+                         ++index) {
+                        if (refrain::sim::stack_max_damage((*inventory)[index],
+                                                           *items) != 0) {
+                            (void)world.damage_item(player->connection, index);
+                            break;
+                        }
                     }
                 }
             }
         }
-        if (tokens[0] == "place" && player != nullptr) {
+        if (tokens[0] == "place" && player) {
             // The server remains creative-permissive: consume when available,
             // but do not reject a scripted placement without a prior `give`.
-            (void)world.remove_item(*player, tokens[4], 1);
+            (void)world.remove_item(player->connection, tokens[4], 1);
         }
         log_server.info("set block at {},{},{} to {}", x, y, z,
                         tokens[0] == "place" ? tokens[4] : "air");

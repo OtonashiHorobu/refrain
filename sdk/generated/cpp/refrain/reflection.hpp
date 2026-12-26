@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 6f1a9b12ce0f549f
+// Schema hash: c9007283dd739257
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_REFLECTION_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_REFLECTION_HPP
@@ -3172,6 +3172,25 @@ template <> struct custom_traits<::refrain::services::sim::player_registration> 
         refrain::reflect::custom_field{"inventory_slots", &::refrain::services::sim::player_registration::inventory_slots});
 };
 
+/// Generated RIDL struct 'refrain::services::sim::inventory_enchantment'.
+template <> struct custom_traits<::refrain::services::sim::inventory_enchantment> {
+    static constexpr std::string_view type_name = "refrain::services::sim::inventory_enchantment";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"name", &::refrain::services::sim::inventory_enchantment::name},
+        refrain::reflect::custom_field{"level", &::refrain::services::sim::inventory_enchantment::level});
+};
+
+/// Generated RIDL struct 'refrain::services::sim::inventory_item'.
+template <> struct custom_traits<::refrain::services::sim::inventory_item> {
+    static constexpr std::string_view type_name = "refrain::services::sim::inventory_item";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"item", &::refrain::services::sim::inventory_item::item},
+        refrain::reflect::custom_field{"count", &::refrain::services::sim::inventory_item::count},
+        refrain::reflect::custom_field{"damage", &::refrain::services::sim::inventory_item::damage},
+        refrain::reflect::custom_field{"custom_name", &::refrain::services::sim::inventory_item::custom_name},
+        refrain::reflect::custom_field{"enchantments", &::refrain::services::sim::inventory_item::enchantments});
+};
+
 /// Generated RIDL struct 'refrain::services::storage::world_open_config'.
 template <> struct custom_traits<::refrain::services::storage::world_open_config> {
     static constexpr std::string_view type_name = "refrain::services::storage::world_open_config";
@@ -3280,6 +3299,118 @@ template <> struct custom_traits<::refrain::services::world::zstd_policy> {
         refrain::reflect::custom_field{"far_level", &::refrain::services::world::zstd_policy::far_level},
         refrain::reflect::custom_field{"near_radius", &::refrain::services::world::zstd_policy::near_radius},
         refrain::reflect::custom_field{"mid_radius", &::refrain::services::world::zstd_policy::mid_radius});
+};
+
+/// Generated RIDL struct 'refrain::services::world::spawn_check'.
+template <> struct custom_traits<::refrain::services::world::spawn_check> {
+    static constexpr std::string_view type_name = "refrain::services::world::spawn_check";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"stored", &::refrain::services::world::spawn_check::stored},
+        refrain::reflect::custom_field{"free", &::refrain::services::world::spawn_check::free});
+};
+
+/// Generated RIDL struct 'refrain::services::world::surface_spawn'.
+template <> struct custom_traits<::refrain::services::world::surface_spawn> {
+    static constexpr std::string_view type_name = "refrain::services::world::surface_spawn";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"found", &::refrain::services::world::surface_spawn::found},
+        refrain::reflect::custom_field{"x", &::refrain::services::world::surface_spawn::x},
+        refrain::reflect::custom_field{"y", &::refrain::services::world::surface_spawn::y},
+        refrain::reflect::custom_field{"z", &::refrain::services::world::surface_spawn::z});
+};
+
+/// Generated RIDL struct 'refrain::services::world::resident_column'.
+template <> struct custom_traits<::refrain::services::world::resident_column> {
+    static constexpr std::string_view type_name = "refrain::services::world::resident_column";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"pos", &::refrain::services::world::resident_column::pos},
+        refrain::reflect::custom_field{"dirty", &::refrain::services::world::resident_column::dirty});
+};
+
+/// Generated RIDL struct 'refrain::services::world::chunk_payload'.
+template <> struct custom_traits<::refrain::services::world::chunk_payload> {
+    static constexpr std::string_view type_name = "refrain::services::world::chunk_payload";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"pos", &::refrain::services::world::chunk_payload::pos},
+        refrain::reflect::custom_field{"revision", &::refrain::services::world::chunk_payload::revision},
+        refrain::reflect::custom_field{"dirty", &::refrain::services::world::chunk_payload::dirty},
+        refrain::reflect::custom_field{"payload", &::refrain::services::world::chunk_payload::payload});
+};
+
+/// Generated RIDL struct 'refrain::services::world::snapshot_payload'.
+template <> struct custom_traits<::refrain::services::world::snapshot_payload> {
+    static constexpr std::string_view type_name = "refrain::services::world::snapshot_payload";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"pos", &::refrain::services::world::snapshot_payload::pos},
+        refrain::reflect::custom_field{"revision", &::refrain::services::world::snapshot_payload::revision},
+        refrain::reflect::custom_field{"zstd_level", &::refrain::services::world::snapshot_payload::zstd_level},
+        refrain::reflect::custom_field{"payload", &::refrain::services::world::snapshot_payload::payload});
+};
+
+/// Generated RIDL struct 'refrain::services::world::snapshot_batch'.
+template <> struct custom_traits<::refrain::services::world::snapshot_batch> {
+    static constexpr std::string_view type_name = "refrain::services::world::snapshot_batch";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"entries", &::refrain::services::world::snapshot_batch::entries});
+};
+
+/// Generated RIDL struct 'refrain::services::world::snapshot_ack'.
+template <> struct custom_traits<::refrain::services::world::snapshot_ack> {
+    static constexpr std::string_view type_name = "refrain::services::world::snapshot_ack";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"pos", &::refrain::services::world::snapshot_ack::pos},
+        refrain::reflect::custom_field{"revision", &::refrain::services::world::snapshot_ack::revision});
+};
+
+/// Generated RIDL struct 'refrain::services::world::gameplay_settings'.
+template <> struct custom_traits<::refrain::services::world::gameplay_settings> {
+    static constexpr std::string_view type_name = "refrain::services::world::gameplay_settings";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"game_mode", &::refrain::services::world::gameplay_settings::game_mode},
+        refrain::reflect::custom_field{"hardcore", &::refrain::services::world::gameplay_settings::hardcore},
+        refrain::reflect::custom_field{"difficulty", &::refrain::services::world::gameplay_settings::difficulty},
+        refrain::reflect::custom_field{"difficulty_locked", &::refrain::services::world::gameplay_settings::difficulty_locked});
+};
+
+/// Generated RIDL struct 'refrain::services::world::item_rule'.
+template <> struct custom_traits<::refrain::services::world::item_rule> {
+    static constexpr std::string_view type_name = "refrain::services::world::item_rule";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"name", &::refrain::services::world::item_rule::name},
+        refrain::reflect::custom_field{"max_stack_size", &::refrain::services::world::item_rule::max_stack_size},
+        refrain::reflect::custom_field{"max_damage", &::refrain::services::world::item_rule::max_damage});
+};
+
+/// Generated RIDL struct 'refrain::services::world::object_store_stats'.
+template <> struct custom_traits<::refrain::services::world::object_store_stats> {
+    static constexpr std::string_view type_name = "refrain::services::world::object_store_stats";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"objects", &::refrain::services::world::object_store_stats::objects},
+        refrain::reflect::custom_field{"segments", &::refrain::services::world::object_store_stats::segments},
+        refrain::reflect::custom_field{"live_bytes", &::refrain::services::world::object_store_stats::live_bytes},
+        refrain::reflect::custom_field{"garbage_bytes", &::refrain::services::world::object_store_stats::garbage_bytes});
+};
+
+/// Generated RIDL struct 'refrain::services::world::world_compact'.
+template <> struct custom_traits<::refrain::services::world::world_compact> {
+    static constexpr std::string_view type_name = "refrain::services::world::world_compact";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"objects", &::refrain::services::world::world_compact::objects},
+        refrain::reflect::custom_field{"blobs", &::refrain::services::world::world_compact::blobs},
+        refrain::reflect::custom_field{"repaired", &::refrain::services::world::world_compact::repaired});
+};
+
+/// Generated RIDL struct 'refrain::services::world::palette_maintenance_report'.
+template <> struct custom_traits<::refrain::services::world::palette_maintenance_report> {
+    static constexpr std::string_view type_name = "refrain::services::world::palette_maintenance_report";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"entries_before", &::refrain::services::world::palette_maintenance_report::entries_before},
+        refrain::reflect::custom_field{"entries_after", &::refrain::services::world::palette_maintenance_report::entries_after},
+        refrain::reflect::custom_field{"chunks", &::refrain::services::world::palette_maintenance_report::chunks},
+        refrain::reflect::custom_field{"regions", &::refrain::services::world::palette_maintenance_report::regions},
+        refrain::reflect::custom_field{"bytes_before", &::refrain::services::world::palette_maintenance_report::bytes_before},
+        refrain::reflect::custom_field{"bytes_after", &::refrain::services::world::palette_maintenance_report::bytes_after},
+        refrain::reflect::custom_field{"recovered", &::refrain::services::world::palette_maintenance_report::recovered});
 };
 
 /// Generated RIDL struct 'refrain::services::world_migration::world_migration_capabilities'.

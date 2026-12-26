@@ -9,13 +9,16 @@
 #include <refrain/mod/gamepack.hpp>
 #include <refrain/mod/host.hpp>
 #include <refrain/sim/world.hpp>
+#include <refrain/world/create.hpp>
 #include <refrain/world/model.hpp>
 #include <refrain/world/store.hpp>
 
 #include <boost/ut.hpp>
 
+#include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <span>
@@ -47,7 +50,11 @@ namespace world = refrain::world;
 
 [[nodiscard]] auto make_store(const std::filesystem::path &path)
     -> refrain::result<world::world_store> {
-    auto store{world::world_store::create(path.string())};
+    if (auto created{world::create_world(path.string(), 0, "world")};
+        !created) {
+        return std::unexpected{std::move(created.error())};
+    }
+    auto store{world::world_store::open(path.string())};
     if (!store) {
         return std::unexpected{std::move(store.error())};
     }
@@ -215,6 +222,165 @@ namespace world = refrain::world;
         }
         expect(provider.block_at(block) == 0U);
         expect(provider.world_tick() == 0);
+
+        expect(provider.loaded_chunks() == 1U);
+        expect(provider.column_loaded(pos));
+        expect(provider.chunk_stored(pos));
+        refrain::core::chunk_pos other{};
+        refrain::contracts::init_struct(other);
+        other.x = 4;
+        other.z = 4;
+        expect(!provider.column_loaded(other));
+        expect(!provider.chunk_stored(other));
+
+        expect(provider.add_ticket(pos, world_service::ticket_kind::player)
+                   .has_value());
+        expect(provider.ticket_count(pos) == 1U);
+        expect(provider.remove_ticket(pos).has_value());
+        expect(!provider.remove_ticket(pos).has_value());
+        expect(provider.hold_ticket(other, world_service::ticket_kind::spawn)
+                   .has_value());
+        expect(provider.ticket_count(other) == 1U);
+        expect(provider.resident_count() == 1U);
+        refrain::core::chunk_pos resident{};
+        expect(provider.resident_at(0, resident).has_value());
+        expect(resident.x == pos.x && resident.z == pos.z);
+        expect(!provider.resident_at(1, resident).has_value());
+        expect(provider.unticketed_count() == 1U);
+        world_service::resident_column unticketed{
+            world_service::make_resident_column()};
+        expect(provider.unticketed_at(0, unticketed).has_value());
+        expect(unticketed.pos.x == pos.x && unticketed.pos.z == pos.z);
+        expect(unticketed.dirty != 0);
+        expect(provider.remove_ticket(other).has_value());
+
+        // Snapshot lifecycle: the dirty edited column crosses the contract
+        // with a payload and the ack clears its dirty flag for that revision.
+        auto pending{provider.snapshot_pending()};
+        expect(pending.has_value());
+        if (pending) {
+            expect(pending->entries.len == 1U);
+            if (pending->entries.len == 1U) {
+                const auto &entry{pending->entries.data[0]};
+                expect(entry.pos.x == pos.x && entry.pos.z == pos.z);
+                expect(entry.payload.len > 0U);
+                auto ack{world_service::make_snapshot_ack()};
+                ack.pos = entry.pos;
+                ack.revision = entry.revision;
+                const std::array<world_service::snapshot_ack, 1> acks{ack};
+                provider.mark_clean(acks);
+            }
+        }
+        const auto clean{provider.snapshot_pending()};
+        expect(clean.has_value());
+        if (clean) {
+            expect(clean->entries.len == 0U);
+        }
+
+        // Payload encode/decode: one loaded column's payload can be adopted
+        // at another position and the duplicate adoption is refused.
+        auto payload{provider.chunk_payload(pos)};
+        expect(payload.has_value());
+        if (payload) {
+            expect(payload->payload.len > 0U);
+            refrain::core::chunk_pos one{};
+            refrain::contracts::init_struct(one);
+            one.x = 1;
+            one.z = 0;
+            const auto bytes{refrain::contracts::as_bytes(payload->payload)};
+            expect(provider
+                       .chunk_insert(one,
+                                     std::span<const std::uint8_t>{
+                                         reinterpret_cast<const std::uint8_t *>(
+                                             bytes.data()),
+                                         bytes.size()})
+                       .has_value());
+            expect(provider.is_chunk_loaded(one));
+            expect(provider.loaded_chunks() == 2U);
+            const auto duplicate{provider.chunk_insert(
+                one, std::span<const std::uint8_t>{
+                         reinterpret_cast<const std::uint8_t *>(bytes.data()),
+                         bytes.size()})};
+            expect(!duplicate.has_value());
+            if (!duplicate) {
+                expect(duplicate.error() ==
+                       world_service::world_error::already_exists);
+            }
+            std::array<refrain::core::chunk_pos, 2> unload_positions{pos, one};
+            expect(provider.unload_chunks(unload_positions, true).has_value());
+            expect(provider.loaded_chunks() == 0U);
+            expect(!provider.column_loaded(pos));
+        }
+
+        const auto before_states{provider.block_state_count()};
+        const auto interned{provider.intern_block("test:first_party_block")};
+        expect(interned.has_value());
+        if (interned) {
+            expect(provider.block_key(*interned) == "test:first_party_block");
+            expect(provider.block_state_count() == before_states + 1U);
+        }
+
+        auto gameplay{provider.read_gameplay()};
+        expect(gameplay.has_value());
+        if (gameplay) {
+            gameplay->game_mode = 1;
+            gameplay->hardcore = 1;
+            gameplay->difficulty = 3;
+            gameplay->difficulty_locked = 1;
+            expect(provider.write_gameplay(*gameplay).has_value());
+            const auto read_back{provider.read_gameplay()};
+            expect(read_back.has_value());
+            if (read_back) {
+                expect(read_back->game_mode == 1);
+                expect(read_back->hardcore == 1);
+                expect(read_back->difficulty == 3);
+                expect(read_back->difficulty_locked == 1);
+            }
+        }
+
+        const auto not_pending{provider.spawn_resolution_pending()};
+        expect(not_pending.has_value());
+        if (not_pending) {
+            expect(!*not_pending);
+        }
+        expect(provider.set_spawn_resolution_pending(true).has_value());
+        const auto marked{provider.spawn_resolution_pending()};
+        expect(marked.has_value());
+        if (marked) {
+            expect(*marked);
+        }
+        expect(provider.write_resolved_spawn(2, 70, 3).has_value());
+        const auto resolved{provider.spawn_resolution_pending()};
+        expect(resolved.has_value());
+        if (resolved) {
+            expect(!*resolved);
+        }
+        refrain::core::block_pos free_pos{};
+        refrain::contracts::init_struct(free_pos);
+        free_pos.y = 16;
+        const auto spawn_check{provider.stored_spawn_free(free_pos)};
+        expect(spawn_check.has_value());
+        if (spawn_check) {
+            expect(spawn_check->stored == 1);
+            expect(spawn_check->free == 1);
+        }
+        const auto surface{provider.locate_surface_spawn(pos, 0)};
+        expect(surface.has_value());
+        if (surface) {
+            expect(surface->found == 1);
+        }
+
+        expect(provider.compact_stores().has_value());
+        expect(provider.compact_regions(1024, 10).has_value());
+        auto rule{world_service::make_item_rule()};
+        rule.name = refrain::contracts::to_borrowed(
+            std::string_view{"test:provider_rule"});
+        rule.max_stack_size = 16;
+        rule.max_damage = 12;
+        const std::array<world_service::item_rule, 1> rules{rule};
+        expect(provider.set_item_table(rules).has_value());
+        provider.seed(98765);
+
         expect(provider.close_world().has_value());
         expect(!provider.is_chunk_loaded(pos));
         expect(close_level(host, store->world));

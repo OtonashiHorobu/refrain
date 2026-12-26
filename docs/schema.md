@@ -339,9 +339,14 @@ major or a mismatch is refused. There is no unchecked provider table.
 An additive method appends one slot to the vtable and bumps the service minor
 version: `refrain:world` moved from `1.0.0` to `1.1.0` when it gained the
 read-only `level()` projection, and to `1.2.0` when it gained the storage
-compression settings, while every existing slot kept its offset. `refrain:sim`
-moved from `1.0.0` to `1.1.0` when it gained the player projection and the
-connection-addressed player calls. The table records its full length in
+compression settings, while every existing slot kept its offset.
+`refrain:world` 1.4.0 appends the chunk payload, block-key registry, ticket and
+residency, snapshot lifecycle, maintenance, gameplay and spawn persistence,
+seed and item-rule calls. `refrain:sim` moved from `1.0.0` to `1.1.0` when it
+gained the player projection and the connection-addressed player calls, and to
+`1.2.0` when it gained player state, inventory, damage and respawn calls plus
+seed and simulation settings. `refrain:storage` moved to `1.1.0` when it gained
+the optional `write_chunk_level` slot. The table records its full length in
 `struct_size`, so a consumer can reject a provider built against the older
 layout with a version error before dispatching the new slot.
 
@@ -416,12 +421,12 @@ version produced.
 | `refrain:session.lifecycle` | 1.1.0 | instanced |
 | `refrain:session.status` | 1.1.0 | instanced |
 | `refrain:session.tab` | 1.1.0 | instanced |
-| `refrain:sim` | 1.1.0 | exclusive |
-| `refrain:storage` | 1.0.0 | exclusive |
+| `refrain:sim` | 1.2.0 | exclusive |
+| `refrain:storage` | 1.1.0 | exclusive |
 | `refrain:transport` | 1.1.0 | instanced |
 | `refrain:worldgen` | 1.0.0 | exclusive |
 | `refrain:world.migration` | 1.0.0 | exclusive |
-| `refrain:world` | 1.3.0 | exclusive |
+| `refrain:world` | 1.4.0 | exclusive |
 | `refrain:host.core` | 1.2.0 | sealed |
 | `refrain:host.kernel` | 1.2.0 | sealed |
 | `refrain:host.metadata` | 1.1.0 | sealed |

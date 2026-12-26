@@ -58,7 +58,7 @@ struct chunk_read_result {
     u64 record_version;
 }
 
-service storage : 1.0.0 {
+service storage : 1.1.0 {
     side = server;
     thread = io;
     provides = [ "refrain:storage" ];
@@ -87,6 +87,15 @@ service storage : 1.0.0 {
     /// the call (the provider copies before returning).
     #[thread(worker)] #[can_fail]
     fn write_chunk(storage_world world, in chunk_key key, in bytes payload)
+        -> result<void, storage_error>;
+
+    /// Optional. Write one chunk record at an explicit zstd level in [1, 19]
+    /// for adaptive snapshot writes. A provider that does not expose a level
+    /// choice leaves the slot empty, and the caller falls back to
+    /// `write_chunk`.
+    #[thread(worker)] #[can_fail]
+    fn write_chunk_level(storage_world world, in chunk_key key,
+                         in bytes payload, i32 zstd_level)
         -> result<void, storage_error>;
 
     /// Flush pending writes (group commit). Called at tick boundaries.

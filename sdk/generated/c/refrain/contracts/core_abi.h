@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 6f1a9b12ce0f549f
+// Schema hash: c9007283dd739257
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_CORE_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_CORE_ABI_H
@@ -69,6 +69,11 @@ typedef uint64_t refrain_core_handle_gen_ctx;
 
 typedef uint64_t refrain_core_handle_storage_world;
 #define REFRAIN_CORE_HANDLE_STORAGE_WORLD_INVALID ((refrain_core_handle_storage_world)(REFRAIN_HANDLE_INVALID))
+
+typedef struct refrain_core_slice_chunk_pos {
+    const refrain_core_chunk_pos *data;
+    uint64_t len;
+} refrain_core_slice_chunk_pos; // slice<chunk_pos>
 
 typedef struct refrain_core_slice_block_pos {
     const refrain_core_block_pos *data;

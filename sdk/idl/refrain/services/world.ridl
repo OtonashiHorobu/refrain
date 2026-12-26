@@ -4,9 +4,10 @@
 //
 // `refrain:world` service contract (hot path).
 // Exposes the versioned Chunk ABI from sdk/idl/refrain/core.ridl, batched
-// block mutation, the read-only level projection the runtime boots from and
-// the optional storage compression settings; per-block cross-plugin calls are
-// intentionally absent.
+// block mutation, the read-only level projection the runtime boots from, the
+// chunk payload and residency surface, the dirty-chunk snapshot lifecycle, the
+// spawn and gameplay record operations, and the optional storage compression
+// settings; per-block cross-plugin calls are intentionally absent.
 
 module refrain::services::world;
 version 1.0.0;
@@ -22,6 +23,7 @@ enum world_error : u32 {
     already_open = 5,
     open_failed = 6,
     storage_unavailable = 7,
+    already_exists = 8,
 }
 
 struct world_config {
@@ -80,7 +82,108 @@ struct zstd_policy {
     i32 mid_radius;
 }
 
-service world : 1.3.0 {
+/// Kind of residency ticket held on a chunk column.
+enum ticket_kind : u32 {
+    player = 0,
+    spawn = 1,
+    forced = 2,
+    portal = 3,
+}
+
+/// Result of checking the stored column that holds a position for a spawn
+/// body. `stored` is false when no stored column holds the position.
+struct spawn_check {
+    bool stored;
+    bool free;
+}
+
+/// Surface spawn position selected from stored columns, or `found = false`
+/// when no supported cell exists in the search square.
+struct surface_spawn {
+    bool found;
+    i32 x;
+    i32 y;
+    i32 z;
+}
+
+/// One loaded column that holds no ticket, as the residency sweep sees it.
+struct resident_column {
+    chunk_pos pos;
+    bool dirty;
+}
+
+/// One loaded column encoded for a consumer that keeps no in-process world.
+/// The payload is the canonical RWF chunk TLV with inline palette keys; the
+/// consumer resolves the palette keys to its runtime ids through `intern_block`.
+struct chunk_payload {
+    chunk_pos pos;
+    u64 revision;
+    bool dirty;
+    bytes payload;
+}
+
+/// One detached dirty column queued for the store writer. The payload is the
+/// canonical RWF chunk TLV with inline palette keys.
+struct snapshot_payload {
+    chunk_pos pos;
+    u64 revision;
+    i32 zstd_level;
+    bytes payload;
+}
+
+/// Borrowed batch of dirty columns; valid until the next snapshot call.
+struct snapshot_batch {
+    slice<snapshot_payload> entries;
+}
+
+/// Written snapshot ack: clears the dirty flag while the revision matches.
+struct snapshot_ack {
+    chunk_pos pos;
+    u64 revision;
+}
+
+/// Editable gameplay subset of the level record.
+struct gameplay_settings {
+    i32 game_mode;
+    bool hardcore;
+    i32 difficulty;
+    bool difficulty_locked;
+}
+
+/// One item rule passed by the runtime so a provider can apply the same stack
+/// limits and durability the first-party item model uses.
+struct item_rule {
+    string name;
+    u16 max_stack_size;
+    u32 max_damage;
+}
+
+/// Statistics of one aux object store after compaction.
+struct object_store_stats {
+    u64 objects;
+    u64 segments;
+    u64 live_bytes;
+    u64 garbage_bytes;
+}
+
+struct world_compact {
+    object_store_stats objects;
+    object_store_stats blobs;
+    bool repaired;
+}
+
+/// Outcome of a completed in-place palette rebuild.
+struct palette_maintenance_report {
+    u64 entries_before;
+    u64 entries_after;
+    u64 chunks;
+    u64 regions;
+    u64 bytes_before;
+    u64 bytes_after;
+    bool recovered;
+}
+
+service world : 1.4.0 {
     side = server;
     thread = sim;
     scope = per_world;
@@ -146,4 +249,154 @@ service world : 1.3.0 {
     /// the setting does not apply to it rather than that the call failed.
     #[thread(sim)] #[can_fail]
     fn set_zstd_policy(in zstd_policy policy) -> result<void, world_error>;
+
+    /// Number of chunks the provider keeps resident.
+    #[thread(sim)]
+    fn loaded_chunks() -> u64;
+
+    /// True when the column is resident in the provider's live world.
+    #[thread(sim)]
+    fn column_loaded(in chunk_pos pos) -> bool;
+
+    /// True when the store holds a saved column at `pos`.
+    #[thread(sim)]
+    fn chunk_stored(in chunk_pos pos) -> bool;
+
+    /// Add one residency ticket and load the column.
+    #[thread(sim)] #[can_fail]
+    fn add_ticket(in chunk_pos pos, in ticket_kind kind)
+        -> result<void, world_error>;
+
+    #[thread(sim)]
+    fn ticket_count(in chunk_pos pos) -> u32;
+
+    /// Record one residency ticket without requiring the column to exist.
+    #[thread(sim)] #[can_fail]
+    fn hold_ticket(in chunk_pos pos, in ticket_kind kind)
+        -> result<void, world_error>;
+
+    /// Release one residency ticket.
+    #[thread(sim)] #[can_fail]
+    fn remove_ticket(in chunk_pos pos) -> result<void, world_error>;
+
+    /// Flush every dirty column of `positions` and drop it from memory.
+    #[thread(sim)] #[can_fail]
+    fn unload_chunks(in slice<chunk_pos> positions, bool commit)
+        -> result<void, world_error>;
+
+    /// Loaded column count in ascending position order.
+    #[thread(sim)]
+    fn resident_count() -> u64;
+
+    /// Loaded column at `index` in ascending position order.
+    #[thread(sim)] #[can_fail]
+    fn resident_at(u64 index, out chunk_pos pos)
+        -> result<void, world_error>;
+
+    /// Loaded column count with no ticket, in ascending position order.
+    #[thread(sim)]
+    fn unticketed_count() -> u64;
+
+    /// Unticketed column at `index` in ascending position order.
+    #[thread(sim)] #[can_fail]
+    fn unticketed_at(u64 index, out resident_column column)
+        -> result<void, world_error>;
+
+    /// Load or adopt one column and encode its current runtime state as a
+    /// self-contained payload for a consumer without an in-process world.
+    #[thread(sim)] #[borrow] #[can_fail]
+    fn chunk_payload(in chunk_pos pos)
+        -> result<chunk_payload, world_error>;
+
+    /// Adopt a generated column encoded by the runtime. Fails with
+    /// `already_exists` when the column is already loaded.
+    #[thread(sim)] #[can_fail]
+    fn chunk_insert(in chunk_pos pos, in bytes payload)
+        -> result<void, world_error>;
+
+    /// Canonical state key for a runtime block-state id; empty when unknown.
+    #[thread(sim)]
+    fn block_key(in u32 state) -> string;
+
+    /// Intern a canonical state key and return its runtime block-state id.
+    #[thread(sim)] #[can_fail]
+    fn intern_block(in string key) -> result<u32, world_error>;
+
+    /// Number of block-state ids in the provider's registry.
+    #[thread(sim)]
+    fn block_state_count() -> u32;
+
+    /// Detached encoded snapshot of every dirty column.
+    #[thread(sim)] #[can_fail]
+    fn snapshot_pending() -> result<snapshot_batch, world_error>;
+
+    /// Clear the dirty flag of each acknowledged column whose revision still
+    /// matches.
+    #[thread(sim)]
+    fn mark_clean(in slice<snapshot_ack> entries) -> void;
+
+    /// Compact the auxiliary object and blob stores.
+    #[thread(sim)] #[can_fail]
+    fn compact_stores() -> result<world_compact, world_error>;
+
+    /// Compact region files reaching the garbage thresholds.
+    #[thread(sim)] #[can_fail]
+    fn compact_regions(u64 min_bytes, u32 min_percent)
+        -> result<u64, world_error>;
+
+    /// Rebuild the world palette in place and return the report.
+    #[thread(sim)] #[can_fail]
+    fn rebuild_palette(u32 threads)
+        -> result<palette_maintenance_report, world_error>;
+
+    /// Read the editable gameplay subset of the level record.
+    #[thread(sim)] #[can_fail]
+    fn read_gameplay() -> result<gameplay_settings, world_error>;
+
+    /// Write the editable gameplay subset of the level record.
+    #[thread(sim)] #[can_fail]
+    fn write_gameplay(in gameplay_settings settings)
+        -> result<void, world_error>;
+
+    /// Reseed the provider's deterministic RNG and weather streams.
+    #[thread(sim)]
+    fn seed(u64 value) -> void;
+
+    /// Optional. Apply the runtime's item rules so the provider's stack
+    /// limits and durability match the content tables. A provider that owns
+    /// its item model leaves the slot empty, which means the call does not
+    /// apply to it rather than that the call failed.
+    #[thread(sim)] #[can_fail]
+    fn set_item_table(in slice<item_rule> entries)
+        -> result<void, world_error>;
+
+    /// True while the level record carries an unfinished fresh-world surface
+    /// spawn resolution.
+    #[thread(sim)] #[can_fail]
+    fn spawn_resolution_pending() -> result<bool, world_error>;
+
+    /// Set or clear the pending fresh-world spawn resolution marker.
+    #[thread(sim)] #[can_fail]
+    fn set_spawn_resolution_pending(bool pending)
+        -> result<void, world_error>;
+
+    /// Check the stored column for a spawn body at `pos`.
+    #[thread(sim)] #[can_fail]
+    fn stored_spawn_free(in block_pos pos)
+        -> result<spawn_check, world_error>;
+
+    /// Select a safe surface spawn around `center` from stored columns.
+    #[thread(sim)] #[can_fail]
+    fn locate_surface_spawn(in chunk_pos center, i32 chunk_radius)
+        -> result<surface_spawn, world_error>;
+
+    /// Replace the persisted spawn position.
+    #[thread(sim)] #[can_fail]
+    fn write_spawn(i32 x, i32 y, i32 z) -> result<void, world_error>;
+
+    /// Replace the persisted spawn position and clear the pending resolution
+    /// marker in one rewrite.
+    #[thread(sim)] #[can_fail]
+    fn write_resolved_spawn(i32 x, i32 y, i32 z)
+        -> result<void, world_error>;
 }

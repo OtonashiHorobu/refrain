@@ -713,17 +713,9 @@ void register_runtime_commands(
             // keeps damage, flight and collision rules effective on the next
             // tick.
             if (environment->world != nullptr) {
-                if (auto *sim_level{environment->world->sim_world()};
-                    sim_level != nullptr) {
-                    if (auto *record{sim_level->players().find_by_connection(
-                            *connection)};
-                        record != nullptr) {
-                        refrain::sim::set_player_game_mode(
-                            *sim_level, *record,
-                            static_cast<std::uint32_t>(
-                                static_cast<std::uint8_t>(*mode)));
-                    }
-                }
+                static_cast<void>(environment->world->set_player_game_mode(
+                    *connection, static_cast<std::uint32_t>(
+                                     static_cast<std::uint8_t>(*mode))));
             }
             if (environment->listener != nullptr) {
                 environment->listener->set_player_game_mode(*connection,

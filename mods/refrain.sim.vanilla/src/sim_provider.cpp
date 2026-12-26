@@ -29,6 +29,7 @@
 #include <refrain/host/abi_bridge.hpp>
 #include <refrain/mod/host.hpp>
 #include <refrain/mod/static_mod.hpp>
+#include <refrain/server/world_broker.hpp>
 #include <refrain/sim/world.hpp>
 #include <refrain/world/store.hpp>
 
@@ -89,9 +90,18 @@ constexpr auto chunk_of(std::int32_t value) noexcept -> std::int32_t {
 }
 
 struct sim_provider {
-    std::map<std::uint64_t, sim::world> worlds{};
+    struct opened_world {
+        std::shared_ptr<sim::world> world{};
+        refrain_services_storage_storage_handle storage{};
+    };
+
+    std::map<std::uint64_t, opened_world> worlds{};
     std::uint64_t next_handle{1};
     std::string hash_hex{};
+    std::string inventory_item_name{};
+    std::string inventory_custom_name{};
+    std::vector<refrain_services_sim_inventory_enchantment>
+        inventory_enchantments{};
     /// Sealed host kernel provider used to publish the C ABI payload. Empty
     /// when the composition registers no kernel service, in which case the
     /// typed in-process bus still carries the events.
@@ -100,7 +110,7 @@ struct sim_provider {
 
     [[nodiscard]] auto find(std::uint64_t handle) noexcept -> sim::world * {
         const auto found{worlds.find(handle)};
-        return found == worlds.end() ? nullptr : &found->second;
+        return found == worlds.end() ? nullptr : found->second.world.get();
     }
 
     /// Hand one generated C payload to the C ABI subscribers when the
@@ -163,30 +173,34 @@ struct sim_provider {
             config->struct_size != REFRAIN_SERVICES_SIM_SIM_CONFIG_SIZE) {
             return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
         }
-        auto *store{
-            static_cast<refrain::world::world_store *>(config->storage.store)};
-        if (store == nullptr) {
-            // TODO: drive the chunk cache through the `refrain:storage` ABI so
-            // a storage provider that keeps its store private can host this
-            // sim; today the view needs the in-process store and refuses with
-            // the named error instead of opening the directory itself.
+        if (config->storage.store == nullptr) {
             return REFRAIN_SERVICES_SIM_SIM_ERROR_STORAGE_UNAVAILABLE;
         }
         auto &provider{*static_cast<sim_provider *>(self)};
-        auto world{sim::world::attach(*store)};
-        world.seed(static_cast<std::uint64_t>(config->seed));
+        auto acquired{refrain::server::acquire_shared_sim_world(
+            config->storage, static_cast<std::uint64_t>(config->seed))};
+        if (!acquired) {
+            return acquired.error().code == refrain::error_code::unsupported
+                       ? REFRAIN_SERVICES_SIM_SIM_ERROR_STORAGE_UNAVAILABLE
+                       : abi::to_status(
+                             acquired.error(), sim_statuses,
+                             REFRAIN_SERVICES_SIM_SIM_ERROR_INTERNAL);
+        }
         const auto handle{provider.next_handle++};
-        auto inserted{provider.worlds.emplace(handle, std::move(world))};
+        auto inserted{provider.worlds.emplace(
+            handle, opened_world{.world = std::move(*acquired),
+                                 .storage = config->storage})};
         // Subscribe after the move: the world's event bus is not movable, so a
         // listener registered on the temporary would be lost.
         static_cast<void>(
-            inserted.first->second.events().subscribe<sim::block_batch_event>(
-                [&provider, handle](const sim::block_batch_event &batch) {
-                    if (auto *opened{provider.find(handle)};
-                        opened != nullptr) {
-                        provider.publish_block_batch(*opened, batch);
-                    }
-                }));
+            inserted.first->second.world->events()
+                .subscribe<sim::block_batch_event>(
+                    [&provider, handle](const sim::block_batch_event &batch) {
+                        if (auto *opened{provider.find(handle)};
+                            opened != nullptr) {
+                            provider.publish_block_batch(*opened, batch);
+                        }
+                    }));
         *out_value = handle;
         return REFRAIN_STATUS_OK;
     }
@@ -202,11 +216,14 @@ struct sim_provider {
         if (found == provider->worlds.end()) {
             return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
         }
-        if (auto flushed{found->second.flush()}; !flushed) {
+        if (auto flushed{found->second.world->flush()}; !flushed) {
             return abi::to_status(flushed.error(), sim_statuses,
                                   REFRAIN_SERVICES_SIM_SIM_ERROR_INTERNAL);
         }
+        auto held{std::move(found->second.world)};
+        const auto storage{found->second.storage};
         provider->worlds.erase(found);
+        refrain::server::release_shared_sim_world(storage, held);
         return REFRAIN_STATUS_OK;
     }
 
@@ -588,6 +605,364 @@ struct sim_provider {
         return REFRAIN_STATUS_OK;
     }
 
+    static auto seed(void *self, refrain_services_sim_handle_sim_world handle,
+                     std::uint64_t value) -> void {
+        auto *provider{static_cast<sim_provider *>(self)};
+        if (auto *world{provider != nullptr ? provider->find(handle) : nullptr};
+            world != nullptr) {
+            world->seed(value);
+        }
+    }
+
+    static auto set_spawn_point(void *self,
+                                refrain_services_sim_handle_sim_world handle,
+                                double x, double y, double z, float yaw,
+                                float pitch) -> refrain_status {
+        auto *world{find_world(self, handle)};
+        if (world == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        world->set_spawn_point(sim::world::spawn_point{
+            .x = x, .y = y, .z = z, .yaw = yaw, .pitch = pitch});
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto set_difficulty(void *self,
+                               refrain_services_sim_handle_sim_world handle,
+                               std::uint32_t value) -> refrain_status {
+        auto *world{find_world(self, handle)};
+        if (world == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        world->set_difficulty(value);
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto set_hardcore(void *self,
+                             refrain_services_sim_handle_sim_world handle,
+                             std::uint8_t value) -> refrain_status {
+        auto *world{find_world(self, handle)};
+        if (world == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        world->set_hardcore(value != 0);
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto set_player_on_ground(
+        void *self, refrain_services_sim_handle_sim_world handle,
+        std::uint64_t connection, std::uint8_t value) -> refrain_status {
+        auto *player{find_player(self, handle, connection)};
+        if (player == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        player->on_ground = value != 0;
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto set_player_health(void *self,
+                                  refrain_services_sim_handle_sim_world handle,
+                                  std::uint64_t connection, float health)
+        -> refrain_status {
+        auto *player{find_player(self, handle, connection)};
+        if (player == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        player->health = health;
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto set_player_game_mode(
+        void *self, refrain_services_sim_handle_sim_world handle,
+        std::uint64_t connection, std::uint32_t mode) -> refrain_status {
+        auto *world{find_world(self, handle)};
+        auto *player{find_player(self, handle, connection)};
+        if (world == nullptr || player == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        sim::set_player_game_mode(*world, *player, mode);
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto set_player_input(void *self,
+                                 refrain_services_sim_handle_sim_world handle,
+                                 std::uint64_t connection, std::uint8_t flags)
+        -> refrain_status {
+        auto *player{find_player(self, handle, connection)};
+        if (player == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        player->input = static_cast<sim::player_input>(flags);
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto set_player_flying(void *self,
+                                  refrain_services_sim_handle_sim_world handle,
+                                  std::uint64_t connection, std::uint8_t value)
+        -> refrain_status {
+        auto *player{find_player(self, handle, connection)};
+        if (player == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        player->flying = value != 0;
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto set_player_selected_slot(
+        void *self, refrain_services_sim_handle_sim_world handle,
+        std::uint64_t connection, std::uint8_t slot) -> refrain_status {
+        auto *player{find_player(self, handle, connection)};
+        if (player == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        player->selected_slot = slot;
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto damage_player(void *self,
+                              refrain_services_sim_handle_sim_world handle,
+                              std::uint64_t connection, std::uint32_t source,
+                              float amount, std::uint64_t attacker,
+                              std::uint8_t *out_value) -> refrain_status {
+        if (out_value == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+        }
+        auto *world{find_world(self, handle)};
+        auto *player{find_player(self, handle, connection)};
+        if (world == nullptr || player == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        if (source >
+            static_cast<std::uint32_t>(sim::damage_source::mob_attack)) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+        }
+        if (player->dead) {
+            *out_value = 0;
+            return REFRAIN_STATUS_OK;
+        }
+        *out_value = world->damage_player(
+                         *player, static_cast<sim::damage_source>(source),
+                         amount, attacker)
+                         ? 1
+                         : 0;
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto respawn_player(void *self,
+                               refrain_services_sim_handle_sim_world handle,
+                               std::uint64_t connection, double x, double y,
+                               double z, float yaw, float pitch)
+        -> refrain_status {
+        auto *world{find_world(self, handle)};
+        auto *player{find_player(self, handle, connection)};
+        if (world == nullptr || player == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        world->respawn_player(*player, x, y, z, yaw, pitch);
+        return REFRAIN_STATUS_OK;
+    }
+
+    /// Fill one inventory projection. Strings and the enchantment slice are
+    /// borrowed from provider-owned storage for the duration of the call.
+    static void
+    project_inventory_item(sim_provider &provider, const sim::item_stack &stack,
+                           refrain_services_sim_inventory_item &out) {
+        provider.inventory_item_name = stack.item;
+        const auto *custom{sim::stack_custom_name(stack)};
+        provider.inventory_custom_name =
+            custom != nullptr ? *custom : std::string{};
+        provider.inventory_enchantments.clear();
+        if (const auto *enchantments{sim::stack_enchantments(stack)};
+            enchantments != nullptr) {
+            provider.inventory_enchantments.reserve(enchantments->size());
+            for (const auto &entry : *enchantments) {
+                auto projected{refrain_services_sim_inventory_enchantment{}};
+                projected.struct_size =
+                    REFRAIN_SERVICES_SIM_INVENTORY_ENCHANTMENT_SIZE;
+                projected.name = abi::to_borrowed(entry.enchantment);
+                projected.level = entry.level;
+                provider.inventory_enchantments.push_back(projected);
+            }
+        }
+        out.struct_size = REFRAIN_SERVICES_SIM_INVENTORY_ITEM_SIZE;
+        out.item = abi::to_borrowed(provider.inventory_item_name);
+        out.count = stack.count;
+        out.damage = sim::stack_damage(stack);
+        out.custom_name = abi::to_borrowed(provider.inventory_custom_name);
+        out.enchantments.data = provider.inventory_enchantments.data();
+        out.enchantments.len = provider.inventory_enchantments.size();
+    }
+
+    [[nodiscard]] static auto
+    parse_inventory_item(const refrain_services_sim_inventory_item &entry)
+        -> refrain::result<sim::item_stack> {
+        if (entry.struct_size != REFRAIN_SERVICES_SIM_INVENTORY_ITEM_SIZE ||
+            (entry.enchantments.data == nullptr &&
+             entry.enchantments.len != 0)) {
+            return std::unexpected{refrain::make_error(
+                refrain::error_code::invalid_argument,
+                "inventory stack struct_size or slice is invalid")};
+        }
+        sim::item_stack stack{
+            .item = abi::to_string(entry.item),
+            .count = entry.count,
+        };
+        if (entry.damage != 0) {
+            sim::set_stack_damage(stack, entry.damage);
+        }
+        if (entry.custom_name.len != 0) {
+            sim::set_stack_custom_name(stack,
+                                       abi::to_string(entry.custom_name));
+        }
+        if (entry.enchantments.len != 0) {
+            std::vector<sim::item_enchantment> enchantments{};
+            enchantments.reserve(
+                static_cast<std::size_t>(entry.enchantments.len));
+            for (std::uint64_t index{0}; index < entry.enchantments.len;
+                 ++index) {
+                const auto &element{entry.enchantments.data[index]};
+                if (element.struct_size !=
+                    REFRAIN_SERVICES_SIM_INVENTORY_ENCHANTMENT_SIZE) {
+                    return std::unexpected{refrain::make_error(
+                        refrain::error_code::invalid_argument,
+                        "inventory enchantment struct_size is invalid")};
+                }
+                enchantments.push_back(sim::item_enchantment{
+                    .enchantment = abi::to_string(element.name),
+                    .level = element.level,
+                });
+            }
+            auto applied{
+                sim::set_stack_enchantments(stack, std::move(enchantments))};
+            if (!applied) {
+                return std::unexpected{std::move(applied.error())};
+            }
+        }
+        return stack;
+    }
+
+    static auto player_inventory_count(
+        void *self, refrain_services_sim_handle_sim_world handle,
+        std::uint64_t connection, std::uint32_t *out_value) -> refrain_status {
+        if (out_value == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+        }
+        auto *player{find_player(self, handle, connection)};
+        if (player == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        *out_value = static_cast<std::uint32_t>(player->inventory.size());
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto player_inventory_at(
+        void *self, refrain_services_sim_handle_sim_world handle,
+        std::uint64_t connection, std::uint32_t index,
+        refrain_services_sim_inventory_item *entry) -> refrain_status {
+        if (entry == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+        }
+        auto *provider{static_cast<sim_provider *>(self)};
+        auto *player{find_player(self, handle, connection)};
+        if (provider == nullptr || player == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        if (index >= player->inventory.size()) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_OUT_OF_BOUNDS;
+        }
+        project_inventory_item(*provider, player->inventory[index], *entry);
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto set_player_inventory_at(
+        void *self, refrain_services_sim_handle_sim_world handle,
+        std::uint64_t connection, std::uint32_t index,
+        const refrain_services_sim_inventory_item *entry) -> refrain_status {
+        if (entry == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+        }
+        auto *player{find_player(self, handle, connection)};
+        if (player == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        if (index >= player->inventory.size()) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_OUT_OF_BOUNDS;
+        }
+        auto parsed{parse_inventory_item(*entry)};
+        if (!parsed) {
+            return entity_error(parsed.error());
+        }
+        player->inventory[index] = std::move(*parsed);
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto add_item(void *self,
+                         refrain_services_sim_handle_sim_world handle,
+                         std::uint64_t connection, refrain_str item,
+                         std::uint32_t count) -> refrain_status {
+        auto *world{find_world(self, handle)};
+        auto *player{find_player(self, handle, connection)};
+        if (world == nullptr || player == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        auto added{world->add_item(*player, abi::to_view(item), count)};
+        return added ? REFRAIN_STATUS_OK : entity_error(added.error());
+    }
+
+    static auto remove_item(void *self,
+                            refrain_services_sim_handle_sim_world handle,
+                            std::uint64_t connection, refrain_str item,
+                            std::uint32_t count, std::uint8_t *out_value)
+        -> refrain_status {
+        if (out_value == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+        }
+        auto *world{find_world(self, handle)};
+        auto *player{find_player(self, handle, connection)};
+        if (world == nullptr || player == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        *out_value =
+            world->remove_item(*player, abi::to_view(item), count) ? 1 : 0;
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto damage_item(void *self,
+                            refrain_services_sim_handle_sim_world handle,
+                            std::uint64_t connection, std::uint32_t index,
+                            std::uint32_t amount,
+                            refrain_services_sim_damage_result *out_value)
+        -> refrain_status {
+        if (out_value == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+        }
+        auto *world{find_world(self, handle)};
+        auto *player{find_player(self, handle, connection)};
+        if (world == nullptr || player == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        const auto result{world->damage_item(*player, index, amount)};
+        switch (result) {
+        case sim::damage_result::unchanged:
+            *out_value = REFRAIN_SERVICES_SIM_DAMAGE_RESULT_UNCHANGED;
+            break;
+        case sim::damage_result::damaged:
+            *out_value = REFRAIN_SERVICES_SIM_DAMAGE_RESULT_DAMAGED;
+            break;
+        case sim::damage_result::broken:
+            *out_value = REFRAIN_SERVICES_SIM_DAMAGE_RESULT_BROKEN;
+            break;
+        }
+        return REFRAIN_STATUS_OK;
+    }
+
+    [[nodiscard]] static auto
+    find_world(void *self, refrain_services_sim_handle_sim_world handle)
+        -> sim::world * {
+        auto *provider{static_cast<sim_provider *>(self)};
+        return provider == nullptr ? nullptr : provider->find(handle);
+    }
+
     /// Resolve one player record by connection for the write calls.
     [[nodiscard]] static auto
     find_player(void *self, refrain_services_sim_handle_sim_world handle,
@@ -627,6 +1002,24 @@ auto sim_vtable() -> const refrain_services_sim_vtable & {
         .set_player_view_distance = &sim_provider::set_player_view_distance,
         .move_player = &sim_provider::move_player,
         .jump = &sim_provider::jump,
+        .seed = &sim_provider::seed,
+        .set_spawn_point = &sim_provider::set_spawn_point,
+        .set_difficulty = &sim_provider::set_difficulty,
+        .set_hardcore = &sim_provider::set_hardcore,
+        .set_player_on_ground = &sim_provider::set_player_on_ground,
+        .set_player_health = &sim_provider::set_player_health,
+        .set_player_game_mode = &sim_provider::set_player_game_mode,
+        .set_player_input = &sim_provider::set_player_input,
+        .set_player_flying = &sim_provider::set_player_flying,
+        .set_player_selected_slot = &sim_provider::set_player_selected_slot,
+        .damage_player = &sim_provider::damage_player,
+        .respawn_player = &sim_provider::respawn_player,
+        .player_inventory_count = &sim_provider::player_inventory_count,
+        .player_inventory_at = &sim_provider::player_inventory_at,
+        .set_player_inventory_at = &sim_provider::set_player_inventory_at,
+        .add_item = &sim_provider::add_item,
+        .remove_item = &sim_provider::remove_item,
+        .damage_item = &sim_provider::damage_item,
     };
     return table;
 }

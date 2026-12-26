@@ -146,6 +146,30 @@ namespace world = refrain::world;
                 expect(
                     provider.sync(refrain::core::storage_world{handle->world})
                         .has_value());
+                // The optional adaptive write applies the requested level and
+                // rejects one outside the supported zstd range.
+                expect(provider
+                           .write_chunk_level(
+                               refrain::core::storage_world{handle->world}, key,
+                               std::span<const std::uint8_t>{
+                                   reinterpret_cast<const std::uint8_t *>(
+                                       payload->data()),
+                                   payload->size()},
+                               5)
+                           .has_value());
+                expect(!provider
+                            .write_chunk_level(
+                                refrain::core::storage_world{handle->world},
+                                key,
+                                std::span<const std::uint8_t>{
+                                    reinterpret_cast<const std::uint8_t *>(
+                                        payload->data()),
+                                    payload->size()},
+                                0)
+                            .has_value());
+                expect(
+                    provider.sync(refrain::core::storage_world{handle->world})
+                        .has_value());
 
                 refrain::core::chunk_buffer buffer{};
                 const auto read{provider.read_chunk(

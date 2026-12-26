@@ -90,10 +90,9 @@ auto validate_cached_providers(const server_service_handles &services,
 
 namespace {
 
-/// A port without an in-process column store cannot pin, release or unload a
-/// column: the contract path keeps columns in the provider process and exposes
-/// no per-column residency call. Naming the gap here keeps the chunk pipeline's
-/// bounds honest instead of pretending the operation succeeded.
+/// A port whose provider exposes no residency calls cannot pin, release or
+/// unload a column. Naming the gap here keeps the chunk pipeline's bounds
+/// honest instead of pretending the operation succeeded.
 [[nodiscard]] auto residency_gap(std::string_view operation) -> error {
     return make_error(error_code::unsupported,
                       fmt::format("the active world port cannot serve {}: it "
@@ -386,19 +385,173 @@ class direct_world_port final : public world_port {
         return status_ok();
     }
 
-    auto add_item(sim::player_state &player, std::string_view item,
+    auto set_player_on_ground(std::uint64_t connection, bool value)
+        -> status override {
+        auto *record{player_record(connection)};
+        if (record == nullptr) {
+            return player_missing(connection);
+        }
+        record->on_ground = value;
+        return status_ok();
+    }
+
+    auto set_player_health(std::uint64_t connection, float health)
+        -> status override {
+        auto *record{player_record(connection)};
+        if (record == nullptr) {
+            return player_missing(connection);
+        }
+        record->health = health;
+        return status_ok();
+    }
+
+    auto set_player_game_mode(std::uint64_t connection, std::uint32_t mode)
+        -> status override {
+        auto *record{player_record(connection)};
+        if (record == nullptr) {
+            return player_missing(connection);
+        }
+        sim::set_player_game_mode(world(), *record, mode);
+        return status_ok();
+    }
+
+    auto set_player_input(std::uint64_t connection, std::uint8_t flags)
+        -> status override {
+        auto *record{player_record(connection)};
+        if (record == nullptr) {
+            return player_missing(connection);
+        }
+        record->input = static_cast<sim::player_input>(flags);
+        return status_ok();
+    }
+
+    auto set_player_flying(std::uint64_t connection, bool value)
+        -> status override {
+        auto *record{player_record(connection)};
+        if (record == nullptr) {
+            return player_missing(connection);
+        }
+        record->flying = value;
+        return status_ok();
+    }
+
+    auto set_player_selected_slot(std::uint64_t connection, std::uint8_t slot)
+        -> status override {
+        auto *record{player_record(connection)};
+        if (record == nullptr) {
+            return player_missing(connection);
+        }
+        record->selected_slot = slot;
+        return status_ok();
+    }
+
+    auto damage_player(std::uint64_t connection, std::uint32_t source,
+                       float amount, std::uint64_t attacker)
+        -> result<bool> override {
+        auto *record{player_record(connection)};
+        if (record == nullptr) {
+            return std::unexpected{make_error(
+                error_code::not_found,
+                fmt::format("connection {} owns no player", connection))};
+        }
+        if (record->dead) {
+            return false;
+        }
+        if (source >
+            static_cast<std::uint32_t>(sim::damage_source::mob_attack)) {
+            return std::unexpected{
+                make_error(error_code::invalid_argument,
+                           fmt::format("damage source {} is unknown", source))};
+        }
+        return world().damage_player(
+            *record, static_cast<sim::damage_source>(source), amount, attacker);
+    }
+
+    auto respawn_player(std::uint64_t connection, double x, double y, double z,
+                        float yaw, float pitch) -> status override {
+        auto *record{player_record(connection)};
+        if (record == nullptr) {
+            return player_missing(connection);
+        }
+        world().respawn_player(*record, x, y, z, yaw, pitch);
+        return status_ok();
+    }
+
+    auto set_spawn_point(const sim::world::spawn_point &point)
+        -> status override {
+        world().set_spawn_point(point);
+        return status_ok();
+    }
+
+    auto set_difficulty(std::uint32_t value) -> status override {
+        world().set_difficulty(value);
+        return status_ok();
+    }
+
+    auto set_hardcore(bool value) -> status override {
+        world().set_hardcore(value);
+        return status_ok();
+    }
+
+    auto add_item(std::uint64_t connection, std::string_view item,
                   std::uint32_t count) -> status override {
-        return world().add_item(player, item, count);
+        auto *record{player_record(connection)};
+        if (record == nullptr) {
+            return player_missing(connection);
+        }
+        return world().add_item(*record, item, count);
     }
 
-    auto remove_item(sim::player_state &player, std::string_view item,
-                     std::uint32_t count) -> bool override {
-        return world().remove_item(player, item, count);
+    auto remove_item(std::uint64_t connection, std::string_view item,
+                     std::uint32_t count) -> result<bool> override {
+        auto *record{player_record(connection)};
+        if (record == nullptr) {
+            return std::unexpected{make_error(
+                error_code::not_found,
+                fmt::format("connection {} owns no player", connection))};
+        }
+        return world().remove_item(*record, item, count);
     }
 
-    auto damage_item(sim::player_state &player, std::size_t index,
-                     std::uint32_t amount) -> sim::damage_result override {
-        return world().damage_item(player, index, amount);
+    auto damage_item(std::uint64_t connection, std::size_t index,
+                     std::uint32_t amount)
+        -> result<sim::damage_result> override {
+        auto *record{player_record(connection)};
+        if (record == nullptr) {
+            return std::unexpected{make_error(
+                error_code::not_found,
+                fmt::format("connection {} owns no player", connection))};
+        }
+        return world().damage_item(*record, index, amount);
+    }
+
+    auto player_inventory(std::uint64_t connection)
+        -> result<std::vector<sim::item_stack>> override {
+        auto *record{player_record(connection)};
+        if (record == nullptr) {
+            return std::unexpected{make_error(
+                error_code::not_found,
+                fmt::format("connection {} owns no player", connection))};
+        }
+        return record->inventory;
+    }
+
+    auto set_player_inventory_slot(std::uint64_t connection, std::size_t index,
+                                   const sim::item_stack &stack)
+        -> status override {
+        auto *record{player_record(connection)};
+        if (record == nullptr) {
+            return player_missing(connection);
+        }
+        if (index >= record->inventory.size()) {
+            return std::unexpected{make_error(
+                error_code::invalid_argument,
+                fmt::format("inventory slot {} is outside the {} slots of "
+                            "connection {}",
+                            index, record->inventory.size(), connection))};
+        }
+        record->inventory[index] = stack;
+        return status_ok();
     }
 
     auto spawn_entity(std::string_view type, double x, double y, double z)
@@ -456,8 +609,12 @@ class direct_world_port final : public world_port {
         return world().registry().key(id);
     }
 
-    auto intern_block(std::string key) -> sim::block_state_id override {
+    auto intern_block(std::string key) -> result<sim::block_state_id> override {
         return world().registry().intern(std::move(key));
+    }
+
+    auto block_state_count() const noexcept -> std::size_t override {
+        return world_ == nullptr ? 0 : world().registry().size();
     }
 
     auto column_loaded(const sim::chunk_pos &pos) const noexcept
@@ -503,6 +660,14 @@ class direct_world_port final : public world_port {
     }
 
     auto commit() -> status override { return world().store().commit(); }
+
+    auto chunk_stored(const sim::chunk_pos &pos) -> result<bool> override {
+        if (world_ == nullptr) {
+            return std::unexpected{make_error(error_code::not_initialized,
+                                              "the direct world is not open")};
+        }
+        return world().store().contains(pos);
+    }
 
     auto snapshot_pending() -> std::vector<sim::pending_snapshot> override {
         return world().snapshot_pending();
@@ -558,6 +723,35 @@ class direct_world_port final : public world_port {
         return world().store().write_gameplay(settings);
     }
 
+    auto spawn_resolution_pending() -> result<bool> override {
+        return world().store().spawn_resolution_pending();
+    }
+
+    auto set_spawn_resolution_pending(bool pending) -> status override {
+        return world().store().set_spawn_resolution_pending(pending);
+    }
+
+    auto stored_spawn_free(const sim::block_pos &pos)
+        -> result<std::optional<bool>> override {
+        return world().stored_spawn_free(pos);
+    }
+
+    auto locate_surface_spawn(const sim::chunk_pos &center,
+                              std::int32_t chunk_radius)
+        -> result<std::optional<sim::world::surface_spawn>> override {
+        return world().locate_surface_spawn(center, chunk_radius);
+    }
+
+    auto write_spawn(std::int32_t x, std::int32_t y, std::int32_t z)
+        -> status override {
+        return world().store().write_spawn(x, y, z);
+    }
+
+    auto write_resolved_spawn(std::int32_t x, std::int32_t y, std::int32_t z)
+        -> status override {
+        return world().store().write_resolved_spawn(x, y, z);
+    }
+
     auto fill_spawn_area(const world_bootstrap_config &config,
                          world::chunk_pos center)
         -> result<std::size_t> override {
@@ -567,6 +761,18 @@ class direct_world_port final : public world_port {
   private:
     [[nodiscard]] auto world() -> sim::world & { return *world_; }
     [[nodiscard]] auto world() const -> const sim::world & { return *world_; }
+    [[nodiscard]] auto player_record(std::uint64_t connection)
+        -> sim::player_state * {
+        return world_ == nullptr
+                   ? nullptr
+                   : world().players().find_by_connection(connection);
+    }
+    [[nodiscard]] static auto player_missing(std::uint64_t connection)
+        -> status {
+        return std::unexpected{make_error(
+            error_code::not_found,
+            fmt::format("connection {} owns no player", connection))};
+    }
 
     std::optional<sim::world> owned_{};
     sim::world *world_{nullptr};

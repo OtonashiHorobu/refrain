@@ -234,9 +234,9 @@ class world_port {
     // --- chunk residency ---------------------------------------------------
 
     /// Record a residency ticket without requiring the column to exist yet.
-    /// A port that keeps its columns in the provider process (the contract
-    /// path) has no in-process column store to pin, so the default reports
-    /// `unsupported` and the chunk pipeline leaves residency alone.
+    /// A port whose provider implements no residency calls keeps the default,
+    /// which reports `unsupported` and leaves the chunk pipeline's residency
+    /// policy off.
     [[nodiscard]] virtual auto hold_ticket(sim::chunk_pos pos,
                                            sim::ticket_kind kind) -> status;
 
@@ -254,18 +254,18 @@ class world_port {
         -> status;
 
     /// Loaded column positions in ascending position order. Empty for a port
-    /// that does not keep columns in this process.
+    /// whose provider exposes no residency projection.
     [[nodiscard]] virtual auto resident_chunks() const
         -> std::vector<sim::chunk_pos>;
 
     /// Loaded columns that hold no ticket, in ascending position order. This is
-    /// the residency sweep's input. Empty for a port without in-process
-    /// columns.
+    /// the residency sweep's input. Empty for a port whose provider exposes no
+    /// residency projection.
     [[nodiscard]] virtual auto unticketed_chunks() const
         -> std::vector<sim::resident_column>;
 
     /// True when `hold_ticket()`, `remove_ticket()` and `unload_chunks()`
-    /// reach an in-process column store, so the chunk pipeline can enforce a
+    /// reach a provider side column store, so the chunk pipeline can enforce a
     /// residency bound. False skips the policy entirely.
     [[nodiscard]] virtual auto controls_residency() const noexcept -> bool;
 
@@ -324,18 +324,57 @@ class world_port {
     /// Make the player jump when it stands on the ground.
     [[nodiscard]] virtual auto jump(std::uint64_t connection) -> status = 0;
 
+    [[nodiscard]] virtual auto set_player_on_ground(std::uint64_t connection,
+                                                    bool value) -> status = 0;
+    [[nodiscard]] virtual auto set_player_health(std::uint64_t connection,
+                                                 float health) -> status = 0;
+    [[nodiscard]] virtual auto set_player_game_mode(std::uint64_t connection,
+                                                    std::uint32_t mode)
+        -> status = 0;
+    [[nodiscard]] virtual auto set_player_input(std::uint64_t connection,
+                                                std::uint8_t flags)
+        -> status = 0;
+    [[nodiscard]] virtual auto set_player_flying(std::uint64_t connection,
+                                                 bool value) -> status = 0;
+    [[nodiscard]] virtual auto
+    set_player_selected_slot(std::uint64_t connection, std::uint8_t slot)
+        -> status = 0;
+    [[nodiscard]] virtual auto damage_player(std::uint64_t connection,
+                                             std::uint32_t source, float amount,
+                                             std::uint64_t attacker)
+        -> result<bool> = 0;
+    [[nodiscard]] virtual auto respawn_player(std::uint64_t connection,
+                                              double x, double y, double z,
+                                              float yaw, float pitch)
+        -> status = 0;
+
+    /// Resolve the provider-side simulation settings the runtime reads from
+    /// the level record.
+    [[nodiscard]] virtual auto
+    set_spawn_point(const sim::world::spawn_point &point) -> status = 0;
+    [[nodiscard]] virtual auto set_difficulty(std::uint32_t value)
+        -> status = 0;
+    [[nodiscard]] virtual auto set_hardcore(bool value) -> status = 0;
+
     // --- inventory ---------------------------------------------------------
 
-    [[nodiscard]] virtual auto add_item(sim::player_state &player,
+    [[nodiscard]] virtual auto add_item(std::uint64_t connection,
                                         std::string_view item,
                                         std::uint32_t count = 1) -> status = 0;
-    [[nodiscard]] virtual auto remove_item(sim::player_state &player,
+    [[nodiscard]] virtual auto remove_item(std::uint64_t connection,
                                            std::string_view item,
-                                           std::uint32_t count = 1) -> bool = 0;
-    [[nodiscard]] virtual auto damage_item(sim::player_state &player,
+                                           std::uint32_t count = 1)
+        -> result<bool> = 0;
+    [[nodiscard]] virtual auto damage_item(std::uint64_t connection,
                                            std::size_t index,
                                            std::uint32_t amount = 1)
-        -> sim::damage_result = 0;
+        -> result<sim::damage_result> = 0;
+    /// Full copy of one player's inventory in slot order.
+    [[nodiscard]] virtual auto player_inventory(std::uint64_t connection)
+        -> result<std::vector<sim::item_stack>> = 0;
+    [[nodiscard]] virtual auto
+    set_player_inventory_slot(std::uint64_t connection, std::size_t index,
+                              const sim::item_stack &stack) -> status = 0;
 
     // --- entities ----------------------------------------------------------
 
@@ -361,13 +400,15 @@ class world_port {
     [[nodiscard]] virtual auto block_key(sim::block_state_id id) const
         -> std::string_view = 0;
     [[nodiscard]] virtual auto intern_block(std::string key)
-        -> sim::block_state_id = 0;
+        -> result<sim::block_state_id> = 0;
+    [[nodiscard]] virtual auto block_state_count() const noexcept
+        -> std::size_t = 0;
     /// True when the column that holds the block is resident in this port's
     /// world. A gameplay rule that must not act on a column the runtime has not
     /// loaded (block breaking is the first one) asks this instead of loading
-    /// the column as a side effect of reading one block. A port that keeps its
-    /// columns in the provider process cannot answer from here and reports
-    /// true, leaving the decision to the provider's `block_at`.
+    /// the column as a side effect of reading one block. A port whose provider
+    /// exposes no residency query reports true, leaving the decision to the
+    /// provider's `block_at`.
     [[nodiscard]] virtual auto
     column_loaded(const sim::chunk_pos &pos) const noexcept -> bool {
         static_cast<void>(pos);
@@ -392,6 +433,8 @@ class world_port {
                                            const sim::storage_chunk &column)
         -> status = 0;
     [[nodiscard]] virtual auto commit() -> status = 0;
+    [[nodiscard]] virtual auto chunk_stored(const sim::chunk_pos &pos)
+        -> result<bool> = 0;
 
     // --- snapshots and store maintenance -----------------------------------
 
@@ -449,6 +492,24 @@ class world_port {
     [[nodiscard]] virtual auto
     write_gameplay(const world::gameplay_settings &settings) -> status = 0;
 
+    // --- spawn resolution and persistence ----------------------------------
+
+    [[nodiscard]] virtual auto spawn_resolution_pending() -> result<bool> = 0;
+    [[nodiscard]] virtual auto set_spawn_resolution_pending(bool pending)
+        -> status = 0;
+    /// False when the containing column is absent from the store.
+    [[nodiscard]] virtual auto stored_spawn_free(const sim::block_pos &pos)
+        -> result<std::optional<bool>> = 0;
+    [[nodiscard]] virtual auto
+    locate_surface_spawn(const sim::chunk_pos &center,
+                         std::int32_t chunk_radius)
+        -> result<std::optional<sim::world::surface_spawn>> = 0;
+    [[nodiscard]] virtual auto write_spawn(std::int32_t x, std::int32_t y,
+                                           std::int32_t z) -> status = 0;
+    [[nodiscard]] virtual auto
+    write_resolved_spawn(std::int32_t x, std::int32_t y, std::int32_t z)
+        -> status = 0;
+
     // --- spawn-area fill ---------------------------------------------------
 
     /// Generate every column of the square around `center` that the store does
@@ -499,8 +560,11 @@ select_world_port(const server_service_handles &services) noexcept
 ///    across the public boundary. The block, chunk and snapshot paths are
 ///    batched, so that is one dispatch per batch, not per block.
 ///  * contract: one ABI call per port operation plus the provider's own
-///    bookkeeping. Chunk payloads do not cross `refrain:world` v1, so a
-///    contract port cannot serve the packet encoder.
+///    bookkeeping. Process-local accessors (raw player tables, block
+///    registries, event buses and entity maps) return null on this path; the
+///    item table is cached locally when the provider accepts the item rules.
+///    The contract calls cover the runtime's block, chunk payload, residency,
+///    snapshot, maintenance and player operations.
 [[nodiscard]] auto make_world_port(const server_service_handles &services)
     -> std::unique_ptr<world_port>;
 

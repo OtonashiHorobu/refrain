@@ -338,6 +338,91 @@ namespace world = refrain::world;
                  .set_player_transform(*handle, 8U, 0.0, 0.0, 0.0, 0.0F, 0.0F)
                  .has_value());
 
+        expect(provider.set_player_on_ground(*handle, 7U, true).has_value());
+        expect(provider.set_player_health(*handle, 7U, 13.5F).has_value());
+        expect(provider.set_player_game_mode(*handle, 7U, 2U).has_value());
+        expect(provider.set_player_input(*handle, 7U, 5U).has_value());
+        expect(provider.set_player_flying(*handle, 7U, true).has_value());
+        expect(provider.set_player_selected_slot(*handle, 7U, 2U).has_value());
+        const auto stated{provider.player_by_connection(*handle, 7U)};
+        expect(stated.has_value());
+        if (stated) {
+            expect(stated->on_ground != 0);
+            expect(stated->health == 13.5F);
+            expect(stated->game_mode == 2U);
+        }
+
+        const auto hurt{provider.damage_player(*handle, 7U, 0, 3.0F, 0)};
+        expect(hurt.has_value());
+        if (hurt) {
+            expect(*hurt);
+        }
+        const auto dead{provider.damage_player(*handle, 7U, 0, 100.0F, 0)};
+        expect(dead.has_value());
+        if (dead) {
+            expect(*dead);
+        }
+        const auto dead_hit{provider.damage_player(*handle, 7U, 0, 1.0F, 0)};
+        expect(dead_hit.has_value());
+        if (dead_hit) {
+            expect(!*dead_hit);
+        }
+        expect(provider.respawn_player(*handle, 7U, 3.5, 66.0, 4.5, 90.0F, 5.0F)
+                   .has_value());
+        const auto respawned{provider.player_by_connection(*handle, 7U)};
+        expect(respawned.has_value());
+        if (respawned) {
+            expect(respawned->health == 20.0F);
+            expect(respawned->x == 3.5);
+            expect(respawned->y == 66.0);
+            expect(respawned->z == 4.5);
+            expect(respawned->yaw == 90.0F);
+            expect(respawned->pitch == 5.0F);
+        }
+
+        expect(provider.set_spawn_point(*handle, 1.5, 70.0, 2.5, 0.0F, 0.0F)
+                   .has_value());
+        expect(provider.set_difficulty(*handle, 3U).has_value());
+        expect(provider.set_hardcore(*handle, true).has_value());
+        provider.seed(*handle, 98765U);
+
+        expect(provider.add_item(*handle, 7U, "test:tool", 2).has_value());
+        const auto slots{provider.player_inventory_count(*handle, 7U)};
+        expect(slots.has_value() && *slots == 36U);
+        const auto removed{provider.remove_item(*handle, 7U, "test:tool", 1U)};
+        expect(removed.has_value() && *removed);
+        const auto short_removal{
+            provider.remove_item(*handle, 7U, "test:tool", 2U)};
+        expect(short_removal.has_value() && !*short_removal);
+
+        auto entry{sim::make_inventory_item()};
+        entry.item = refrain::contracts::to_borrowed("test:tool");
+        entry.count = 1;
+        entry.damage = 5;
+        entry.custom_name = refrain::contracts::to_borrowed("Excalibur");
+        expect(provider.set_player_inventory_at(*handle, 7U, 0U, entry)
+                   .has_value());
+        auto projected{sim::make_inventory_item()};
+        expect(provider.player_inventory_at(*handle, 7U, 0U, projected)
+                   .has_value());
+        expect(refrain::contracts::as_string_view(projected.item) ==
+               "test:tool");
+        expect(projected.count == 1U);
+        expect(projected.damage == 5U);
+        expect(refrain::contracts::as_string_view(projected.custom_name) ==
+               "Excalibur");
+        expect(!provider.player_inventory_at(*handle, 7U, 36U, projected)
+                    .has_value());
+        expect(!provider.player_inventory_count(*handle, 8U).has_value());
+        expect(!provider.set_player_inventory_at(*handle, 7U, 36U, entry)
+                    .has_value());
+
+        const auto damaged{provider.damage_item(*handle, 7U, 0U, 1U)};
+        expect(damaged.has_value());
+        if (damaged) {
+            expect(*damaged == sim::damage_result::unchanged);
+        }
+
         // The state hash is a view onto the provider's buffer, and the next
         // call may rebuild it; copy before mutating the player table.
         const auto before_leave{std::string{provider.state_hash(*handle)}};

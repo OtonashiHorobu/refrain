@@ -209,6 +209,22 @@ struct pending_snapshot {
     int level{::refrain::world::rwf::default_zstd_level};
 };
 
+/// One loaded column encoded for a consumer without an in-process world.
+struct loaded_chunk_record {
+    chunk_pos pos{};
+    storage_chunk chunk{};
+    std::uint64_t revision{0};
+    bool dirty{false};
+};
+
+/// Decode a stored chunk record into the runtime representation using
+/// `intern` for every palette key. `intern` returns the runtime block-state id
+/// for a canonical key.
+[[nodiscard]] auto decode_runtime_chunk(
+    storage_chunk storage, const chunk_pos &pos,
+    const std::function<result<block_state_id>(std::string_view)> &intern)
+    -> result<chunk>;
+
 /// One loaded column that holds no ticket, as seen by a residency sweep.
 struct resident_column {
     chunk_pos pos{};
@@ -422,6 +438,11 @@ class world {
     /// after the worker finishes. This is the IO-worker entry point.
     [[nodiscard]] auto write_pending(std::span<const pending_snapshot> pending)
         -> result<std::vector<snapshot_entry>>;
+
+    /// Ensure `pos` is loaded and encode its current state as a detached
+    /// storage record with the column revision and dirty flag.
+    [[nodiscard]] auto loaded_chunk_record_at(const chunk_pos &pos)
+        -> result<std::optional<loaded_chunk_record>>;
 
     /// Write a snapshot batch and commit the world store. Thread-safe with
     /// respect to `ensure_chunk()` reads (the store has its own mutex); does
@@ -874,7 +895,7 @@ class world {
     /// Remove every generated entity the world holds. Used by the full chunk
     /// reset paths (`unload_all`, palette rebuild).
     void despawn_all_column_entities() noexcept;
-    [[nodiscard]] auto encode_chunk(const chunk &value)
+    [[nodiscard]] auto encode_chunk(const chunk &value) const
         -> result<storage_chunk>;
     /// The record a flush writes: the decoded record while the column has
     /// never been edited, the rebuilt encoding otherwise.

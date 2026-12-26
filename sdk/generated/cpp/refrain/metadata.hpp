@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 6f1a9b12ce0f549f
+// Schema hash: c9007283dd739257
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_METADATA_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_METADATA_HPP
@@ -1982,6 +1982,22 @@ inline constexpr std::array<field_entry, 9> refrain_services_sim_player_registra
     field_entry{"game_mode" , "u32", 88, 4, 0},
     field_entry{"inventory_slots" , "u32", 92, 4, 0},
 };
+inline constexpr std::array<enum_value_entry, 3> refrain_services_sim_damage_result_values{
+    enum_value_entry{"unchanged" , 0},
+    enum_value_entry{"damaged" , 1},
+    enum_value_entry{"broken" , 2},
+};
+inline constexpr std::array<field_entry, 2> refrain_services_sim_inventory_enchantment_fields{
+    field_entry{"name" , "string", 8, 16, 0},
+    field_entry{"level" , "u32", 24, 4, 0},
+};
+inline constexpr std::array<field_entry, 5> refrain_services_sim_inventory_item_fields{
+    field_entry{"item" , "string", 8, 16, 0},
+    field_entry{"count" , "u32", 24, 4, 0},
+    field_entry{"damage" , "u32", 28, 4, 0},
+    field_entry{"custom_name" , "string", 32, 16, 0},
+    field_entry{"enchantments" , "slice<refrain::services::sim::inventory_enchantment>", 48, 16, 0},
+};
 inline constexpr std::array<enum_value_entry, 7> refrain_services_storage_storage_error_values{
     enum_value_entry{"open_failed" , 1},
     enum_value_entry{"not_found" , 2},
@@ -2054,7 +2070,7 @@ inline constexpr std::array<field_entry, 4> refrain_services_transport_transport
     field_entry{"data" , "bytes", 16, 16, 0},
     field_entry{"error" , "string", 32, 16, 0},
 };
-inline constexpr std::array<enum_value_entry, 7> refrain_services_world_world_error_values{
+inline constexpr std::array<enum_value_entry, 8> refrain_services_world_world_error_values{
     enum_value_entry{"chunk_not_loaded" , 1},
     enum_value_entry{"out_of_bounds" , 2},
     enum_value_entry{"not_implemented" , 3},
@@ -2062,6 +2078,7 @@ inline constexpr std::array<enum_value_entry, 7> refrain_services_world_world_er
     enum_value_entry{"already_open" , 5},
     enum_value_entry{"open_failed" , 6},
     enum_value_entry{"storage_unavailable" , 7},
+    enum_value_entry{"already_exists" , 8},
 };
 inline constexpr std::array<field_entry, 2> refrain_services_world_world_config_fields{
     field_entry{"storage" , "refrain::services::storage::storage_handle", 8, 56, 0},
@@ -2090,6 +2107,76 @@ inline constexpr std::array<field_entry, 5> refrain_services_world_zstd_policy_f
     field_entry{"far_level" , "i32", 12, 4, 0},
     field_entry{"near_radius" , "i32", 16, 4, 0},
     field_entry{"mid_radius" , "i32", 20, 4, 0},
+};
+inline constexpr std::array<enum_value_entry, 4> refrain_services_world_ticket_kind_values{
+    enum_value_entry{"player" , 0},
+    enum_value_entry{"spawn" , 1},
+    enum_value_entry{"forced" , 2},
+    enum_value_entry{"portal" , 3},
+};
+inline constexpr std::array<field_entry, 2> refrain_services_world_spawn_check_fields{
+    field_entry{"stored" , "bool", 4, 1, 0},
+    field_entry{"free" , "bool", 5, 1, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_services_world_surface_spawn_fields{
+    field_entry{"found" , "bool", 4, 1, 0},
+    field_entry{"x" , "i32", 8, 4, 0},
+    field_entry{"y" , "i32", 12, 4, 0},
+    field_entry{"z" , "i32", 16, 4, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_services_world_resident_column_fields{
+    field_entry{"pos" , "refrain::core::chunk_pos", 4, 12, 0},
+    field_entry{"dirty" , "bool", 16, 1, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_services_world_chunk_payload_fields{
+    field_entry{"pos" , "refrain::core::chunk_pos", 4, 12, 0},
+    field_entry{"revision" , "u64", 16, 8, 0},
+    field_entry{"dirty" , "bool", 24, 1, 0},
+    field_entry{"payload" , "bytes", 32, 16, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_services_world_snapshot_payload_fields{
+    field_entry{"pos" , "refrain::core::chunk_pos", 4, 12, 0},
+    field_entry{"revision" , "u64", 16, 8, 0},
+    field_entry{"zstd_level" , "i32", 24, 4, 0},
+    field_entry{"payload" , "bytes", 32, 16, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_services_world_snapshot_batch_fields{
+    field_entry{"entries" , "slice<refrain::services::world::snapshot_payload>", 8, 16, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_services_world_snapshot_ack_fields{
+    field_entry{"pos" , "refrain::core::chunk_pos", 4, 12, 0},
+    field_entry{"revision" , "u64", 16, 8, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_services_world_gameplay_settings_fields{
+    field_entry{"game_mode" , "i32", 4, 4, 0},
+    field_entry{"hardcore" , "bool", 8, 1, 0},
+    field_entry{"difficulty" , "i32", 12, 4, 0},
+    field_entry{"difficulty_locked" , "bool", 16, 1, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_services_world_item_rule_fields{
+    field_entry{"name" , "string", 8, 16, 0},
+    field_entry{"max_stack_size" , "u16", 24, 2, 0},
+    field_entry{"max_damage" , "u32", 28, 4, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_services_world_object_store_stats_fields{
+    field_entry{"objects" , "u64", 8, 8, 0},
+    field_entry{"segments" , "u64", 16, 8, 0},
+    field_entry{"live_bytes" , "u64", 24, 8, 0},
+    field_entry{"garbage_bytes" , "u64", 32, 8, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_services_world_world_compact_fields{
+    field_entry{"objects" , "refrain::services::world::object_store_stats", 8, 40, 0},
+    field_entry{"blobs" , "refrain::services::world::object_store_stats", 48, 40, 0},
+    field_entry{"repaired" , "bool", 88, 1, 0},
+};
+inline constexpr std::array<field_entry, 7> refrain_services_world_palette_maintenance_report_fields{
+    field_entry{"entries_before" , "u64", 8, 8, 0},
+    field_entry{"entries_after" , "u64", 16, 8, 0},
+    field_entry{"chunks" , "u64", 24, 8, 0},
+    field_entry{"regions" , "u64", 32, 8, 0},
+    field_entry{"bytes_before" , "u64", 40, 8, 0},
+    field_entry{"bytes_after" , "u64", 48, 8, 0},
+    field_entry{"recovered" , "bool", 56, 1, 0},
 };
 inline constexpr std::array<enum_value_entry, 5> refrain_services_world_migration_world_migration_error_values{
     enum_value_entry{"unsupported_version" , 1},
@@ -2237,7 +2324,7 @@ inline constexpr std::array<field_entry, 19> refrain_storage_chunk_fields{
 };
 } // namespace detail
 
-inline constexpr std::array<type_entry, 427> types{
+inline constexpr std::array<type_entry, 443> types{
     type_entry{"refrain::core::core_error", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_core_core_error_values}},
     type_entry{"refrain::core::chunk_status", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_core_chunk_status_values}},
     type_entry{"refrain::core::block_face", 1, 1, 1, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_core_block_face_values}},
@@ -2630,6 +2717,9 @@ inline constexpr std::array<type_entry, 427> types{
     type_entry{"refrain::services::sim::sim_config", 0, 72, 8, std::span<const field_entry>{detail::refrain_services_sim_sim_config_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::sim::player_info", 0, 120, 8, std::span<const field_entry>{detail::refrain_services_sim_player_info_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::sim::player_registration", 0, 96, 8, std::span<const field_entry>{detail::refrain_services_sim_player_registration_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::services::sim::damage_result", 1, 1, 1, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_services_sim_damage_result_values}},
+    type_entry{"refrain::services::sim::inventory_enchantment", 0, 32, 8, std::span<const field_entry>{detail::refrain_services_sim_inventory_enchantment_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::services::sim::inventory_item", 0, 64, 8, std::span<const field_entry>{detail::refrain_services_sim_inventory_item_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::storage::storage_error", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_services_storage_storage_error_values}},
     type_entry{"refrain::services::storage::world_open_config", 0, 48, 8, std::span<const field_entry>{detail::refrain_services_storage_world_open_config_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::storage::storage_handle", 0, 56, 8, std::span<const field_entry>{detail::refrain_services_storage_storage_handle_fields}, std::span<const enum_value_entry>{}},
@@ -2646,6 +2736,19 @@ inline constexpr std::array<type_entry, 427> types{
     type_entry{"refrain::services::world::level_info", 0, 72, 8, std::span<const field_entry>{detail::refrain_services_world_level_info_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::world::level_projection", 0, 88, 8, std::span<const field_entry>{detail::refrain_services_world_level_projection_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::world::zstd_policy", 0, 24, 4, std::span<const field_entry>{detail::refrain_services_world_zstd_policy_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::services::world::ticket_kind", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_services_world_ticket_kind_values}},
+    type_entry{"refrain::services::world::spawn_check", 0, 8, 4, std::span<const field_entry>{detail::refrain_services_world_spawn_check_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::services::world::surface_spawn", 0, 20, 4, std::span<const field_entry>{detail::refrain_services_world_surface_spawn_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::services::world::resident_column", 0, 20, 4, std::span<const field_entry>{detail::refrain_services_world_resident_column_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::services::world::chunk_payload", 0, 48, 8, std::span<const field_entry>{detail::refrain_services_world_chunk_payload_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::services::world::snapshot_payload", 0, 48, 8, std::span<const field_entry>{detail::refrain_services_world_snapshot_payload_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::services::world::snapshot_batch", 0, 24, 8, std::span<const field_entry>{detail::refrain_services_world_snapshot_batch_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::services::world::snapshot_ack", 0, 24, 8, std::span<const field_entry>{detail::refrain_services_world_snapshot_ack_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::services::world::gameplay_settings", 0, 20, 4, std::span<const field_entry>{detail::refrain_services_world_gameplay_settings_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::services::world::item_rule", 0, 32, 8, std::span<const field_entry>{detail::refrain_services_world_item_rule_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::services::world::object_store_stats", 0, 40, 8, std::span<const field_entry>{detail::refrain_services_world_object_store_stats_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::services::world::world_compact", 0, 96, 8, std::span<const field_entry>{detail::refrain_services_world_world_compact_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::services::world::palette_maintenance_report", 0, 64, 8, std::span<const field_entry>{detail::refrain_services_world_palette_maintenance_report_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::world_migration::world_migration_error", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_services_world_migration_world_migration_error_values}},
     type_entry{"refrain::services::world_migration::world_migration_capabilities", 0, 12, 4, std::span<const field_entry>{detail::refrain_services_world_migration_world_migration_capabilities_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::world_migration::world_migration_plan", 0, 16, 4, std::span<const field_entry>{detail::refrain_services_world_migration_world_migration_plan_fields}, std::span<const enum_value_entry>{}},
@@ -2667,7 +2770,7 @@ inline constexpr std::array<type_entry, 427> types{
     type_entry{"refrain::storage::chunk", 3, 0, 0, std::span<const field_entry>{detail::refrain_storage_chunk_fields}, std::span<const enum_value_entry>{}},
 };
 
-inline constexpr std::array<schema_source_entry, 427> schema_sources{
+inline constexpr std::array<schema_source_entry, 443> schema_sources{
     schema_source_entry{"idl/refrain/core.ridl", "refrain::core::block_change"},
     schema_source_entry{"idl/refrain/core.ridl", "refrain::core::block_face"},
     schema_source_entry{"idl/refrain/core.ridl", "refrain::core::block_pos"},
@@ -2736,6 +2839,9 @@ inline constexpr std::array<schema_source_entry, 427> schema_sources{
     schema_source_entry{"idl/refrain/services/session_status.ridl", "refrain::services::session_status::status_view"},
     schema_source_entry{"idl/refrain/services/session_tab.ridl", "refrain::services::session_tab::tab_request"},
     schema_source_entry{"idl/refrain/services/session_tab.ridl", "refrain::services::session_tab::tab_view"},
+    schema_source_entry{"idl/refrain/services/sim.ridl", "refrain::services::sim::damage_result"},
+    schema_source_entry{"idl/refrain/services/sim.ridl", "refrain::services::sim::inventory_enchantment"},
+    schema_source_entry{"idl/refrain/services/sim.ridl", "refrain::services::sim::inventory_item"},
     schema_source_entry{"idl/refrain/services/sim.ridl", "refrain::services::sim::player_info"},
     schema_source_entry{"idl/refrain/services/sim.ridl", "refrain::services::sim::player_registration"},
     schema_source_entry{"idl/refrain/services/sim.ridl", "refrain::services::sim::sim_config"},
@@ -2751,8 +2857,21 @@ inline constexpr std::array<schema_source_entry, 427> schema_sources{
     schema_source_entry{"idl/refrain/services/transport.ridl", "refrain::services::transport::transport_event"},
     schema_source_entry{"idl/refrain/services/transport.ridl", "refrain::services::transport::transport_event_kind"},
     schema_source_entry{"idl/refrain/services/transport.ridl", "refrain::services::transport::transport_protocol"},
+    schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::chunk_payload"},
+    schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::gameplay_settings"},
+    schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::item_rule"},
     schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::level_info"},
     schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::level_projection"},
+    schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::object_store_stats"},
+    schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::palette_maintenance_report"},
+    schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::resident_column"},
+    schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::snapshot_ack"},
+    schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::snapshot_batch"},
+    schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::snapshot_payload"},
+    schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::spawn_check"},
+    schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::surface_spawn"},
+    schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::ticket_kind"},
+    schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::world_compact"},
     schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::world_config"},
     schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::world_error"},
     schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::zstd_policy"},
@@ -3134,30 +3253,30 @@ inline constexpr std::array<event_entry, 13> events{
 }
 
 inline constexpr std::array<contract_entry, 21> contracts{
-    contract_entry{"refrain:host.core", 1, 3, 0, "6f1a9b12ce0f549f", 16, "global", false},
-    contract_entry{"refrain:host.kernel", 1, 2, 0, "6f1a9b12ce0f549f", 8, "global", false},
-    contract_entry{"refrain:host.metadata", 1, 1, 0, "6f1a9b12ce0f549f", 8, "global", false},
-    contract_entry{"refrain:host.platform", 1, 1, 0, "6f1a9b12ce0f549f", 12, "global", false},
-    contract_entry{"refrain:data.packs", 1, 0, 0, "6f1a9b12ce0f549f", 4, "global", true},
-    contract_entry{"refrain:mod.loader", 1, 3, 0, "6f1a9b12ce0f549f", 5, "instanced", true},
-    contract_entry{"refrain:net.protocol", 2, 2, 0, "6f1a9b12ce0f549f", 14, "instanced", true},
-    contract_entry{"refrain:net.session", 1, 0, 0, "6f1a9b12ce0f549f", 6, "global", true},
-    contract_entry{"refrain:net.translator", 1, 0, 0, "6f1a9b12ce0f549f", 2, "global", true},
-    contract_entry{"refrain:permissions", 1, 0, 0, "6f1a9b12ce0f549f", 5, "global", true},
-    contract_entry{"refrain:runtime", 2, 1, 0, "6f1a9b12ce0f549f", 1, "global", true},
-    contract_entry{"refrain:script.host", 1, 2, 0, "6f1a9b12ce0f549f", 1, "global", false},
-    contract_entry{"refrain:session.lifecycle", 1, 1, 0, "6f1a9b12ce0f549f", 3, "instanced", true},
-    contract_entry{"refrain:session.status", 1, 1, 0, "6f1a9b12ce0f549f", 1, "instanced", true},
-    contract_entry{"refrain:session.tab", 1, 1, 0, "6f1a9b12ce0f549f", 1, "instanced", true},
-    contract_entry{"refrain:sim", 1, 1, 0, "6f1a9b12ce0f549f", 18, "global", true},
-    contract_entry{"refrain:storage", 1, 0, 0, "6f1a9b12ce0f549f", 6, "global", true},
-    contract_entry{"refrain:transport", 1, 1, 0, "6f1a9b12ce0f549f", 9, "instanced", true},
-    contract_entry{"refrain:world", 1, 3, 0, "6f1a9b12ce0f549f", 12, "per_world", true},
-    contract_entry{"refrain:world.migration", 1, 0, 0, "6f1a9b12ce0f549f", 3, "global", true},
-    contract_entry{"refrain:worldgen", 1, 0, 0, "6f1a9b12ce0f549f", 4, "global", true},
+    contract_entry{"refrain:host.core", 1, 3, 0, "c9007283dd739257", 16, "global", false},
+    contract_entry{"refrain:host.kernel", 1, 2, 0, "c9007283dd739257", 8, "global", false},
+    contract_entry{"refrain:host.metadata", 1, 1, 0, "c9007283dd739257", 8, "global", false},
+    contract_entry{"refrain:host.platform", 1, 1, 0, "c9007283dd739257", 12, "global", false},
+    contract_entry{"refrain:data.packs", 1, 0, 0, "c9007283dd739257", 4, "global", true},
+    contract_entry{"refrain:mod.loader", 1, 3, 0, "c9007283dd739257", 5, "instanced", true},
+    contract_entry{"refrain:net.protocol", 2, 2, 0, "c9007283dd739257", 14, "instanced", true},
+    contract_entry{"refrain:net.session", 1, 0, 0, "c9007283dd739257", 6, "global", true},
+    contract_entry{"refrain:net.translator", 1, 0, 0, "c9007283dd739257", 2, "global", true},
+    contract_entry{"refrain:permissions", 1, 0, 0, "c9007283dd739257", 5, "global", true},
+    contract_entry{"refrain:runtime", 2, 1, 0, "c9007283dd739257", 1, "global", true},
+    contract_entry{"refrain:script.host", 1, 2, 0, "c9007283dd739257", 1, "global", false},
+    contract_entry{"refrain:session.lifecycle", 1, 1, 0, "c9007283dd739257", 3, "instanced", true},
+    contract_entry{"refrain:session.status", 1, 1, 0, "c9007283dd739257", 1, "instanced", true},
+    contract_entry{"refrain:session.tab", 1, 1, 0, "c9007283dd739257", 1, "instanced", true},
+    contract_entry{"refrain:sim", 1, 2, 0, "c9007283dd739257", 36, "global", true},
+    contract_entry{"refrain:storage", 1, 1, 0, "c9007283dd739257", 7, "global", true},
+    contract_entry{"refrain:transport", 1, 1, 0, "c9007283dd739257", 9, "instanced", true},
+    contract_entry{"refrain:world", 1, 4, 0, "c9007283dd739257", 44, "per_world", true},
+    contract_entry{"refrain:world.migration", 1, 0, 0, "c9007283dd739257", 3, "global", true},
+    contract_entry{"refrain:worldgen", 1, 0, 0, "c9007283dd739257", 4, "global", true},
 };
 
-inline constexpr std::string_view schema_hash = "6f1a9b12ce0f549f";
+inline constexpr std::string_view schema_hash = "c9007283dd739257";
 
 } // namespace refrain::metadata
 

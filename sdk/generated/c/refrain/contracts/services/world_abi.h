@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 6f1a9b12ce0f549f
+// Schema hash: c9007283dd739257
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_WORLD_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_WORLD_ABI_H
@@ -23,6 +23,18 @@ typedef struct refrain_services_world_world_config refrain_services_world_world_
 typedef struct refrain_services_world_level_info refrain_services_world_level_info;
 typedef struct refrain_services_world_level_projection refrain_services_world_level_projection;
 typedef struct refrain_services_world_zstd_policy refrain_services_world_zstd_policy;
+typedef struct refrain_services_world_spawn_check refrain_services_world_spawn_check;
+typedef struct refrain_services_world_surface_spawn refrain_services_world_surface_spawn;
+typedef struct refrain_services_world_resident_column refrain_services_world_resident_column;
+typedef struct refrain_services_world_chunk_payload refrain_services_world_chunk_payload;
+typedef struct refrain_services_world_snapshot_payload refrain_services_world_snapshot_payload;
+typedef struct refrain_services_world_snapshot_batch refrain_services_world_snapshot_batch;
+typedef struct refrain_services_world_snapshot_ack refrain_services_world_snapshot_ack;
+typedef struct refrain_services_world_gameplay_settings refrain_services_world_gameplay_settings;
+typedef struct refrain_services_world_item_rule refrain_services_world_item_rule;
+typedef struct refrain_services_world_object_store_stats refrain_services_world_object_store_stats;
+typedef struct refrain_services_world_world_compact refrain_services_world_world_compact;
+typedef struct refrain_services_world_palette_maintenance_report refrain_services_world_palette_maintenance_report;
 
 typedef uint32_t refrain_services_world_world_error; // enum 'world_error'
 #define REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED ((refrain_services_world_world_error)(1))
@@ -32,6 +44,29 @@ typedef uint32_t refrain_services_world_world_error; // enum 'world_error'
 #define REFRAIN_SERVICES_WORLD_WORLD_ERROR_ALREADY_OPEN ((refrain_services_world_world_error)(5))
 #define REFRAIN_SERVICES_WORLD_WORLD_ERROR_OPEN_FAILED ((refrain_services_world_world_error)(6))
 #define REFRAIN_SERVICES_WORLD_WORLD_ERROR_STORAGE_UNAVAILABLE ((refrain_services_world_world_error)(7))
+#define REFRAIN_SERVICES_WORLD_WORLD_ERROR_ALREADY_EXISTS ((refrain_services_world_world_error)(8))
+
+// Kind of residency ticket held on a chunk column.
+typedef uint32_t refrain_services_world_ticket_kind; // enum 'ticket_kind'
+#define REFRAIN_SERVICES_WORLD_TICKET_KIND_PLAYER ((refrain_services_world_ticket_kind)(0))
+#define REFRAIN_SERVICES_WORLD_TICKET_KIND_SPAWN ((refrain_services_world_ticket_kind)(1))
+#define REFRAIN_SERVICES_WORLD_TICKET_KIND_FORCED ((refrain_services_world_ticket_kind)(2))
+#define REFRAIN_SERVICES_WORLD_TICKET_KIND_PORTAL ((refrain_services_world_ticket_kind)(3))
+
+typedef struct refrain_services_world_slice_snapshot_payload {
+    const refrain_services_world_snapshot_payload *data;
+    uint64_t len;
+} refrain_services_world_slice_snapshot_payload; // slice<snapshot_payload>
+
+typedef struct refrain_services_world_slice_snapshot_ack {
+    const refrain_services_world_snapshot_ack *data;
+    uint64_t len;
+} refrain_services_world_slice_snapshot_ack; // slice<snapshot_ack>
+
+typedef struct refrain_services_world_slice_item_rule {
+    const refrain_services_world_item_rule *data;
+    uint64_t len;
+} refrain_services_world_slice_item_rule; // slice<item_rule>
 
 struct refrain_services_world_world_config {
     uint32_t struct_size;
@@ -103,9 +138,141 @@ struct refrain_services_world_zstd_policy {
 }; // refrain_services_world_zstd_policy size = 24
 #define REFRAIN_SERVICES_WORLD_ZSTD_POLICY_SIZE ((uint32_t)sizeof(refrain_services_world_zstd_policy))
 
+// Result of checking the stored column that holds a position for a spawn
+// body. `stored` is false when no stored column holds the position.
+struct refrain_services_world_spawn_check {
+    uint32_t struct_size;
+    uint8_t stored;
+    uint8_t free;
+    uint8_t reserved_0[2];
+}; // refrain_services_world_spawn_check size = 8
+#define REFRAIN_SERVICES_WORLD_SPAWN_CHECK_SIZE ((uint32_t)sizeof(refrain_services_world_spawn_check))
+
+// Surface spawn position selected from stored columns, or `found = false`
+// when no supported cell exists in the search square.
+struct refrain_services_world_surface_spawn {
+    uint32_t struct_size;
+    uint8_t found;
+    uint8_t reserved_0[3];
+    int32_t x;
+    int32_t y;
+    int32_t z;
+}; // refrain_services_world_surface_spawn size = 20
+#define REFRAIN_SERVICES_WORLD_SURFACE_SPAWN_SIZE ((uint32_t)sizeof(refrain_services_world_surface_spawn))
+
+// One loaded column that holds no ticket, as the residency sweep sees it.
+struct refrain_services_world_resident_column {
+    uint32_t struct_size;
+    refrain_core_chunk_pos pos;
+    uint8_t dirty;
+    uint8_t reserved_0[3];
+}; // refrain_services_world_resident_column size = 20
+#define REFRAIN_SERVICES_WORLD_RESIDENT_COLUMN_SIZE ((uint32_t)sizeof(refrain_services_world_resident_column))
+
+// One loaded column encoded for a consumer that keeps no in-process world.
+// The payload is the canonical RWF chunk TLV with inline palette keys; the
+// consumer resolves the palette keys to its runtime ids through `intern_block`.
+struct refrain_services_world_chunk_payload {
+    uint32_t struct_size;
+    refrain_core_chunk_pos pos;
+    uint64_t revision;
+    uint8_t dirty;
+    uint8_t reserved_0[7];
+    refrain_bytes payload;
+}; // refrain_services_world_chunk_payload size = 48
+#define REFRAIN_SERVICES_WORLD_CHUNK_PAYLOAD_SIZE ((uint32_t)sizeof(refrain_services_world_chunk_payload))
+
+// One detached dirty column queued for the store writer. The payload is the
+// canonical RWF chunk TLV with inline palette keys.
+struct refrain_services_world_snapshot_payload {
+    uint32_t struct_size;
+    refrain_core_chunk_pos pos;
+    uint64_t revision;
+    int32_t zstd_level;
+    uint8_t reserved_0[4];
+    refrain_bytes payload;
+}; // refrain_services_world_snapshot_payload size = 48
+#define REFRAIN_SERVICES_WORLD_SNAPSHOT_PAYLOAD_SIZE ((uint32_t)sizeof(refrain_services_world_snapshot_payload))
+
+// Borrowed batch of dirty columns; valid until the next snapshot call.
+struct refrain_services_world_snapshot_batch {
+    uint32_t struct_size;
+    uint8_t reserved_0[4];
+    refrain_services_world_slice_snapshot_payload entries;
+}; // refrain_services_world_snapshot_batch size = 24
+#define REFRAIN_SERVICES_WORLD_SNAPSHOT_BATCH_SIZE ((uint32_t)sizeof(refrain_services_world_snapshot_batch))
+
+// Written snapshot ack: clears the dirty flag while the revision matches.
+struct refrain_services_world_snapshot_ack {
+    uint32_t struct_size;
+    refrain_core_chunk_pos pos;
+    uint64_t revision;
+}; // refrain_services_world_snapshot_ack size = 24
+#define REFRAIN_SERVICES_WORLD_SNAPSHOT_ACK_SIZE ((uint32_t)sizeof(refrain_services_world_snapshot_ack))
+
+// Editable gameplay subset of the level record.
+struct refrain_services_world_gameplay_settings {
+    uint32_t struct_size;
+    int32_t game_mode;
+    uint8_t hardcore;
+    uint8_t reserved_0[3];
+    int32_t difficulty;
+    uint8_t difficulty_locked;
+    uint8_t reserved_1[3];
+}; // refrain_services_world_gameplay_settings size = 20
+#define REFRAIN_SERVICES_WORLD_GAMEPLAY_SETTINGS_SIZE ((uint32_t)sizeof(refrain_services_world_gameplay_settings))
+
+// One item rule passed by the runtime so a provider can apply the same stack
+// limits and durability the first-party item model uses.
+struct refrain_services_world_item_rule {
+    uint32_t struct_size;
+    uint8_t reserved_0[4];
+    refrain_str name;
+    uint16_t max_stack_size;
+    uint8_t reserved_1[2];
+    uint32_t max_damage;
+}; // refrain_services_world_item_rule size = 32
+#define REFRAIN_SERVICES_WORLD_ITEM_RULE_SIZE ((uint32_t)sizeof(refrain_services_world_item_rule))
+
+// Statistics of one aux object store after compaction.
+struct refrain_services_world_object_store_stats {
+    uint32_t struct_size;
+    uint8_t reserved_0[4];
+    uint64_t objects;
+    uint64_t segments;
+    uint64_t live_bytes;
+    uint64_t garbage_bytes;
+}; // refrain_services_world_object_store_stats size = 40
+#define REFRAIN_SERVICES_WORLD_OBJECT_STORE_STATS_SIZE ((uint32_t)sizeof(refrain_services_world_object_store_stats))
+
+struct refrain_services_world_world_compact {
+    uint32_t struct_size;
+    uint8_t reserved_0[4];
+    refrain_services_world_object_store_stats objects;
+    refrain_services_world_object_store_stats blobs;
+    uint8_t repaired;
+    uint8_t reserved_1[7];
+}; // refrain_services_world_world_compact size = 96
+#define REFRAIN_SERVICES_WORLD_WORLD_COMPACT_SIZE ((uint32_t)sizeof(refrain_services_world_world_compact))
+
+// Outcome of a completed in-place palette rebuild.
+struct refrain_services_world_palette_maintenance_report {
+    uint32_t struct_size;
+    uint8_t reserved_0[4];
+    uint64_t entries_before;
+    uint64_t entries_after;
+    uint64_t chunks;
+    uint64_t regions;
+    uint64_t bytes_before;
+    uint64_t bytes_after;
+    uint8_t recovered;
+    uint8_t reserved_1[7];
+}; // refrain_services_world_palette_maintenance_report size = 64
+#define REFRAIN_SERVICES_WORLD_PALETTE_MAINTENANCE_REPORT_SIZE ((uint32_t)sizeof(refrain_services_world_palette_maintenance_report))
+
 #define REFRAIN_SERVICES_WORLD_SERVICE_ID "refrain:world"
 #define REFRAIN_SERVICES_WORLD_ABI_MAJOR 1u
-#define REFRAIN_SERVICES_WORLD_ABI_MINOR 3u
+#define REFRAIN_SERVICES_WORLD_ABI_MINOR 4u
 #define REFRAIN_SERVICES_WORLD_ABI_PATCH 0u
 #define REFRAIN_SERVICES_WORLD_SIDE REFRAIN_SIDE_SERVER
 #define REFRAIN_SERVICES_WORLD_THREAD REFRAIN_THREAD_SIM
@@ -167,6 +334,109 @@ typedef struct refrain_services_world_vtable {
     // the setting does not apply to it rather than that the call failed.
     // attributes: #[thread(sim)] #[can_fail]
     refrain_status (*set_zstd_policy)(void *self, const refrain_services_world_zstd_policy *policy);
+    // Number of chunks the provider keeps resident.
+    // attributes: #[thread(sim)]
+    uint64_t (*loaded_chunks)(void *self);
+    // True when the column is resident in the provider's live world.
+    // attributes: #[thread(sim)]
+    uint8_t (*column_loaded)(void *self, const refrain_core_chunk_pos *pos);
+    // True when the store holds a saved column at `pos`.
+    // attributes: #[thread(sim)]
+    uint8_t (*chunk_stored)(void *self, const refrain_core_chunk_pos *pos);
+    // Add one residency ticket and load the column.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*add_ticket)(void *self, const refrain_core_chunk_pos *pos, refrain_services_world_ticket_kind kind);
+    // attributes: #[thread(sim)]
+    uint32_t (*ticket_count)(void *self, const refrain_core_chunk_pos *pos);
+    // Record one residency ticket without requiring the column to exist.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*hold_ticket)(void *self, const refrain_core_chunk_pos *pos, refrain_services_world_ticket_kind kind);
+    // Release one residency ticket.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*remove_ticket)(void *self, const refrain_core_chunk_pos *pos);
+    // Flush every dirty column of `positions` and drop it from memory.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*unload_chunks)(void *self, refrain_core_slice_chunk_pos positions, uint8_t commit);
+    // Loaded column count in ascending position order.
+    // attributes: #[thread(sim)]
+    uint64_t (*resident_count)(void *self);
+    // Loaded column at `index` in ascending position order.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*resident_at)(void *self, uint64_t index, refrain_core_chunk_pos *pos);
+    // Loaded column count with no ticket, in ascending position order.
+    // attributes: #[thread(sim)]
+    uint64_t (*unticketed_count)(void *self);
+    // Unticketed column at `index` in ascending position order.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*unticketed_at)(void *self, uint64_t index, refrain_services_world_resident_column *column);
+    // Load or adopt one column and encode its current runtime state as a
+    // self-contained payload for a consumer without an in-process world.
+    // attributes: #[thread(sim)] #[borrow] #[can_fail]
+    refrain_status (*chunk_payload)(void *self, const refrain_core_chunk_pos *pos, refrain_services_world_chunk_payload *out_value);
+    // Adopt a generated column encoded by the runtime. Fails with
+    // `already_exists` when the column is already loaded.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*chunk_insert)(void *self, const refrain_core_chunk_pos *pos, refrain_bytes payload);
+    // Canonical state key for a runtime block-state id; empty when unknown.
+    // attributes: #[thread(sim)]
+    refrain_str (*block_key)(void *self, uint32_t state);
+    // Intern a canonical state key and return its runtime block-state id.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*intern_block)(void *self, refrain_str key, uint32_t *out_value);
+    // Number of block-state ids in the provider's registry.
+    // attributes: #[thread(sim)]
+    uint32_t (*block_state_count)(void *self);
+    // Detached encoded snapshot of every dirty column.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*snapshot_pending)(void *self, refrain_services_world_snapshot_batch *out_value);
+    // Clear the dirty flag of each acknowledged column whose revision still
+    // matches.
+    // attributes: #[thread(sim)]
+    void (*mark_clean)(void *self, refrain_services_world_slice_snapshot_ack entries);
+    // Compact the auxiliary object and blob stores.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*compact_stores)(void *self, refrain_services_world_world_compact *out_value);
+    // Compact region files reaching the garbage thresholds.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*compact_regions)(void *self, uint64_t min_bytes, uint32_t min_percent, uint64_t *out_value);
+    // Rebuild the world palette in place and return the report.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*rebuild_palette)(void *self, uint32_t threads, refrain_services_world_palette_maintenance_report *out_value);
+    // Read the editable gameplay subset of the level record.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*read_gameplay)(void *self, refrain_services_world_gameplay_settings *out_value);
+    // Write the editable gameplay subset of the level record.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*write_gameplay)(void *self, const refrain_services_world_gameplay_settings *settings);
+    // Reseed the provider's deterministic RNG and weather streams.
+    // attributes: #[thread(sim)]
+    void (*seed)(void *self, uint64_t value);
+    // Optional. Apply the runtime's item rules so the provider's stack
+    // limits and durability match the content tables. A provider that owns
+    // its item model leaves the slot empty, which means the call does not
+    // apply to it rather than that the call failed.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*set_item_table)(void *self, refrain_services_world_slice_item_rule entries);
+    // True while the level record carries an unfinished fresh-world surface
+    // spawn resolution.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*spawn_resolution_pending)(void *self, uint8_t *out_value);
+    // Set or clear the pending fresh-world spawn resolution marker.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*set_spawn_resolution_pending)(void *self, uint8_t pending);
+    // Check the stored column for a spawn body at `pos`.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*stored_spawn_free)(void *self, const refrain_core_block_pos *pos, refrain_services_world_spawn_check *out_value);
+    // Select a safe surface spawn around `center` from stored columns.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*locate_surface_spawn)(void *self, const refrain_core_chunk_pos *center, int32_t chunk_radius, refrain_services_world_surface_spawn *out_value);
+    // Replace the persisted spawn position.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*write_spawn)(void *self, int32_t x, int32_t y, int32_t z);
+    // Replace the persisted spawn position and clear the pending resolution
+    // marker in one rewrite.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*write_resolved_spawn)(void *self, int32_t x, int32_t y, int32_t z);
 } refrain_services_world_vtable; // service refrain:world
 
 #define REFRAIN_SERVICES_WORLD_VTABLE_SIZE ((uint32_t)sizeof(refrain_services_world_vtable))
