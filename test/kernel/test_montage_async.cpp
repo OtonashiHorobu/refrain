@@ -1136,6 +1136,73 @@ suite<"montage/async"> async_task_group_tests = [] {
             expect(completions.load() == 0);
         };
 
+    "timeout destroys a sleeping task while a queued resume runs"_test = [] {
+        task_group group{task_group_config{
+            .max_outstanding_tasks = 4,
+            .max_buffered_bytes = 1024,
+            .drain_grace = 50ms,
+        }};
+        gate sleeping_started;
+        gate active_entered;
+        gate destroy_starting;
+        gate active_finished;
+        release_latch release;
+        std::atomic<bool> resumed{false};
+        std::atomic<int> touched{0};
+        std::atomic<int> completions{0};
+        std::atomic<bool> stop_returned{false};
+        task_group_report report{};
+        struct destroy_signal {
+            gate *signal;
+            ~destroy_signal() { signal->set(); }
+        };
+        expect(group
+                   .spawn(
+                       [&](task_context &ctx) -> task {
+                           auto operation = ctx.sleep_for(1ms);
+                           destroy_signal signal{&destroy_starting};
+                           sleeping_started.set();
+                           auto status = co_await std::move(operation);
+                           resumed.store(true);
+                           touched.fetch_add(1);
+                           co_return status;
+                       },
+                       [&](status) { completions.fetch_add(1); })
+                   .has_value());
+        expect(sleeping_started.wait());
+        expect(group
+                   .spawn(
+                       [&](task_context &ctx) -> task {
+                           active_entered.set();
+                           release.wait();
+                           auto status = ctx.validate();
+                           active_finished.set();
+                           co_return status;
+                       },
+                       [&](status) { completions.fetch_add(1); })
+                   .has_value());
+        expect(active_entered.wait());
+        std::this_thread::sleep_for(10ms);
+        std::thread stopper{[&] {
+            report = group.stop(50ms);
+            stop_returned.store(true);
+        }};
+        // The frame destructor signals before its task_operation detaches the
+        // timer; releasing the active strand here races the queued resume
+        // against that destruction.
+        expect(destroy_starting.wait());
+        release.release();
+        expect(active_finished.wait());
+        stopper.join();
+        expect(stop_returned.load());
+        expect(!report.drained);
+        expect(report.timed_out);
+        expect(!resumed.load());
+        expect(touched.load() == 0);
+        expect(completions.load() == 0);
+        expect(wait_accounting_zero(group));
+    };
+
     "activation timeout publishes quarantine before disposers run"_test = [] {
         kernel::service_registry registry;
         scope owner{registry, affinity::current()};
@@ -1430,6 +1497,148 @@ suite<"montage/async"> async_task_group_tests = [] {
             expect(wait_accounting_zero(group));
             expect(completions.load() == 0);
             expect(!group.active());
+        };
+
+    "external stop waits for a task that stopped its group and then blocked"_test =
+        [] {
+            task_group group{task_group_config{
+                .max_outstanding_tasks = 4,
+                .max_buffered_bytes = 1024,
+                .drain_grace = 20ms,
+            }};
+            gate stop_returned;
+            gate finished;
+            gate external_calling;
+            release_latch release;
+            std::atomic<bool> internal_timed_out{false};
+            std::atomic<bool> external_returned{false};
+            std::atomic<int> completions{0};
+            task_group_report external_report{};
+            expect(group
+                       .spawn(
+                           [&](task_context &ctx) -> task {
+                               auto report = group.stop(2s);
+                               internal_timed_out.store(report.timed_out);
+                               stop_returned.set();
+                               release.wait();
+                               auto status = ctx.validate();
+                               finished.set();
+                               co_return status;
+                           },
+                           [&](status) { completions.fetch_add(1); })
+                       .has_value());
+            expect(stop_returned.wait());
+            expect(internal_timed_out.load());
+            std::thread external{[&] {
+                external_calling.set();
+                external_report = group.stop(20ms);
+                external_returned.store(true);
+            }};
+            expect(external_calling.wait());
+            std::this_thread::sleep_for(60ms);
+            expect(!external_returned.load());
+            release.release();
+            expect(finished.wait());
+            external.join();
+            expect(external_returned.load());
+            expect(!external_report.drained);
+            expect(external_report.timed_out);
+            expect(wait_accounting_zero(group));
+            expect(completions.load() == 0);
+        };
+
+    "external stop waits for a callback that stopped its group and then blocked"_test =
+        [] {
+            task_group group{task_group_config{
+                .max_outstanding_tasks = 4,
+                .max_buffered_bytes = 1024,
+                .drain_grace = 20ms,
+            }};
+            gate stop_returned;
+            gate callback_finished;
+            gate external_calling;
+            release_latch release;
+            std::atomic<bool> internal_timed_out{false};
+            std::atomic<bool> external_returned{false};
+            std::atomic<int> completions{0};
+            task_group_report external_report{};
+            expect(
+                group
+                    .spawn(
+                        [](task_context &) -> task { co_return status_ok(); },
+                        [&](status) {
+                            completions.fetch_add(1);
+                            auto report = group.stop(2s);
+                            internal_timed_out.store(report.timed_out);
+                            stop_returned.set();
+                            release.wait();
+                            callback_finished.set();
+                        })
+                    .has_value());
+            expect(stop_returned.wait());
+            expect(internal_timed_out.load());
+            std::thread external{[&] {
+                external_calling.set();
+                external_report = group.stop(20ms);
+                external_returned.store(true);
+            }};
+            expect(external_calling.wait());
+            std::this_thread::sleep_for(40ms);
+            expect(!external_returned.load());
+            release.release();
+            expect(callback_finished.wait());
+            external.join();
+            expect(external_returned.load());
+            expect(external_report.drained);
+            expect(!external_report.timed_out);
+            expect(wait_accounting_zero(group));
+            expect(completions.load() == 1);
+        };
+
+    "completion callbacks can stop each other's groups without deadlock"_test =
+        [] {
+            task_group first{task_group_config{
+                .max_outstanding_tasks = 4,
+                .max_buffered_bytes = 1024,
+                .drain_grace = 20ms,
+            }};
+            task_group second{task_group_config{
+                .max_outstanding_tasks = 4,
+                .max_buffered_bytes = 1024,
+                .drain_grace = 20ms,
+            }};
+            std::barrier callbacks_ready{2};
+            std::atomic<int> callbacks_finished{0};
+            gate both_returned;
+            expect(
+                first
+                    .spawn(
+                        [](task_context &) -> task { co_return status_ok(); },
+                        [&](status) {
+                            callbacks_ready.arrive_and_wait();
+                            (void)second.stop(2s);
+                            if (callbacks_finished.fetch_add(1) + 1 == 2) {
+                                both_returned.set();
+                            }
+                        })
+                    .has_value());
+            expect(
+                second
+                    .spawn(
+                        [](task_context &) -> task { co_return status_ok(); },
+                        [&](status) {
+                            callbacks_ready.arrive_and_wait();
+                            (void)first.stop(2s);
+                            if (callbacks_finished.fetch_add(1) + 1 == 2) {
+                                both_returned.set();
+                            }
+                        })
+                    .has_value());
+            expect(both_returned.wait());
+            expect(first.stop(2s).drained);
+            expect(second.stop(2s).drained);
+            expect(wait_accounting_zero(first));
+            expect(wait_accounting_zero(second));
         };
 
     "tick dispatch never spawns tasks or touches the task group"_test = [] {

@@ -92,10 +92,14 @@ struct task_group_state : std::enable_shared_from_this<task_group_state> {
     /// Serializes stop() ownership so concurrent callers observe one outcome.
     bool stop_in_progress{false};
     std::optional<task_group_report> stop_report{};
-    /// Guards completion acceptance and callback invocation against
-    /// cancellation/retirement publication. Recursive so a completion callback
-    /// may query or signal the same group without deadlocking.
-    std::recursive_mutex callback_mutex{};
+    /// Serializes cancellation/retirement transitions and callback gate
+    /// closure. While a transition waits for accepted callbacks it owns these
+    /// fields, but no mutex is held while a callback runs.
+    bool publication_in_progress{false};
+    bool callbacks_closing{false};
+    std::size_t callbacks_in_flight{0};
+    std::condition_variable callback_cv{};
+    std::condition_variable publication_cv{};
     /// Guards coroutine frame ownership, execution state and destruction.
     std::mutex frame_mutex{};
 
@@ -116,7 +120,8 @@ struct task_operation_state
     std::uint64_t generation{0};
     kind wait_kind{kind::checkpoint};
     std::chrono::steady_clock::duration duration{};
-    std::coroutine_handle<> handle{};
+    /// Guards the timer handle against frame-local detach and a queued resume.
+    std::mutex timer_mutex{};
     std::unique_ptr<asio::steady_timer> timer{};
     std::atomic<bool> triggered{false};
 
@@ -142,10 +147,6 @@ struct task_record : std::enable_shared_from_this<task_record> {
 /// Entry point posted to the group strand to start one task.
 void spawn_task_record(const std::shared_ptr<task_record> &record,
                        std::function<task(task_context &)> work) noexcept;
-
-/// Resume a task from an await point on its strand. Acquires the frame mutex,
-/// refuses abandoned or already-finalized frames, and resumes outside it.
-void resume_task_record(const std::shared_ptr<task_record> &record) noexcept;
 
 /// Destroy every non-executing task frame of an abandoned generation
 /// synchronously on the stopping thread. Executing frames are marked

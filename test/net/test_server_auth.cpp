@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <barrier>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -29,6 +30,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -73,6 +75,7 @@ class fake_clock {
 class scripted_codec final : public net::protocol_codec {
   public:
     using packet = std::pair<std::uint32_t, std::vector<std::byte>>;
+    std::function<void(std::uint64_t)> on_login_disconnect_send{};
 
     void create_connection(std::uint64_t connection) override {
         const std::lock_guard lock{mutex_};
@@ -119,9 +122,19 @@ class scripted_codec final : public net::protocol_codec {
                                    std::uint32_t packet_id,
                                    std::span<const std::byte> payload)
         -> refrain::status override {
-        const std::lock_guard lock{mutex_};
-        sent_[connection].emplace_back(
-            packet_id, std::vector<std::byte>{payload.begin(), payload.end()});
+        std::function<void(std::uint64_t)> hook{};
+        {
+            const std::lock_guard lock{mutex_};
+            sent_[connection].emplace_back(
+                packet_id,
+                std::vector<std::byte>{payload.begin(), payload.end()});
+            if (packet_id == login_cb::login_disconnect::packet_id) {
+                hook = on_login_disconnect_send;
+            }
+        }
+        if (hook) {
+            hook(connection);
+        }
         return refrain::status_ok();
     }
     [[nodiscard]] auto take_outbound(std::uint64_t,
@@ -154,6 +167,11 @@ class scripted_codec final : public net::protocol_codec {
     [[nodiscard]] auto live(std::uint64_t connection) -> bool {
         const std::lock_guard lock{mutex_};
         return live_.contains(connection);
+    }
+    [[nodiscard]] auto released(std::uint64_t connection) -> int {
+        const std::lock_guard lock{mutex_};
+        const auto found{released_.find(connection)};
+        return found == released_.end() ? 0 : found->second;
     }
     [[nodiscard]] auto sent(std::uint64_t connection) -> std::vector<packet> {
         const std::lock_guard lock{mutex_};
@@ -876,6 +894,91 @@ suite<"net/auth"> server_auth_tests = [] {
                            .find("Failed to verify username") !=
                        std::string::npos);
             }
+        };
+
+    "net/server completes duplicate online logins without callback deadlock"_test =
+        [] {
+            std::barrier verified{2};
+            net::session_verifier verifier =
+                [&](std::string_view name,
+                    std::string_view) -> refrain::result<net::session_profile> {
+                verified.arrive_and_wait();
+                auto profile{expected_profile()};
+                if (!name.empty()) {
+                    profile.name = std::string{name};
+                }
+                return profile;
+            };
+            fixture test{verifier};
+            expect(static_cast<bool>(test.running));
+            if (!test.running) {
+                return;
+            }
+            std::mutex hook_mutex{};
+            std::condition_variable hook_cv{};
+            bool hook_entered{false};
+            bool hook_release{false};
+            test.codec->on_login_disconnect_send = [&](std::uint64_t) {
+                std::unique_lock lock{hook_mutex};
+                hook_entered = true;
+                hook_cv.notify_all();
+                hook_cv.wait(lock, [&] { return hook_release; });
+            };
+            constexpr std::uint64_t first{310};
+            constexpr std::uint64_t second{311};
+            test.open(first);
+            test.open(second);
+            const auto first_challenge{test.join_to_hello(first, "AuthTester")};
+            const auto second_challenge{
+                test.join_to_hello(second, "AuthTester")};
+            expect(first_challenge.size() == 4U);
+            expect(second_challenge.size() == 4U);
+            if (first_challenge.size() != 4U || second_challenge.size() != 4U) {
+                return;
+            }
+            test.send_key(first, first_challenge, shared_secret());
+            test.send_key(second, second_challenge, shared_secret());
+
+            {
+                std::unique_lock lock{hook_mutex};
+                const bool entered =
+                    hook_cv.wait_for(lock, std::chrono::seconds{4},
+                                     [&] { return hook_entered; });
+                expect(entered);
+                if (!entered) {
+                    hook_release = true;
+                    lock.unlock();
+                    hook_cv.notify_all();
+                    return;
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds{20});
+            {
+                const std::lock_guard lock{hook_mutex};
+                hook_release = true;
+            }
+            hook_cv.notify_all();
+
+            expect(wait_until([&] {
+                return test.codec->live(first) != test.codec->live(second);
+            }));
+            const bool first_live{test.codec->live(first)};
+            const auto winner{first_live ? first : second};
+            const auto loser{first_live ? second : first};
+            expect(wait_until([&] {
+                return test.has_packet(winner,
+                                       login_cb::login_finished::packet_id);
+            }));
+            expect(wait_until([&] {
+                return test.has_packet(loser,
+                                       login_cb::login_disconnect::packet_id);
+            }));
+            expect(test.codec->released(loser) == 1);
+            expect(test.codec->released(winner) == 0);
+            expect(test.wire->close_calls() == 1);
+            expect(test.disconnect_reason(loser).find(
+                       "You logged in from another location") !=
+                   std::string::npos);
         };
 };
 

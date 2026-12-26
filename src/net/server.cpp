@@ -274,6 +274,12 @@ struct server::impl {
         std::shared_ptr<connection> handle{};
     };
 
+    struct pending_duplicate_close {
+        std::uint64_t id{0};
+        std::shared_ptr<connection> live{};
+        connection_state state{connection_state::handshake};
+    };
+
     /// The id-to-connection table is sharded so a lookup contends only with
     /// the connections that hash to the same shard. Membership changes are
     /// rare compared with sends and lookups; the shard lock covers the map
@@ -304,6 +310,14 @@ struct server::impl {
     /// the shard lock is dropped. Every other remover finds no entry and
     /// releases nothing.
     [[nodiscard]] auto erase_connection(std::uint64_t id) -> bool;
+    /// Remove one connection from the table without stopping its task group.
+    /// The caller owns the returned handle and must pass it to
+    /// `release_connection`.
+    [[nodiscard]] auto detach_connection(std::uint64_t id)
+        -> std::shared_ptr<connection>;
+    /// Stop the connection's task group and release its protocol session.
+    void release_connection(std::uint64_t id,
+                            const std::shared_ptr<connection> &live);
     /// Copy every table entry. The shard locks are released before the caller
     /// inspects a connection, and a caller that keeps a `shared_ptr` stays
     /// valid after the connection leaves the table.
@@ -535,17 +549,23 @@ struct server::impl {
     void send_login_disconnect(std::uint64_t id, std::string_view text);
     /// Disconnect one play connection with a clientbound play `disconnect`.
     void send_play_disconnect(std::uint64_t id, std::string_view text);
-    /// Close every other connection that owns `profile` or `name`. The caller
-    /// must hold `duplicate_login_mutex`. A login that completes wins the
-    /// identity; the displaced session receives a state-appropriate
-    /// duplicate-login disconnect first.
-    void kick_duplicate_sessions(std::uint64_t id, uuid profile,
-                                 std::string_view name);
+    /// Detach every other connection that owns `profile` or `name` and mark it
+    /// closed. The caller must hold `duplicate_login_mutex`; the returned
+    /// handles are retired after that mutex is released so a completion
+    /// callback never drains another connection under the login lock.
+    [[nodiscard]] auto detach_duplicate_sessions(std::uint64_t id, uuid profile,
+                                                 std::string_view name)
+        -> std::vector<pending_duplicate_close>;
+    /// Send the state-appropriate duplicate-login disconnect and release each
+    /// detached duplicate connection. Must run without `duplicate_login_mutex`.
+    void
+    finish_duplicate_sessions(std::vector<pending_duplicate_close> duplicates,
+                              std::string_view name);
     void send_login_hello(std::uint64_t id);
     /// Complete one login and publish its identity. `duplicate_login_mutex`
-    /// stays held across the duplicate kick and the `login_finished` send, so
-    /// another completion cannot pass its closed check and then close this
-    /// connection.
+    /// stays held across duplicate selection, detaching the displaced sessions
+    /// and the `login_finished` send; the detached sessions are kicked and
+    /// retired after the mutex is released.
     void complete_login(std::uint64_t id);
     void handle_login_key(std::uint64_t id, reader &in);
     void send_configuration(std::uint64_t id);
@@ -625,31 +645,38 @@ void server::impl::insert_connection(std::uint64_t id,
     shard.entries.insert_or_assign(id, std::move(live));
 }
 
-auto server::impl::erase_connection(std::uint64_t id) -> bool {
+auto server::impl::detach_connection(std::uint64_t id)
+    -> std::shared_ptr<connection> {
     auto &shard{connection_table[shard_for(id)]};
     std::shared_ptr<connection> live{};
     {
         const std::lock_guard lock{shard.mutex};
         const auto found{shard.entries.find(id)};
         if (found == shard.entries.end()) {
-            return false;
+            return {};
         }
         live = found->second;
         shard.entries.erase(found);
     }
     live_connections.fetch_sub(1, std::memory_order_relaxed);
+    return live;
+}
+
+void server::impl::release_connection(std::uint64_t id,
+                                      const std::shared_ptr<connection> &live) {
+    if (!live) {
+        return;
+    }
     // Cancel, drain and retire connection-scoped async work before effects or
     // session state are released. Task completion callbacks of retired work are
     // discarded by the group and cannot run after stop returns.
     if (auto task_report{live->tasks.stop()}; !task_report.drained) {
         log_net.warn(
-            "connection {} task group did not drain within {}ms, {} tasks "
-            "remain",
-            id, config.connection_task_drain_ms, task_report.outstanding);
+            "connection {} task group did not drain within {}ms, {} {} "
+            "outstanding at deadline",
+            id, config.connection_task_drain_ms, task_report.outstanding,
+            task_report.outstanding == 1 ? "task" : "tasks");
     }
-    // The entry was in the table, so this call owns the removal and is the only
-    // one that releases the session. Closing twice, or a transport callback
-    // that arrives after a local close, finds no entry and is a no-op.
     if (protocol) {
         // A send on this connection may still be writing bytes the codec owns:
         // `take_outbound` hands out a span into codec storage. Hold the
@@ -659,6 +686,17 @@ auto server::impl::erase_connection(std::uint64_t id) -> bool {
         const std::lock_guard lock{live->mutex};
         protocol->close_connection(id);
     }
+}
+
+auto server::impl::erase_connection(std::uint64_t id) -> bool {
+    auto live{detach_connection(id)};
+    if (!live) {
+        return false;
+    }
+    // The entry was in the table, so this call owns the removal and is the only
+    // one that releases the session. Closing twice, or a transport callback
+    // that arrives after a local close, finds no entry and is a no-op.
+    release_connection(id, live);
     return true;
 }
 
@@ -1479,8 +1517,9 @@ void server::impl::send_play_disconnect(std::uint64_t id,
                 play_cb::encode_disconnect);
 }
 
-void server::impl::kick_duplicate_sessions(std::uint64_t id, uuid profile,
-                                           std::string_view name) {
+auto server::impl::detach_duplicate_sessions(std::uint64_t id, uuid profile,
+                                             std::string_view name)
+    -> std::vector<pending_duplicate_close> {
     std::vector<std::uint64_t> duplicates;
     for (const auto &entry : connection_snapshot()) {
         if (entry.id == id ||
@@ -1507,57 +1546,94 @@ void server::impl::kick_duplicate_sessions(std::uint64_t id, uuid profile,
             duplicates.push_back(entry.id);
         }
     }
+    std::vector<pending_duplicate_close> pending{};
+    pending.reserve(duplicates.size());
     for (const auto duplicate : duplicates) {
-        // The duplicate can be in login, configuration or play when it loses
-        // the identity. Send the disconnect that matches the state its codec
-        // currently expects, under the connection mutex so the state cannot
-        // change before the packet is queued.
-        if (const auto live{find_connection(duplicate)}) {
-            if (!live->closed.load(std::memory_order_acquire)) {
+        auto live{detach_connection(duplicate)};
+        if (!live) {
+            continue;
+        }
+        live->closed.store(true, std::memory_order_release);
+        connection_state state{connection_state::handshake};
+        try {
+            std::uint64_t leave_id{0};
+            uuid leave_profile{};
+            std::string leave_name;
+            bool notify_leave{false};
+            {
                 const std::lock_guard lock{live->mutex};
-                if (!live->closed.load(std::memory_order_relaxed)) {
-                    constexpr std::string_view reason{
-                        "You logged in from another location"};
-                    const auto send_body =
-                        [&](auto packet_id, const auto &packet, auto encoder) {
-                            if (auto body{encode_packet(packet_id, packet,
-                                                        encoder)}) {
-                                send_locked(*live, duplicate, *body);
-                            }
-                        };
-                    switch (live->data.state) {
-                    case connection_state::login:
-                        send_body(login_cb::login_disconnect::packet_id,
-                                  login_cb::login_disconnect{
-                                      .reason = fmt::format(
-                                          R"({{"text":"{}"}})", reason)},
-                                  login_cb::encode_login_disconnect);
-                        break;
-                    case connection_state::configuration:
-                        send_body(config_cb::disconnect::packet_id,
-                                  config_cb::disconnect{
-                                      .payload =
-                                          text_component{
-                                              .text = std::string{reason}}},
-                                  config_cb::encode_disconnect);
-                        break;
-                    case connection_state::play:
-                        send_body(play_cb::disconnect::packet_id,
-                                  play_cb::disconnect{
-                                      .payload =
-                                          text_component{
-                                              .text = std::string{reason}}},
-                                  play_cb::encode_disconnect);
-                        break;
-                    default:
-                        break;
-                    }
+                auto &data{live->data};
+                state = data.state;
+                if (state == connection_state::play && !data.name.empty() &&
+                    !data.leave_reported) {
+                    data.leave_reported = true;
+                    leave_id = duplicate;
+                    leave_profile = data.profile;
+                    leave_name = data.name;
+                    notify_leave = true;
                 }
+            }
+            if (notify_leave) {
+                enqueue_lifecycle(lifecycle_kind::leave, leave_id,
+                                  leave_profile, leave_name, {});
+            }
+        } catch (...) {
+            // cleanup-only: a lifecycle bookkeeping failure still retires the
+            // detached duplicate connection below.
+        }
+        pending.push_back(pending_duplicate_close{
+            .id = duplicate, .live = std::move(live), .state = state});
+    }
+    return pending;
+}
+
+void server::impl::finish_duplicate_sessions(
+    std::vector<pending_duplicate_close> duplicates, std::string_view name) {
+    for (auto &pending : duplicates) {
+        const auto duplicate{pending.id};
+        const auto &live{pending.live};
+        constexpr std::string_view reason{
+            "You logged in from another location"};
+        {
+            const std::lock_guard lock{live->mutex};
+            const auto send_body = [&](auto packet_id, const auto &packet,
+                                       auto encoder) {
+                if (auto body{encode_packet(packet_id, packet, encoder)}) {
+                    send_locked(*live, duplicate, *body);
+                }
+            };
+            switch (pending.state) {
+            case connection_state::login:
+                send_body(
+                    login_cb::login_disconnect::packet_id,
+                    login_cb::login_disconnect{
+                        .reason = fmt::format(R"({{"text":"{}"}})", reason)},
+                    login_cb::encode_login_disconnect);
+                break;
+            case connection_state::configuration:
+                send_body(
+                    config_cb::disconnect::packet_id,
+                    config_cb::disconnect{
+                        .payload = text_component{.text = std::string{reason}}},
+                    config_cb::encode_disconnect);
+                break;
+            case connection_state::play:
+                send_body(
+                    play_cb::disconnect::packet_id,
+                    play_cb::disconnect{
+                        .payload = text_component{.text = std::string{reason}}},
+                    play_cb::encode_disconnect);
+                break;
+            default:
+                break;
             }
         }
         log_net.info("connection {} replaced by a new login of player {}",
                      duplicate, name);
-        close(duplicate);
+        release_connection(duplicate, live);
+        if (socket) {
+            socket->close(duplicate);
+        }
     }
 }
 
@@ -1594,74 +1670,80 @@ void server::impl::send_login_hello(std::uint64_t id) {
 }
 
 void server::impl::complete_login(std::uint64_t id) {
-    const std::lock_guard serial{duplicate_login_mutex};
-    const auto live{find_connection(id)};
-    if (!live || live->closed.load(std::memory_order_acquire)) {
-        return;
-    }
-    uuid profile{};
+    std::vector<pending_duplicate_close> duplicates{};
     std::string name;
-    if (!with_connection(id, [&profile, &name](connection_state_data &data) {
-            profile = data.profile;
-            name = data.name;
-        })) {
-        return;
-    }
-    kick_duplicate_sessions(id, profile, name);
-    if (live->closed.load(std::memory_order_acquire)) {
-        return;
-    }
     bool failed{false};
     {
-        // One critical section: the codec switches to compressed framing and
-        // the first compressed packet is sent before the I/O thread can decode
-        // another frame on this connection. `send_locked` and
-        // `protocol->set_compression` both run under the connection mutex,
-        // which is the same lock `on_data` holds while it feeds the decoder.
-        const std::lock_guard lock{live->mutex};
-        auto &data{live->data};
-        if (live->closed.load(std::memory_order_relaxed) ||
-            data.state != connection_state::login) {
+        const std::lock_guard serial{duplicate_login_mutex};
+        const auto live{find_connection(id)};
+        if (!live || live->closed.load(std::memory_order_acquire)) {
             return;
         }
-        if (config.compression_threshold >= 0) {
-            login_cb::login_compression compression_packet{
-                .threshold =
-                    static_cast<std::uint32_t>(config.compression_threshold)};
-            auto body{encode_packet(login_cb::login_compression::packet_id,
-                                    compression_packet,
-                                    login_cb::encode_login_compression)};
-            if (!body) {
-                failed = true;
-            } else {
-                send_locked(*live, id, *body);
-                if (protocol) {
-                    static_cast<void>(protocol->set_compression(
-                        id, config.compression_threshold));
+        uuid profile{};
+        if (!with_connection(id,
+                             [&profile, &name](connection_state_data &data) {
+                                 profile = data.profile;
+                                 name = data.name;
+                             })) {
+            return;
+        }
+        duplicates = detach_duplicate_sessions(id, profile, name);
+        if (!live->closed.load(std::memory_order_acquire)) {
+            // One critical section: the codec switches to compressed framing
+            // and the first compressed packet is sent before the I/O thread
+            // can decode another frame on this connection. `send_locked` and
+            // `protocol->set_compression` both run under the connection mutex,
+            // which is the same lock `on_data` holds while it feeds the
+            // decoder.
+            const std::lock_guard lock{live->mutex};
+            auto &data{live->data};
+            if (!live->closed.load(std::memory_order_relaxed) &&
+                data.state == connection_state::login) {
+                if (config.compression_threshold >= 0) {
+                    login_cb::login_compression compression_packet{
+                        .threshold = static_cast<std::uint32_t>(
+                            config.compression_threshold)};
+                    auto body{
+                        encode_packet(login_cb::login_compression::packet_id,
+                                      compression_packet,
+                                      login_cb::encode_login_compression)};
+                    if (!body) {
+                        failed = true;
+                    } else {
+                        send_locked(*live, id, *body);
+                        if (protocol) {
+                            static_cast<void>(protocol->set_compression(
+                                id, config.compression_threshold));
+                        }
+                    }
+                }
+                if (!failed) {
+                    data.login_finished = true;
+                    const auto [profile_high, profile_low] =
+                        data.profile.halves();
+                    const auto [session_high, session_low] =
+                        data.session.halves();
+                    login_cb::login_finished finished{
+                        .profile_high = profile_high,
+                        .profile_low = profile_low,
+                        .name = data.name,
+                        .properties = {},
+                        .session_high = session_high,
+                        .session_low = session_low,
+                    };
+                    auto body{encode_packet(login_cb::login_finished::packet_id,
+                                            finished,
+                                            login_cb::encode_login_finished)};
+                    if (!body) {
+                        failed = true;
+                    } else {
+                        send_locked(*live, id, *body);
+                    }
                 }
             }
         }
-        if (!failed) {
-            data.login_finished = true;
-            const auto [profile_high, profile_low] = data.profile.halves();
-            const auto [session_high, session_low] = data.session.halves();
-            login_cb::login_finished finished{
-                .profile_high = profile_high,
-                .profile_low = profile_low,
-                .name = data.name,
-                .properties = {},
-                .session_high = session_high,
-                .session_low = session_low,
-            };
-            auto body{encode_packet(login_cb::login_finished::packet_id,
-                                    finished, login_cb::encode_login_finished)};
-            if (!body) {
-                failed = true;
-            } else {
-                send_locked(*live, id, *body);
-            }
-        }
     }
+    finish_duplicate_sessions(std::move(duplicates), name);
     if (failed) {
         log_net.error("failed to encode the login completion for connection {}",
                       id);

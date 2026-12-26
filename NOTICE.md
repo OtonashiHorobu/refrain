@@ -30,7 +30,6 @@ source files or in the libraries below.
 | glaze | 9.1.0 | MIT | TOML DOM for gamepack and mod manifests |
 | xxHash | 0.8.4 | BSD-2-Clause | schema and generated-file drift hashes |
 | Asio | 1.38.2 | BSL-1.0 | asynchronous I/O and network runtime |
-| liburing | 2.15 | MIT | Linux io_uring backend (optional) |
 | mimalloc | 3.6.0 | MIT | allocator backend (optional) |
 | simdjson | 5.1.0 | Apache-2.0 | JSON parsing and serialization |
 | Google Highway | 1.4.0 | Apache-2.0 | portable SIMD kernels for world generation noise |

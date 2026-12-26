@@ -191,7 +191,10 @@ class task {
 /// expires cannot be preempted: stop waits until it reaches an await point or
 /// returns and its frame is finalized, while callers keep the owning scope
 /// state alive. A blocking body therefore extends teardown past the grace
-/// window; the grace bound covers suspended work.
+/// window; the grace bound covers suspended work. Non-reentrant stop also
+/// waits for accepted completion callbacks to return, including when a
+/// callback stops another group; a wait cycle between callbacks publishes
+/// provisionally and leaves the final report to a later non-reentrant caller.
 class task_group {
   public:
     task_group() noexcept;
@@ -217,8 +220,10 @@ class task_group {
           std::size_t buffered_bytes = 0) -> refrain::status;
 
     /// Signal cancellation to every task in this group without waiting for
-    /// tasks. An accepted completion callback in flight returns before
-    /// cancellation is published, and no callback starts afterwards.
+    /// tasks. A non-reentrant caller waits for accepted completion callbacks
+    /// to return before cancellation is published; no callback starts
+    /// afterwards. A task body or callback signalling its own group publishes
+    /// immediately without waiting for itself.
     void cancel() noexcept;
     /// Signal cancellation, wait at most the configured grace window for all
     /// tasks to finish, then retire the generation. A group that does not
@@ -228,16 +233,20 @@ class task_group {
     /// for it to reach an await point or return before its frame is finalized
     /// and before returning, so a blocking body extends teardown past grace.
     /// Calling stop from one of the group's own task bodies or completion
-    /// callbacks retires immediately without waiting for the caller.
+    /// callbacks retires immediately without waiting for the caller and does
+    /// not cache a final report; a later non-reentrant stop still drains
+    /// outstanding tasks and in-flight callbacks.
     [[nodiscard]] auto stop() noexcept -> task_group_report;
     /// Like `stop()` with an explicit grace window.
     [[nodiscard]] auto stop(std::chrono::milliseconds grace) noexcept
         -> task_group_report;
 
-    /// Retire the current generation without waiting for tasks. An accepted
-    /// completion callback in flight returns before retirement is published.
-    /// In-flight tasks fail with `stale` at their next await point and their
-    /// completions are discarded.
+    /// Retire the current generation without waiting for tasks. A
+    /// non-reentrant caller waits for an accepted completion callback in
+    /// flight to return before retirement is published; a task body or
+    /// callback signalling its own group does not wait for itself. In-flight
+    /// tasks fail with `stale` at their next await point and their completions
+    /// are discarded.
     void retire() noexcept;
     /// Open a fresh generation after a stop or retirement. Old tasks keep
     /// their captured generation and cannot mutate the new one.

@@ -22,7 +22,6 @@ class RefrainConan(ConanFile):
         "use_reflection": [True, False],
         "with_mimalloc": [True, False],
         "mimalloc_override_new": [True, False],
-        "with_io_uring": [True, False],
         "build_tests": [True, False],
         "build_bench": [True, False],
         # Build-time mod profile selection. `mods`/`mod_dynamic` are explicit
@@ -39,7 +38,6 @@ class RefrainConan(ConanFile):
         "use_reflection": True,
         "with_mimalloc": True,
         "mimalloc_override_new": True,
-        "with_io_uring": True,
         "build_tests": True,
         "build_bench": True,
         "mod_profile": "vanilla",
@@ -73,13 +71,6 @@ class RefrainConan(ConanFile):
         # stay inside src/core/async.cpp (PIMPL): no public header may include
         # <asio/...>.
         self.requires("asio/1.38.2")
-        # Optionally pulls in the io_uring file-I/O backend for Asio. liburing's
-        # CCI recipe validates `settings.os == Linux`, so every other host drops
-        # the requirement; without it Asio keeps epoll for sockets/timers but
-        # exposes no file classes on Linux, so block-level reads stay on a
-        # project worker thread.
-        if self.options.with_io_uring and self.settings.os == "Linux":
-            self.requires("liburing/2.15")
         # General-purpose allocator backend: the kernel wires its std::pmr
         # resources (and optionally the global operator new/delete pair) to
         # mimalloc instead of hand-rolling an allocator.
@@ -240,13 +231,6 @@ class RefrainConan(ConanFile):
         )
         tc.variables["REFRAIN_MIMALLOC_OVERRIDE_NEW"] = (
             "ON" if self.options.mimalloc_override_new else "OFF"
-        )
-        # liburing is Linux-only, so the CMake option mirrors the requirement
-        # gate above instead of the raw user option.
-        tc.variables["REFRAIN_WITH_IO_URING"] = (
-            "ON"
-            if self.options.with_io_uring and self.settings.os == "Linux"
-            else "OFF"
         )
         tc.variables["REFRAIN_BUILD_TESTS"] = (
             "ON" if self.options.build_tests else "OFF"

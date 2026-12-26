@@ -16,6 +16,7 @@
 #include <expected>
 #include <memory>
 #include <mutex>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -49,6 +50,96 @@ struct task_execution_scope {
     const void *previous;
 };
 
+/// Tracks callback waits across groups so two completion callbacks that stop
+/// each other's group cannot enter a wait cycle. Edges stay acyclic; adding an
+/// edge that would close a cycle leaves the caller to publish without waiting.
+struct callback_wait_graph {
+    struct edge {
+        const void *from;
+        const void *to;
+        std::uint64_t token;
+    };
+
+    [[nodiscard]] auto reaches_locked(const void *start, const void *goal) const
+        -> bool {
+        if (start == nullptr) {
+            return false;
+        }
+        if (start == goal) {
+            return true;
+        }
+        for (const auto &entry : edges) {
+            if (entry.from == start && reaches_locked(entry.to, goal)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::mutex mutex{};
+    std::vector<edge> edges{};
+    std::uint64_t next_token{1};
+};
+
+[[nodiscard]] auto callback_wait_graph_state() -> callback_wait_graph & {
+    static auto *instance = new callback_wait_graph();
+    return *instance;
+}
+
+[[nodiscard]] auto callback_wait_enter(const void *from,
+                                       const void *to) noexcept
+    -> std::uint64_t {
+    if (from == nullptr || to == nullptr || from == to) {
+        return 0;
+    }
+    try {
+        auto &graph = callback_wait_graph_state();
+        const std::lock_guard lock{graph.mutex};
+        if (graph.reaches_locked(to, from)) {
+            return 0;
+        }
+        const auto token = graph.next_token++;
+        graph.edges.push_back(callback_wait_graph::edge{from, to, token});
+        return token;
+    } catch (...) {
+        // cleanup-only: a graph allocation failure skips the callback wait so
+        // publication cannot deadlock on an untracked callback cycle.
+        return 0;
+    }
+}
+
+void callback_wait_leave(std::uint64_t token) noexcept {
+    if (token == 0) {
+        return;
+    }
+    try {
+        auto &graph = callback_wait_graph_state();
+        const std::lock_guard lock{graph.mutex};
+        const auto found{
+            std::find_if(graph.edges.begin(), graph.edges.end(),
+                         [token](const callback_wait_graph::edge &entry) {
+                             return entry.token == token;
+                         })};
+        if (found != graph.edges.end()) {
+            graph.edges.erase(found);
+        }
+    } catch (...) {
+        // cleanup-only: a failed wait-graph cleanup cannot propagate from task
+        // finalization.
+    }
+}
+
+[[nodiscard]] auto status_error(refrain::error_code code,
+                                std::string_view message) noexcept
+    -> refrain::status {
+    try {
+        return std::unexpected{refrain::make_error(code, message)};
+    } catch (...) {
+        // boundary: keep a typed error value even if message allocation fails.
+        return std::unexpected{refrain::error{code, {}}};
+    }
+}
+
 void finish_task_accounting(const std::shared_ptr<task_record> &record,
                             refrain::status result,
                             std::function<void(refrain::status)> completion,
@@ -57,13 +148,8 @@ void finish_task_accounting(const std::shared_ptr<task_record> &record,
         return;
     }
     auto state = record->state;
+    bool accepted{false};
     try {
-        // Serialize acceptance and callback invocation with cancellation and
-        // generation retirement publication, so no callback starts after a
-        // cancel/retire/stop and stop waits for any callback in flight.
-        const std::unique_lock<std::recursive_mutex> launch{
-            state->callback_mutex};
-        bool accepted{false};
         {
             const std::lock_guard lock{state->mutex};
             state->active_tasks.erase(record->id);
@@ -72,10 +158,14 @@ void finish_task_accounting(const std::shared_ptr<task_record> &record,
             }
             state->drain_cv.notify_all();
             accepted = !discard && static_cast<bool>(completion) &&
+                       !state->callbacks_closing &&
                        !state->cancelled.load(std::memory_order_acquire) &&
                        !state->retired.load(std::memory_order_acquire) &&
                        record->generation ==
                            state->generation.load(std::memory_order_acquire);
+            if (accepted) {
+                state->callbacks_in_flight += 1;
+            }
         }
         if (accepted) {
             const auto *previous = tls_callback_state;
@@ -91,6 +181,18 @@ void finish_task_accounting(const std::shared_ptr<task_record> &record,
     } catch (...) {
         // cleanup-only: accounting cleanup cannot propagate from a noexcept
         // task finalizer; the task already left active_tasks when possible.
+    }
+    if (accepted) {
+        try {
+            const std::lock_guard lock{state->mutex};
+            if (state->callbacks_in_flight > 0) {
+                state->callbacks_in_flight -= 1;
+            }
+            state->callback_cv.notify_all();
+        } catch (...) {
+            // cleanup-only: callback accounting cannot propagate from a
+            // noexcept task finalizer.
+        }
     }
 }
 
@@ -149,6 +251,107 @@ void finish_task_without_frame(const std::shared_ptr<task_record> &record,
 }
 
 } // namespace
+
+struct publication_outcome {
+    std::vector<std::shared_ptr<task_operation_state>> waiting{};
+    bool callbacks_skipped{false};
+};
+
+/// Publish cancellation and/or generation retirement after closing the
+/// completion callback gate. Non-reentrant callers wait for accepted callbacks
+/// without holding any mutex across callback execution.
+[[nodiscard]] auto
+publish_signal_flags(const std::shared_ptr<task_group_state> &state,
+                     bool cancel, bool retire, bool wait_callbacks,
+                     bool self_reentrant) noexcept -> publication_outcome {
+    publication_outcome outcome{};
+    if (!state) {
+        return outcome;
+    }
+    bool owns_publication{false};
+    try {
+        std::unique_lock lock{state->mutex};
+        if (!self_reentrant) {
+            state->publication_cv.wait(
+                lock, [&] { return !state->publication_in_progress; });
+        }
+        owns_publication = !state->publication_in_progress;
+        if (owns_publication) {
+            state->publication_in_progress = true;
+        }
+        state->callbacks_closing = true;
+        bool callbacks_skipped{self_reentrant};
+        if (wait_callbacks && owns_publication && !self_reentrant &&
+            state->callbacks_in_flight != 0) {
+            const void *callback_group = tls_callback_state;
+            if (callback_group == nullptr) {
+                state->callback_cv.wait(
+                    lock, [&] { return state->callbacks_in_flight == 0; });
+            } else {
+                const auto token =
+                    callback_wait_enter(callback_group, state.get());
+                if (token == 0) {
+                    callbacks_skipped = true;
+                } else {
+                    try {
+                        state->callback_cv.wait(lock, [&] {
+                            return state->callbacks_in_flight == 0;
+                        });
+                    } catch (...) {
+                        callback_wait_leave(token);
+                        throw;
+                    }
+                    callback_wait_leave(token);
+                }
+            }
+        } else if (wait_callbacks && self_reentrant) {
+            callbacks_skipped = true;
+        }
+        if (cancel) {
+            state->cancelled.store(true, std::memory_order_release);
+        }
+        if (retire) {
+            const auto current =
+                state->generation.load(std::memory_order_relaxed);
+            state->retired.store(true, std::memory_order_release);
+            state->generation.store(current + 1, std::memory_order_release);
+        }
+        outcome.callbacks_skipped =
+            callbacks_skipped || state->callbacks_in_flight != 0;
+        try {
+            outcome.waiting.reserve(state->waiters.size());
+            for (auto &weak : state->waiters) {
+                if (auto operation = weak.lock()) {
+                    outcome.waiting.push_back(std::move(operation));
+                }
+            }
+        } catch (...) {
+            // cleanup-only: a waiter snapshot failure wakes none this pass;
+            // callers still observe cancellation at their next checkpoint.
+        }
+        state->waiters.clear();
+        if (owns_publication) {
+            state->publication_in_progress = false;
+            state->publication_cv.notify_all();
+            owns_publication = false;
+        }
+        return outcome;
+    } catch (...) {
+        // cleanup-only: release publication ownership so later waiters do not
+        // hang after a lock or condition-variable failure.
+        if (owns_publication) {
+            try {
+                const std::lock_guard lock{state->mutex};
+                state->publication_in_progress = false;
+                state->publication_cv.notify_all();
+            } catch (...) {
+                // cleanup-only: an unrecoverable mutex failure cannot be
+                // repaired from this noexcept notification path.
+            }
+        }
+        return outcome;
+    }
+}
 
 task_runtime::task_runtime() {
     constexpr std::size_t worker_count{2};
@@ -269,14 +472,12 @@ auto task_group_state::validate(std::uint64_t captured) const
     -> refrain::status {
     if (captured != generation.load(std::memory_order_acquire) ||
         retired.load(std::memory_order_acquire)) {
-        return std::unexpected{
-            refrain::make_error(refrain::error_code::stale,
-                                "montage: async task generation is stale")};
+        return status_error(refrain::error_code::stale,
+                            "montage: async task generation is stale");
     }
     if (cancelled.load(std::memory_order_acquire)) {
-        return std::unexpected{
-            refrain::make_error(refrain::error_code::cancelled,
-                                "montage: async task was cancelled")};
+        return status_error(refrain::error_code::cancelled,
+                            "montage: async task was cancelled");
     }
     return refrain::status_ok();
 }
@@ -342,41 +543,6 @@ void after_task_resume(const std::shared_ptr<task_record> &record) noexcept {
         // here. A stop that abandoned this generation waits for the resulting
         // accounting decrement before releasing scope state.
         destroy_and_finalize(record, handle, discard);
-    }
-}
-
-void resume_task_record(const std::shared_ptr<task_record> &record) noexcept {
-    if (!record || !record->state) {
-        return;
-    }
-    auto state = record->state;
-    std::coroutine_handle<task::promise_type> handle{};
-    try {
-        const std::lock_guard lock{state->frame_mutex};
-        if (record->finalized || record->abandoned || record->executing ||
-            !record->handle) {
-            return;
-        }
-        if (state->abandon_through.load(std::memory_order_acquire) >=
-            record->generation) {
-            return;
-        }
-        record->executing = true;
-        handle = record->handle;
-    } catch (...) {
-        // cleanup-only: a lock failure leaves the task suspended for teardown.
-        return;
-    }
-    {
-        task_execution_scope execution{state.get()};
-        try {
-            handle.resume();
-        } catch (...) {
-            // boundary: coroutine exceptions are converted in the promise
-            // boundary; this fallback only prevents propagation from the
-            // strand handler.
-        }
-        after_task_resume(record);
     }
 }
 
@@ -470,21 +636,20 @@ void abandon_tasks_synchronously(
     if (!state) {
         return;
     }
-    std::vector<std::shared_ptr<task_record>> records{};
+    std::unordered_map<std::uint64_t, std::shared_ptr<task_record>> records{};
     try {
         const std::lock_guard lock{state->mutex};
-        records.reserve(state->active_tasks.size());
-        for (auto &[id, record] : state->active_tasks) {
-            if (record) {
-                records.push_back(record);
-            }
-        }
+        // Swap the active table without allocating so a failure cannot strand
+        // suspended frames and leave a later stop wait hanging. No new task
+        // can register after cancellation/retirement is published.
+        records.swap(state->active_tasks);
     } catch (...) {
-        // cleanup-only: an allocation failure while gathering records stops
-        // the sweep; executing records are finalized when they yield.
+        // cleanup-only: a lock failure skips the sweep; the stop wait still
+        // observes outstanding tasks rather than releasing them early.
         return;
     }
-    for (const auto &record : records) {
+    for (const auto &[id, record] : records) {
+        static_cast<void>(id);
         if (!record) {
             continue;
         }
@@ -552,15 +717,20 @@ void task_operation_state::trigger() noexcept {
 }
 
 void task_operation_state::detach() noexcept {
-    handle = {};
-    if (timer != nullptr) {
-        try {
-            (void)timer->cancel();
-        } catch (...) {
-            // cleanup-only: timer cancellation cannot fail a detached
-            // coroutine frame.
+    try {
+        const std::lock_guard lock{timer_mutex};
+        if (timer != nullptr) {
+            try {
+                (void)timer->cancel();
+            } catch (...) {
+                // cleanup-only: timer cancellation cannot fail a detached
+                // coroutine frame.
+            }
+            timer.reset();
         }
-        timer.reset();
+    } catch (...) {
+        // cleanup-only: timer teardown cannot propagate from a coroutine
+        // frame destructor.
     }
 }
 
@@ -573,15 +743,6 @@ void task_operation_state::resume_on_strand() noexcept {
     std::coroutine_handle<task::promise_type> suspended_handle{};
     try {
         const std::lock_guard lock{state->frame_mutex};
-        if (timer != nullptr) {
-            try {
-                (void)timer->cancel();
-            } catch (...) {
-                // cleanup-only: timer cancellation cannot fail a resuming
-                // coroutine frame.
-            }
-            timer.reset();
-        }
         if (record_snapshot->finalized || record_snapshot->abandoned ||
             record_snapshot->executing || !record_snapshot->handle) {
             return;
@@ -589,6 +750,24 @@ void task_operation_state::resume_on_strand() noexcept {
         if (state->abandon_through.load(std::memory_order_acquire) >=
             record_snapshot->generation) {
             return;
+        }
+        // Only inspect or reset the timer after the record is known to be
+        // live. A finalized frame may already have destroyed its operation and
+        // detached the timer on the stopping thread.
+        try {
+            const std::lock_guard timer_lock{timer_mutex};
+            if (timer != nullptr) {
+                try {
+                    (void)timer->cancel();
+                } catch (...) {
+                    // cleanup-only: timer cancellation cannot fail a resuming
+                    // coroutine frame.
+                }
+                timer.reset();
+            }
+        } catch (...) {
+            // cleanup-only: timer cleanup failure cannot block resuming a live
+            // coroutine frame.
         }
         record_snapshot->executing = true;
         suspended_handle = record_snapshot->handle;
@@ -623,6 +802,23 @@ auto take_waiters_locked(detail::task_group_state &state)
     }
     state.waiters.clear();
     return out;
+}
+
+[[nodiscard]] auto provisional_stop_report(std::size_t outstanding) noexcept
+    -> task_group_report {
+    task_group_report report{};
+    report.drained = false;
+    report.timed_out = true;
+    report.outstanding = outstanding;
+    try {
+        report.failure = refrain::make_error(
+            refrain::error_code::timeout,
+            "montage: async work remains after a non-blocking stop");
+    } catch (...) {
+        // cleanup-only: a message allocation failure keeps the terse report.
+        report.failure.reset();
+    }
+    return report;
 }
 
 } // namespace
@@ -720,12 +916,11 @@ auto task_operation::await_ready() const noexcept -> bool {
     return state_ == nullptr;
 }
 
-void task_operation::await_suspend(std::coroutine_handle<> handle) {
+void task_operation::await_suspend(std::coroutine_handle<>) {
     if (!state_) {
         return;
     }
     auto operation = state_;
-    operation->handle = handle;
     auto state = operation->group;
     if (!state) {
         operation->trigger();
@@ -751,18 +946,26 @@ void task_operation::await_suspend(std::coroutine_handle<> handle) {
             auto runtime = state->lock_runtime();
             auto strand = state->lock_strand();
             if (runtime && strand) {
-                operation->timer = std::make_unique<asio::steady_timer>(
+                auto timer = std::make_unique<asio::steady_timer>(
                     runtime->context, operation->duration);
                 auto self = operation;
-                operation->timer->async_wait(asio::bind_executor(
+                timer->async_wait(asio::bind_executor(
                     *strand,
                     [self](const asio::error_code &) { self->trigger(); }));
+                const std::lock_guard lock{operation->timer_mutex};
+                operation->timer = std::move(timer);
                 return;
             }
         } catch (...) {
             // cleanup-only: a timer setup failure falls back to an immediate
             // resume.
-            operation->timer.reset();
+            try {
+                const std::lock_guard lock{operation->timer_mutex};
+                operation->timer.reset();
+            } catch (...) {
+                // cleanup-only: timer reset failure cannot escape
+                // await_suspend.
+            }
         }
     }
     operation->trigger();
@@ -770,15 +973,14 @@ void task_operation::await_suspend(std::coroutine_handle<> handle) {
 
 auto task_operation::await_resume() -> refrain::status {
     if (!state_) {
-        return std::unexpected{
-            refrain::make_error(refrain::error_code::invalid_argument,
-                                "montage: empty async task operation")};
+        return detail::status_error(refrain::error_code::invalid_argument,
+                                    "montage: empty async task operation");
     }
     const auto state = state_;
     if (!state->group) {
-        return std::unexpected{refrain::make_error(
+        return detail::status_error(
             refrain::error_code::stale,
-            "montage: async task operation has no task group")};
+            "montage: async task operation has no task group");
     }
     return state->group->validate(state->generation);
 }
@@ -827,9 +1029,8 @@ auto task_context::generation() const noexcept -> std::uint64_t {
 
 auto task_context::validate() const -> refrain::status {
     if (!state_) {
-        return std::unexpected{
-            refrain::make_error(refrain::error_code::stale,
-                                "montage: async task has no task group")};
+        return detail::status_error(refrain::error_code::stale,
+                                    "montage: async task has no task group");
     }
     return state_->validate(generation_);
 }
@@ -838,12 +1039,18 @@ auto task_context::checkpoint() -> task_operation {
     if (!state_) {
         return task_operation{};
     }
-    auto operation = std::make_shared<detail::task_operation_state>();
-    operation->group = state_;
-    operation->record = record_;
-    operation->generation = generation_;
-    operation->wait_kind = detail::task_operation_state::kind::checkpoint;
-    return task_operation{std::move(operation)};
+    try {
+        auto operation = std::make_shared<detail::task_operation_state>();
+        operation->group = state_;
+        operation->record = record_;
+        operation->generation = generation_;
+        operation->wait_kind = detail::task_operation_state::kind::checkpoint;
+        return task_operation{std::move(operation)};
+    } catch (...) {
+        // boundary: allocation failure yields an empty operation whose
+        // await_resume reports a typed invalid_argument value.
+        return task_operation{};
+    }
 }
 
 auto task_context::yield() -> task_operation { return checkpoint(); }
@@ -853,15 +1060,21 @@ auto task_context::sleep_for(std::chrono::milliseconds duration)
     if (!state_) {
         return task_operation{};
     }
-    auto operation = std::make_shared<detail::task_operation_state>();
-    operation->group = state_;
-    operation->record = record_;
-    operation->generation = generation_;
-    operation->wait_kind = detail::task_operation_state::kind::sleep;
-    operation->duration = duration > std::chrono::milliseconds::zero()
-                              ? duration
-                              : std::chrono::steady_clock::duration::zero();
-    return task_operation{std::move(operation)};
+    try {
+        auto operation = std::make_shared<detail::task_operation_state>();
+        operation->group = state_;
+        operation->record = record_;
+        operation->generation = generation_;
+        operation->wait_kind = detail::task_operation_state::kind::sleep;
+        operation->duration = duration > std::chrono::milliseconds::zero()
+                                  ? duration
+                                  : std::chrono::steady_clock::duration::zero();
+        return task_operation{std::move(operation)};
+    } catch (...) {
+        // boundary: allocation failure yields an empty operation whose
+        // await_resume reports a typed invalid_argument value.
+        return task_operation{};
+    }
 }
 
 auto task_context::buffered_bytes() const noexcept -> std::size_t {
@@ -873,17 +1086,16 @@ auto task_context::reserve_bytes(std::size_t bytes) -> refrain::status {
         return refrain::status_ok();
     }
     if (!state_) {
-        return std::unexpected{
-            refrain::make_error(refrain::error_code::not_initialized,
-                                "montage: async task has no task group")};
+        return detail::status_error(refrain::error_code::not_initialized,
+                                    "montage: async task has no task group");
     }
     try {
         const std::lock_guard lock{state_->mutex};
         const auto limit = state_->config.max_buffered_bytes;
         if (bytes > limit || state_->buffered_bytes > limit - bytes) {
-            return std::unexpected{refrain::make_error(
+            return detail::status_error(
                 refrain::error_code::limit_exceeded,
-                "montage: buffered byte reservation exceeds the group limit")};
+                "montage: buffered byte reservation exceeds the group limit");
         }
         state_->buffered_bytes += bytes;
         bytes_ += bytes;
@@ -891,9 +1103,9 @@ auto task_context::reserve_bytes(std::size_t bytes) -> refrain::status {
     } catch (...) {
         // boundary: a lock failure becomes a typed error value instead of
         // propagating out of reserve_bytes.
-        return std::unexpected{
-            refrain::make_error(refrain::error_code::unknown,
-                                "montage: could not reserve buffered bytes")};
+        return detail::status_error(
+            refrain::error_code::unknown,
+            "montage: could not reserve buffered bytes");
     }
 }
 
@@ -972,23 +1184,31 @@ auto task_group::config() const noexcept -> task_group_config {
 auto task_group::spawn(std::function<task(task_context &)> work,
                        std::function<void(refrain::status)> completion,
                        std::size_t buffered_bytes) -> refrain::status {
-    if (!state_) {
-        return std::unexpected{refrain::make_error(
-            refrain::error_code::out_of_memory,
-            "montage: async task group is not initialized")};
-    }
-    if (!work) {
-        return std::unexpected{
-            refrain::make_error(refrain::error_code::invalid_argument,
-                                "montage: async task work function is empty")};
-    }
-    auto state = state_;
+    const auto failure =
+        [](refrain::error_code code,
+           std::string_view message) noexcept -> refrain::status {
+        try {
+            return std::unexpected{refrain::make_error(code, message)};
+        } catch (...) {
+            // boundary: keep a typed error value even if message allocation
+            // fails.
+            return std::unexpected{refrain::error{code, {}}};
+        }
+    };
     try {
+        if (!state_) {
+            return failure(refrain::error_code::out_of_memory,
+                           "montage: async task group is not initialized");
+        }
+        if (!work) {
+            return failure(refrain::error_code::invalid_argument,
+                           "montage: async task work function is empty");
+        }
+        auto state = state_;
         auto strand = state->ensure_executor();
         if (!strand) {
-            return std::unexpected{refrain::make_error(
-                refrain::error_code::out_of_memory,
-                "montage: async task executor is unavailable")};
+            return failure(refrain::error_code::out_of_memory,
+                           "montage: async task executor is unavailable");
         }
         auto context =
             std::shared_ptr<task_context>(new task_context(state, 0));
@@ -998,23 +1218,22 @@ auto task_group::spawn(std::function<task(task_context &)> work,
             const std::lock_guard lock{state->mutex};
             if (state->cancelled.load(std::memory_order_acquire) ||
                 state->retired.load(std::memory_order_acquire)) {
-                return std::unexpected{refrain::make_error(
-                    refrain::error_code::cancelled,
-                    "montage: async task group no longer accepts work")};
+                return failure(refrain::error_code::cancelled,
+                               "montage: async task group no longer accepts "
+                               "work");
             }
             const auto max_tasks = state->config.max_outstanding_tasks;
             if (state->outstanding >= max_tasks) {
-                return std::unexpected{
-                    refrain::make_error(refrain::error_code::limit_exceeded,
-                                        "montage: outstanding async tasks "
-                                        "reached the group limit")};
+                return failure(refrain::error_code::limit_exceeded,
+                               "montage: outstanding async tasks reached the "
+                               "group limit");
             }
             const auto max_bytes = state->config.max_buffered_bytes;
             if (buffered_bytes > max_bytes ||
                 state->buffered_bytes > max_bytes - buffered_bytes) {
-                return std::unexpected{refrain::make_error(
-                    refrain::error_code::limit_exceeded,
-                    "montage: buffered bytes exceed the group limit")};
+                return failure(refrain::error_code::limit_exceeded,
+                               "montage: buffered bytes exceed the group "
+                               "limit");
             }
             const auto generation =
                 state->generation.load(std::memory_order_acquire);
@@ -1067,17 +1286,15 @@ auto task_group::spawn(std::function<task(task_context &)> work,
         }
         return refrain::status_ok();
     } catch (const std::bad_alloc &) {
-        return std::unexpected{refrain::make_error(
-            refrain::error_code::out_of_memory,
-            "montage: could not allocate async task state")};
+        return failure(refrain::error_code::out_of_memory,
+                       "montage: could not allocate async task state");
     } catch (const std::exception &) {
-        return std::unexpected{
-            refrain::make_error(refrain::error_code::unknown,
-                                "montage: could not start async task")};
+        return failure(refrain::error_code::unknown,
+                       "montage: could not start async task");
     } catch (...) {
-        return std::unexpected{
-            refrain::make_error(refrain::error_code::unknown,
-                                "montage: could not start async task")};
+        // boundary: unknown startup failures become a typed status value.
+        return failure(refrain::error_code::unknown,
+                       "montage: could not start async task");
     }
 }
 
@@ -1085,18 +1302,13 @@ void task_group::cancel() noexcept {
     if (!state_) {
         return;
     }
+    auto state = state_;
     try {
-        std::vector<std::shared_ptr<detail::task_operation_state>> waiting{};
-        {
-            // Wait for any accepted completion callback to return before
-            // publishing cancellation, so no callback starts afterwards.
-            const std::unique_lock<std::recursive_mutex> launch{
-                state_->callback_mutex};
-            const std::lock_guard lock{state_->mutex};
-            state_->cancelled.store(true, std::memory_order_release);
-            waiting = take_waiters_locked(*state_);
-        }
-        state_->wake_waiters(waiting);
+        const bool self_reentrant = detail::tls_callback_state == state.get() ||
+                                    detail::tls_task_state == state.get();
+        auto outcome = detail::publish_signal_flags(state, true, false, true,
+                                                    self_reentrant);
+        state->wake_waiters(outcome.waiting);
     } catch (...) {
         // cleanup-only: cancel cannot propagate a lock failure from a noexcept
         // signal.
@@ -1117,68 +1329,144 @@ auto task_group::stop(std::chrono::milliseconds grace) noexcept
     try {
         if (detail::tls_stop_owner == state.get()) {
             // Re-entered from a destructor during synchronous timeout cleanup.
-            // The outer stop owns the outcome; report the current state
-            // without waiting on itself.
+            // The outer stop owns the outcome; report the current state without
+            // waiting on itself.
             try {
                 const std::lock_guard lock{state->mutex};
-                report.drained = state->outstanding == 0;
-                report.timed_out = !report.drained;
-                report.outstanding = state->outstanding;
-                if (!report.drained) {
-                    report.failure = refrain::make_error(
-                        refrain::error_code::timeout,
-                        "montage: async tasks remain after the grace window");
-                }
-            } catch (...) {
-                // cleanup-only: reentrant stop cannot propagate a lock failure.
-            }
-            return report;
-        }
-        const bool reentrant_callback =
-            detail::tls_callback_state == state.get();
-        const bool self_task = detail::tls_task_state == state.get();
-        const bool reentrant = reentrant_callback || self_task;
-        bool owner{false};
-        {
-            std::unique_lock lock{state->mutex};
-            if (state->stop_report.has_value()) {
-                return *state->stop_report;
-            }
-            if (state->stop_in_progress) {
-                if (reentrant) {
-                    report.drained = state->outstanding == 0;
-                    report.timed_out = !report.drained;
-                    report.outstanding = state->outstanding;
-                    return report;
-                }
-                state->drain_cv.wait(
-                    lock, [&] { return state->stop_report.has_value(); });
                 if (state->stop_report.has_value()) {
                     return *state->stop_report;
                 }
+                const auto outstanding = state->outstanding;
+                if (outstanding == 0 && state->callbacks_in_flight == 0) {
+                    return report;
+                }
+                return provisional_stop_report(outstanding);
+            } catch (...) {
+                // cleanup-only: reentrant stop cannot propagate a lock failure.
+                return provisional_stop_report(0);
+            }
+        }
+
+        const bool own_callback = detail::tls_callback_state == state.get();
+        const bool own_task = detail::tls_task_state == state.get();
+        if (own_callback || own_task) {
+            // A task body or completion callback cannot wait for itself. Signal
+            // cancellation and retirement immediately, destroy suspended
+            // frames synchronously, and return a provisional report without
+            // caching it: a later non-reentrant stop still has to drain.
+            std::vector<std::shared_ptr<detail::task_operation_state>>
+                waiting{};
+            bool timed_out{false};
+            std::size_t remaining{0};
+            {
+                std::unique_lock lock{state->mutex};
+                if (state->stop_report.has_value()) {
+                    return *state->stop_report;
+                }
+                state->cancelled.store(true, std::memory_order_release);
+                state->callbacks_closing = true;
+                if (state->stop_in_progress || state->publication_in_progress) {
+                    remaining = state->outstanding;
+                    timed_out =
+                        remaining != 0 || state->callbacks_in_flight != 0;
+                    try {
+                        waiting = take_waiters_locked(*state);
+                    } catch (...) {
+                        // cleanup-only: a waiter snapshot failure wakes none
+                        // this pass.
+                    }
+                } else {
+                    state->publication_in_progress = true;
+                    const auto old_generation =
+                        state->generation.load(std::memory_order_relaxed);
+                    state->retired.store(true, std::memory_order_release);
+                    state->generation.store(old_generation + 1,
+                                            std::memory_order_release);
+                    remaining = state->outstanding;
+                    timed_out =
+                        remaining != 0 || state->callbacks_in_flight != 0;
+                    if (timed_out) {
+                        const auto abandoned = state->abandon_through.load(
+                            std::memory_order_relaxed);
+                        if (abandoned < old_generation) {
+                            state->abandon_through.store(
+                                old_generation, std::memory_order_release);
+                        }
+                    }
+                    try {
+                        waiting = take_waiters_locked(*state);
+                    } catch (...) {
+                        // cleanup-only: a waiter snapshot failure wakes none
+                        // this pass.
+                    }
+                    state->publication_in_progress = false;
+                    state->publication_cv.notify_all();
+                }
+            }
+            state->wake_waiters(waiting);
+            if (timed_out) {
+                detail::abandon_tasks_synchronously(state);
+            }
+            if (!timed_out) {
                 return report;
             }
-            state->stop_in_progress = true;
-            owner = true;
+            return provisional_stop_report(remaining);
+        }
+
+        // Non-reentrant stop: elect one owner and wait for an earlier owner's
+        // final report (a reentrant stop never caches one).
+        bool owner{false};
+        {
+            std::unique_lock lock{state->mutex};
+            for (;;) {
+                if (state->stop_report.has_value()) {
+                    return *state->stop_report;
+                }
+                if (!state->stop_in_progress) {
+                    state->stop_in_progress = true;
+                    owner = true;
+                    break;
+                }
+                state->drain_cv.wait(lock, [&] {
+                    return state->stop_report.has_value() ||
+                           !state->stop_in_progress;
+                });
+            }
         }
         if (!owner) {
             return report;
         }
         detail::tls_stop_owner = state.get();
-        std::vector<std::shared_ptr<detail::task_operation_state>> waiting{};
-        {
-            // Quiesce any running completion callback before publishing
-            // cancellation; acceptance checks use the same gate.
-            const std::unique_lock<std::recursive_mutex> launch{
-                state->callback_mutex};
-            const std::lock_guard lock{state->mutex};
-            state->cancelled.store(true, std::memory_order_release);
-            waiting = take_waiters_locked(*state);
+
+        auto publication =
+            detail::publish_signal_flags(state, true, false, true, false);
+        state->wake_waiters(publication.waiting);
+        if (publication.callbacks_skipped) {
+            // A callback wait cycle (or allocation failure in the wait graph)
+            // makes waiting impossible without deadlock. Publish retirement
+            // provisionally and leave the final stop to a non-callback caller.
+            auto retirement =
+                detail::publish_signal_flags(state, false, true, false, false);
+            state->wake_waiters(retirement.waiting);
+            std::size_t remaining{0};
+            {
+                const std::lock_guard lock{state->mutex};
+                remaining = state->outstanding;
+            }
+            detail::abandon_tasks_synchronously(state);
+            {
+                const std::lock_guard lock{state->mutex};
+                state->stop_in_progress = false;
+                state->drain_cv.notify_all();
+                state->publication_cv.notify_all();
+            }
+            detail::tls_stop_owner = nullptr;
+            return provisional_stop_report(remaining);
         }
-        state->wake_waiters(waiting);
+
         bool timed_out{false};
         std::size_t remaining_at_timeout{0};
-        if (!reentrant) {
+        {
             std::unique_lock lock{state->mutex};
             if (state->outstanding != 0) {
                 if (grace.count() <= 0) {
@@ -1197,52 +1485,18 @@ auto task_group::stop(std::chrono::milliseconds grace) noexcept
                     }
                 }
             }
-            const auto old_generation =
-                state->generation.load(std::memory_order_relaxed);
-            state->retired.store(true, std::memory_order_release);
-            state->generation.store(old_generation + 1,
-                                    std::memory_order_release);
-            if (timed_out) {
-                const auto abandoned =
-                    state->abandon_through.load(std::memory_order_relaxed);
-                if (abandoned < old_generation) {
-                    state->abandon_through.store(old_generation,
-                                                 std::memory_order_release);
-                }
-            }
-        } else {
-            // Called from this group's own completion callback or task body:
-            // waiting cannot drain the caller itself, so retire immediately
-            // and account what remains without blocking on the strand.
-            const std::lock_guard lock{state->mutex};
-            remaining_at_timeout = state->outstanding;
-            timed_out = remaining_at_timeout != 0;
-            const auto old_generation =
-                state->generation.load(std::memory_order_relaxed);
-            state->retired.store(true, std::memory_order_release);
-            state->generation.store(old_generation + 1,
-                                    std::memory_order_release);
-            if (timed_out) {
-                const auto abandoned =
-                    state->abandon_through.load(std::memory_order_relaxed);
-                if (abandoned < old_generation) {
-                    state->abandon_through.store(old_generation,
-                                                 std::memory_order_release);
-                }
-            }
         }
+        auto retirement =
+            detail::publish_signal_flags(state, false, true, false, false);
+        state->wake_waiters(retirement.waiting);
         if (timed_out) {
             detail::abandon_tasks_synchronously(state);
-            if (!reentrant) {
-                // Suspended frames are already destroyed. An actively
-                // executing frame cannot be destroyed concurrently; wait until
-                // its current resume returns and its wrapper finalizes the
-                // frame (running remaining local destructors) while the owning
-                // scope state is still alive.
-                std::unique_lock lock{state->mutex};
-                state->drain_cv.wait(lock,
-                                     [&] { return state->outstanding == 0; });
-            }
+            // Suspended frames are destroyed. An actively executing frame
+            // cannot be destroyed concurrently; wait until its current resume
+            // returns and its wrapper finalizes the frame while the owning
+            // scope state is still alive.
+            std::unique_lock lock{state->mutex};
+            state->drain_cv.wait(lock, [&] { return state->outstanding == 0; });
         }
         {
             const std::lock_guard lock{state->mutex};
@@ -1253,9 +1507,12 @@ auto task_group::stop(std::chrono::milliseconds grace) noexcept
                 try {
                     report.failure = refrain::make_error(
                         refrain::error_code::timeout,
-                        fmt::format("montage: {} async tasks did not drain "
+                        fmt::format("montage: {} async {} did not drain "
                                     "within {}ms",
-                                    remaining_at_timeout, grace.count()));
+                                    remaining_at_timeout,
+                                    remaining_at_timeout == 1 ? "task"
+                                                              : "tasks",
+                                    grace.count()));
                 } catch (...) {
                     // cleanup-only: a message allocation failure omits the
                     // optional timeout detail.
@@ -1279,7 +1536,9 @@ auto task_group::stop(std::chrono::milliseconds grace) noexcept
                 }
             }
             state->stopped.store(true, std::memory_order_release);
+            state->stop_in_progress = false;
             state->drain_cv.notify_all();
+            state->publication_cv.notify_all();
         }
         detail::tls_stop_owner = nullptr;
         return report;
@@ -1290,10 +1549,34 @@ auto task_group::stop(std::chrono::milliseconds grace) noexcept
         try {
             const std::lock_guard lock{state->mutex};
             state->stopped.store(true, std::memory_order_release);
+            state->stop_in_progress = false;
             if (!state->stop_report.has_value()) {
-                state->stop_report = report;
+                task_group_report fallback{};
+                fallback.drained = false;
+                fallback.timed_out = true;
+                try {
+                    fallback.failure = refrain::make_error(
+                        refrain::error_code::unknown,
+                        "montage: async stop could not wait for work");
+                } catch (...) {
+                    // cleanup-only: a message allocation failure keeps the
+                    // terse fallback report.
+                }
+                try {
+                    state->stop_report = fallback;
+                } catch (...) {
+                    try {
+                        state->stop_report.emplace();
+                        state->stop_report->drained = false;
+                        state->stop_report->timed_out = true;
+                    } catch (...) {
+                        // cleanup-only: no allocation remains to store a
+                        // fallback report.
+                    }
+                }
             }
             state->drain_cv.notify_all();
+            state->publication_cv.notify_all();
         } catch (...) {
             // cleanup-only: a final notification failure cannot propagate from
             // noexcept stop.
@@ -1306,21 +1589,13 @@ void task_group::retire() noexcept {
     if (!state_) {
         return;
     }
+    auto state = state_;
     try {
-        std::vector<std::shared_ptr<detail::task_operation_state>> waiting{};
-        {
-            // Wait for an accepted completion callback to return before
-            // publishing retirement.
-            const std::unique_lock<std::recursive_mutex> launch{
-                state_->callback_mutex};
-            const std::lock_guard lock{state_->mutex};
-            const auto current =
-                state_->generation.load(std::memory_order_relaxed);
-            state_->retired.store(true, std::memory_order_release);
-            state_->generation.store(current + 1, std::memory_order_release);
-            waiting = take_waiters_locked(*state_);
-        }
-        state_->wake_waiters(waiting);
+        const bool self_reentrant = detail::tls_callback_state == state.get() ||
+                                    detail::tls_task_state == state.get();
+        auto outcome = detail::publish_signal_flags(state, false, true, true,
+                                                    self_reentrant);
+        state->wake_waiters(outcome.waiting);
     } catch (...) {
         // cleanup-only: retire cannot propagate a lock failure from a noexcept
         // signal.
@@ -1331,20 +1606,49 @@ void task_group::reopen() noexcept {
     if (!state_) {
         return;
     }
+    auto state = state_;
+    bool owns_publication{false};
     try {
-        const std::unique_lock<std::recursive_mutex> launch{
-            state_->callback_mutex};
-        const std::lock_guard lock{state_->mutex};
-        const auto current = state_->generation.load(std::memory_order_relaxed);
-        state_->generation.store(current + 1, std::memory_order_release);
-        state_->cancelled.store(false, std::memory_order_release);
-        state_->retired.store(false, std::memory_order_release);
-        state_->stopped.store(false, std::memory_order_release);
-        state_->stop_in_progress = false;
-        state_->stop_report.reset();
+        const bool self_reentrant = detail::tls_callback_state == state.get() ||
+                                    detail::tls_task_state == state.get();
+        std::unique_lock lock{state->mutex};
+        if (!self_reentrant) {
+            state->publication_cv.wait(
+                lock, [&] { return !state->publication_in_progress; });
+            state->publication_in_progress = true;
+            owns_publication = true;
+            state->callbacks_closing = true;
+            state->callback_cv.wait(
+                lock, [&] { return state->callbacks_in_flight == 0; });
+        }
+        const auto current = state->generation.load(std::memory_order_relaxed);
+        state->generation.store(current + 1, std::memory_order_release);
+        state->cancelled.store(false, std::memory_order_release);
+        state->retired.store(false, std::memory_order_release);
+        state->stopped.store(false, std::memory_order_release);
+        state->stop_in_progress = false;
+        state->stop_report.reset();
+        state->callbacks_closing = false;
+        if (owns_publication) {
+            state->publication_in_progress = false;
+            owns_publication = false;
+            state->publication_cv.notify_all();
+        }
+        state->drain_cv.notify_all();
+        state->callback_cv.notify_all();
     } catch (...) {
-        // cleanup-only: reopen cannot propagate a lock failure from a noexcept
-        // reset.
+        // cleanup-only: release publication ownership so a failed reopen does
+        // not strand later cancellations.
+        if (owns_publication) {
+            try {
+                const std::lock_guard lock{state->mutex};
+                state->publication_in_progress = false;
+                state->publication_cv.notify_all();
+            } catch (...) {
+                // cleanup-only: an unrecoverable mutex failure cannot be
+                // repaired from this noexcept reset path.
+            }
+        }
     }
 }
 

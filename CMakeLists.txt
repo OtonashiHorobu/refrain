@@ -199,10 +199,6 @@ find_package(asio CONFIG REQUIRED)
 # as a metadata backend. The simulation always needs it, so the package is
 # found unconditionally even when the reflection glue is disabled.
 find_package(EnTT CONFIG REQUIRED)
-# REFRAIN_WITH_IO_URING is accepted as a build configuration flag, but the
-# kernel does not enable Asio's io_uring file service: no translation unit
-# uses Asio file classes, and enabling it only in the kernel would give Asio
-# different inline definitions than the network translation unit.
 if(REFRAIN_BUILD_TESTS)
     find_package(ut CONFIG REQUIRED)
 endif()
@@ -1219,6 +1215,5 @@ message(STATUS "[Refrain] crashpad=${REFRAIN_WITH_CRASHPAD} wasm=${REFRAIN_WITH_
                "reflection=${REFRAIN_USE_REFLECTION} "
                "mimalloc=${REFRAIN_WITH_MIMALLOC} "
                "global-new=${REFRAIN_MIMALLOC_OVERRIDE_NEW} "
-               "io-uring=${REFRAIN_WITH_IO_URING} "
                "tests=${REFRAIN_BUILD_TESTS} bench=${REFRAIN_BUILD_BENCH} "
                "bench-variants=${REFRAIN_BUILD_BENCH_VARIANTS}")

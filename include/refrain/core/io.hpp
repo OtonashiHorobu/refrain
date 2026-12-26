@@ -16,7 +16,7 @@
 namespace refrain::core::io {
 
 // Small synchronous filesystem helpers used by the kernel, tools and tests.
-// Async IO (io_uring) lands with the storage pipeline; these functions are for
+// Async file I/O lands with the storage pipeline; these functions are for
 // bootstrap/config/tooling paths only.
 //
 // All path strings are UTF-8 on every platform, including diagnostics and
