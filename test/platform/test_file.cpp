@@ -7,7 +7,9 @@
 
 #include <boost/ut.hpp>
 
+#include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -57,6 +59,39 @@ class scratch_file {
 
     [[nodiscard]] auto read_text() const -> std::string {
         std::ifstream in{path_, std::ios::binary};
+        return std::string{std::istreambuf_iterator<char>{in},
+                           std::istreambuf_iterator<char>{}};
+    }
+
+  private:
+    fs::path path_;
+};
+
+/// Isolated scratch directory so staging-entry checks never observe files from
+/// other processes sharing the platform temp directory.
+class scratch_directory {
+  public:
+    explicit scratch_directory(std::string name)
+        : path_{fs::path{refrain::platform::file::temp_directory()} /
+                (std::move(name) + "-pid" +
+                 std::to_string(refrain::platform::process_id()))} {
+        std::error_code error;
+        (void)fs::remove_all(path_, error);
+        (void)fs::create_directories(path_, error);
+    }
+
+    scratch_directory(const scratch_directory &) = delete;
+    scratch_directory &operator=(const scratch_directory &) = delete;
+
+    ~scratch_directory() {
+        std::error_code error;
+        (void)fs::remove_all(path_, error);
+    }
+
+    [[nodiscard]] auto path() const -> const fs::path & { return path_; }
+
+    [[nodiscard]] auto read_text(const fs::path &file) const -> std::string {
+        std::ifstream in{file, std::ios::binary};
         return std::string{std::istreambuf_iterator<char>{in},
                            std::istreambuf_iterator<char>{}};
     }
@@ -180,6 +215,108 @@ suite<"platform/file"> file_tests = [] {
         expect(entries == 1U);
         (void)fs::remove_all(directory, error);
     };
+
+    // A symlink at the destination is replaced as a directory entry, not
+    // followed: the link's target keeps its bytes and its permissions.
+    "platform/file: atomic_replace replaces a symlink target without writing through it"_test =
+        [] {
+            const scratch_directory directory{
+                "refrain-platform-file-symlink-target"};
+            const fs::path victim{directory.path() / "victim.txt"};
+            const fs::path link{directory.path() / "link.txt"};
+            expect(static_cast<bool>(refrain::platform::file::atomic_replace(
+                victim.string(), as_bytes("victim-payload"))));
+#if !defined(_WIN32)
+            std::error_code chmod_error;
+            fs::permissions(victim,
+                            fs::perms::owner_read | fs::perms::owner_write,
+                            fs::perm_options::replace, chmod_error);
+            expect(!chmod_error);
+#endif
+            std::error_code error;
+            fs::create_symlink(victim, link, error);
+            if (error) {
+                return; // no symlink support/privilege on this host
+            }
+
+            expect(static_cast<bool>(refrain::platform::file::atomic_replace(
+                link.string(), as_bytes("new-payload"))));
+            expect(fs::is_regular_file(link));
+            expect(directory.read_text(link) == "new-payload");
+            expect(directory.read_text(victim) == "victim-payload");
+#if !defined(_WIN32)
+            // Only a regular target's mode is preserved; the symlink's own
+            // 0777 mode must not widen the new regular file.
+            struct stat status{};
+            expect(::stat(victim.c_str(), &status) == 0);
+            expect((status.st_mode & 0777) == 0600);
+            expect(::stat(link.c_str(), &status) == 0);
+            expect((status.st_mode & 0077) != 0);
+#endif
+            std::size_t entries{0};
+            for (const auto &entry :
+                 fs::directory_iterator{directory.path(), error}) {
+                ++entries;
+                expect(!entry.path().filename().string().starts_with(".tmp."));
+            }
+            expect(entries == 2U);
+        };
+
+    // A staging path pre-created as a symlink must never be opened or
+    // truncated; a colliding name is skipped in favour of a fresh suffix.
+    "platform/file: atomic_replace leaves hostile staging symlinks untouched"_test =
+        [] {
+            const scratch_directory directory{
+                "refrain-platform-file-hostile-staging"};
+            const fs::path victim{directory.path() / "victim.txt"};
+            const fs::path target{directory.path() / "target.txt"};
+            expect(static_cast<bool>(refrain::platform::file::atomic_replace(
+                victim.string(), as_bytes("victim-payload"))));
+
+            std::error_code error;
+            const auto stamp = static_cast<std::uint64_t>(
+                std::chrono::steady_clock::now().time_since_epoch().count());
+            const auto pid =
+                static_cast<std::uint64_t>(refrain::platform::process_id());
+            // Bounded sample of plausible sibling names: the generated suffix
+            // depends on clock resolution and sequence state, so a collision
+            // is opportunistic, while the invariant is checked per link.
+            constexpr std::array<std::uint64_t, 4> offsets{0, 1000, 100000,
+                                                           10000000};
+            std::vector<fs::path> planted{};
+            for (const auto offset : offsets) {
+                for (std::uint64_t index{0}; index < 16; ++index) {
+                    const auto name{".tmp." + std::to_string(pid) + "." +
+                                    std::to_string(stamp + offset) + "." +
+                                    std::to_string(index)};
+                    const fs::path link{directory.path() / name};
+                    fs::create_symlink(victim, link, error);
+                    if (error) {
+                        return; // no symlink support/privilege on this host
+                    }
+                    planted.push_back(link);
+                }
+            }
+
+            expect(static_cast<bool>(refrain::platform::file::atomic_replace(
+                target.string(), as_bytes("target-payload"))));
+            expect(fs::is_regular_file(target));
+            expect(directory.read_text(target) == "target-payload");
+            expect(directory.read_text(victim) == "victim-payload");
+            for (const auto &link : planted) {
+                expect(fs::is_symlink(link, error));
+                expect(!error);
+                expect(fs::read_symlink(link, error) == victim);
+                expect(!error);
+            }
+            std::size_t entries{0};
+            for (const auto &entry :
+                 fs::directory_iterator{directory.path(), error}) {
+                (void)entry;
+                ++entries;
+            }
+            expect(entries == planted.size() + 2U);
+        };
 
 #if !defined(_WIN32)
     // Replacing an existing file must keep its permissions (a 0600
