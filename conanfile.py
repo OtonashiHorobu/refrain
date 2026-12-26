@@ -128,18 +128,13 @@ class RefrainConan(ConanFile):
         # export stays zlib (vanilla accepts it). PRIVATE to refrain-world.
         self.requires("lz4/1.10.0")
         self.requires("blake3/1.8.7")
-        # Ed25519 detached signatures for signed `.rfmod` manifests. libsodium
-        # 1.0.22 is ConanCenter's latest and equals the upstream
-        # 1.0.22-RELEASE tag, so CCI can be consumed directly (no in-repo
-        # recipe). Only `crypto_sign_*` is used and
-        # `include/refrain/data/signature.hpp` keeps the header out of our
-        # public API; the CCI recipe builds a static library on Linux.
-        self.requires("libsodium/1.0.22")
         # Online-mode login needs RSA-1024 PKCS#1 v1.5, AES-128-CFB8 and
         # SHA-1/MD5, and the session server is reached over HTTPS. OpenSSL is
-        # the vetted primitive provider; libcurl is rebuilt with its OpenSSL
-        # TLS backend so both share one crypto stack. OpenSSL stays on the 3.x
-        # line because the libcurl recipe requires `>=3 <4`.
+        # the vetted primitive provider and also supplies the EVP pure
+        # ML-DSA-65 implementation for signed `.rfmod` manifests; libcurl is
+        # rebuilt with its OpenSSL TLS backend so both share one crypto stack.
+        # OpenSSL stays on the 3.x line because the libcurl recipe requires
+        # `>=3 <4`.
         self.requires("openssl/3.6.5")
         self.requires("libcurl/8.23.0", options={"with_ssl": "openssl"})
         # Zip archive reader/writer for `refrain-tools extract` (jar/asset

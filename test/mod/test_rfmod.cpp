@@ -936,7 +936,7 @@ const suite rfmod_reader_libarchive_tests = [] {
             "\", mode = 0o644 }\n";
         manifest += "[packaging]\ntool = \"refrain-tools\"\ntool_version = "
                     "\"0.1.0\"\nzstd_level = 3\ndeterministic = true\n"
-                    "format_version = 1\n";
+                    "format_version = 2\n";
 
         std::vector<std::byte> tar;
         append_pax_path(tar, long_path);
@@ -1042,7 +1042,7 @@ const suite rfmod_reader_libarchive_tests = [] {
             "\", mode = 0o644 }\n";
         manifest += "[packaging]\ntool = \"refrain-tools\"\ntool_version = "
                     "\"0.1.0\"\nzstd_level = 3\ndeterministic = true\n"
-                    "format_version = 1\n";
+                    "format_version = 2\n";
         std::vector<std::byte> tar;
         append_tar_file(tar, invalid, "x");
         append_tar_file(tar, "manifest.toml", manifest);
@@ -1070,7 +1070,7 @@ const suite rfmod_reader_libarchive_tests = [] {
             "\", mode = 0o644 }\n";
         manifest += "[packaging]\ntool = \"refrain-tools\"\ntool_version = "
                     "\"0.1.0\"\nzstd_level = 3\ndeterministic = true\n"
-                    "format_version = 1\n";
+                    "format_version = 2\n";
 
         std::vector<std::byte> tar;
         append_tar_file(tar, path, content);

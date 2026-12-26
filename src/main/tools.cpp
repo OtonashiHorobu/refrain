@@ -363,7 +363,7 @@ int main(int argc, char **argv) {
     mods_pack_options mods_pack{};
     auto *mods_pack_cmd = mods_cmd->add_subcommand(
         "pack", "Pack a mod directory into a deterministic .rfmod "
-                "(optionally Ed25519-signed)");
+                "(optionally ML-DSA-65-signed)");
     mods_pack_cmd
         ->add_option("mod-dir", mods_pack.mod_dir,
                      "Mod directory containing manifest.toml")
@@ -373,7 +373,7 @@ int main(int argc, char **argv) {
         ->required();
     mods_pack_cmd->add_option(
         "--seed-hex", mods_pack.seed_hex,
-        "Ed25519 seed, 64 hex characters (requires --key-id)");
+        "ML-DSA-65 seed, 64 hex characters (requires --key-id)");
     mods_pack_cmd->add_option("--key-id", mods_pack.key_id,
                               "Signature key identifier (requires --seed-hex)");
     mods_pack_cmd->add_option("--level", mods_pack.level,
@@ -385,14 +385,14 @@ int main(int argc, char **argv) {
     mods_verify_cmd
         ->add_option("archive", mods_verify.archive, "Path to the .rfmod")
         ->required();
-    mods_verify_cmd->add_option(
-        "--key-hex", mods_verify.key_hex,
-        "Trusted Ed25519 public key, 64 hex characters (requires --key-id)");
+    mods_verify_cmd->add_option("--key-hex", mods_verify.key_hex,
+                                "Trusted ML-DSA-65 public key, 3904 hex "
+                                "characters (requires --key-id)");
     mods_verify_cmd->add_option("--key-id", mods_verify.key_id,
                                 "Trusted key identifier (requires --key-hex)");
     mods_verify_cmd->add_option(
         "--trusted-key", mods_verify.trusted_keys,
-        "Trusted signing key <key-id>:<64-hex-public-key> (repeatable)");
+        "Trusted signing key <key-id>:<3904-hex-public-key> (repeatable)");
     mods_verify_cmd->add_flag(
         "--require-signature", mods_verify.require_signature,
         "Reject unsigned packages and signatures without a trusted key");
@@ -410,14 +410,14 @@ int main(int argc, char **argv) {
         ->add_option("--store", mods_install.store,
                      "Content store root (created on demand)")
         ->required();
-    mods_install_cmd->add_option(
-        "--key-hex", mods_install.key_hex,
-        "Trusted Ed25519 public key, 64 hex characters (requires --key-id)");
+    mods_install_cmd->add_option("--key-hex", mods_install.key_hex,
+                                 "Trusted ML-DSA-65 public key, 3904 hex "
+                                 "characters (requires --key-id)");
     mods_install_cmd->add_option("--key-id", mods_install.key_id,
                                  "Trusted key identifier (requires --key-hex)");
     mods_install_cmd->add_option(
         "--trusted-key", mods_install.trusted_keys,
-        "Trusted signing key <key-id>:<64-hex-public-key> (repeatable)");
+        "Trusted signing key <key-id>:<3904-hex-public-key> (repeatable)");
     mods_install_cmd->add_flag(
         "--require-signature", mods_install.require_signature,
         "Reject unsigned packages and signatures without a trusted key");

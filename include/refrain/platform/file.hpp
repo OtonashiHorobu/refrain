@@ -109,8 +109,14 @@ class read_only_file {
 /// Implementation: write a unique sibling temporary file, flush it to stable
 /// storage (`fsync`/`FlushFileBuffers`), rename it over the destination
 /// (POSIX `rename` / Win32 `MoveFileEx(..., MOVEFILE_REPLACE_EXISTING)`), then
-/// flush the parent directory entry on POSIX. Readers observe either the old or
-/// the new content, never a torn file. Temporary files are cleaned up on error.
+/// flush the parent directory entry on POSIX. The temporary file is created
+/// exclusively, so a pre-existing path at its name (including a symbolic link
+/// planted by another writer with access to the parent directory) is never
+/// opened or truncated; Windows also opens the reparse point itself so even a
+/// dangling link is refused instead of creating its target. Name collisions
+/// generate a fresh suffix and retry.
+/// Readers observe either the old or the new content, never a torn file.
+/// Temporary files are cleaned up on error.
 ///
 /// Exception boundary: the temporary name is generated with
 /// `std::to_chars` into a fixed buffer (no `std::format`, so name generation

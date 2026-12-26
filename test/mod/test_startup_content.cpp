@@ -405,7 +405,7 @@ write_two_file_receipt(const fs::path &store_root,
 struct packed_fixture {
     std::string archive_path{};
     digest32 archive_digest{};
-    refrain::data::ed25519_public_key public_key{};
+    refrain::data::ml_dsa_65_public_key public_key{};
 };
 
 [[nodiscard]] auto pack_fixture(const temp_workspace &work,

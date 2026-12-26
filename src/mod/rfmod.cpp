@@ -531,7 +531,7 @@ constexpr std::array<std::string_view, 3> signature_keys{"scheme", "key_id",
 constexpr std::array<std::string_view, 3> package_table_names{
     "files", "packaging", "signature"};
 
-/// Byte view of text (BLAKE3/Ed25519 take byte spans).
+/// Byte view of text (BLAKE3/ML-DSA-65 take byte spans).
 [[nodiscard]] auto as_bytes(std::string_view text) noexcept
     -> std::span<const std::byte> {
     return std::as_bytes(std::span{text});
@@ -1006,11 +1006,12 @@ reject_unknown_keys(const config::document &doc,
     if (!sig_hex) {
         return std::unexpected{sig_hex.error()};
     }
-    if (!is_lower_hex(*sig_hex, 128)) {
-        return std::unexpected{
-            make_error(error_code::invalid_argument,
-                       "mod package: [signature].sig must be 128 lowercase hex "
-                       "characters")};
+    if (!is_lower_hex(*sig_hex, data::ml_dsa_65_signature_size * 2U)) {
+        return std::unexpected{make_error(
+            error_code::invalid_argument,
+            fmt::format("mod package: [signature].sig must be {} lowercase "
+                        "hex characters",
+                        data::ml_dsa_65_signature_size * 2U))};
     }
     // The signature block must be the last table of the file: any other table
     // after its header line would contradict "one signature over one
@@ -1157,11 +1158,11 @@ struct package_manifest {
     const auto &info{*package.signature};
     out.signature = info;
     out.key_id = info.key_id;
-    if (info.scheme != "ed25519") {
+    if (info.scheme != "ml-dsa-65") {
         return std::unexpected{make_error(
             error_code::invalid_argument,
             fmt::format("mod package: unsupported signature scheme '{}' "
-                        "(expected ed25519)",
+                        "(expected ml-dsa-65)",
                         info.scheme))};
     }
     auto signature{data::parse_signature_hex(info.sig_hex)};
@@ -1180,8 +1181,8 @@ struct package_manifest {
         if (!verified) {
             return std::unexpected{make_error(
                 error_code::parse_error,
-                fmt::format("mod package: Ed25519 verification failed for key "
-                            "'{}': {}",
+                fmt::format("mod package: ML-DSA-65 verification failed for "
+                            "key '{}': {}",
                             info.key_id, verified.error().message))};
         }
         out.trusted = true;
@@ -1327,11 +1328,14 @@ namespace {
     // belongs to the canonical signed prefix (rfmod.hpp). Signing exactly
     // these bytes keeps packer and verifier on the same definition.
     out += "\n";
-    const auto signature{data::sign(as_bytes(out), signing.secret_key)};
+    auto signature{data::sign(as_bytes(out), signing.secret_key)};
+    if (!signature) {
+        return std::unexpected{std::move(signature.error())};
+    }
     fmt::format_to(std::back_inserter(out),
-                   "[signature]\nscheme = \"ed25519\"\nkey_id = \"{}\"\n"
+                   "[signature]\nscheme = \"ml-dsa-65\"\nkey_id = \"{}\"\n"
                    "sig = \"{}\"\n",
-                   signing.key_id, data::to_hex(signature));
+                   signing.key_id, data::to_hex(*signature));
     return out;
 }
 
@@ -3616,7 +3620,7 @@ auto receipt_path(std::string_view store_root, std::string_view id,
     return fmt::format("{}/mods/{}/{}.json", store_root, id, version);
 }
 
-auto public_key_fingerprint(const data::ed25519_public_key &key)
+auto public_key_fingerprint(const data::ml_dsa_65_public_key &key)
     -> std::string {
     return data::to_hex(data::blake3(std::span<const std::byte>{key.bytes}));
 }

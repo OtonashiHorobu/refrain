@@ -195,7 +195,7 @@ struct mods_verify_options {
     std::string archive{};
     std::string key_hex{};
     std::string key_id{};
-    /// Repeatable `<key-id>:<64-hex-public-key>` trust anchors.
+    /// Repeatable `<key-id>:<3904-hex-public-key>` trust anchors.
     std::vector<std::string> trusted_keys{};
     bool require_signature{false};
 };
@@ -209,7 +209,7 @@ struct mods_install_options {
     std::string key_hex{};
     std::string key_id{};
     bool require_signature{false};
-    /// Repeatable `<key-id>:<64-hex-public-key>` trust anchors.
+    /// Repeatable `<key-id>:<3904-hex-public-key>` trust anchors.
     std::vector<std::string> trusted_keys{};
     /// Optional server policy file (the same `config/mods.toml` schema). The
     /// flags above and below override individual values for this run.

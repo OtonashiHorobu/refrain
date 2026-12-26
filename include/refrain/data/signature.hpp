@@ -14,28 +14,35 @@
 
 namespace refrain::data {
 
-// Ed25519 detached signatures for signed `.rfmod` manifests.
+// Pure ML-DSA-65 (FIPS 204) detached signatures for signed `.rfmod`
+// manifests.
 //
 // The detached signature covers the canonical serialization of a mod's
-// `manifest.toml` (`[signature] scheme = "ed25519"`); per-file integrity
+// `manifest.toml` (`[signature] scheme = "ml-dsa-65"`); per-file integrity
 // stays BLAKE3 (checksum.hpp). This header is the narrow crypto boundary:
-// libsodium is an implementation detail of `src/data/signature.cpp`, so no
-// `<sodium.h>` type, macro or include leaks into the public headers or the
-// installed SDK.
+// OpenSSL's EVP API and default provider are an implementation detail of
+// `src/data/signature.cpp`, so no `<openssl/...>` type, macro or include
+// leaks into the public headers or the installed SDK.
 //
-// Key material uses libsodium's 64-byte secret-key layout, `seed[32] ||
-// public_key[32]`: `keypair_from_seed()` writes it, `parse_secret_key_hex()`
-// accepts it, and `parse_secret_key_hex()` re-derives the keypair to reject a
-// seed/public-half mismatch (such a key would produce signatures that can
-// never verify). The RFC 8032 "secret key" is the 32-byte seed half only; the
-// full 128-hex form is what a Refrain signing tool stores/passes around.
+// Key and signature encodings are the raw FIPS 204 byte strings:
+//  - public key (`pk`): 1952 bytes;
+//  - secret key (`sk`): the expanded 4032-byte FIPS 204 secret key;
+//  - signature: 3309 bytes of pure ML-DSA-65 with an empty context string;
+//  - seed: 32 bytes, the FIPS 204 key-generation seed.
 //
-// Determinism: Ed25519 signatures are deterministic (RFC 8032 §5.1.6), so
-// signing the same message with the same key always yields the same 64 bytes.
-// This keeps packaging reproducible and content-addressable.
+// `keypair_from_seed()` deterministically expands the 32-byte seed into the
+// public and expanded secret key (`sk`); `parse_secret_key_hex()` accepts the
+// expanded 4032-byte secret key and asks OpenSSL to decode it, which rejects a
+// corrupted key whose embedded public-key hash does not match the public key
+// derived from its secret polynomials.
 //
-// Secret-key zeroization: `ed25519_secret_key` wipes its bytes with
-// `sodium_memzero()` in its destructor. Copies and moved-from objects each own
+// Determinism: signing sets OpenSSL's deterministic ML-DSA parameter
+// (`OSSL_SIGNATURE_PARAM_DETERMINISTIC`), so signing the same message with the
+// same key always yields the same 3309 bytes. This keeps packaging
+// reproducible and content-addressable.
+//
+// Secret-key zeroization: `ml_dsa_65_secret_key` wipes its bytes with
+// `OPENSSL_cleanse()` in its destructor. Copies and moved-from objects each own
 // their own storage and are likewise wiped on destruction, so no object leaves
 // live secret material behind in freed memory. Zeroization is not observable
 // through the API; `test/data/test_signature.cpp` pins the documented
@@ -44,105 +51,115 @@ namespace refrain::data {
 //
 // No exceptions, no RTTI, errors are `refrain::result` values.
 
-/// A 32-byte Ed25519 seed (the RFC 8032 "secret key").
-using ed25519_seed = std::array<std::byte, 32>;
+/// Raw ML-DSA-65 byte sizes (FIPS 204).
+inline constexpr std::size_t ml_dsa_65_public_key_size{1952};
+inline constexpr std::size_t ml_dsa_65_secret_key_size{4032};
+inline constexpr std::size_t ml_dsa_65_signature_size{3309};
+inline constexpr std::size_t ml_dsa_65_seed_size{32};
 
-/// An Ed25519 public key (compressed Edwards-y point, 32 bytes).
-struct ed25519_public_key {
-    std::array<std::byte, 32> bytes{};
+/// A 32-byte ML-DSA-65 key-generation seed.
+using ml_dsa_65_seed = std::array<std::byte, ml_dsa_65_seed_size>;
+
+/// An ML-DSA-65 public key (FIPS 204 `pk`, 1952 bytes).
+struct ml_dsa_65_public_key {
+    std::array<std::byte, ml_dsa_65_public_key_size> bytes{};
 };
 
-/// An Ed25519 secret key in libsodium's 64-byte layout
-/// (`seed[32] || public_key[32]`). The destructor zeroizes `bytes`.
-struct ed25519_secret_key {
-    std::array<std::byte, 64> bytes{};
+/// An ML-DSA-65 expanded secret key (FIPS 204 `sk`, 4032 bytes).
+/// The destructor zeroizes `bytes`.
+struct ml_dsa_65_secret_key {
+    std::array<std::byte, ml_dsa_65_secret_key_size> bytes{};
 
-    ed25519_secret_key() = default;
-    ed25519_secret_key(const ed25519_secret_key &) = default;
-    ed25519_secret_key &operator=(const ed25519_secret_key &) = default;
-    ed25519_secret_key(ed25519_secret_key &&) = default;
-    ed25519_secret_key &operator=(ed25519_secret_key &&) = default;
-    ~ed25519_secret_key();
+    ml_dsa_65_secret_key() = default;
+    ml_dsa_65_secret_key(const ml_dsa_65_secret_key &) = default;
+    ml_dsa_65_secret_key &operator=(const ml_dsa_65_secret_key &) = default;
+    ml_dsa_65_secret_key(ml_dsa_65_secret_key &&) = default;
+    ml_dsa_65_secret_key &operator=(ml_dsa_65_secret_key &&) = default;
+    ~ml_dsa_65_secret_key();
 };
 
-/// A 64-byte detached Ed25519 signature (`R || S`, RFC 8032 §5.1.6).
-using signature = std::array<std::byte, 64>;
+/// A detached pure ML-DSA-65 signature (3309 bytes).
+using signature = std::array<std::byte, ml_dsa_65_signature_size>;
 
-/// A derived Ed25519 keypair. `secret_key` is wiped on destruction.
-struct ed25519_keypair {
-    ed25519_public_key public_key;
-    ed25519_secret_key secret_key;
+/// A derived ML-DSA-65 keypair. `secret_key` is wiped on destruction.
+struct ml_dsa_65_keypair {
+    ml_dsa_65_public_key public_key;
+    ml_dsa_65_secret_key secret_key;
 };
 
-/// One-time process-wide libsodium initialization (`sodium_init()`).
+/// One-time process-wide OpenSSL default-provider initialization.
 ///
-/// The primitives below initialize libsodium lazily on first use, so calling
-/// this eagerly is optional: it exists so a host (e.g. `refrain-tools mod
-/// verify`) can fail fast and report the error through its own diagnostics.
-/// Returns `not_initialized` when libsodium reports an initialization failure
-/// (rare: unsupported CPU/OS); the deterministic Ed25519 primitives themselves
-/// do not use the random generator or the secure allocator.
+/// The primitives below initialize the default provider lazily on first use,
+/// so calling this eagerly is optional: it exists so a host (e.g.
+/// `refrain-tools mods verify`) can fail fast and report the error through its
+/// own diagnostics. Returns `not_initialized` when the OpenSSL default
+/// provider cannot be loaded.
 [[nodiscard]] auto initialize() -> status;
 
-/// Parse a 64-character hex public key. Fails with `invalid_argument` for a
-/// wrong length or non-hex characters (uppercase is accepted).
+/// Parse a 3904-character hex public key (1952 bytes). Fails with
+/// `invalid_argument` for a wrong length or non-hex characters (uppercase is
+/// accepted).
 [[nodiscard]] auto parse_public_key_hex(std::string_view hex)
-    -> result<ed25519_public_key>;
+    -> result<ml_dsa_65_public_key>;
 
-/// Parse a 128-character hex secret key (`seed || public_key`). Fails with
-/// `invalid_argument` for a wrong length, non-hex characters, or a public half
-/// that does not match the seed (garbage that would only ever produce
-/// unverifiable signatures); `not_initialized` propagates from libsodium.
+/// Parse an 8064-character hex expanded secret key (4032 bytes). Fails with
+/// `invalid_argument` for a wrong length, non-hex characters, or a key OpenSSL
+/// rejects (for example a corrupted key whose embedded public-key hash does
+/// not match the public key derived from its secret polynomials);
+/// `not_initialized` propagates when the provider is unavailable.
 [[nodiscard]] auto parse_secret_key_hex(std::string_view hex)
-    -> result<ed25519_secret_key>;
+    -> result<ml_dsa_65_secret_key>;
 
-/// Parse a 128-character hex detached signature. Fails with
+/// Parse a 6618-character hex detached signature (3309 bytes). Fails with
 /// `invalid_argument` for a wrong length or non-hex characters.
 [[nodiscard]] auto parse_signature_hex(std::string_view hex)
     -> result<signature>;
 
-/// Parse a 64-character hex Ed25519 seed (the 32-byte RFC 8032 secret key).
+/// Parse a 64-character hex ML-DSA-65 seed (32 bytes).
 ///
 /// This is the signing-tool input format: callers derive the keypair with
-/// `keypair_from_seed()` instead of handling libsodium's 64-byte layout. Fails
-/// with `invalid_argument` for a wrong length or non-hex characters; no
-/// random key generation is provided (key material is always supplied by the
-/// caller).
-[[nodiscard]] auto parse_seed_hex(std::string_view hex) -> result<ed25519_seed>;
+/// `keypair_from_seed()`. Fails with `invalid_argument` for a wrong length or
+/// non-hex characters; no random key generation is provided (key material is
+/// always supplied by the caller).
+[[nodiscard]] auto parse_seed_hex(std::string_view hex)
+    -> result<ml_dsa_65_seed>;
 
-/// Lowercase hex (64 characters) of a public key.
-[[nodiscard]] auto to_hex(const ed25519_public_key &key) -> std::string;
+/// Lowercase hex (3904 characters) of a public key.
+[[nodiscard]] auto to_hex(const ml_dsa_65_public_key &key) -> std::string;
 
-/// Lowercase hex (128 characters) of a secret key.
+/// Lowercase hex (8064 characters) of a secret key.
 ///
 /// The result is live secret material; only use it for key storage/backup and
 /// never log it.
-[[nodiscard]] auto to_hex(const ed25519_secret_key &key) -> std::string;
+[[nodiscard]] auto to_hex(const ml_dsa_65_secret_key &key) -> std::string;
 
-/// Lowercase hex (128 characters) of a detached signature.
+/// Lowercase hex (6618 characters) of a detached signature.
 [[nodiscard]] auto to_hex(const signature &sig) -> std::string;
 
-/// Derive a keypair from a 32-byte seed. Fails with `not_initialized` when
-/// libsodium initialization failed; deriving itself cannot fail.
-[[nodiscard]] auto keypair_from_seed(const ed25519_seed &seed)
-    -> result<ed25519_keypair>;
+/// Derive a keypair deterministically from a 32-byte seed. Fails with
+/// `not_initialized` if the OpenSSL default provider is unavailable, or
+/// `unknown` on an unexpected EVP failure.
+[[nodiscard]] auto keypair_from_seed(const ml_dsa_65_seed &seed)
+    -> result<ml_dsa_65_keypair>;
 
-/// Sign `message` with `secret_key` (deterministic, no allocation).
+/// Sign `message` with `secret_key` (pure ML-DSA-65, deterministic, empty
+/// context).
 ///
-/// Returns an all-zero signature if libsodium initialization failed (fail
-/// closed: `verify()` rejects it); check `initialize()`/`keypair_from_seed()`
-/// first when that distinction matters. A valid secret key always produces a
-/// verifiable signature.
+/// Fails with `invalid_argument` when `secret_key` is not a valid expanded
+/// ML-DSA-65 secret key, `not_initialized` when the OpenSSL default provider
+/// is unavailable, and `unknown` on an unexpected EVP failure. A successful
+/// signature verifies under the public key paired with the secret key.
 [[nodiscard]] auto sign(std::span<const std::byte> message,
-                        const ed25519_secret_key &secret_key) -> signature;
+                        const ml_dsa_65_secret_key &secret_key)
+    -> result<signature>;
 
 /// Verify a detached signature over `message` with `public_key`.
 ///
 /// Returns `parse_error` for an invalid signature (wrong key, wrong message,
-/// tampered signature bytes or a non-canonical point), and `not_initialized`
-/// if libsodium could not initialize.
+/// tampered signature bytes or an invalid public key), and `not_initialized`
+/// if the OpenSSL default provider is unavailable.
 [[nodiscard]] auto verify(std::span<const std::byte> message,
                           const signature &sig,
-                          const ed25519_public_key &public_key) -> status;
+                          const ml_dsa_65_public_key &public_key) -> status;
 
 } // namespace refrain::data

@@ -170,13 +170,12 @@ find_package(simdjson CONFIG REQUIRED)
 # for SSE/AVX2/AVX-512 and NEON/SVE, with the scalar fallback on every target.
 find_package(highway CONFIG REQUIRED)
 find_package(libzip CONFIG REQUIRED)
-# Content block compression (zstd) and content hashing (BLAKE3), Ed25519
-# signatures for signed `.rfmod` manifests (libsodium) and zlib for NBT
+# Content block compression (zstd) and content hashing (BLAKE3), ML-DSA-65
+# signatures for signed `.rfmod` manifests (OpenSSL EVP) and zlib for NBT
 # gzip/zlib payloads (zlib-ng drop-in).
 find_package(zstd CONFIG REQUIRED)
 find_package(lz4 CONFIG REQUIRED)
 find_package(blake3 CONFIG REQUIRED)
-find_package(libsodium CONFIG REQUIRED)
 find_package(ZLIB CONFIG REQUIRED)
 # libarchive reads `.rfmod` tar (ustar/PAX/GNU) from memory, crc32c replaces
 # the hand-written container checksum table. Both are implementation details
@@ -461,12 +460,12 @@ target_link_libraries(refrain-data PRIVATE refrain-kernel refrain-platform
                                               simdjson::simdjson
                                               zstd::libzstd_static
                                               BLAKE3::blake3 ZLIB::ZLIB
-                                              # Ed25519 signatures for signed
-                                              # `.rfmod` manifests: the CCI
-                                              # libsodium package is consumed
-                                              # PRIVATE; public headers never
-                                              # include <sodium.h>.
-                                              libsodium::libsodium
+                                              # ML-DSA-65 signatures for
+                                              # signed `.rfmod` manifests:
+                                              # OpenSSL EVP is consumed PRIVATE;
+                                              # public headers never include
+                                              # <openssl/...>.
+                                              openssl::openssl
                                               # container/index/record checksums
                                               # (replaces the hand-written
                                               # CRC32C table); PRIVATE keeps

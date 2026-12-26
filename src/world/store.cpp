@@ -33,6 +33,10 @@ using data::join_path;
 /// the same limit; a table that exceeded it could be written but never opened.
 constexpr std::size_t max_palette_bytes{4ULL << 20U};
 
+/// Top-level `meta.rfw` tag set while a fresh world has generated chunks but
+/// has not yet selected and persisted a supported surface spawn.
+constexpr std::string_view spawn_pending_tag{"spawn_resolution_pending"};
+
 [[nodiscard]] auto failing(error_code code, std::string_view message)
     -> std::unexpected<error> {
     return std::unexpected{make_error(code, message)};
@@ -976,6 +980,131 @@ auto world_store::write_level_time(std::int64_t time) -> status {
     // only rewritten, not retyped.
     if (auto written{set_level_time(*level, "Time", time)}; !written) {
         return written;
+    }
+    auto bytes{data::nbt::write(*document, "", data::nbt::compression::none)};
+    if (!bytes) {
+        return std::unexpected{bytes.error()};
+    }
+    return rwf::write_record_file(path, *bytes);
+}
+
+auto world_store::write_spawn_record(std::int32_t x, std::int32_t y,
+                                     std::int32_t z, bool clear_pending)
+    -> status {
+    if (!valid()) {
+        return failing(error_code::not_initialized, "world store is closed");
+    }
+    const auto path{join_path(impl_->root, "meta.rfw")};
+    if (!core::io::exists(path)) {
+        return failing(error_code::not_found, "meta.rfw is missing");
+    }
+    auto payload{rwf::read_record_file(path)};
+    if (!payload) {
+        return std::unexpected{payload.error()};
+    }
+    auto document{data::nbt::read(*payload)};
+    if (!document) {
+        return std::unexpected{document.error()};
+    }
+    auto *level{document->get("level")};
+    if (level == nullptr || level->as_compound() == nullptr) {
+        return failing(error_code::parse_error,
+                       "meta.rfw has no 'level' compound");
+    }
+    auto *spawn{level->get("spawn")};
+    if (spawn != nullptr && spawn->as_compound() == nullptr) {
+        return failing(error_code::parse_error,
+                       "meta.level.spawn must be a compound");
+    }
+    if (spawn == nullptr) {
+        if (auto inserted{level->set("spawn", data::nbt::make_compound())};
+            !inserted) {
+            return inserted;
+        }
+        spawn = level->get("spawn");
+    }
+    if (spawn == nullptr) {
+        return failing(error_code::parse_error,
+                       "meta.level.spawn could not be created");
+    }
+    if (auto written{spawn->set(
+            "pos", data::nbt::make_int_array(data::nbt::int_array{x, y, z}))};
+        !written) {
+        return written;
+    }
+    if (clear_pending) {
+        if (auto *root{document->as_compound()}; root != nullptr) {
+            root->erase(std::string{spawn_pending_tag});
+        }
+    }
+    auto bytes{data::nbt::write(*document, "", data::nbt::compression::none)};
+    if (!bytes) {
+        return std::unexpected{bytes.error()};
+    }
+    return rwf::write_record_file(path, *bytes);
+}
+
+auto world_store::write_spawn(std::int32_t x, std::int32_t y, std::int32_t z)
+    -> status {
+    return write_spawn_record(x, y, z, false);
+}
+
+auto world_store::write_resolved_spawn(std::int32_t x, std::int32_t y,
+                                       std::int32_t z) -> status {
+    return write_spawn_record(x, y, z, true);
+}
+
+auto world_store::spawn_resolution_pending() -> result<bool> {
+    auto payload{read_meta()};
+    if (!payload) {
+        return std::unexpected{std::move(payload.error())};
+    }
+    auto document{data::nbt::read(*payload)};
+    if (!document) {
+        return std::unexpected{std::move(document.error())};
+    }
+    const auto *marker{document->get(spawn_pending_tag)};
+    if (marker == nullptr) {
+        return false;
+    }
+    const auto value{marker->as_byte()};
+    if (!value) {
+        return std::unexpected{
+            make_error(error_code::parse_error,
+                       "meta.rfw spawn_resolution_pending must be a byte")};
+    }
+    return *value != 0;
+}
+
+auto world_store::set_spawn_resolution_pending(bool pending) -> status {
+    if (!valid()) {
+        return failing(error_code::not_initialized, "world store is closed");
+    }
+    const auto path{join_path(impl_->root, "meta.rfw")};
+    if (!core::io::exists(path)) {
+        return failing(error_code::not_found, "meta.rfw is missing");
+    }
+    auto payload{rwf::read_record_file(path)};
+    if (!payload) {
+        return std::unexpected{payload.error()};
+    }
+    auto document{data::nbt::read(*payload)};
+    if (!document) {
+        return std::unexpected{document.error()};
+    }
+    auto *compound{document->as_compound()};
+    if (compound == nullptr) {
+        return failing(error_code::parse_error,
+                       "meta.rfw root must be a compound");
+    }
+    if (pending) {
+        if (auto written{document->set(std::string{spawn_pending_tag},
+                                       data::nbt::make_byte(1))};
+            !written) {
+            return written;
+        }
+    } else {
+        compound->erase(std::string{spawn_pending_tag});
     }
     auto bytes{data::nbt::write(*document, "", data::nbt::compression::none)};
     if (!bytes) {

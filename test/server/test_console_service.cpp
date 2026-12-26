@@ -4,13 +4,18 @@
 
 #include <refrain/server/console_service.hpp>
 
+#include "../../src/platform/console_input.hpp"
+
 #include <boost/ut.hpp>
 
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <future>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -47,6 +52,19 @@ struct recorder {
         };
     }
 };
+
+template <typename Predicate>
+[[nodiscard]] auto wait_until(std::chrono::milliseconds timeout,
+                              Predicate &&ready) -> bool {
+    const auto deadline{std::chrono::steady_clock::now() + timeout};
+    while (!ready()) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    return true;
+}
 
 } // namespace
 
@@ -124,5 +142,74 @@ suite<"server/console-service"> console_service_tests = [] {
         expect(record.lines.size() == 1U);
         expect(record.lines[0] == "stop");
         expect(stop.load(std::memory_order_acquire));
+    };
+
+    "pipe lines queue for the next tick until end-of-file"_test = [] {
+        refrain::platform::console_stdin_pipe input{};
+        expect(input.open()) << "cannot open the console input pipe";
+        recorder record{};
+        console_service console{record.handler()};
+        auto stop{std::make_shared<std::atomic<bool>>(false)};
+        console.start_stdin(stop);
+
+        expect(input.write("first\n\nsecond\r\nlast"));
+        input.close_write();
+        const auto drained{wait_until(std::chrono::seconds{2}, [&] {
+            console.tick(tick_info(), 0, *stop);
+            return record.lines.size() >= 3U;
+        })};
+
+        expect(drained) << "the pipe lines were not queued";
+        expect(record.lines.size() == 3U);
+        if (record.lines.size() == 3U) {
+            expect(record.lines[0] == "first");
+            expect(record.lines[1] == "second");
+            expect(record.lines[2] == "last");
+        }
+    };
+
+    "stop exits the console reader while the input pipe stays open"_test = [] {
+        refrain::platform::console_stdin_pipe input{};
+        expect(input.open()) << "cannot open the console input pipe";
+        recorder record{};
+        auto stop{std::make_shared<std::atomic<bool>>(false)};
+        record.stop = stop.get();
+        auto console{std::make_unique<console_service>(record.handler())};
+        console->start_stdin(stop);
+
+        expect(input.write("stop\n"));
+        // Let the reader consume the line and re-enter its wait before
+        // the tick requests stop, so a blocking reader is still parked.
+        std::this_thread::sleep_for(std::chrono::milliseconds{40});
+        const auto stopped{wait_until(std::chrono::seconds{2}, [&] {
+            console->tick(tick_info(), 0, *stop);
+            return stop->load(std::memory_order_acquire);
+        })};
+        expect(stopped) << "the stop command was not queued";
+        expect(record.lines.size() == 1U);
+        if (!record.lines.empty()) {
+            expect(record.lines[0] == "stop");
+        }
+
+        auto completion{std::make_shared<std::promise<void>>()};
+        auto finished{completion->get_future()};
+        std::thread destroyer{[service = std::move(console),
+                               completion = std::move(completion)]() mutable {
+            service.reset();
+            completion->set_value();
+        }};
+        const auto prompt{finished.wait_for(std::chrono::milliseconds{500})};
+        if (prompt != std::future_status::ready) {
+            input.close_write();
+            finished.wait();
+        }
+        destroyer.join();
+        expect(prompt == std::future_status::ready)
+            << "console destruction waited for end-of-file";
+        constexpr std::string_view sentinel{"after-stop\n"};
+        expect(input.write(sentinel));
+        std::this_thread::sleep_for(std::chrono::milliseconds{80});
+        expect(input.unread_bytes() == sentinel.size())
+            << "a reader still consumed input after console shutdown";
     };
 };

@@ -97,86 +97,117 @@ using namespace boost::ut;
         };
 
     "banner body stays within 64 columns"_test = [] {
-        expect(refrain::core::banner::body_width() <= 64U);
-        expect(refrain::core::banner::line_columns(
-                   refrain::core::banner::tracked_name) > 7U);
+        namespace banner = refrain::core::banner;
+        expect(banner::body_width() <= 64U);
+        expect(banner::line_columns(banner::tracked_name) > 7U);
+        for (const auto line : banner::k_wordmark_utf8) {
+            expect(banner::line_columns(line) <= banner::body_width());
+        }
+        for (const auto line : banner::k_wordmark_ascii) {
+            expect(banner::line_columns(line) <= banner::body_width());
+        }
     };
 
-    "wide UTF-8 banner centers the wordmark, tracked name and version"_test =
-        [] {
-            const auto version{refrain::version::string()};
-            const auto rendered{refrain::core::banner::render(
-                {.terminal_width = 100, .utf8 = true, .version = version})};
-            expect(!contains_ansi(rendered));
-            expect(rendered.find("▀") != std::string::npos ||
-                   rendered.find("█") != std::string::npos);
-            expect(rendered.find(refrain::core::banner::tracked_name) !=
-                   std::string::npos);
-            expect(rendered.find(version) != std::string::npos);
+    "wide UTF-8 banner is left-aligned and omits the version line"_test = [] {
+        namespace banner = refrain::core::banner;
+        const auto rendered{
+            banner::render({.terminal_width = 100, .utf8 = true})};
+        expect(!contains_ansi(rendered));
+        expect(rendered.find("▀") != std::string::npos ||
+               rendered.find("█") != std::string::npos);
+        expect(rendered.find(banner::tracked_name) != std::string::npos);
+        expect(rendered.find(refrain::version::string()) == std::string::npos);
 
-            const auto lines{split_lines(rendered)};
-            expect(lines.size() == 10U);
-            for (const auto line : lines) {
-                const auto columns{refrain::core::banner::line_columns(line)};
-                expect(columns <= 100U);
-                const auto leading{line.find_first_not_of(' ')};
-                if (line.find(refrain::core::banner::tracked_name) !=
-                    std::string_view::npos) {
-                    const auto width{refrain::core::banner::line_columns(
-                        refrain::core::banner::tracked_name)};
-                    expect(leading == (100U - width) / 2U);
-                    expect(columns == (100U - width) / 2U + width);
-                } else if (line.find(version) != std::string_view::npos) {
-                    expect(
-                        leading ==
-                        (100U - refrain::core::banner::line_columns(version)) /
-                            2U);
-                } else {
-                    // Art rows are padded to the common body width before
-                    // centering; their glyphs may begin with internal blanks.
-                    const auto body{refrain::core::banner::body_width()};
-                    const auto pad{(100U - body) / 2U};
-                    expect(columns == pad + body);
-                    expect(leading >= pad);
-                }
-            }
-        };
+        const auto lines{split_lines(rendered)};
+        expect(lines.size() == 9U);
+        for (std::size_t index{0}; index < banner::k_wordmark_utf8.size();
+             ++index) {
+            expect(lines[index] == banner::k_wordmark_utf8[index]);
+            expect(banner::line_columns(lines[index]) <= 64U);
+        }
+        expect(lines.back() == banner::tracked_name);
+    };
 
-    "ASCII fallback is pure ASCII and renders the wordmark"_test = [] {
-        const auto version{refrain::version::string()};
-        const auto rendered{refrain::core::banner::render(
-            {.terminal_width = 100, .utf8 = false, .version = version})};
+    "repaired re glyph completes the lower-right stroke"_test = [] {
+        namespace banner = refrain::core::banner;
+        const auto utf8_lines{
+            split_lines(banner::render({.terminal_width = 100, .utf8 = true}))};
+        expect(utf8_lines.size() == 9U);
+        if (utf8_lines.size() == 9U) {
+            // The `re` glyph starts at display column 25, byte offset 37.
+            expect(utf8_lines[5].substr(37U, 19U) == "█████    ");
+            expect(utf8_lines[6].substr(37U, 19U) == "████▀    ");
+            expect(utf8_lines[7].substr(37U, 19U) == "▀███▀    ");
+            expect(banner::line_columns(utf8_lines[5].substr(37U, 19U)) == 9U);
+        }
+
+        const auto ascii_lines{split_lines(
+            banner::render({.terminal_width = 100, .utf8 = false}))};
+        expect(ascii_lines.size() == 9U);
+        if (ascii_lines.size() == 9U) {
+            expect(ascii_lines[5].substr(16U, 6U) == "###   ");
+            expect(ascii_lines[6].substr(16U, 6U) == "###   ");
+            expect(banner::line_columns(ascii_lines[5].substr(16U, 6U)) == 6U);
+        }
+    };
+
+    "ASCII fallback is pure ASCII and left-aligned"_test = [] {
+        namespace banner = refrain::core::banner;
+        const auto rendered{
+            banner::render({.terminal_width = 100, .utf8 = false})};
         expect(!contains_ansi(rendered));
         expect(!contains_non_ascii(rendered));
         expect(rendered.find('#') != std::string::npos);
-        expect(rendered.find(refrain::core::banner::tracked_name) !=
-               std::string::npos);
-        expect(rendered.find(version) != std::string::npos);
+        expect(rendered.find(banner::tracked_name) != std::string::npos);
+        expect(rendered.find(refrain::version::string()) == std::string::npos);
+
+        const auto lines{split_lines(rendered)};
+        expect(lines.size() == 9U);
+        for (std::size_t index{0}; index < banner::k_wordmark_ascii.size();
+             ++index) {
+            expect(lines[index] == banner::k_wordmark_ascii[index]);
+        }
+        expect(lines.back() == banner::tracked_name);
+    };
+
+    "banner fits exactly at its body width and compacts below it"_test = [] {
+        namespace banner = refrain::core::banner;
+        const auto utf8_wide{banner::render(
+            {.terminal_width = banner::body_width(), .utf8 = true})};
+        expect(split_lines(utf8_wide).size() == 9U);
+        for (const auto line : split_lines(utf8_wide)) {
+            expect(banner::line_columns(line) <= banner::body_width());
+        }
+
+        const auto utf8_narrow{banner::render(
+            {.terminal_width = banner::body_width() - 1U, .utf8 = true})};
+        expect(utf8_narrow == "REFRAIN\n");
     };
 
     "narrow terminal uses a compact non-wrapping form"_test = [] {
-        const auto version{refrain::version::string()};
-        for (const std::size_t width : {20U, 32U, 40U}) {
-            const auto rendered{refrain::core::banner::render(
-                {.terminal_width = width, .utf8 = true, .version = version})};
-            expect(!contains_ansi(rendered));
-            const auto lines{split_lines(rendered)};
-            expect(lines.size() == 1U);
-            expect(!lines.empty());
-            for (const auto line : lines) {
-                expect(refrain::core::banner::line_columns(line) <= width);
+        namespace banner = refrain::core::banner;
+        for (const bool utf8 : {true, false}) {
+            for (const std::size_t width : {7U, 20U, 32U, 37U}) {
+                const auto rendered{
+                    banner::render({.terminal_width = width, .utf8 = utf8})};
+                expect(!contains_ansi(rendered));
+                const auto lines{split_lines(rendered)};
+                expect(lines.size() == 1U);
+                expect(!lines.empty());
+                if (!lines.empty()) {
+                    expect(lines.front() == banner::compact_name);
+                    expect(banner::line_columns(lines.front()) <= width);
+                }
             }
-            expect(lines.front().find("REFRAIN") != std::string_view::npos ||
-                   lines.front().find(version) != std::string_view::npos);
+            expect(
+                banner::render({.terminal_width = 6U, .utf8 = utf8}).empty());
         }
     };
 
     "unknown width renders one compact line without padding"_test = [] {
-        const auto rendered{
-            refrain::core::banner::render({.terminal_width = 0,
-                                           .utf8 = false,
-                                           .version = "Refrain 0.1.0-alpha"})};
-        expect(rendered == "REFRAIN 0.1.0-alpha\n");
+        const auto rendered{refrain::core::banner::render(
+            {.terminal_width = 0, .utf8 = false})};
+        expect(rendered == "REFRAIN\n");
         expect(!contains_ansi(rendered));
     };
 };

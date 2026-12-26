@@ -74,8 +74,9 @@ namespace {
     };
     // An active permission provider makes the policy authoritative, and no
     // persisted operator list supplies a real vanilla level yet, so the
-    // subject's op level is zero. Without a provider the development level is
-    // what the declared node fallbacks compare against.
+    // subject's op level is zero. Without a provider the fallback level
+    // applies to every player; it defaults to everyone so only everyone-level
+    // nodes are usable, while an embedding can raise it explicitly.
     const auto ladder{env->permission_query ? command::level::everyone
                                             : env->permission};
     return command::player_source{
@@ -406,9 +407,10 @@ auto command_environment::query_permission(const command::source &source,
 namespace {
 
 /// Declare the mod-administration permission on one command node. The `/mods`
-/// tree is gated by `refrain.mods.admin`; the op-level fallback keeps the
-/// command usable in a composition without the permission service, and the
-/// console is always allowed by its own source.
+/// tree is gated by `refrain.mods.admin`; without a permission provider the
+/// fallback level defaults to everyone, hiding and denying the tree for every
+/// player unless the embedding explicitly raises it. The console is always
+/// allowed by its own source.
 [[nodiscard]] auto gate_mod_node(command::node_ref node) -> command::node_ref {
     return node.require_node(app::mod_admin_permission, command::level::admin);
 }
@@ -556,8 +558,9 @@ class subject_argument final : public command::argument_parser {
 
 /// Register the `/permissions` tree. Every leaf is gated by
 /// `refrain.permissions.admin`; its declared fallback is the admin level, so a
-/// composition without the permission service keeps the command usable for an
-/// operator source and the executor still reports that no policy is active.
+/// composition without the permission service hides and denies every leaf for
+/// players at the default everyone fallback, and only the console or an
+/// explicit embedding override can reach it.
 void register_permissions_commands_impl(
     const std::shared_ptr<command_environment> &environment) {
     auto &dispatcher{environment->dispatcher};
@@ -1030,7 +1033,8 @@ auto make_command_bridge(std::shared_ptr<command_environment> environment)
 
     // Install the injected permission filter after registration, so every
     // node that declares a node is also checked by it. Without a provider the
-    // filter stays unset and every node falls back to its declared op level.
+    // filter stays unset and each node's declared fallback level is compared
+    // against the source ladder.
     if (environment->permission_query) {
         // The dispatcher lives inside the environment, so the filter borrows
         // the environment instead of owning it: a captured `shared_ptr` here

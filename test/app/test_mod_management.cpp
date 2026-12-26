@@ -192,7 +192,7 @@ struct fixture {
     return false;
 }
 
-[[nodiscard]] auto signed_keypair() -> data::ed25519_keypair {
+[[nodiscard]] auto signed_keypair() -> data::ml_dsa_65_keypair {
     auto seed{data::parse_seed_hex(seed_a)};
     expect(static_cast<bool>(seed));
     if (!seed) {
@@ -200,7 +200,7 @@ struct fixture {
     }
     auto pair{data::keypair_from_seed(*seed)};
     expect(static_cast<bool>(pair));
-    return pair ? *pair : data::ed25519_keypair{};
+    return pair ? *pair : data::ml_dsa_65_keypair{};
 }
 
 } // namespace

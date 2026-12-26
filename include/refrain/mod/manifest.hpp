@@ -99,7 +99,7 @@ struct manifest_parse_options {
     /// `[files]`, `[packaging]` and `[signature]`. Their *contents*
     /// are validated by the container layer (`refrain/mod/rfmod.hpp`) — the
     /// manifest parser only knows the TOML shape, because this layer may not
-    /// depend on `data` (BLAKE3/Ed25519 live there). On-disk mod directories
+    /// depend on `data` (BLAKE3/ML-DSA-65 live there). On-disk mod directories
     /// keep the default (`false`), so an accidentally committed packed manifest
     /// is rejected instead of silently treated as source.
     bool allow_package_tables{false};

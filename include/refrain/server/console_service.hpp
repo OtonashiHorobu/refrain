@@ -18,6 +18,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace refrain::server {
@@ -30,9 +31,17 @@ class console_service {
         std::string_view line, const refrain::core::tick_info &tick)>;
 
     explicit console_service(command_handler handler);
+    /// Stops and joins the stdin reader before the queue is released.
+    ~console_service();
 
-    /// Read stdin on a detached thread and queue one command per line. The
-    /// flag is shared with the thread so it can outlive the service.
+    console_service(const console_service &) = delete;
+    auto operator=(const console_service &) -> console_service & = delete;
+    console_service(console_service &&) = delete;
+    auto operator=(console_service &&) -> console_service & = delete;
+
+    /// Read standard input on an owned thread and queue one command per line.
+    /// The reader wakes at least every 20ms to observe `stop` and the
+    /// service's stop request, so shutdown never waits for end-of-file.
     void start_stdin(std::shared_ptr<std::atomic<bool>> stop);
 
     void push_command(std::string line);
@@ -53,6 +62,9 @@ class console_service {
     std::shared_ptr<command_queue> queue_;
     std::vector<refrain::sim::replay_step> replay_{};
     std::size_t replay_index_{0};
+    /// Declared last so shutdown joins the reader before the queue is
+    /// destroyed.
+    std::jthread stdin_thread_{};
 };
 
 } // namespace refrain::server

@@ -16,7 +16,9 @@ namespace refrain::world {
 /// Writes the directory layout, the level metadata (`meta.rfw`) and the
 /// generator settings object, so `world_store::open` accepts the result and
 /// `validate_level` reports the seed. The world contains no chunks: the caller
-/// fills the spawn area before serving joins.
+/// fills the spawn area before serving joins. The level record carries an
+/// initial spawn point that the server runtime replaces with a safe surface
+/// position once the generated terrain is available.
 ///
 /// Fails with `already_exists` when `root` already holds a world, and with
 /// `io_error` when a directory or file cannot be written.

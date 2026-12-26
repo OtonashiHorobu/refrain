@@ -42,7 +42,7 @@ namespace fs = std::filesystem;
 
 using refrain::error_code;
 using refrain::data::content_store;
-using refrain::data::ed25519_keypair;
+using refrain::data::ml_dsa_65_keypair;
 using refrain::mod::installed_file;
 using refrain::mod::packed_rfmod;
 using refrain::mod::rfmod_input;
@@ -245,14 +245,15 @@ read_installed_blob(const content_store &store,
 // keys / manifest trees
 // ---------------------------------------------------------------------------
 
-[[nodiscard]] auto keypair_from(std::string_view seed_hex) -> ed25519_keypair {
+[[nodiscard]] auto keypair_from(std::string_view seed_hex)
+    -> ml_dsa_65_keypair {
     auto seed{refrain::data::parse_seed_hex(seed_hex)};
     expect(static_cast<bool>(seed)) << "test seed is invalid";
     if (!seed) {
         return {};
     }
     auto pair{refrain::data::keypair_from_seed(*seed)};
-    expect(static_cast<bool>(pair)) << "libsodium key derivation failed";
+    expect(static_cast<bool>(pair)) << "ML-DSA-65 key derivation failed";
     if (!pair) {
         return {};
     }
@@ -260,24 +261,24 @@ read_installed_blob(const content_store &store,
 }
 
 /// The signing key used by the signed-package tests.
-[[nodiscard]] auto fixed_keypair() -> ed25519_keypair {
+[[nodiscard]] auto fixed_keypair() -> ml_dsa_65_keypair {
     return keypair_from(fixed_seed_hex);
 }
 
 /// A different valid keypair (wrong-key tests).
-[[nodiscard]] auto other_keypair() -> ed25519_keypair {
+[[nodiscard]] auto other_keypair() -> ml_dsa_65_keypair {
     return keypair_from(std::string(64, 'a'));
 }
 
 [[nodiscard]] auto signing_for(std::string_view key_id,
-                               const ed25519_keypair &pair)
+                               const ml_dsa_65_keypair &pair)
     -> rfmod_signing_options {
     return rfmod_signing_options{.secret_key = pair.secret_key,
                                  .key_id = std::string{key_id}};
 }
 
 [[nodiscard]] auto trusted_for(std::string_view key_id,
-                               const ed25519_keypair &pair)
+                               const ml_dsa_65_keypair &pair)
     -> rfmod_trusted_key {
     return rfmod_trusted_key{.key_id = std::string{key_id},
                              .public_key = pair.public_key};
@@ -612,7 +613,7 @@ const suite rfmod_signing_pack_tests = [] {
             std::array<std::string_view, 2>{"packaging", "format_version"})};
         expect(static_cast<bool>(format_version));
         if (format_version) {
-            expect(*format_version == 1);
+            expect(*format_version == 2);
         }
         auto deterministic{doc->get_bool_at(
             std::array<std::string_view, 2>{"packaging", "deterministic"})};
@@ -631,7 +632,7 @@ const suite rfmod_signing_pack_tests = [] {
             std::array<std::string_view, 2>{"signature", "sig"})};
         expect(static_cast<bool>(signature_hex));
         if (signature_hex) {
-            expect(signature_hex->size() == 128U);
+            expect(signature_hex->size() == 6618U);
             auto signature{refrain::data::parse_signature_hex(*signature_hex)};
             expect(static_cast<bool>(signature));
             if (signature) {
@@ -641,7 +642,7 @@ const suite rfmod_signing_pack_tests = [] {
             }
         }
 
-        // Byte-identical repack (Ed25519 is deterministic).
+        // Byte-identical repack (ML-DSA-65 signing is deterministic).
         auto again{pack(work, "mod", "out/mod2.rfmod", options)};
         expect(again.has_value());
         if (again) {
@@ -751,7 +752,7 @@ const suite rfmod_signing_pack_tests = [] {
         temp_workspace work{"already-signed"};
         expect(work.write("mod/manifest.toml",
                           fmt::format("{}\n[signature]\nscheme = "
-                                      "\"ed25519\"\n",
+                                      "\"ml-dsa-65\"\n",
                                       source_manifest())));
         expect(work.write("mod/data/a.json", "{}"));
         const auto output{work.path("out/mod.rfmod")};
@@ -824,7 +825,7 @@ const suite rfmod_signing_verify_tests = [] {
         expect(verified->key_id == test_key_id);
         expect(verified->signature.has_value());
         if (verified->signature) {
-            expect(verified->signature->scheme == "ed25519");
+            expect(verified->signature->scheme == "ml-dsa-65");
             expect(verified->signature->key_id == test_key_id);
         }
         expect(verified->manifest.common.id == "refrain.test.signed");
@@ -1108,10 +1109,13 @@ const suite rfmod_signing_rejection_tests = [] {
 
         // Container version gates.
         expect_failure(
-            replace_once(manifest, "format_version = 1", "format_version = 2"),
+            replace_once(manifest, "format_version = 2", "format_version = 1"),
+            error_code::version_mismatch, "format_version");
+        expect_failure(
+            replace_once(manifest, "format_version = 2", "format_version = 3"),
             error_code::version_mismatch, "format_version");
         expect_failure(replace_once(manifest, "abi = \"1\"\n",
-                                    "abi = \"1\"\nformat_version = 2\n"),
+                                    "abi = \"1\"\nformat_version = 1\n"),
                        error_code::version_mismatch, "format_version");
         // [packaging] invariants.
         expect_failure(replace_once(manifest, "deterministic = true",
@@ -1131,19 +1135,20 @@ const suite rfmod_signing_rejection_tests = [] {
         // An inline `signature = {...}` root key is not a trailing table.
         const std::string unsigned_manifest{
             std::string_view{manifest}.substr(0, signature_offset(manifest))};
-        expect_failure(fmt::format("signature = {{ scheme = \"ed25519\" }}\n{}",
-                                   unsigned_manifest),
-                       error_code::parse_error, "trailing [signature] table");
         expect_failure(
-            replace_once(manifest, "scheme = \"ed25519\"", "scheme = \"rsa\""),
-            error_code::invalid_argument,
-            "unsupported signature "
-            "scheme");
+            fmt::format("signature = {{ scheme = \"ml-dsa-65\" }}\n{}",
+                        unsigned_manifest),
+            error_code::parse_error, "trailing [signature] table");
+        expect_failure(replace_once(manifest, "scheme = \"ml-dsa-65\"",
+                                    "scheme = \"ed25519\""),
+                       error_code::invalid_argument,
+                       "unsupported signature "
+                       "scheme");
         expect_failure(replace_once(manifest, "key_id = \"refrain-test-key\"",
                                     "key_id = \"\""),
                        error_code::parse_error, "key_id must not be empty");
         expect_failure(replace_once(manifest, "sig = \"", "sig = \"Z"),
-                       error_code::invalid_argument, "128 lowercase hex");
+                       error_code::invalid_argument, "6618 lowercase hex");
         // Bare container without [files]: rejected (not installable).
         {
             auto archive{archive_from(source_manifest(), files)};
@@ -1160,6 +1165,62 @@ const suite rfmod_signing_rejection_tests = [] {
                    std::string::npos);
         }
     };
+
+    "rfmod/verify rejects a format_version 1 signed package as unsupported"_test =
+        [] {
+            temp_workspace work{"retired-v1-signed"};
+            const auto keys{fixed_keypair()};
+            materialise(work, "mod", default_tree(source_manifest()));
+            rfmod_write_options options;
+            options.signing = signing_for(test_key_id, keys);
+            auto package{pack(work, "mod", "out/mod.rfmod", options)};
+            expect(package.has_value());
+            if (!package) {
+                return;
+            }
+
+            // Rewrite the shipped manifest into the retired Ed25519 v1
+            // container layout. The version gate must reject it as
+            // unsupported before any signature parsing or verification.
+            auto legacy{replace_once(package->manifest, "format_version = 2",
+                                     "format_version = 1")};
+            legacy = replace_once(legacy, "scheme = \"ml-dsa-65\"",
+                                  "scheme = \"ed25519\"");
+            const auto sig_marker{legacy.find("sig = \"")};
+            expect(sig_marker != std::string::npos);
+            if (sig_marker == std::string::npos) {
+                return;
+            }
+            const auto value_begin{sig_marker + 7U};
+            const auto value_end{legacy.find('"', value_begin)};
+            expect(value_end != std::string::npos);
+            if (value_end == std::string::npos) {
+                return;
+            }
+            legacy.replace(value_begin, value_end - value_begin,
+                           std::string(128, '0'));
+
+            const auto files{default_tree(source_manifest()).files};
+            auto archive{archive_from(legacy, files)};
+            auto reader{open_archive(archive)};
+            expect(static_cast<bool>(reader));
+            if (!reader) {
+                return;
+            }
+            auto verified{verify_with_fixed_key(*reader)};
+            expect(!verified);
+            if (!verified) {
+                expect(static_cast<int>(verified.error().code) ==
+                       static_cast<int>(error_code::version_mismatch))
+                    << verified.error().message;
+                expect(verified.error().message.find("format_version 1") !=
+                       std::string::npos)
+                    << verified.error().message;
+                expect(verified.error().message.find("version 2") !=
+                       std::string::npos)
+                    << verified.error().message;
+            }
+        };
 };
 
 // ---------------------------------------------------------------------------

@@ -4,6 +4,8 @@
 
 #include <refrain/platform/file.hpp>
 
+#include "../file_staging.hpp"
+
 #if !defined(_WIN32)
 
 #include <array>
@@ -123,53 +125,117 @@ namespace {
 /// replaced (a 0644 temp file would silently widen a 0600 config/token file).
 /// A missing target has no mode to preserve: the temporary file is created with
 /// 0666 and the process umask decides the final permissions (nullopt).
+/// lstat() avoids following a symlink at the destination: the link is replaced
+/// as a directory entry, so the link's own mode (usually 0777) must never be
+/// copied onto the new regular file.
 [[nodiscard]] auto replacement_mode(const std::string &target) noexcept
     -> std::optional<mode_t> {
     struct stat status{};
-    if (::stat(target.c_str(), &status) == 0) {
+    if (::lstat(target.c_str(), &status) == 0 && S_ISREG(status.st_mode)) {
         return status.st_mode & 0777;
     }
     return std::nullopt;
 }
 
-/// Create the temporary file and write `data` into it. For an existing target,
+/// Close a descriptor on every early return from `write_temp_file()`.
+struct descriptor_guard {
+    int value{-1};
+    ~descriptor_guard() {
+        if (value >= 0) {
+            (void)::close(value);
+        }
+    }
+};
+
+/// Exclusively create a sibling staging file. `O_CREAT | O_EXCL` refuses any
+/// pre-existing path, including a symlink planted in the destination directory
+/// by another writer, and `O_NOFOLLOW` (where available) makes the refusal
+/// atomic with the open; POSIX guarantees even a dangling symlink is not
+/// followed when `O_EXCL` is set. Callers inspect errno immediately to tell a
+/// staging name collision from a parent-path failure.
+[[nodiscard]] auto create_staging_file(const std::string &path,
+                                       mode_t mode) noexcept -> int {
+    int flags{O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC};
+#if defined(O_NOFOLLOW)
+    flags |= O_NOFOLLOW;
+#endif
+    return open_retry(path.c_str(), flags, mode);
+}
+
+/// True when the failed exclusive open hit the generated staging name rather
+/// than a symlink loop in a parent component of the target path. EEXIST always
+/// names the final component; ELOOP is ambiguous, so lstat() checks whether
+/// the staging entry itself exists before the caller retries.
+[[nodiscard]] auto is_staging_collision(const std::string &staging) noexcept
+    -> bool {
+    if (errno == EEXIST) {
+        return true;
+    }
+#if defined(O_NOFOLLOW)
+    if (errno == ELOOP) {
+        struct stat status{};
+        return ::lstat(staging.c_str(), &status) == 0;
+    }
+#endif
+    return false;
+}
+
+/// Create a fresh sibling staging file and write `data` into it, returning the
+/// created path for the caller's atomic rename. For an existing regular target,
 /// `mode` is the mode to preserve and is forced with fchmod() (the caller owns
-/// the exact permissions of the file being replaced). For a new target `mode`
-/// is nullopt: the file is opened with 0666 and *not* fchmod()ed, so the normal
-/// create semantics (0666 & ~umask) apply - fchmod(0666) would silently defeat
-/// a restrictive umask such as 077.
-[[nodiscard]] auto write_temp_file(const std::string &path,
-                                   std::span<const std::byte> data,
-                                   std::optional<mode_t> mode) -> status {
+/// the exact permissions of the file being replaced). For a new target or a
+/// symlink target, `mode` is nullopt: the file is created with 0666 and *not*
+/// fchmod()ed, so the normal create semantics (0666 & ~umask) apply -
+/// fchmod(0666) would silently defeat a restrictive umask such as 077.
+[[nodiscard]] auto
+write_temp_file(const std::string &path, std::span<const std::byte> data,
+                std::optional<mode_t> mode,
+                const detail::staging_suffix_source &next_suffix)
+    -> result<std::string> {
     constexpr mode_t default_mode{0666};
-    const int descriptor =
-        open_retry(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
-                   mode.value_or(default_mode));
-    if (descriptor < 0) {
-        return std::unexpected{
-            io_failure("failed to open temporary file", path)};
+    constexpr int max_attempts{32};
+    for (int attempt{0}; attempt < max_attempts; ++attempt) {
+        const std::string staging{path + next_suffix()};
+        const int descriptor =
+            create_staging_file(staging, mode.value_or(default_mode));
+        if (descriptor < 0) {
+            if (is_staging_collision(staging)) {
+                continue;
+            }
+            return std::unexpected{
+                io_failure("failed to create temporary file", staging)};
+        }
+        descriptor_guard guard{descriptor};
+        const auto written = [&]() -> status {
+            if (mode.has_value() && ::fchmod(guard.value, *mode) != 0) {
+                return std::unexpected{
+                    io_failure("failed to set temporary file mode", staging)};
+            }
+            if (!write_all(guard.value, data)) {
+                return std::unexpected{
+                    io_failure("failed to write temporary file", staging)};
+            }
+            if (::fsync(guard.value) != 0) {
+                return std::unexpected{
+                    io_failure("failed to flush temporary file", staging)};
+            }
+            if (::close(guard.value) != 0) {
+                guard.value = -1; // close() releases the descriptor either way
+                return std::unexpected{
+                    io_failure("failed to close temporary file", staging)};
+            }
+            guard.value = -1;
+            return status_ok();
+        }();
+        if (!written) {
+            (void)::remove(staging.c_str());
+            return std::unexpected{std::move(written.error())};
+        }
+        return staging;
     }
-    if (mode.has_value() && ::fchmod(descriptor, *mode) != 0) {
-        const auto failure =
-            io_failure("failed to set temporary file mode", path);
-        (void)::close(descriptor);
-        return std::unexpected{failure};
-    }
-    if (!write_all(descriptor, data)) {
-        const auto failure = io_failure("failed to write temporary file", path);
-        (void)::close(descriptor);
-        return std::unexpected{failure};
-    }
-    if (::fsync(descriptor) != 0) {
-        const auto failure = io_failure("failed to flush temporary file", path);
-        (void)::close(descriptor);
-        return std::unexpected{failure};
-    }
-    if (::close(descriptor) != 0) {
-        return std::unexpected{
-            io_failure("failed to close temporary file", path)};
-    }
-    return status_ok();
+    return std::unexpected{make_error(
+        error_code::io_error, "failed to create temporary file for '" + path +
+                                  "': too many staging name collisions")};
 }
 
 [[nodiscard]] auto rename_over(const std::string &from, const std::string &to)
@@ -305,26 +371,33 @@ auto read_only_file::read(std::span<std::byte> out) -> result<std::size_t> {
     return done;
 }
 
-auto atomic_replace(std::string_view path, std::span<const std::byte> data)
+auto detail::atomic_replace_with_suffix(std::string_view path,
+                                        std::span<const std::byte> data,
+                                        staging_suffix_source next_suffix)
     -> status {
     if (path.empty()) {
         return std::unexpected{
             make_error(error_code::invalid_argument, "empty path")};
     }
     const std::string target{path};
-    const std::string temp = target + temp_suffix();
     const auto mode = replacement_mode(target);
 
-    if (auto written = write_temp_file(temp, data, mode); !written) {
-        (void)::remove(temp.c_str());
-        return written;
+    auto staging = write_temp_file(target, data, mode, next_suffix);
+    if (!staging) {
+        return std::unexpected{std::move(staging.error())};
     }
-    if (auto renamed = rename_over(temp, target); !renamed) {
-        (void)::remove(temp.c_str());
+    if (auto renamed = rename_over(*staging, target); !renamed) {
+        (void)::remove(staging->c_str());
         return renamed;
     }
     sync_parent_directory(target);
     return status_ok();
+}
+
+auto atomic_replace(std::string_view path, std::span<const std::byte> data)
+    -> status {
+    return detail::atomic_replace_with_suffix(path, data,
+                                              [] { return temp_suffix(); });
 }
 
 auto temp_directory() -> std::string {

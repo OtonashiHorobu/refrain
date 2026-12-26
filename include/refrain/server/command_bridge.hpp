@@ -83,17 +83,19 @@ struct command_environment {
     refrain::app::mod_management *mods{nullptr};
 
     /// Vanilla ladder level of a player when no permission provider is
-    /// active. It is the fallback of every declared command node in a
-    /// composition without `refrain:permissions`; the default keeps the
-    /// built-in gameplay commands usable for every player in a development
-    /// composition. An active provider makes the policy authoritative and this
-    /// level no longer applies.
+    /// active. No persisted operator list supplies a vanilla level, so the
+    /// default is `everyone`: a composition without `refrain:permissions`
+    /// exposes and runs only nodes whose declared fallback is `everyone`, and
+    /// administrative commands are hidden and denied. An embedding can set a
+    /// higher level explicitly; an active provider makes the policy
+    /// authoritative and this level no longer applies.
     refrain::command::permission_level permission{
-        refrain::command::level::admin};
+        refrain::command::level::everyone};
 
     /// Tri-state permission query over the active `refrain:permissions`
     /// provider, injected by `bind_permissions()`. Empty means the composition
-    /// has no provider and the dispatcher falls back to the declared op level.
+    /// has no provider and each node's declared fallback level is compared
+    /// against the source ladder.
     std::function<refrain::command::permission_decision(
         const refrain::command::source &, std::string_view node)>
         permission_query{};
@@ -162,8 +164,8 @@ struct command_environment {
 /// the query the dispatcher filter, the bridge's explicit denial and the tree
 /// cache read. Called by the composition root after the provider is active and
 /// before `make_command_bridge()`, which installs the filter over the
-/// registered nodes; without it the command tree falls back to the declared op
-/// levels.
+/// registered nodes; without it each node's declared fallback level is compared
+/// against the source ladder.
 void bind_permissions(std::shared_ptr<command_environment> environment,
                       const refrain_services_permissions_vtable &vtable,
                       void *self);

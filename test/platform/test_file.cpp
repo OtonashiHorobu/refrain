@@ -2,6 +2,8 @@
 //
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
+#include <platform/file_staging.hpp>
+#include <refrain/core/io.hpp>
 #include <refrain/platform/file.hpp>
 #include <refrain/platform/process.hpp>
 
@@ -18,6 +20,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -64,6 +67,85 @@ class scratch_file {
   private:
     fs::path path_;
 };
+
+/// Isolated scratch directory so staging-entry checks never observe files from
+/// other processes sharing the platform temp directory.
+class scratch_directory {
+  public:
+    explicit scratch_directory(std::string name)
+        : path_{fs::path{refrain::platform::file::temp_directory()} /
+                (std::move(name) + "-pid" +
+                 std::to_string(refrain::platform::process_id()))} {
+        std::error_code error;
+        (void)fs::remove_all(path_, error);
+        (void)fs::create_directories(path_, error);
+    }
+
+    scratch_directory(const scratch_directory &) = delete;
+    scratch_directory &operator=(const scratch_directory &) = delete;
+
+    ~scratch_directory() {
+        std::error_code error;
+        (void)fs::remove_all(path_, error);
+    }
+
+    [[nodiscard]] auto path() const -> const fs::path & { return path_; }
+
+    [[nodiscard]] auto read_text(const fs::path &file) const -> std::string {
+        std::ifstream in{file, std::ios::binary};
+        return std::string{std::istreambuf_iterator<char>{in},
+                           std::istreambuf_iterator<char>{}};
+    }
+
+  private:
+    fs::path path_;
+};
+
+[[nodiscard]] auto entries_in(const fs::path &directory) -> std::size_t {
+    std::error_code error;
+    std::size_t count{0};
+    for (const auto &entry : fs::directory_iterator{directory, error}) {
+        (void)entry;
+        ++count;
+    }
+    expect(!error);
+    return count;
+}
+
+/// Fixed umask scope for exact mode assertions; no-op on Windows where POSIX
+/// umask does not apply. Restores the previous value even when expectations
+/// fail.
+#if defined(_WIN32)
+struct umask_guard {
+    explicit umask_guard(int) noexcept {}
+};
+#else
+struct umask_guard {
+    explicit umask_guard(mode_t value) noexcept : previous{::umask(value)} {}
+    ~umask_guard() { (void)::umask(previous); }
+
+    mode_t previous;
+};
+#endif
+
+/// Scripted staging suffixes for deterministic collision coverage. The
+/// generator returns the script in order, repeating its last entry once the
+/// script is exhausted so tests can force collision exhaustion.
+[[nodiscard]] auto scripted_suffixes(std::vector<std::string_view> script,
+                                     std::size_t &calls)
+    -> refrain::platform::file::detail::staging_suffix_source {
+    return
+        [script = std::move(script),
+         &calls]() mutable -> refrain::platform::file::detail::staging_suffix {
+            const auto index = calls++;
+            if (!script.empty()) {
+                const auto position =
+                    index < script.size() ? index : script.size() - 1U;
+                return refrain::platform::file::native_string(script[position]);
+            }
+            return refrain::platform::file::native_string(".tmp.unused");
+        };
+}
 
 constexpr std::string_view sample_text = "atomic replacement payload";
 
@@ -181,6 +263,172 @@ suite<"platform/file"> file_tests = [] {
         (void)fs::remove_all(directory, error);
     };
 
+    // A symlink at the destination is replaced as a directory entry, not
+    // followed: the link's target keeps its bytes and its permissions.
+    "platform/file: atomic_replace replaces a symlink target without writing through it"_test =
+        [] {
+            // A fixed umask makes the created mode exact and independent of the
+            // ambient test process state; 022 yields 0644 from 0666.
+            const umask_guard guard{022};
+            const scratch_directory directory{
+                "refrain-platform-file-symlink-target"};
+            const fs::path victim{directory.path() / "victim.txt"};
+            const fs::path link{directory.path() / "link.txt"};
+            expect(static_cast<bool>(refrain::platform::file::atomic_replace(
+                victim.string(), as_bytes("victim-payload"))));
+#if !defined(_WIN32)
+            std::error_code chmod_error;
+            fs::permissions(victim,
+                            fs::perms::owner_read | fs::perms::owner_write,
+                            fs::perm_options::replace, chmod_error);
+            expect(!chmod_error);
+#endif
+            std::error_code error;
+            fs::create_symlink(victim, link, error);
+            if (error) {
+                return; // no symlink support/privilege on this host
+            }
+
+            expect(static_cast<bool>(refrain::platform::file::atomic_replace(
+                link.string(), as_bytes("new-payload"))));
+            expect(fs::is_regular_file(link));
+            expect(directory.read_text(link) == "new-payload");
+            expect(directory.read_text(victim) == "victim-payload");
+#if !defined(_WIN32)
+            // Only a regular target's mode is preserved. The symlink's own
+            // 0777 mode and its 0600 victim mode must not be copied onto the
+            // new regular file, which uses 0666 & ~022 = 0644.
+            struct stat status{};
+            expect(::stat(victim.c_str(), &status) == 0);
+            expect((status.st_mode & 0777) == 0600);
+            expect(::stat(link.c_str(), &status) == 0);
+            expect((status.st_mode & 0777) == 0644);
+#endif
+            std::size_t entries{0};
+            for (const auto &entry :
+                 fs::directory_iterator{directory.path(), error}) {
+                ++entries;
+                expect(!entry.path().filename().string().starts_with(".tmp."));
+            }
+            expect(entries == 2U);
+        };
+
+    // Deterministic collisions: a live symlink, a dangling symlink and a
+    // regular file at consecutive staging names must all be skipped, leaving
+    // their targets and bytes untouched until a free name is created.
+    "platform/file: atomic_replace skips live and dangling staging symlink collisions"_test =
+        [] {
+            const scratch_directory directory{
+                "refrain-platform-file-staging-collisions"};
+            const fs::path victim{directory.path() / "victim.txt"};
+            const fs::path dangling_target{directory.path() / "absent.txt"};
+            const fs::path target{directory.path() / "target.txt"};
+            expect(static_cast<bool>(refrain::platform::file::atomic_replace(
+                victim.string(), as_bytes("victim-payload"))));
+
+            std::error_code error;
+            const fs::path live_link{directory.path() / "target.txt.tmp-live"};
+            const fs::path dangling_link{directory.path() /
+                                         "target.txt.tmp-dangling"};
+            const fs::path existing_staging{directory.path() /
+                                            "target.txt.tmp-file"};
+            fs::create_symlink(victim, live_link, error);
+            fs::create_symlink(dangling_target, dangling_link, error);
+            expect(refrain::core::io::write_text(existing_staging.string(),
+                                                 "existing-staging")
+                       .has_value());
+            if (error) {
+                return; // no symlink support/privilege on this host
+            }
+
+            std::size_t calls{0};
+            const auto replaced{
+                refrain::platform::file::detail::atomic_replace_with_suffix(
+                    target.string(), as_bytes("target-payload"),
+                    scripted_suffixes({".tmp-live", ".tmp-dangling",
+                                       ".tmp-file", ".tmp-free"},
+                                      calls))};
+            expect(static_cast<bool>(replaced));
+            expect(calls == 4U);
+            expect(fs::is_regular_file(target));
+            expect(directory.read_text(target) == "target-payload");
+            expect(directory.read_text(victim) == "victim-payload");
+            expect(directory.read_text(existing_staging) == "existing-staging");
+            expect(!fs::exists(dangling_target, error));
+            expect(fs::is_symlink(live_link, error) &&
+                   fs::read_symlink(live_link, error) == victim);
+            expect(fs::is_symlink(dangling_link, error) &&
+                   fs::read_symlink(dangling_link, error) == dangling_target);
+            expect(
+                !fs::exists(directory.path() / "target.txt.tmp-free", error));
+            expect(entries_in(directory.path()) == 5U);
+        };
+
+    // Exhausting the bounded collision retry must fail closed without writing
+    // through the colliding symlink or leaving a staging file behind.
+    "platform/file: atomic_replace reports exhausted staging name collisions"_test =
+        [] {
+            const scratch_directory directory{
+                "refrain-platform-file-staging-exhausted"};
+            const fs::path victim{directory.path() / "victim.txt"};
+            const fs::path target{directory.path() / "target.txt"};
+            expect(static_cast<bool>(refrain::platform::file::atomic_replace(
+                victim.string(), as_bytes("victim-payload"))));
+
+            std::error_code error;
+            const fs::path live_link{directory.path() / "target.txt.tmp-live"};
+            fs::create_symlink(victim, live_link, error);
+            if (error) {
+                return; // no symlink support/privilege on this host
+            }
+
+            std::size_t calls{0};
+            const auto replaced{
+                refrain::platform::file::detail::atomic_replace_with_suffix(
+                    target.string(), as_bytes("target-payload"),
+                    scripted_suffixes({".tmp-live"}, calls))};
+            expect(!replaced);
+            if (!replaced) {
+                expect(replaced.error().code == refrain::error_code::io_error);
+                expect(replaced.error().message.contains(
+                    "too many staging name collisions"));
+            }
+            expect(calls == 32U);
+            expect(!fs::exists(target, error));
+            expect(directory.read_text(victim) == "victim-payload");
+            expect(fs::is_symlink(live_link, error));
+            expect(entries_in(directory.path()) == 2U);
+        };
+
+#if !defined(_WIN32)
+    // ELOOP from a symlink loop in an intermediate parent component is a
+    // target-path error, not a staging name collision: fail on the first
+    // attempt with the OS diagnostic rather than retrying 32 times.
+    "platform/file: atomic_replace does not retry a parent symlink loop"_test =
+        [] {
+            const scratch_directory directory{
+                "refrain-platform-file-parent-loop"};
+            const fs::path loop{directory.path() / "loop"};
+            std::error_code error;
+            fs::create_symlink(loop, loop, error);
+            if (error) {
+                return; // no symlink support/privilege on this host
+            }
+            std::size_t calls{0};
+            const auto replaced{
+                refrain::platform::file::detail::atomic_replace_with_suffix(
+                    (loop / "target.txt").string(), as_bytes("payload"),
+                    scripted_suffixes({".tmp-first"}, calls))};
+            expect(!replaced);
+            if (!replaced) {
+                expect(replaced.error().code == refrain::error_code::io_error);
+                expect(!replaced.error().message.contains(
+                    "too many staging name collisions"));
+            }
+            expect(calls == 1U);
+        };
+#endif
+
 #if !defined(_WIN32)
     // Replacing an existing file must keep its permissions (a 0600
     // config/token file must not be widened by the default create mode).
@@ -212,10 +460,7 @@ suite<"platform/file"> file_tests = [] {
     // would be skipped on an early return.
     "platform/file: atomic_replace honours the umask for a new file"_test = [] {
         const scratch_file file{"refrain-platform-file-umask.txt"};
-        struct umask_guard {
-            mode_t previous{::umask(077)};
-            ~umask_guard() { (void)::umask(previous); }
-        } guard{};
+        const umask_guard guard{077};
 
         expect(static_cast<bool>(refrain::platform::file::atomic_replace(
             file.path().string(), as_bytes("private"))));
