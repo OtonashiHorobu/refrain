@@ -178,6 +178,26 @@ suite<"platform/process"> process_tests = [] {
         expect(!error);
     };
 
+    "platform/process: environment_variable reads a UTF-8 value and reports "
+    "unset"_test = [] {
+        constexpr std::string_view name{"REFRAIN_PROCESS_ENV_READBACK"};
+        const auto saved = refrain::platform::environment_variable(name);
+        expect(refrain::platform::set_environment_variable(name, "value-123")
+                   .has_value());
+        expect(refrain::platform::environment_variable(name) ==
+               std::optional<std::string>{"value-123"});
+        expect(
+            refrain::platform::set_environment_variable(name, "").has_value());
+        expect(!refrain::platform::environment_variable(name).has_value());
+        if (saved) {
+            expect(refrain::platform::set_environment_variable(name, *saved)
+                       .has_value());
+        } else {
+            expect(refrain::platform::unset_environment_variable(name)
+                       .has_value());
+        }
+    };
+
     "platform/process: null callback is invalid_argument"_test = [] {
         const auto installed =
             refrain::platform::install_fault_handler(nullptr, nullptr);

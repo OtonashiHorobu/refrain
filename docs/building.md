@@ -336,7 +336,9 @@ so test translation units take their roots from the runtime environment
 instead: CTest exports `REFRAIN_SOURCE_DIR`, `REFRAIN_BUILD_DIR`,
 `REFRAIN_TEST_DYNAMIC_MOD` and `REFRAIN_TEST_EXTERNAL_MOD`, while a direct
 `refrain-tests` invocation derives the same paths from the executable location
-or the working directory. Both ways work from any current directory.
+or the working directory. Builds inside the checkout work from any current
+directory; for a build directory outside the checkout, set `REFRAIN_SOURCE_DIR`
+when launching the test binary directly.
 
 ### Light engine benchmark
 

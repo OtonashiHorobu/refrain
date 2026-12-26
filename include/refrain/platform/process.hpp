@@ -8,6 +8,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <string>
 #include <string_view>
 
 namespace refrain::platform {
@@ -93,6 +95,14 @@ set_fallback_dump_directory(std::string_view utf8_directory) noexcept -> bool;
 [[nodiscard]] auto set_environment_variable(std::string_view name,
                                             std::string_view value) -> status;
 [[nodiscard]] auto unset_environment_variable(std::string_view name) -> status;
+
+/// Read an environment variable as UTF-8.
+///
+/// Returns an empty optional when the variable is unset or empty. On Windows
+/// the wide environment API is used so non-ASCII values are not mangled by the
+/// active ANSI code page.
+[[nodiscard]] auto environment_variable(std::string_view name)
+    -> std::optional<std::string>;
 
 /// True when standard error is attached to an interactive terminal.
 ///

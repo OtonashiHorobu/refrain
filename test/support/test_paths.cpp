@@ -6,12 +6,17 @@
 #include "scratch_directory.hpp"
 
 #include <refrain/core/io.hpp>
+#include <refrain/platform/file.hpp>
 #include <refrain/platform/process.hpp>
 
 #include <boost/ut.hpp>
 
-#include <cstdlib>
+#include <array>
+#include <filesystem>
+#include <optional>
+#include <string>
 #include <string_view>
+#include <system_error>
 
 namespace refrain::test::paths {
 namespace {
@@ -20,86 +25,81 @@ using boost::ut::expect;
 using boost::ut::suite;
 using namespace boost::ut::literals;
 
-[[nodiscard]] auto is_dir(const std::filesystem::path &path) noexcept -> bool {
+[[nodiscard]] auto to_utf8(const std::filesystem::path &path) -> std::string {
+    const auto utf8 = path.u8string();
+    return std::string{utf8.begin(), utf8.end()};
+}
+
+[[nodiscard]] auto from_utf8(std::string_view path) -> std::filesystem::path {
+    return platform::file::native_path(path);
+}
+
+[[nodiscard]] auto is_dir(const std::filesystem::path &path) -> bool {
     std::error_code ec{};
     return std::filesystem::is_directory(path, ec) && !ec;
 }
 
-[[nodiscard]] auto is_file(const std::filesystem::path &path) noexcept -> bool {
+[[nodiscard]] auto is_file(const std::filesystem::path &path) -> bool {
     std::error_code ec{};
     return std::filesystem::is_regular_file(path, ec) && !ec;
 }
 
-[[nodiscard]] auto env_value(const char *name) noexcept -> std::string {
-    const char *value = std::getenv(name);
-    return value != nullptr && value[0] != '\0' ? std::string{value}
-                                                : std::string{};
-}
-
-[[nodiscard]] auto absolute_or_empty(const std::filesystem::path &path) noexcept
+[[nodiscard]] auto absolute_or_empty(const std::filesystem::path &path)
     -> std::string {
     if (path.empty()) {
         return {};
     }
     std::error_code ec{};
     const auto resolved = std::filesystem::absolute(path, ec);
-    return ec ? std::string{} : resolved.string();
+    return ec ? std::string{} : to_utf8(resolved);
 }
 
-[[nodiscard]] auto runtime_executable() noexcept -> std::filesystem::path {
+[[nodiscard]] auto runtime_executable() -> std::filesystem::path {
     const auto result = platform::executable_path();
-    return result ? std::filesystem::path{*result} : std::filesystem::path{};
+    return result ? from_utf8(*result) : std::filesystem::path{};
 }
 
-[[nodiscard]] auto runtime_cwd() noexcept -> std::filesystem::path {
+[[nodiscard]] auto runtime_cwd() -> std::filesystem::path {
     std::error_code ec{};
     const auto result = std::filesystem::current_path(ec);
     return ec ? std::filesystem::path{} : result;
 }
 
-// The fixture library's prefix and extension are chosen by CMake for the
-// target platform, so match its stem instead of encoding platform suffixes in
-// test code.
+// Match the exact library filename CMake produces for any supported platform
+// instead of enumerating a directory in unspecified order, where sidecars such
+// as .pdb or .ilk could win.
 [[nodiscard]] auto find_module(const std::filesystem::path &directory,
-                               std::string_view stem) noexcept -> std::string {
-    std::error_code ec{};
-    if (!is_dir(directory)) {
-        return {};
-    }
+                               std::string_view stem) -> std::string {
+    constexpr std::array<std::string_view, 3> extensions{".so", ".dll",
+                                                         ".dylib"};
     const auto plain = std::string{stem};
     const auto prefixed = "lib" + plain;
-    for (auto entry = std::filesystem::directory_iterator{directory, ec};
-         !ec && entry != std::filesystem::directory_iterator{};
-         entry.increment(ec)) {
-        const auto name = entry->path().filename().string();
-        if ((name.starts_with(plain) || name.starts_with(prefixed)) &&
-            is_file(entry->path())) {
-            return entry->path().string();
+    for (const auto extension : extensions) {
+        const auto suffix = std::string{extension};
+        for (const auto &name : {plain + suffix, prefixed + suffix}) {
+            const auto path = directory / name;
+            if (is_file(path)) {
+                return to_utf8(path);
+            }
         }
     }
     return {};
 }
 
-[[nodiscard]] auto dynamic_module_path(const std::string &root) noexcept
-    -> std::string {
+[[nodiscard]] auto dynamic_module_path(const std::string &root) -> std::string {
     if (root.empty()) {
         return {};
     }
-    const auto found =
-        find_module(std::filesystem::path{root} / "bin" / "modules",
-                    "refrain-test-dynamic-mod");
-    return !found.empty() ? found
-                          : (std::filesystem::path{root} / "bin" / "modules" /
-                             "refrain-test-dynamic-mod.so")
-                                .string();
+    return find_module(from_utf8(root) / "bin" / "modules",
+                       "refrain-test-dynamic-mod");
 }
 
-[[nodiscard]] auto external_module_path(const std::string &root) noexcept
+[[nodiscard]] auto external_module_path(const std::string &root)
     -> std::string {
     if (root.empty()) {
         return {};
     }
-    const std::filesystem::path base{root};
+    const auto base = from_utf8(root);
     for (const auto *subdir : {"lib", "bin"}) {
         if (const auto found =
                 find_module(base / subdir, "refrain-test-external-mod");
@@ -107,27 +107,26 @@ using namespace boost::ut::literals;
             return found;
         }
     }
-    return (base / "lib" / "librefrain-test-external-mod.so").string();
+    return {};
 }
 
 } // namespace
 
-auto is_source_root(const std::filesystem::path &candidate) noexcept -> bool {
+auto is_source_root(const std::filesystem::path &candidate) -> bool {
     return is_dir(candidate) && is_file(candidate / "CMakeLists.txt") &&
            is_file(candidate / "test/support/test_paths.hpp") &&
            is_dir(candidate / "content/vanilla");
 }
 
-auto find_source_root(const std::filesystem::path &start) noexcept
-    -> std::string {
+auto find_source_root(const std::filesystem::path &start) -> std::string {
     const auto resolved = absolute_or_empty(start);
     if (resolved.empty()) {
         return {};
     }
-    auto dir = std::filesystem::path{resolved};
+    auto dir = from_utf8(resolved);
     for (;;) {
         if (is_source_root(dir)) {
-            return dir.string();
+            return to_utf8(dir);
         }
         const auto parent = dir.parent_path();
         if (parent == dir || parent.empty()) {
@@ -138,90 +137,136 @@ auto find_source_root(const std::filesystem::path &start) noexcept
 }
 
 auto derive_build_root(const std::filesystem::path &executable,
-                       const std::filesystem::path &cwd) noexcept
-    -> std::string {
+                       const std::filesystem::path &cwd) -> std::string {
     if (!executable.empty()) {
         const auto candidate = executable.parent_path().parent_path();
         if (!candidate.empty() &&
             (is_dir(candidate / "bin") || is_dir(candidate / "lib"))) {
-            return candidate.string();
+            return to_utf8(candidate);
         }
     }
     if (!cwd.empty()) {
         for (const auto *relative : {"build/Release", "build"}) {
             const auto candidate = cwd / relative;
             if (is_dir(candidate / "bin")) {
-                return candidate.string();
+                return to_utf8(candidate);
             }
         }
     }
     return {};
 }
 
+auto resolve_source_root(const std::optional<std::string> &env_root,
+                         const std::filesystem::path &executable,
+                         const std::filesystem::path &cwd) -> std::string {
+    if (env_root) {
+        const auto candidate = from_utf8(*env_root);
+        if (is_source_root(candidate)) {
+            return absolute_or_empty(candidate);
+        }
+    }
+    if (!executable.empty()) {
+        if (auto found = find_source_root(executable.parent_path());
+            !found.empty()) {
+            return found;
+        }
+    }
+    return find_source_root(cwd);
+}
+
+auto resolve_build_root(const std::optional<std::string> &env_root,
+                        const std::filesystem::path &executable,
+                        const std::filesystem::path &cwd) -> std::string {
+    if (env_root) {
+        const auto candidate = from_utf8(*env_root);
+        if (is_dir(candidate)) {
+            return absolute_or_empty(candidate);
+        }
+    }
+    return derive_build_root(executable, cwd);
+}
+
+auto resolve_dynamic_module(const std::optional<std::string> &env_path,
+                            const std::string &build_root) -> std::string {
+    if (env_path) {
+        const auto candidate = from_utf8(*env_path);
+        if (is_file(candidate)) {
+            return absolute_or_empty(candidate);
+        }
+    }
+    return dynamic_module_path(build_root);
+}
+
+auto resolve_external_module(const std::optional<std::string> &env_path,
+                             const std::string &build_root) -> std::string {
+    if (env_path) {
+        const auto candidate = from_utf8(*env_path);
+        if (is_file(candidate)) {
+            return absolute_or_empty(candidate);
+        }
+    }
+    return external_module_path(build_root);
+}
+
 auto source_root() -> const std::string & {
-    static const std::string value = [] {
-        if (const auto from_env = env_value("REFRAIN_SOURCE_DIR");
-            is_source_root(from_env)) {
-            return absolute_or_empty(from_env);
-        }
-        const auto exe = runtime_executable();
-        if (!exe.empty()) {
-            if (auto found = find_source_root(exe.parent_path());
-                !found.empty()) {
-                return found;
-            }
-        }
-        return find_source_root(runtime_cwd());
-    }();
+    static const std::string value = resolve_source_root(
+        platform::environment_variable("REFRAIN_SOURCE_DIR"),
+        runtime_executable(), runtime_cwd());
     return value;
 }
 
 auto build_root() -> const std::string & {
-    static const std::string value = [] {
-        const auto from_env = env_value("REFRAIN_BUILD_DIR");
-        if (is_dir(from_env)) {
-            return absolute_or_empty(from_env);
-        }
-        return derive_build_root(runtime_executable(), runtime_cwd());
-    }();
+    static const std::string value =
+        resolve_build_root(platform::environment_variable("REFRAIN_BUILD_DIR"),
+                           runtime_executable(), runtime_cwd());
     return value;
 }
 
 auto dynamic_module() -> const std::string & {
-    static const std::string value = [] {
-        if (const auto from_env = env_value("REFRAIN_TEST_DYNAMIC_MOD");
-            !from_env.empty()) {
-            return from_env;
-        }
-        return dynamic_module_path(build_root());
-    }();
+    static const std::string value = resolve_dynamic_module(
+        platform::environment_variable("REFRAIN_TEST_DYNAMIC_MOD"),
+        build_root());
     return value;
 }
 
 auto external_module() -> const std::string & {
-    static const std::string value = [] {
-        if (const auto from_env = env_value("REFRAIN_TEST_EXTERNAL_MOD");
-            !from_env.empty()) {
-            return from_env;
-        }
-        return external_module_path(build_root());
-    }();
+    static const std::string value = resolve_external_module(
+        platform::environment_variable("REFRAIN_TEST_EXTERNAL_MOD"),
+        build_root());
     return value;
 }
+
+namespace {
+
+[[nodiscard]] auto make_source_tree(const std::filesystem::path &root) -> bool {
+    std::error_code ec{};
+    return std::filesystem::create_directories(root / "test/support", ec) &&
+           !ec &&
+           std::filesystem::create_directories(root / "content/vanilla", ec) &&
+           !ec &&
+           refrain::core::io::write_text(to_utf8(root / "CMakeLists.txt"),
+                                         "project")
+               .has_value() &&
+           refrain::core::io::write_text(
+               to_utf8(root / "test/support/test_paths.hpp"), "// marker")
+               .has_value();
+}
+
+} // namespace
 
 suite<"support/test-paths"> test_paths_suite = [] {
     "source root resolves from the running binary"_test = [] {
         const auto root{source_root()};
         expect(!root.empty());
-        expect(is_source_root(root));
-        expect(std::filesystem::path{root}.is_absolute());
+        expect(is_source_root(from_utf8(root)));
+        expect(from_utf8(root).is_absolute());
     };
 
     "module fixtures resolve to built libraries"_test = [] {
-        expect(is_file(dynamic_module()));
-        expect(is_file(external_module()));
-        expect(std::filesystem::path{dynamic_module()}.is_absolute());
-        expect(std::filesystem::path{external_module()}.is_absolute());
+        expect(is_file(from_utf8(dynamic_module())));
+        expect(is_file(from_utf8(external_module())));
+        expect(from_utf8(dynamic_module()).is_absolute());
+        expect(from_utf8(external_module()).is_absolute());
     };
 
     "source root discovery walks ancestors and rejects incomplete trees"_test =
@@ -230,28 +275,16 @@ suite<"support/test-paths"> test_paths_suite = [] {
             expect(!is_source_root(scratch.path()));
             expect(find_source_root(scratch.path()).empty());
 
-            const auto checkout = scratch.path() / "checkout";
-            std::error_code ec{};
-            expect(std::filesystem::create_directories(
-                       checkout / "test/support", ec) &&
-                   !ec);
-            expect(std::filesystem::create_directories(
-                       checkout / "content/vanilla", ec) &&
-                   !ec);
-            expect(refrain::core::io::write_text(
-                       (checkout / "CMakeLists.txt").string(), "project")
-                       .has_value());
-            expect(!is_source_root(checkout));
-            expect(refrain::core::io::write_text(
-                       (checkout / "test/support/test_paths.hpp").string(),
-                       "// marker")
-                       .has_value());
+            const auto checkout = scratch.path() / "checkout-caf\xC3\xA9";
+            expect(make_source_tree(checkout));
             expect(is_source_root(checkout));
+            expect(to_utf8(checkout).find("caf\xC3\xA9") != std::string::npos);
 
             const auto binary_dir =
                 checkout / "build/Release/bin/refrain-tests-mod";
+            std::error_code ec{};
             expect(std::filesystem::create_directories(binary_dir, ec) && !ec);
-            expect(find_source_root(binary_dir) == absolute_or_empty(checkout));
+            expect(find_source_root(binary_dir) == to_utf8(checkout));
         };
 
     "build root derives from the executable or the working directory"_test =
@@ -264,11 +297,12 @@ suite<"support/test-paths"> test_paths_suite = [] {
             expect(std::filesystem::create_directories(build / "lib", ec) &&
                    !ec);
             expect(derive_build_root(build / "bin/refrain-tests",
-                                     scratch.path()) == build.string());
+                                     scratch.path()) == to_utf8(build));
+            expect(derive_build_root({}, scratch.path()) == to_utf8(build));
             expect(derive_build_root({}, {}).empty());
         };
 
-    "module lookup finds fixture libraries without platform suffixes"_test =
+    "module lookup prefers exact library extensions and rejects sidecars"_test =
         [] {
             expect(dynamic_module_path({}).empty());
             expect(external_module_path({}).empty());
@@ -282,14 +316,66 @@ suite<"support/test-paths"> test_paths_suite = [] {
                    !ec);
             const auto dynamic =
                 build / "bin/modules/refrain-test-dynamic-mod.so";
+            const auto dynamic_sidecar =
+                build / "bin/modules/refrain-test-dynamic-mod.pdb";
             const auto external =
                 build / "lib/librefrain-test-external-mod.dylib";
-            expect(refrain::core::io::write_text(dynamic.string(), "module")
+            const auto external_sidecar =
+                build / "lib/librefrain-test-external-mod.ilk";
+            for (const auto &file :
+                 {dynamic, dynamic_sidecar, external, external_sidecar}) {
+                expect(refrain::core::io::write_text(to_utf8(file), "module")
+                           .has_value());
+            }
+            expect(dynamic_module_path(to_utf8(build)) == to_utf8(dynamic));
+            expect(external_module_path(to_utf8(build)) == to_utf8(external));
+        };
+
+    "environment overrides win when valid and fall back when invalid"_test =
+        [] {
+            const refrain::test_support::scratch_directory scratch;
+            const auto checkout = scratch.path() / "checkout";
+            expect(make_source_tree(checkout));
+            const auto build = checkout / "build/Release";
+            std::error_code ec{};
+            expect(std::filesystem::create_directories(build / "bin/modules",
+                                                       ec) &&
+                   !ec);
+            expect(std::filesystem::create_directories(build / "lib", ec) &&
+                   !ec);
+            const auto dynamic =
+                build / "bin/modules/refrain-test-dynamic-mod.so";
+            const auto external = build / "lib/librefrain-test-external-mod.so";
+            expect(refrain::core::io::write_text(to_utf8(dynamic), "module")
                        .has_value());
-            expect(refrain::core::io::write_text(external.string(), "module")
+            expect(refrain::core::io::write_text(to_utf8(external), "module")
                        .has_value());
-            expect(dynamic_module_path(build.string()) == dynamic.string());
-            expect(external_module_path(build.string()) == external.string());
+
+            const auto missing = to_utf8(scratch.path() / "missing");
+            const auto executable = build / "bin/refrain-tests-mod";
+            expect(resolve_source_root(to_utf8(checkout), {}, {}) ==
+                   to_utf8(checkout));
+            expect(resolve_source_root(missing, executable, {}) ==
+                   to_utf8(checkout));
+            expect(resolve_source_root(missing, {}, checkout) ==
+                   to_utf8(checkout));
+            expect(resolve_build_root(to_utf8(build), {}, {}) ==
+                   to_utf8(build));
+            expect(resolve_build_root(missing, executable, {}) ==
+                   to_utf8(build));
+            expect(resolve_build_root(missing, {}, checkout) == to_utf8(build));
+
+            const auto custom = scratch.path() / "custom-module.so";
+            expect(refrain::core::io::write_text(to_utf8(custom), "module")
+                       .has_value());
+            expect(resolve_dynamic_module(to_utf8(custom), to_utf8(build)) ==
+                   to_utf8(custom));
+            expect(resolve_external_module(to_utf8(custom), to_utf8(build)) ==
+                   to_utf8(custom));
+            expect(resolve_dynamic_module(missing, to_utf8(build)) ==
+                   to_utf8(dynamic));
+            expect(resolve_external_module(missing, to_utf8(build)) ==
+                   to_utf8(external));
         };
 };
 
