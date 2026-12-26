@@ -8,6 +8,7 @@
 // the leaf-service paths and the real external native test module for the
 // retire cap.
 
+#include <refrain/app/composition_scope.hpp>
 #include <refrain/app/host_context.hpp>
 #include <refrain/app/mod_lifecycle.hpp>
 #include <refrain/contracts/abi.hpp>
@@ -58,6 +59,25 @@ namespace core = refrain::host::core;
 using refrain::error_code;
 
 namespace fs = std::filesystem;
+
+template <typename T>
+concept has_native_callback_fields = requires(T value) {
+    value.on_load;
+    value.on_unload;
+    value.on_unload_ex;
+    value.user;
+};
+
+template <typename T>
+concept has_native_submod_fields = requires(T value) {
+    value.apply;
+    value.submods;
+    value.submod_count;
+};
+
+static_assert(!has_native_callback_fields<refrain_mod_desc>);
+static_assert(!has_native_callback_fields<refrain_mod_init>);
+static_assert(has_native_submod_fields<refrain_mod_desc>);
 
 // ---------------------------------------------------------------------------
 // synthetic package helpers
@@ -1011,7 +1031,8 @@ const suite mod_lifecycle_tests = [] {
 
 namespace {
 
-[[nodiscard]] auto installed_spec(std::string_view mod_id)
+[[nodiscard]] auto installed_spec(std::string_view mod_id,
+                                  bool with_leaf = false)
     -> refrain::result<mod::gamepack_spec> {
     auto text{std::string{"[gamepack]\n"}};
     text += "id = \"refrain.test.lifecycle.installed\"\n";
@@ -1021,6 +1042,9 @@ namespace {
     text += "auto_scan = false\n";
     text += "\n[mods]\nlist = [\"" + std::string{mod_id} + "@1.0.0\"]\n";
     text += "\n[providers]\ndata = \"" + std::string{mod_id} + "@^1.0.0\"\n";
+    if (with_leaf) {
+        text += "leaf = \"" + std::string{mod_id} + "@^1.0.0\"\n";
+    }
     auto doc{config::document::parse_text(text, "<gamepack>")};
     if (!doc) {
         return std::unexpected{doc.error()};
@@ -1040,15 +1064,68 @@ constexpr std::string_view native_manifest{
     "loader = \"native\"\n"
     "native = \"lib/libexternal.so\"\n"};
 
+constexpr std::string_view native_submods_manifest{
+    "[mod]\n"
+    "id = \"refrain.test.life.native\"\n"
+    "version = \"1.0.0\"\n"
+    "abi = \"1\"\n"
+    "side = \"server\"\n"
+    "\n[provides]\n"
+    "services = [\"refrain:data.packs\"]\n"
+    "\n[submods.provider]\n"
+    "provides = [\"refrain:data.packs\"]\n"
+    "\n[submods.consumer]\n"
+    "config = \"refrain::core::block_pos\"\n"
+    "\n[submods.consumer.requires.\"refrain:data.packs\"]\n"
+    "version = \">=1.0.0\"\n"
+    "mode = \"exclusive\"\n"
+    "instance = \"\"\n"
+    "optional = false\n"
+    "\n[entry]\n"
+    "loader = \"native\"\n"
+    "native = \"lib/libexternal.so\"\n"
+    "symbol = \"refrain_mod_main_submods\"\n"};
+
+constexpr std::string_view native_provider_rebuild_manifest{
+    "[mod]\n"
+    "id = \"refrain.test.life.native\"\n"
+    "version = \"1.0.0\"\n"
+    "abi = \"1\"\n"
+    "side = \"server\"\n"
+    "\n[provides]\n"
+    "services = [\"refrain:data.packs\", \"refrain:leaf\"]\n"
+    "\n[submods.base]\n"
+    "provides = [\"refrain:leaf\"]\n"
+    "\n[submods.provider]\n"
+    "provides = [\"refrain:data.packs\"]\n"
+    "\n[submods.provider.requires.\"refrain:leaf\"]\n"
+    "version = \">=1.0.0\"\n"
+    "mode = \"exclusive\"\n"
+    "instance = \"\"\n"
+    "optional = false\n"
+    "\n[submods.consumer]\n"
+    "config = \"refrain::core::block_pos\"\n"
+    "\n[submods.consumer.requires.\"refrain:data.packs\"]\n"
+    "version = \">=1.0.0\"\n"
+    "mode = \"exclusive\"\n"
+    "instance = \"\"\n"
+    "optional = false\n"
+    "\n[entry]\n"
+    "loader = \"native\"\n"
+    "native = \"lib/libexternal.so\"\n"
+    "symbol = \"refrain_mod_main_provider_rebuild\"\n"};
+
 struct native_fixture {
     refrain::test_support::scratch_directory scratch{};
     std::string store_root{};
     mod::composition plan{};
 };
 
-[[nodiscard]] auto boot_native(native_fixture &fixture) -> bool {
+[[nodiscard]] auto boot_native_with(native_fixture &fixture,
+                                    std::string_view manifest,
+                                    bool with_leaf = false) -> bool {
     auto archive{
-        pack_mod(fixture.scratch, "native", native_manifest, "libexternal.so")};
+        pack_mod(fixture.scratch, "native", manifest, "libexternal.so")};
     if (!archive) {
         return false;
     }
@@ -1057,7 +1134,7 @@ struct native_fixture {
         return false;
     }
     fixture.store_root = *store;
-    auto spec{installed_spec("refrain.test.life.native")};
+    auto spec{installed_spec("refrain.test.life.native", with_leaf)};
     if (!spec) {
         return false;
     }
@@ -1069,6 +1146,75 @@ struct native_fixture {
     }
     fixture.plan = std::move(*plan);
     return true;
+}
+
+[[nodiscard]] auto boot_native(native_fixture &fixture) -> bool {
+    return boot_native_with(fixture, native_manifest);
+}
+
+[[nodiscard]] auto read_trace(const std::filesystem::path &path)
+    -> std::string {
+    std::ifstream input{path};
+    return std::string{std::istreambuf_iterator<char>{input}, {}};
+}
+
+[[nodiscard]] auto count_occurrences(std::string_view text,
+                                     std::string_view needle) -> std::size_t {
+    std::size_t count{0};
+    for (auto at{text.find(needle)}; at != std::string_view::npos;
+         at = text.find(needle, at + needle.size())) {
+        ++count;
+    }
+    return count;
+}
+
+[[nodiscard]] auto count_lines(std::string_view text, std::string_view line)
+    -> std::size_t {
+    std::size_t count{0};
+    std::size_t start{0};
+    while (start <= text.size()) {
+        const auto end{text.find('\n', start)};
+        const auto current{text.substr(start, end == std::string_view::npos
+                                                  ? text.size() - start
+                                                  : end - start)};
+        if (current == line) {
+            ++count;
+        }
+        if (end == std::string_view::npos) {
+            break;
+        }
+        start = end + 1;
+    }
+    return count;
+}
+
+[[nodiscard]] auto make_native_overlay(bool disable_consumer = false)
+    -> refrain::result<mod::config_overlay> {
+    std::string text{"[submods.\"refrain.test.life.native:consumer\"]\n"};
+    if (disable_consumer) {
+        text += "enabled = false\n";
+    } else {
+        text += "[submods.\"refrain.test.life.native:consumer\".config]\n"
+                "x = 7\ny = 8\nz = 9\n";
+    }
+    auto layer{mod::parse_config_layer(mod::config_layer_kind::user, text)};
+    if (!layer) {
+        return std::unexpected{std::move(layer.error())};
+    }
+    const std::vector<montage::submod_descriptor> submods{
+        montage::submod_descriptor{
+            .id = "refrain.test.life.native:provider",
+            .mod_id = "refrain.test.life.native",
+            .provides = {"refrain:data.packs"},
+        },
+        montage::submod_descriptor{
+            .id = "refrain.test.life.native:consumer",
+            .mod_id = "refrain.test.life.native",
+            .config_schema = "refrain::core::block_pos",
+        },
+    };
+    const std::vector<mod::config_layer> layers{*layer};
+    return mod::config_overlay::build(layers, submods);
 }
 
 const suite mod_lifecycle_native_tests = [] {
@@ -1148,62 +1294,65 @@ const suite mod_lifecycle_native_tests = [] {
             }
         };
 
-    "mod_lifecycle/failing native on_unload quarantines the mod"_test = [] {
-        native_fixture fixture{};
-        expect(boot_native(fixture)) << "native fixture must install";
-        if (fixture.plan.load_order.empty()) {
-            return;
-        }
-        mod::static_mod_registry registry{};
-        mod::host host{registry};
-        refrain::app::host_context context{host};
-        expect(register_host_core(host, context));
-        auto loaded{host.load(fixture.plan, std::span<const std::byte>{})};
-        expect(static_cast<bool>(loaded));
-        if (!loaded) {
-            return;
-        }
-        auto resolver{make_package_resolver_for({})};
-        auto staged{host.stage_composition(
-            fixture.plan, resolver,
-            mod::stage_options{.reload = {"refrain.test.life.native"}})};
-        expect(static_cast<bool>(staged));
-        if (!staged) {
-            return;
-        }
-        // The fixture reports a failed unload while this variable is set.
-        static_cast<void>(refrain::platform::set_environment_variable(
-            "REFRAIN_TEST_EXTERNAL_MOD_FAIL_UNLOAD", "1"));
-        auto committed{host.commit_epoch()};
-        static_cast<void>(refrain::platform::unset_environment_variable(
-            "REFRAIN_TEST_EXTERNAL_MOD_FAIL_UNLOAD"));
-        expect(static_cast<bool>(committed));
-        if (!committed) {
-            return;
-        }
-        expect(committed->quarantined ==
-               std::vector<std::string>{"refrain.test.life.native"});
-        expect(!host.quarantined_mods().empty());
-        const auto record{host.lifecycle_record("refrain.test.life.native")};
-        expect(record.has_value());
-        if (record) {
-            expect(record->quarantined);
-        }
-        // A quarantined id can never be installed or reloaded again in this
-        // process; only a restart clears it.
-        auto reinstall{host.stage_composition(
-            host.active_composition(), resolver,
-            mod::stage_options{.reload = {"refrain.test.life.native"}})};
-        expect(!reinstall.has_value());
-        if (!reinstall) {
-            expect(reinstall.error().code == error_code::unsupported);
-            expect(reinstall.error().message.find("quarantined") !=
-                   std::string::npos);
-        }
-        expect(host.epoch() == 2U);
-    };
+    "mod_lifecycle/failing native effect disposal quarantines the mod"_test =
+        [] {
+            native_fixture fixture{};
+            expect(boot_native(fixture)) << "native fixture must install";
+            if (fixture.plan.load_order.empty()) {
+                return;
+            }
+            mod::static_mod_registry registry{};
+            mod::host host{registry};
+            refrain::app::host_context context{host};
+            expect(register_host_core(host, context));
+            auto loaded{host.load(fixture.plan, std::span<const std::byte>{})};
+            expect(static_cast<bool>(loaded));
+            if (!loaded) {
+                return;
+            }
+            auto resolver{make_package_resolver_for({})};
+            auto staged{host.stage_composition(
+                fixture.plan, resolver,
+                mod::stage_options{.reload = {"refrain.test.life.native"}})};
+            expect(static_cast<bool>(staged));
+            if (!staged) {
+                return;
+            }
+            // The fixture throws from its effect disposer while this variable
+            // is set.
+            static_cast<void>(refrain::platform::set_environment_variable(
+                "REFRAIN_TEST_EXTERNAL_MOD_FAIL_DISPOSE", "1"));
+            auto committed{host.commit_epoch()};
+            static_cast<void>(refrain::platform::unset_environment_variable(
+                "REFRAIN_TEST_EXTERNAL_MOD_FAIL_DISPOSE"));
+            expect(static_cast<bool>(committed));
+            if (!committed) {
+                return;
+            }
+            expect(committed->quarantined ==
+                   std::vector<std::string>{"refrain.test.life.native"});
+            expect(!host.quarantined_mods().empty());
+            const auto record{
+                host.lifecycle_record("refrain.test.life.native")};
+            expect(record.has_value());
+            if (record) {
+                expect(record->quarantined);
+            }
+            // A quarantined id can never be installed or reloaded again in this
+            // process; only a restart clears it.
+            auto reinstall{host.stage_composition(
+                host.active_composition(), resolver,
+                mod::stage_options{.reload = {"refrain.test.life.native"}})};
+            expect(!reinstall.has_value());
+            if (!reinstall) {
+                expect(reinstall.error().code == error_code::unsupported);
+                expect(reinstall.error().message.find("quarantined") !=
+                       std::string::npos);
+            }
+            expect(host.epoch() == 2U);
+        };
 
-    "mod_lifecycle/a throwing shutdown hook emits a bounded diagnostic"_test =
+    "mod_lifecycle/a throwing shutdown disposer emits a bounded diagnostic"_test =
         [] {
             refrain::log::shutdown();
             const refrain::test_support::scratch_directory logs{};
@@ -1218,7 +1367,7 @@ const suite mod_lifecycle_native_tests = [] {
             expect(boot_native(fixture)) << "native fixture must install";
             if (!fixture.plan.load_order.empty()) {
                 static_cast<void>(refrain::platform::set_environment_variable(
-                    "REFRAIN_TEST_EXTERNAL_MOD_THROW_UNLOAD", "1"));
+                    "REFRAIN_TEST_EXTERNAL_MOD_THROW_DISPOSE", "1"));
                 {
                     mod::static_mod_registry registry{};
                     mod::host host{registry};
@@ -1229,16 +1378,844 @@ const suite mod_lifecycle_native_tests = [] {
                     expect(static_cast<bool>(loaded));
                 }
                 static_cast<void>(refrain::platform::unset_environment_variable(
-                    "REFRAIN_TEST_EXTERNAL_MOD_THROW_UNLOAD"));
+                    "REFRAIN_TEST_EXTERNAL_MOD_THROW_DISPOSE"));
             }
             refrain::log::shutdown();
 
             std::ifstream input{log_path};
             const std::string text{std::istreambuf_iterator<char>{input}, {}};
             expect(text.find("[mod]: contained an unexpected exception in mod "
-                             "shutdown hook") != std::string::npos)
+                             "shutdown disposal") != std::string::npos)
                 << text;
         };
+
+    "mod_lifecycle/native submod apply registers reversible effects and "
+    "unwinds "
+    "them last-in-first-out"_test = [] {
+        native_fixture fixture{};
+        expect(boot_native(fixture)) << "native fixture must install";
+        if (fixture.plan.load_order.empty()) {
+            return;
+        }
+        const auto trace{fixture.scratch.path() / "unwind.trace"};
+        static_cast<void>(refrain::platform::set_environment_variable(
+            "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE", trace.string()));
+        {
+            mod::static_mod_registry registry{};
+            mod::host host{registry};
+            refrain::app::host_context context{host};
+            expect(register_host_core(host, context));
+            auto loaded{host.load(fixture.plan, std::span<const std::byte>{})};
+            expect(static_cast<bool>(loaded))
+                << (loaded ? std::string{"load ok"} : loaded.error().message);
+            if (loaded) {
+                expect(host.services()
+                           .active_provider("refrain:data.packs")
+                           .has_value());
+                expect(host.native_scope_count() == 1U);
+                const auto before{read_trace(trace)};
+                expect(count_lines(before, "apply") == 1U) << before;
+                expect(count_lines(before, "dispose:second") == 0U) << before;
+                auto removal{host.stage_uninstall("refrain.test.life.native")};
+                expect(static_cast<bool>(removal))
+                    << (removal ? std::string{"staged"}
+                                : removal.error().message);
+                if (removal) {
+                    auto committed{host.commit_epoch()};
+                    expect(static_cast<bool>(committed));
+                    if (committed) {
+                        expect(committed->quarantined.empty());
+                    }
+                    expect(host.mods().empty());
+                    expect(host.native_scope_count() == 0U);
+                    expect(!host.services()
+                                .active_provider("refrain:data.packs")
+                                .has_value());
+                    const auto after{read_trace(trace)};
+                    const auto second{after.find("dispose:second")};
+                    const auto first{after.find("dispose:first")};
+                    expect(second != std::string::npos) << after;
+                    expect(first != std::string::npos) << after;
+                    expect(second < first) << after;
+                }
+            }
+        }
+        static_cast<void>(refrain::platform::unset_environment_variable(
+            "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE"));
+    };
+
+    "mod_lifecycle/native effect release runs its cleanup before activation "
+    "stop"_test = [] {
+        native_fixture fixture{};
+        expect(boot_native(fixture)) << "native fixture must install";
+        if (fixture.plan.load_order.empty()) {
+            return;
+        }
+        const auto trace{fixture.scratch.path() / "release.trace"};
+        static_cast<void>(refrain::platform::set_environment_variable(
+            "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE", trace.string()));
+        static_cast<void>(refrain::platform::set_environment_variable(
+            "REFRAIN_TEST_EXTERNAL_MOD_RELEASE_FIRST", "1"));
+        {
+            mod::static_mod_registry registry{};
+            mod::host host{registry};
+            refrain::app::host_context context{host};
+            expect(register_host_core(host, context));
+            auto loaded{host.load(fixture.plan, std::span<const std::byte>{})};
+            expect(static_cast<bool>(loaded))
+                << (loaded ? std::string{"load ok"} : loaded.error().message);
+            if (loaded) {
+                const auto before{read_trace(trace)};
+                expect(count_lines(before, "apply") == 1U) << before;
+                expect(count_lines(before, "dispose:first") == 1U) << before;
+                expect(count_lines(before, "dispose:second") == 0U) << before;
+                auto removal{host.stage_uninstall("refrain.test.life.native")};
+                expect(static_cast<bool>(removal));
+                if (removal) {
+                    expect(static_cast<bool>(host.commit_epoch()));
+                    const auto after{read_trace(trace)};
+                    expect(count_lines(after, "dispose:first") == 1U) << after;
+                    expect(count_lines(after, "dispose:second") == 1U) << after;
+                    expect(after.find("dispose:first") <
+                           after.find("dispose:second"))
+                        << after;
+                }
+            }
+        }
+        static_cast<void>(refrain::platform::unset_environment_variable(
+            "REFRAIN_TEST_EXTERNAL_MOD_RELEASE_FIRST"));
+        static_cast<void>(refrain::platform::unset_environment_variable(
+            "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE"));
+    };
+
+    "mod_lifecycle/failed native apply rolls back effects and publishes no "
+    "provider"_test = [] {
+        native_fixture fixture{};
+        expect(boot_native(fixture)) << "native fixture must install";
+        if (fixture.plan.load_order.empty()) {
+            return;
+        }
+        const auto trace{fixture.scratch.path() / "rollback.trace"};
+        static_cast<void>(refrain::platform::set_environment_variable(
+            "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE", trace.string()));
+        static_cast<void>(refrain::platform::set_environment_variable(
+            "REFRAIN_TEST_EXTERNAL_MOD_FAIL_APPLY", "1"));
+        {
+            mod::static_mod_registry registry{};
+            mod::host host{registry};
+            refrain::app::host_context context{host};
+            expect(register_host_core(host, context));
+            auto loaded{host.load(fixture.plan, std::span<const std::byte>{})};
+            expect(!loaded);
+            if (!loaded) {
+                expect(loaded.error().code == error_code::unsupported)
+                    << loaded.error().message;
+            }
+            expect(!host.loaded());
+            expect(host.native_scope_count() == 0U);
+            expect(!host.services()
+                        .active_provider("refrain:data.packs")
+                        .has_value());
+            const auto text{read_trace(trace)};
+            expect(count_lines(text, "apply") == 1U) << text;
+            const auto second{text.find("dispose:second")};
+            const auto first{text.find("dispose:first")};
+            expect(second != std::string::npos) << text;
+            expect(first != std::string::npos) << text;
+            expect(second < first) << text;
+        }
+        static_cast<void>(refrain::platform::unset_environment_variable(
+            "REFRAIN_TEST_EXTERNAL_MOD_FAIL_APPLY"));
+        static_cast<void>(refrain::platform::unset_environment_variable(
+            "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE"));
+    };
+
+    "mod_lifecycle/failed native staged reload keeps the running generation"_test =
+        [] {
+            native_fixture fixture{};
+            expect(boot_native(fixture)) << "native fixture must install";
+            if (fixture.plan.load_order.empty()) {
+                return;
+            }
+            const auto trace{fixture.scratch.path() / "reload_rollback.trace"};
+            static_cast<void>(refrain::platform::set_environment_variable(
+                "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE", trace.string()));
+            {
+                mod::static_mod_registry registry{};
+                mod::host host{registry};
+                refrain::app::host_context context{host};
+                expect(register_host_core(host, context));
+                auto loaded{
+                    host.load(fixture.plan, std::span<const std::byte>{})};
+                expect(static_cast<bool>(loaded))
+                    << (loaded ? std::string{"load ok"}
+                               : loaded.error().message);
+                if (loaded) {
+                    expect(host.native_scope_count() == 1U);
+                    static_cast<void>(
+                        refrain::platform::set_environment_variable(
+                            "REFRAIN_TEST_EXTERNAL_MOD_FAIL_APPLY", "1"));
+                    auto resolver{make_package_resolver_for({})};
+                    auto staged{host.stage_composition(
+                        fixture.plan, resolver,
+                        mod::stage_options{
+                            .reload = {"refrain.test.life.native"}})};
+                    static_cast<void>(
+                        refrain::platform::unset_environment_variable(
+                            "REFRAIN_TEST_EXTERNAL_MOD_FAIL_APPLY"));
+                    expect(!staged);
+                    expect(host.epoch() == 1U);
+                    expect(host.mods().size() == 1U);
+                    expect(host.native_scope_count() == 1U);
+                    expect(host.retired_native_generations(
+                               "refrain.test.life.native") == 1U);
+                    expect(host.services()
+                               .active_provider("refrain:data.packs")
+                               .has_value());
+                    const auto text{read_trace(trace)};
+                    expect(count_lines(text, "apply") == 2U) << text;
+                    expect(count_lines(text, "dispose:second") == 1U) << text;
+                    expect(count_lines(text, "dispose:first") == 1U) << text;
+                    expect(text.find("dispose:second") <
+                           text.find("dispose:first"))
+                        << text;
+                }
+            }
+            static_cast<void>(refrain::platform::unset_environment_variable(
+                "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE"));
+        };
+
+    "mod_lifecycle/native drain timeout quarantines without invoking the retired generation"_test =
+        [] {
+            native_fixture fixture{};
+            expect(boot_native_with(fixture, native_submods_manifest))
+                << "native submod fixture must install";
+            if (fixture.plan.load_order.empty()) {
+                return;
+            }
+            const auto trace{fixture.scratch.path() / "drain_timeout.trace"};
+            static_cast<void>(refrain::platform::set_environment_variable(
+                "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE", trace.string()));
+            {
+                mod::static_mod_registry registry{};
+                mod::host host{registry};
+                refrain::app::host_context context{host};
+                expect(register_host_core(host, context));
+                auto loaded{
+                    host.load(fixture.plan, std::span<const std::byte>{})};
+                expect(static_cast<bool>(loaded))
+                    << (loaded ? std::string{"load ok"}
+                               : loaded.error().message);
+                if (loaded) {
+                    auto lease{host.services().acquire("refrain:data.packs")};
+                    expect(lease.has_value());
+                    auto resolver{make_package_resolver_for({})};
+                    auto staged{host.stage_composition(
+                        fixture.plan, resolver,
+                        mod::stage_options{
+                            .reload = {"refrain.test.life.native"},
+                            .drain_timeout = std::chrono::milliseconds{20}})};
+                    expect(static_cast<bool>(staged))
+                        << (staged ? std::string{"staged"}
+                                   : staged.error().message);
+                    if (staged) {
+                        auto committed{host.commit_epoch()};
+                        expect(static_cast<bool>(committed))
+                            << (committed ? std::string{"committed"}
+                                          : committed.error().message);
+                        if (committed) {
+                            expect(committed->quarantined ==
+                                   std::vector<std::string>{
+                                       "refrain.test.life.native"});
+                            expect(committed->reloaded ==
+                                   std::vector<std::string>{
+                                       "refrain.test.life.native"});
+                        }
+                        // The old scope is detached and abandoned; the new
+                        // generation keeps the single live child scope.
+                        expect(host.native_scope_count() == 1U);
+                        expect(host.retired_native_generations(
+                                   "refrain.test.life.native") == 1U);
+                        expect(host.quarantined_mods().size() == 1U);
+                        expect(host.services()
+                                   .active_provider("refrain:data.packs")
+                                   .has_value());
+                        const auto before_destroy{read_trace(trace)};
+                        expect(count_lines(before_destroy, "apply") == 2U)
+                            << before_destroy;
+                        expect(count_occurrences(before_destroy,
+                                                 "apply:consumer") == 3U)
+                            << before_destroy;
+                        expect(count_lines(before_destroy, "dispose:first") ==
+                               0U)
+                            << before_destroy;
+                        expect(count_lines(before_destroy, "dispose:second") ==
+                               0U)
+                            << before_destroy;
+                        expect(count_occurrences(before_destroy,
+                                                 "dispose:consumer") == 1U)
+                            << before_destroy;
+                    }
+                    if (lease) {
+                        lease->release();
+                    }
+                    expect(host.services().in_flight("refrain:data.packs") ==
+                           0U);
+                }
+            }
+            // Host destruction disposes only the new generation's effects;
+            // the quarantined generation never runs its disposers.
+            const auto after_destroy{read_trace(trace)};
+            expect(count_lines(after_destroy, "apply") == 2U) << after_destroy;
+            expect(count_occurrences(after_destroy, "apply:consumer") == 3U)
+                << after_destroy;
+            expect(count_lines(after_destroy, "dispose:first") == 1U)
+                << after_destroy;
+            expect(count_lines(after_destroy, "dispose:second") == 1U)
+                << after_destroy;
+            expect(count_occurrences(after_destroy, "dispose:consumer") == 2U)
+                << after_destroy;
+            static_cast<void>(refrain::platform::unset_environment_variable(
+                "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE"));
+        };
+
+    "mod_lifecycle/native explicit effect release failure quarantines the staged activation"_test =
+        [] {
+            native_fixture fixture{};
+            expect(boot_native(fixture)) << "native fixture must install";
+            if (fixture.plan.load_order.empty()) {
+                return;
+            }
+            const auto trace{fixture.scratch.path() / "release_failure.trace"};
+            static_cast<void>(refrain::platform::set_environment_variable(
+                "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE", trace.string()));
+            {
+                mod::static_mod_registry registry{};
+                mod::host host{registry};
+                refrain::app::host_context context{host};
+                expect(register_host_core(host, context));
+                auto loaded{
+                    host.load(fixture.plan, std::span<const std::byte>{})};
+                expect(static_cast<bool>(loaded))
+                    << (loaded ? std::string{"load ok"}
+                               : loaded.error().message);
+                if (loaded) {
+                    static_cast<void>(
+                        refrain::platform::set_environment_variable(
+                            "REFRAIN_TEST_EXTERNAL_MOD_RELEASE_FIRST", "1"));
+                    static_cast<void>(
+                        refrain::platform::set_environment_variable(
+                            "REFRAIN_TEST_EXTERNAL_MOD_FAIL_DISPOSE", "1"));
+                    static_cast<void>(
+                        refrain::platform::set_environment_variable(
+                            "REFRAIN_TEST_EXTERNAL_MOD_IGNORE_RELEASE_FAILURE",
+                            "1"));
+                    auto resolver{make_package_resolver_for({})};
+                    auto staged{host.stage_composition(
+                        fixture.plan, resolver,
+                        mod::stage_options{
+                            .reload = {"refrain.test.life.native"}})};
+                    static_cast<void>(
+                        refrain::platform::unset_environment_variable(
+                            "REFRAIN_TEST_EXTERNAL_MOD_RELEASE_FIRST"));
+                    static_cast<void>(
+                        refrain::platform::unset_environment_variable(
+                            "REFRAIN_TEST_EXTERNAL_MOD_FAIL_DISPOSE"));
+                    static_cast<
+                        void>(refrain::platform::unset_environment_variable(
+                        "REFRAIN_TEST_EXTERNAL_MOD_IGNORE_RELEASE_FAILURE"));
+                    expect(!staged);
+                    if (!staged) {
+                        expect(staged.error().message.find("cleanup") !=
+                               std::string::npos)
+                            << staged.error().message;
+                        expect(staged.error().message.find("quarantin") !=
+                               std::string::npos)
+                            << staged.error().message;
+                    }
+                    expect(host.epoch() == 1U);
+                    expect(host.mods().size() == 1U);
+                    expect(host.native_scope_count() == 1U);
+                    expect(host.retired_native_generations(
+                               "refrain.test.life.native") == 1U);
+                    expect(host.services()
+                               .active_provider("refrain:data.packs")
+                               .has_value());
+                    const auto text{read_trace(trace)};
+                    expect(count_lines(text, "release:failed") == 1U) << text;
+                    expect(count_lines(text, "apply") == 2U) << text;
+                }
+            }
+            static_cast<void>(refrain::platform::unset_environment_variable(
+                "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE"));
+        };
+
+    "mod_lifecycle/native failed reloads consume retire generations until the cap"_test =
+        [] {
+            native_fixture fixture{};
+            expect(boot_native(fixture)) << "native fixture must install";
+            if (fixture.plan.load_order.empty()) {
+                return;
+            }
+            const auto trace{fixture.scratch.path() / "retire_cap.trace"};
+            static_cast<void>(refrain::platform::set_environment_variable(
+                "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE", trace.string()));
+            {
+                mod::static_mod_registry registry{};
+                mod::host host{registry};
+                host.set_native_retire_limit(2);
+                refrain::app::host_context context{host};
+                expect(register_host_core(host, context));
+                auto loaded{
+                    host.load(fixture.plan, std::span<const std::byte>{})};
+                expect(static_cast<bool>(loaded));
+                if (loaded) {
+                    static_cast<void>(
+                        refrain::platform::set_environment_variable(
+                            "REFRAIN_TEST_EXTERNAL_MOD_FAIL_APPLY", "1"));
+                    auto resolver{make_package_resolver_for({})};
+                    for (std::size_t attempt{1}; attempt <= 2; ++attempt) {
+                        auto staged{host.stage_composition(
+                            fixture.plan, resolver,
+                            mod::stage_options{
+                                .reload = {"refrain.test.life.native"}})};
+                        expect(!staged);
+                        expect(host.epoch() == 1U);
+                        expect(host.native_scope_count() == 1U);
+                        expect(host.retired_native_generations(
+                                   "refrain.test.life.native") == attempt);
+                        expect(host.services()
+                                   .active_provider("refrain:data.packs")
+                                   .has_value());
+                    }
+                    auto capped{host.stage_composition(
+                        fixture.plan, resolver,
+                        mod::stage_options{
+                            .reload = {"refrain.test.life.native"}})};
+                    expect(!capped);
+                    if (!capped) {
+                        expect(capped.error().code == error_code::unsupported);
+                        expect(capped.error().message.find(
+                                   "retired native generation") !=
+                               std::string::npos)
+                            << capped.error().message;
+                    }
+                    static_cast<void>(
+                        refrain::platform::unset_environment_variable(
+                            "REFRAIN_TEST_EXTERNAL_MOD_FAIL_APPLY"));
+                    expect(host.retired_native_generations(
+                               "refrain.test.life.native") == 2U);
+                    expect(host.native_scope_count() == 1U);
+                    const auto text{read_trace(trace)};
+                    expect(count_lines(text, "apply") == 3U) << text;
+                    auto removal{
+                        host.stage_uninstall("refrain.test.life.native")};
+                    expect(static_cast<bool>(removal));
+                    if (removal) {
+                        expect(static_cast<bool>(host.commit_epoch()));
+                        expect(host.mods().empty());
+                        expect(host.native_scope_count() == 0U);
+                    }
+                }
+            }
+            static_cast<void>(refrain::platform::unset_environment_variable(
+                "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE"));
+        };
+
+    "mod_lifecycle/native provider submod rebuilds with its dependents on reload"_test =
+        [] {
+            native_fixture fixture{};
+            expect(boot_native_with(fixture, native_provider_rebuild_manifest,
+                                    true))
+                << "native provider rebuild fixture must install";
+            if (fixture.plan.load_order.empty()) {
+                return;
+            }
+            const auto trace{fixture.scratch.path() / "provider_rebuild.trace"};
+            static_cast<void>(refrain::platform::set_environment_variable(
+                "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE", trace.string()));
+            {
+                mod::static_mod_registry registry{};
+                mod::host host{registry};
+                refrain::app::host_context context{host};
+                expect(register_host_core(host, context));
+                auto loaded{
+                    host.load(fixture.plan, std::span<const std::byte>{})};
+                expect(static_cast<bool>(loaded))
+                    << (loaded ? std::string{"load ok"}
+                               : loaded.error().message);
+                if (loaded) {
+                    const auto baseline{host.services().provider_count()};
+                    expect(host.native_scope_count() == 1U);
+                    expect(host.services()
+                               .active_provider("refrain:data.packs")
+                               .has_value());
+                    expect(host.services()
+                               .active_provider("refrain:leaf")
+                               .has_value());
+                    const auto initial{read_trace(trace)};
+                    expect(count_lines(initial, "apply:base") == 1U) << initial;
+                    expect(count_lines(initial, "apply") == 1U) << initial;
+                    expect(count_occurrences(initial, "apply:consumer") == 1U)
+                        << initial;
+
+                    auto resolver{make_package_resolver_for({})};
+                    auto staged{host.stage_composition(
+                        fixture.plan, resolver,
+                        mod::stage_options{
+                            .reload = {"refrain.test.life.native"}})};
+                    expect(static_cast<bool>(staged))
+                        << (staged ? std::string{"staged"}
+                                   : staged.error().message);
+                    if (staged) {
+                        auto committed{host.commit_epoch()};
+                        expect(static_cast<bool>(committed))
+                            << (committed ? std::string{"committed"}
+                                          : committed.error().message);
+                        if (committed) {
+                            expect(committed->quarantined.empty());
+                        }
+                        expect(host.epoch() == 2U);
+                        expect(host.native_scope_count() == 1U);
+                        expect(host.retired_native_generations(
+                                   "refrain.test.life.native") == 1U);
+                        expect(host.services().provider_count() == baseline);
+                        expect(host.services()
+                                   .active_provider("refrain:data.packs")
+                                   .has_value());
+                        expect(host.services()
+                                   .active_provider("refrain:leaf")
+                                   .has_value());
+                        const auto reloaded{read_trace(trace)};
+                        expect(count_lines(reloaded, "apply:base") == 2U)
+                            << reloaded;
+                        expect(count_lines(reloaded, "apply") == 3U)
+                            << reloaded;
+                        expect(count_occurrences(reloaded, "apply:consumer") ==
+                               3U)
+                            << reloaded;
+                        expect(count_lines(reloaded, "dispose:second") == 2U)
+                            << reloaded;
+                        expect(count_lines(reloaded, "dispose:first") == 2U)
+                            << reloaded;
+                        const auto last_dispose{
+                            reloaded.rfind("dispose:consumer")};
+                        const auto last_apply{reloaded.rfind("apply:consumer")};
+                        expect(last_dispose != std::string::npos) << reloaded;
+                        expect(last_apply != std::string::npos) << reloaded;
+                        expect(last_dispose < last_apply) << reloaded;
+                    }
+
+                    auto removal{
+                        host.stage_uninstall("refrain.test.life.native")};
+                    expect(static_cast<bool>(removal));
+                    if (removal) {
+                        auto committed{host.commit_epoch()};
+                        expect(static_cast<bool>(committed));
+                        if (committed) {
+                            expect(committed->quarantined.empty());
+                        }
+                        expect(host.mods().empty());
+                        expect(host.native_scope_count() == 0U);
+                        expect(host.services().provider_count() ==
+                               baseline - 2U)
+                            << host.services().provider_count() << " vs "
+                            << baseline;
+                        expect(!host.services()
+                                    .active_provider("refrain:data.packs")
+                                    .has_value());
+                        expect(!host.services()
+                                    .active_provider("refrain:leaf")
+                                    .has_value());
+                    }
+                }
+            }
+            static_cast<void>(refrain::platform::unset_environment_variable(
+                "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE"));
+        };
+
+    "mod_lifecycle/native submod dependency rebuilds on reload and manages its "
+    "overlay config namespace"_test = [] {
+        native_fixture fixture{};
+        expect(boot_native_with(fixture, native_submods_manifest))
+            << "native submod fixture must install";
+        if (fixture.plan.load_order.empty()) {
+            return;
+        }
+        const auto trace{fixture.scratch.path() / "submods.trace"};
+        static_cast<void>(refrain::platform::set_environment_variable(
+            "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE", trace.string()));
+        auto overlay{make_native_overlay()};
+        expect(static_cast<bool>(overlay));
+        if (!overlay) {
+            return;
+        }
+        config::store store{};
+        {
+            mod::static_mod_registry registry{};
+            mod::host host{registry};
+            host.set_config(store);
+            host.set_config_overlay(*overlay);
+            refrain::app::host_context context{host, {}, &store};
+            expect(register_host_core(host, context));
+            auto loaded{host.load(fixture.plan, std::span<const std::byte>{})};
+            expect(static_cast<bool>(loaded))
+                << (loaded ? std::string{"load ok"} : loaded.error().message);
+            if (loaded) {
+                const auto initial{read_trace(trace)};
+                expect(count_lines(initial, "apply") == 1U) << initial;
+                expect(count_occurrences(initial, "apply:consumer") == 1U)
+                    << initial;
+                expect(initial.find("apply:consumer config=") !=
+                       std::string::npos)
+                    << initial;
+                expect(initial.find("x = 7") != std::string::npos) << initial;
+                const auto config_view{
+                    store.module("mod/refrain.test.life.native/submod/"
+                                 "consumer")};
+                expect(static_cast<bool>(config_view));
+                if (config_view) {
+                    expect(config_view->get_int64("x", 0) == 7);
+                }
+                expect(host.services()
+                           .active_provider("refrain:data.packs")
+                           .has_value());
+                expect(host.native_scope_count() == 1U);
+                // The host already manages the native submod activations;
+                // the application composition scope must not mount them
+                // again.
+                refrain::app::composition_scope composed{host.services()};
+                composed.set_config_overlay(*overlay);
+                expect(composed.mount_external_mods(host.mods()).has_value());
+                expect(composed.activate().has_value());
+                expect(count_occurrences(read_trace(trace), "apply:consumer") ==
+                       1U);
+
+                auto resolver{make_package_resolver_for({})};
+                auto staged{host.stage_composition(
+                    fixture.plan, resolver,
+                    mod::stage_options{
+                        .reload = {"refrain.test.life.native"}})};
+                expect(static_cast<bool>(staged))
+                    << (staged ? std::string{"staged"}
+                               : staged.error().message);
+                if (staged) {
+                    auto committed{host.commit_epoch()};
+                    expect(static_cast<bool>(committed))
+                        << (committed ? std::string{"committed"}
+                                      : committed.error().message);
+                    if (committed) {
+                        expect(committed->reloaded ==
+                               std::vector<std::string>{
+                                   "refrain.test.life.native"});
+                        expect(committed->quarantined.empty());
+                    }
+                    expect(host.epoch() == 2U);
+                    expect(host.native_scope_count() == 1U);
+                    expect(host.retired_native_generations(
+                               "refrain.test.life.native") == 1U);
+                    const auto reloaded_trace{read_trace(trace)};
+                    expect(count_lines(reloaded_trace, "apply") == 2U)
+                        << reloaded_trace;
+                    expect(count_occurrences(reloaded_trace,
+                                             "apply:consumer") == 3U)
+                        << reloaded_trace;
+                    expect(count_occurrences(reloaded_trace,
+                                             "dispose:consumer") == 2U)
+                        << reloaded_trace;
+                    const auto last_dispose{
+                        reloaded_trace.rfind("dispose:consumer")};
+                    const auto last_apply{
+                        reloaded_trace.rfind("apply:consumer")};
+                    expect(last_dispose != std::string::npos) << reloaded_trace;
+                    expect(last_apply != std::string::npos) << reloaded_trace;
+                    expect(last_dispose < last_apply) << reloaded_trace;
+                    const auto reloaded_config_view{
+                        store.module("mod/refrain.test.life.native/submod/"
+                                     "consumer")};
+                    expect(static_cast<bool>(reloaded_config_view));
+                    if (reloaded_config_view) {
+                        expect(reloaded_config_view->get_int64("x", 0) == 7);
+                    }
+                }
+
+                auto removal{host.stage_uninstall("refrain.test.life.native")};
+                expect(static_cast<bool>(removal));
+                if (removal) {
+                    auto committed{host.commit_epoch()};
+                    expect(static_cast<bool>(committed));
+                    if (committed) {
+                        expect(committed->quarantined.empty());
+                    }
+                    expect(host.mods().empty());
+                    expect(host.native_scope_count() == 0U);
+                    expect(!host.services()
+                                .active_provider("refrain:data.packs")
+                                .has_value());
+                    const auto cleared_config_view{
+                        store.module("mod/refrain.test.life.native/submod/"
+                                     "consumer")};
+                    expect(static_cast<bool>(cleared_config_view));
+                    if (cleared_config_view) {
+                        expect(!cleared_config_view->contains("x"));
+                    }
+                }
+            }
+        }
+        static_cast<void>(refrain::platform::unset_environment_variable(
+            "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE"));
+    };
+
+    "mod_lifecycle/native overlay disable skips the submod activation"_test =
+        [] {
+            native_fixture fixture{};
+            expect(boot_native_with(fixture, native_submods_manifest))
+                << "native submod fixture must install";
+            if (fixture.plan.load_order.empty()) {
+                return;
+            }
+            const auto trace{fixture.scratch.path() / "disabled.trace"};
+            static_cast<void>(refrain::platform::set_environment_variable(
+                "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE", trace.string()));
+            auto overlay{make_native_overlay(true)};
+            expect(static_cast<bool>(overlay));
+            if (!overlay) {
+                return;
+            }
+            config::store store{};
+            {
+                mod::static_mod_registry registry{};
+                mod::host host{registry};
+                host.set_config(store);
+                host.set_config_overlay(*overlay);
+                refrain::app::host_context context{host, {}, &store};
+                expect(register_host_core(host, context));
+                auto loaded{
+                    host.load(fixture.plan, std::span<const std::byte>{})};
+                expect(static_cast<bool>(loaded))
+                    << (loaded ? std::string{"load ok"}
+                               : loaded.error().message);
+                if (loaded) {
+                    expect(host.native_scope_count() == 1U);
+                    const auto text{read_trace(trace)};
+                    expect(count_lines(text, "apply") == 1U) << text;
+                    expect(count_occurrences(text, "apply:consumer") == 0U)
+                        << text;
+                    const auto config_view{
+                        store.module("mod/refrain.test.life.native/submod/"
+                                     "consumer")};
+                    expect(!config_view);
+                }
+            }
+            static_cast<void>(refrain::platform::unset_environment_variable(
+                "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE"));
+        };
+
+    "mod_lifecycle/native descriptor mismatches and legacy callbacks are "
+    "rejected"_test = [] {
+        const auto check_rejection{[](std::string_view manifest,
+                                      error_code expected,
+                                      std::string_view detail) {
+            native_fixture fixture{};
+            expect(boot_native_with(fixture, manifest))
+                << "native fixture must install";
+            if (fixture.plan.load_order.empty()) {
+                return;
+            }
+            mod::static_mod_registry registry{};
+            mod::host host{registry};
+            refrain::app::host_context context{host};
+            expect(register_host_core(host, context));
+            auto loaded{host.load(fixture.plan, std::span<const std::byte>{})};
+            expect(!loaded);
+            if (!loaded) {
+                expect(loaded.error().code == expected)
+                    << loaded.error().message;
+                expect(loaded.error().message.find(detail) != std::string::npos)
+                    << loaded.error().message;
+            }
+            expect(!host.loaded());
+        }};
+
+        std::string legacy{native_manifest};
+        legacy += "symbol = \"refrain_mod_main_legacy\"\n";
+        check_rejection(legacy, error_code::version_mismatch,
+                        "legacy entry ABI 1 callback descriptor");
+
+        std::string missing{native_manifest};
+        missing += "symbol = \"refrain_mod_main_missing_apply\"\n";
+        check_rejection(missing, error_code::invalid_argument,
+                        "no default submod apply");
+
+        std::string duplicate{native_submods_manifest};
+        const std::string symbol{"refrain_mod_main_submods"};
+        const auto marker{duplicate.find(symbol)};
+        expect(marker != std::string::npos);
+        if (marker != std::string::npos) {
+            duplicate.replace(marker, symbol.size(),
+                              "refrain_mod_main_duplicate_submods");
+            check_rejection(duplicate, error_code::invalid_argument,
+                            "duplicate submod id");
+        }
+
+        std::string extra{"[mod]\n"
+                          "id = \"refrain.test.life.native\"\n"
+                          "version = \"1.0.0\"\n"
+                          "abi = \"1\"\n"
+                          "side = \"server\"\n"
+                          "\n[provides]\n"
+                          "services = [\"refrain:data.packs\"]\n"
+                          "\n[submods.alpha]\n"
+                          "config = \"refrain::core::block_pos\"\n"
+                          "\n[entry]\n"
+                          "loader = \"native\"\n"
+                          "native = \"lib/libexternal.so\"\n"};
+        check_rejection(extra, error_code::invalid_argument,
+                        "does not export declared submod");
+
+        std::string provides_mismatch{native_submods_manifest};
+        const std::string provides_old{"provides = [\"refrain:data.packs\"]"};
+        const auto provides{provides_mismatch.find(provides_old)};
+        expect(provides != std::string::npos);
+        if (provides != std::string::npos) {
+            provides_mismatch.replace(provides, provides_old.size(),
+                                      "provides = [\"refrain:extra\"]");
+            check_rejection(provides_mismatch, error_code::invalid_argument,
+                            "provides metadata");
+        }
+
+        std::string requires_mismatch{native_submods_manifest};
+        const std::string range_old{"version = \">=1.0.0\""};
+        const auto range{requires_mismatch.find(range_old)};
+        expect(range != std::string::npos);
+        if (range != std::string::npos) {
+            requires_mismatch.replace(range, range_old.size(),
+                                      "version = \">=2.0.0\"");
+            check_rejection(requires_mismatch, error_code::invalid_argument,
+                            "requires metadata");
+        }
+
+        std::string bad_count{native_manifest};
+        bad_count += "symbol = \"refrain_mod_main_bad_requirement_count\"\n";
+        check_rejection(bad_count, error_code::invalid_argument,
+                        "above the supported bound");
+
+        std::string null_provides{native_manifest};
+        null_provides += "symbol = \"refrain_mod_main_null_provides\"\n";
+        check_rejection(null_provides, error_code::invalid_argument,
+                        "null data with length 8");
+
+        std::string schema_mismatch{native_submods_manifest};
+        const std::string config_line{
+            "config = \"refrain::core::block_pos\"\n"};
+        const auto consumer_config{schema_mismatch.find(config_line)};
+        expect(consumer_config != std::string::npos);
+        if (consumer_config != std::string::npos) {
+            schema_mismatch.erase(consumer_config, config_line.size());
+            check_rejection(schema_mismatch, error_code::invalid_argument,
+                            "config schema");
+        }
+    };
 };
 
 } // namespace

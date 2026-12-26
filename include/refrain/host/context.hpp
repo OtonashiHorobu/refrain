@@ -68,6 +68,17 @@ class context {
                                                  std::string_view instance,
                                                  const core::provider_ref &ref)
         -> status = 0;
+    /// Register one reversible effect owned by the current native submod
+    /// activation. The host invokes `cleanup(context)` when the effect is
+    /// released or the activation stops, in last-in-first-out order. Only
+    /// legal while a submod `apply` is running.
+    [[nodiscard]] virtual auto register_effect(core::effect_cleanup cleanup,
+                                               void *context)
+        -> result<core::registration> = 0;
+    /// Release one effect registered by the current submod before its
+    /// activation stops. An unknown or released handle reports `stale`.
+    [[nodiscard]] virtual auto release_effect(core::registration handle)
+        -> status = 0;
 
     [[nodiscard]] virtual auto alloc(std::uint64_t size,
                                      std::uint64_t alignment)

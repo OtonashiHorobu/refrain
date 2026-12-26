@@ -1080,6 +1080,111 @@ suite<"kernel/service_registry"> service_registry_tests = [] {
             expect(registry.acquire(snapshot.slots[0]).has_value());
         };
 
+    "registry/replace_active_provider leaves the previous provider intact on "
+    "a duplicate failure"_test = [] {
+        refrain::kernel::service_registry registry;
+        const auto old_serial{registry.add_provider_serial(
+            make_provider("refrain:permissions", "wrapper@1", "1.0.0", 1))};
+        expect(old_serial.has_value());
+        if (!old_serial) {
+            return;
+        }
+        expect(registry
+                   .select_active("refrain:permissions", "wrapper@1", {},
+                                  "chain:0")
+                   .has_value());
+        expect(registry.commit_epoch().has_value());
+        // A second candidate with the same service/id/version blocks the
+        // replacement, but the running provider must remain selected.
+        expect(registry
+                   .add_staged_provider(make_provider("refrain:permissions",
+                                                      "wrapper@1", "1.0.0", 4))
+                   .has_value());
+        const auto old_handle{registry.query("refrain:permissions", "chain:0")};
+        expect(old_handle.has_value());
+        if (!old_handle) {
+            return;
+        }
+        const auto rejected{registry.replace_active_provider(
+            *old_serial,
+            make_provider("refrain:permissions", "wrapper@1", "1.0.0", 9),
+            "chain:0")};
+        expect(!rejected.has_value());
+        if (!rejected) {
+            expect(rejected.error().code ==
+                   refrain::error_code::already_exists);
+        }
+        expect(registry.validate(*old_handle).has_value());
+        const auto current{registry.query("refrain:permissions", "chain:0")};
+        expect(current.has_value());
+        if (current) {
+            expect(current->provider.capabilities == 1U);
+            expect(current->generation == 1U);
+        }
+        expect(registry.provider_count() == 2U);
+        expect(registry.active_count() == 1U);
+        expect(registry.epoch() == 1U);
+    };
+
+    "registry/withdraw and replace_active_provider keep the committed epoch"_test =
+        [] {
+            refrain::kernel::service_registry registry;
+            const auto old_serial{registry.add_provider_serial(
+                make_provider("refrain:permissions", "wrapper@1", "1.0.0", 1))};
+            expect(old_serial.has_value());
+            if (!old_serial) {
+                return;
+            }
+            expect(registry
+                       .select_active("refrain:permissions", "wrapper@1", {},
+                                      "chain:0")
+                       .has_value());
+            expect(registry.commit_epoch().has_value());
+            expect(registry.epoch() == 1U);
+            const auto old_handle{
+                registry.query("refrain:permissions", "chain:0")};
+            expect(old_handle.has_value());
+            if (!old_handle) {
+                return;
+            }
+            expect(old_handle->generation == 1U);
+
+            const auto replaced{registry.replace_active_provider(
+                *old_serial,
+                make_provider("refrain:permissions", "wrapper@1", "1.0.0", 9),
+                "chain:0")};
+            expect(replaced.has_value());
+            if (!replaced) {
+                return;
+            }
+            expect(registry.epoch() == 1U);
+            expect(registry.validate(*old_handle).error().code ==
+                   refrain::error_code::stale);
+            const auto current{
+                registry.query("refrain:permissions", "chain:0")};
+            expect(current.has_value());
+            if (current) {
+                expect(current->generation == 2U);
+                expect(current->provider.capabilities == 9U);
+                expect(current->epoch == 1U);
+            }
+            // The replacement does not leave a dirty first-publish marker for
+            // the next commit to account for.
+            expect(registry.commit_epoch().has_value());
+            expect(registry.epoch() == 1U);
+
+            expect(registry.withdraw_provider(*replaced).has_value());
+            expect(registry.epoch() == 1U);
+            expect(registry.provider_count() == 0U);
+            expect(registry.active_count() == 0U);
+            expect(
+                !registry.query("refrain:permissions", "chain:0").has_value());
+            expect(registry.validate(*old_handle).error().code ==
+                   refrain::error_code::stale);
+            expect(registry.commit_epoch().has_value());
+            expect(registry.epoch() == 1U);
+        };
+
     "registry/dump reports the committed epoch"_test = [] {
         refrain::kernel::service_registry registry;
         expect(registry

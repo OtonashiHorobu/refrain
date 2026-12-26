@@ -17,6 +17,9 @@
 #include <refrain/mod/static_mod.hpp>
 #include <refrain/platform/dynamic_library.hpp>
 
+#include <montage/activation.hpp>
+#include <montage/scope.hpp>
+
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -112,9 +115,11 @@ inline constexpr std::size_t max_chain_wrappers{1'000'000};
 //      capabilities, call the loader's `validate`, then its `load`. The host
 //      has no execution branch of its own: the builtin loader calls the static
 //      factory of every selected provider, and the native loader opens the
-//      shared library and calls `on_load` with the sealed `refrain:host.core`
-//      table. A mod that declares `[provides]` but is not selected by
-//      `composition.providers` keeps loading as a data/content mod with its
+//      shared library, validates the exported submod descriptors against the
+//      manifest, and activates each submod through `apply(scope, config)` over
+//      the sealed `refrain:host.core` table; every registration is a
+//      reversible effect. A mod that declares `[provides]` but is not selected
+//      by `composition.providers` keeps loading as a data/content mod with its
 //      code inactive (fail-closed composition: only planned providers may
 //      claim a service). A loader id with no active provider fails the load
 //      before any mod code runs, naming the id and the active loaders;
@@ -224,6 +229,10 @@ struct loaded_mod {
     /// Manifest `[submods]` activation descriptors. Empty means the mod is
     /// mounted as one default submod under its own id.
     std::vector<montage::submod_descriptor> submods{};
+    /// True when the host opened this native mod's library and manages its
+    /// submod activations and effects itself. The application composition
+    /// scope must not mount those submods a second time.
+    bool host_managed_activations{false};
 };
 
 /// One loader registered on the instanced `refrain:mod.loader` service. The
@@ -273,8 +282,8 @@ class host {
     auto operator=(host &&) noexcept -> host & = default;
     host(const host &) = delete;
     auto operator=(const host &) -> host & = delete;
-    /// Calls external mod `on_unload` callbacks in reverse load order, then
-    /// releases their shared libraries.
+    /// Stops every external native activation in reverse load order,
+    /// unwinds its effects, and releases the shared library mappings.
     ~host();
 
     /// Load `plan` through `resolve`, which supplies one package source per
@@ -333,12 +342,12 @@ class host {
     // `commit_epoch()` at a tick boundary: a tick that is already running keeps
     // calling the committed generation, and the switch is one atomic registry
     // epoch. Staging does the IO (reading packages, opening libraries) and is
-    // therefore never called from inside the tick; committing only swaps maps
-    // and calls unload hooks.
+    // therefore never called from inside the tick; committing only swaps maps,
+    // stops the retired activations and unwinds their effects.
     //
     // Restart-required mods (static linked code, or any provider of a core
     // sim/world/storage/protocol/runtime service) refuse the change with a
-    // message naming the reason. A mod whose `on_unload` fails, or whose
+    // message naming the reason. A mod whose effect disposal fails, or whose
     // in-flight calls do not drain within the bounded wait, is quarantined: it
     // is never called again and needs a process restart to be re-installed.
 
@@ -390,6 +399,13 @@ class host {
     [[nodiscard]] auto quarantined_mods() const noexcept
         -> std::span<const std::string> {
         return quarantined_mods_;
+    }
+
+    /// Number of native activation child scopes currently mounted on the host
+    /// root scope. Each live native mod generation owns one; stopping or
+    /// failing an instance detaches it so reloads do not accumulate scopes.
+    [[nodiscard]] auto native_scope_count() const noexcept -> std::size_t {
+        return host_scope_.children().size();
     }
 
     /// Retired native mappings kept alive (never dlclose'd): total and per mod.
@@ -476,7 +492,10 @@ class host {
     /// the chain base and a wrapper of one service fails closed.
     ///
     /// `api` is host-owned (copied into stable storage); the vtable and `self`
-    /// must outlive the host (static provider instances).
+    /// must outlive the host (static provider instances). During a native
+    /// submod `apply` the successful registration is recorded as an effect of
+    /// that activation and its provider slot is removed when the activation
+    /// stops or rolls back.
     ///
     /// The provider id is the currently loading mod id; `version` defaults to
     /// the mod version. Fails with `not_initialized` when called outside a
@@ -510,6 +529,22 @@ class host {
                            const provider_api &api,
                            std::string_view version = {},
                            kernel::capability_bits capabilities = 0) -> status;
+
+    /// Register one reversible cleanup effect owned by the native submod
+    /// activation whose `apply` is currently running. The host invokes
+    /// `cleanup(context)` when the effect is released or the activation stops,
+    /// in last-in-first-out order. Returns `not_initialized` outside a native
+    /// submod `apply`.
+    [[nodiscard]] auto register_effect(void (*cleanup)(void *), void *context)
+        -> result<std::uint64_t>;
+
+    /// Release one effect registered by a native submod before its activation
+    /// stops. Only legal while the owning submod's `apply` is running: a
+    /// handle owned by another mod or submod, or a release outside the active
+    /// apply context or off the owning thread, reports `permission_denied`
+    /// that leaves the handle live for retry. An unknown or already released
+    /// handle reports `stale`; a failed cleanup quarantines the activation.
+    [[nodiscard]] auto release_effect(std::uint64_t handle) -> status;
 
     /// Register the process-owned provider for a `composition = sealed`
     /// service. Only the composition root may call this, and only before
@@ -717,27 +752,141 @@ class host {
                   const package_source &package, const candidate &entry,
                   const planned_providers &planned) -> result<loaded_mod>;
 
+    /// One activation entry exported by a native submod descriptor.
+    struct native_submod_apply {
+        std::string id{};
+        refrain_mod_apply apply{nullptr};
+    };
+
     /// One external native mod instance. The shared library is never
-    /// `dlclose`d while the process runs: retiring an instance calls
-    /// `on_unload` and moves the mapping to the host's retired list.
+    /// `dlclose`d while the process runs: retiring an instance stops its
+    /// Montage activations, unwinds their effects last-in-first-out, and moves
+    /// the mapping to the host's retired list.
     struct external_mod_state {
         std::unique_ptr<platform::dynamic_library> library{};
-        refrain_mod_on_unload_ex on_unload_ex{nullptr};
-        refrain_mod_on_unload on_unload{nullptr};
-        void *user{nullptr};
+        const refrain_mod_desc *descriptor{nullptr};
+        const refrain_host_core_vtable *host_core{nullptr};
+        void *host_core_self{nullptr};
+        std::shared_ptr<montage::scope> scope{};
+        std::unique_ptr<montage::activation_manager> activations{};
+        std::vector<std::string> provides{};
+        std::set<std::string> planned_slots{};
+        std::map<std::string, std::set<std::string>> planned_instances{};
+        std::map<std::string, std::set<std::string>> chain_slots{};
+        std::set<std::string> default_slots{};
+        /// Last observed committed generation per required service key. The
+        /// hot epoch rebuild stops and re-applies an activation when its
+        /// provider generation changes.
+        std::map<std::string, std::uint64_t> requirement_generations{};
+        bool selected_provider{false};
+        bool sandboxed{false};
         std::uint64_t handle{0};
         std::string id{};
         std::string version{};
-        /// `on_unload` already ran (or the instance is quarantined): the state
-        /// is a tombstone the destructor must not unload a second time.
+        /// The activation was stopped and the mapping retired (or the
+        /// instance is quarantined): the state is a tombstone the destructor
+        /// must not dispose a second time.
         bool released{false};
         bool quarantined{false};
+    };
+
+    /// One registered native effect handle owned by the host.
+    struct native_effect_entry {
+        montage::scope *scope{nullptr};
+        std::uint64_t mod_handle{0};
+        std::string submod_id{};
+        montage::registration handle{};
+    };
+
+    /// Phase of a dependency rebuild at a committed composition boundary.
+    /// Stopping defers withdrawal of a still-active provider slot so the
+    /// replacement apply can swap it in place; applying publishes the new
+    /// provider directly in the current epoch.
+    enum class native_rebuild_phase : std::uint8_t {
+        none,
+        stopping,
+        applying,
     };
 
     /// State of one yielded in-flight generation; a staged load appends to
     /// `external_mods_` so a commit/abort can find the instance by handle.
     [[nodiscard]] auto find_external_mod(std::uint64_t handle)
         -> external_mod_state *;
+
+    /// Remove a provider candidate registered by a native activation effect.
+    /// A candidate still selected or staged is retired first so no slot
+    /// keeps pointing at the removed table.
+    [[nodiscard]] auto remove_provider_registration(std::string_view service,
+                                                    std::string_view instance,
+                                                    std::uint64_t serial)
+        -> status;
+
+    /// Record one provider registration as an effect of the native activation
+    /// currently applying. Succeeds without an effect outside a native
+    /// submod apply.
+    [[nodiscard]] auto record_provider_effect(std::string_view service,
+                                              std::string_view instance,
+                                              std::uint64_t serial) -> status;
+
+    /// Publish the effective overlay configuration of one native submod into
+    /// its config namespace and restore the previous publication or clear the
+    /// namespace when the activation stops.
+    [[nodiscard]] auto publish_native_submod_config(montage::scope &scope,
+                                                    std::string_view mod_id,
+                                                    std::string_view submod_id,
+                                                    std::string_view config)
+        -> status;
+
+    /// Remove one native config publication: restore the previous document of
+    /// the namespace, or clear the in-memory override when none remains.
+    [[nodiscard]] auto
+    withdraw_native_config_publication(std::string const &name,
+                                       std::uint64_t publication) -> status;
+
+    /// Stop one native instance's activations, unwind their effects, and
+    /// retire the mapping. A failed disposer quarantines the instance.
+    [[nodiscard]] auto stop_native_instance(external_mod_state &state,
+                                            unload_reason reason) -> status;
+
+    /// Move the mapping of a released native instance to the retired list.
+    void retire_native_library(external_mod_state &state) noexcept;
+
+    /// Detach one native instance's child scope from the host root so dropping
+    /// the last owner destroys it immediately instead of retaining it until
+    /// host destruction.
+    void detach_native_scope(external_mod_state &state) noexcept;
+    /// Quarantine a native instance whose in-flight generation did not drain:
+    /// mark it released, abandon its activation effects without invoking any
+    /// disposer, detach and release its child scope, and retire the mapping so
+    /// the generation is counted against the retire cap and never invoked
+    /// again.
+    void quarantine_native_instance(external_mod_state &state) noexcept;
+
+    /// Rebuild native activations whose required service generation changed
+    /// at the committed epoch. Newly quarantined mod ids are appended to
+    /// `quarantined`.
+    void rebuild_native_dependents(std::vector<std::string> &quarantined);
+
+    /// Refresh the committed generation snapshot of one native instance; when
+    /// `rebuild` is set, stop and re-apply affected activations first. Reports
+    /// whether the instance became quarantined during the rebuild.
+    auto sync_native_requirements(external_mod_state &state, bool rebuild)
+        -> bool;
+
+    /// Register the manifest-matching submod activations on the instance's
+    /// Montage scope and activate them through `apply(scope, config)`.
+    [[nodiscard]] auto activate_native_submods(
+        external_mod_state &state,
+        const std::vector<montage::submod_descriptor> &descriptors,
+        const std::vector<refrain_mod_apply> &applies) -> status;
+
+    /// Run one native submod `apply` with the permission context of its
+    /// instance and the scope view over the active effect frame.
+    [[nodiscard]] auto apply_native_submod(std::uint64_t handle,
+                                           refrain_mod_apply apply,
+                                           montage::scope &frame,
+                                           std::string_view submod_id,
+                                           std::string_view config) -> status;
 
     /// ABI `self` object of one host-internal loader provider. The bridge in
     /// `host.cpp` casts the opaque ABI pointer back to this type.
@@ -824,14 +973,14 @@ class host {
         -> status;
 
     /// Host-owned implementation behind the `native` loader's `unload` slot:
-    /// call `on_unload` (with the reason when the descriptor advertises it),
-    /// then retire the mapping. A failed callback quarantines the instance.
+    /// stop the instance's Montage activations and unwind their effects, then
+    /// retire the mapping. A failed disposer quarantines the instance.
     auto release_loader_instance(std::uint64_t instance, unload_reason reason)
         -> status;
 
     /// Host-owned implementation behind the `native` loader's `reload` slot:
-    /// open the replacement library from the current package context and call
-    /// its `on_load`, without touching the old instance.
+    /// open the replacement library and activate its submods for staging,
+    /// without touching the old instance.
     auto native_reload_instance(std::uint64_t instance, std::uint64_t &out_new)
         -> status;
 
@@ -847,7 +996,8 @@ class host {
 
     /// Implementations behind the native loader's ABI slots: platform-triple
     /// payload validation, `dlopen`, entry symbol and descriptor ABI checks,
-    /// then `on_load` with the sealed host core table.
+    /// then submod activation through `apply(scope, config)` and the sealed
+    /// host core table.
     auto native_validate(std::string_view native_path,
                          std::string_view wasm_path, std::uint32_t abi,
                          bool activate_code) -> status;
@@ -865,9 +1015,9 @@ class host {
     /// first.
     void remove_materialized_entries() noexcept;
 
-    /// Call external `on_unload` callbacks in reverse load order, then drop
-    /// the library handles. Safe to call more than once.
-    void unload_external_mods() noexcept;
+    /// Stop every external native activation in reverse load order, unwind
+    /// its effects, and drop the library handles. Safe to call more than once.
+    void shutdown_native_mods() noexcept;
 
     /// Fail-closed check that every provider the plan selected became active.
     /// `staged` verifies the staged view (a pending registry change plus the
@@ -928,6 +1078,9 @@ class host {
     std::string builtin_image_digest_hex_{};
     std::vector<std::byte> builtin_image_bytes_{};
     kernel::service_registry services_{};
+    /// Host-owned Montage root scope over the service registry. Every native
+    /// mod generation gets a child scope whose activations own their effects.
+    montage::scope host_scope_{services_, montage::affinity::current()};
     std::vector<std::unique_ptr<provider_api>> provider_apis_{};
     /// Service ids owned by the host bootstrap; mods cannot provide them.
     std::set<std::string> sealed_services_{};
@@ -975,6 +1128,8 @@ class host {
     bool current_loader_sandboxed_{false};
     /// True when the current loader actually executed the mod's code.
     bool current_load_has_code_{false};
+    /// True when the current load activated native submods through the host.
+    bool current_load_host_managed_{false};
     /// Detail message of the last failed loader call (see
     /// `set_loader_dispatch_error`).
     std::string loader_dispatch_error_{};
@@ -989,7 +1144,7 @@ class host {
     std::string materialized_dir_{};
     core::config::store *config_{nullptr};
     std::vector<std::string> tracked_submod_config_{};
-    /// External native mods in load order (libraries + unload hooks).
+    /// External native mods in load order (libraries and activation scopes).
     std::vector<external_mod_state> external_mods_{};
     /// Retired native mappings, kept mapped until process exit. Never
     /// `dlclose`d: a replaced generation may still be executing a call that
@@ -1045,6 +1200,22 @@ class host {
     std::chrono::milliseconds staged_drain_timeout_{default_drain_timeout};
     /// Registry slots the current mod factory activated.
     std::vector<provided_slot> current_mod_registered_slots_{};
+    /// Native activation currently running `apply`: registrations through the
+    /// host core ABI become effects of this scope and submod.
+    montage::scope *current_native_scope_{nullptr};
+    std::uint64_t current_native_handle_{0};
+    std::string current_native_submod_{};
+    native_rebuild_phase native_rebuild_phase_{native_rebuild_phase::none};
+    std::map<std::pair<std::string, std::string>, std::uint64_t>
+        deferred_provider_retirements_{};
+    /// Handles of generic native effects registered by the current activation
+    /// or still live on their activation scope.
+    std::map<std::uint64_t, native_effect_entry> effect_handles_{};
+    std::map<std::string,
+             std::vector<std::pair<std::uint64_t, core::config::document>>>
+        native_config_publications_{};
+    std::uint64_t next_effect_handle_{1};
+    std::uint64_t next_config_publication_{1};
     /// Mods quarantined by a failed unload or drain timeout; a quarantined id
     /// can never be installed or reloaded again in this process.
     std::vector<std::string> quarantined_mods_{};

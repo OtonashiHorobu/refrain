@@ -127,4 +127,21 @@ class config_overlay {
 [[nodiscard]] auto validate_config_schema_reference(std::string_view reference)
     -> status;
 
+/// Host config namespace of one external mod submod:
+/// `mod/<mod_id>/submod/<local>`, keeping the file-backed `mod/<mod_id>`
+/// namespace untouched.
+[[nodiscard]] auto external_submod_config_namespace(std::string_view mod_id,
+                                                    std::string_view submod_id)
+    -> result<std::string>;
+
+/// Publish the effective overlay configuration of one external manifest
+/// submod into its config namespace. A disabled submod or an absent/empty
+/// configuration publishes nothing and returns an empty namespace. Fails
+/// closed with `unsupported` when a non-empty configuration has no config
+/// store.
+[[nodiscard]] auto publish_external_submod_config(
+    core::config::store *store, std::string_view mod_id,
+    const montage::submod_descriptor &submod, const config_overlay &overlay)
+    -> result<std::string>;
+
 } // namespace refrain::mod

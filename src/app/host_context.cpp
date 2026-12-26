@@ -321,6 +321,26 @@ auto host_context::register_provider(
     return owner_.register_provider(service, instance, api);
 }
 
+auto host_context::register_effect(refrain::host::core::effect_cleanup cleanup,
+                                   void *userdata)
+    -> refrain::result<refrain::host::core::registration> {
+    if (cleanup == nullptr) {
+        return std::unexpected{
+            refrain::make_error(refrain::error_code::invalid_argument,
+                                "register_effect requires a cleanup callback")};
+    }
+    auto registered{owner_.register_effect(cleanup, userdata)};
+    if (!registered) {
+        return std::unexpected{std::move(registered.error())};
+    }
+    return refrain::host::core::registration{*registered};
+}
+
+auto host_context::release_effect(refrain::host::core::registration handle)
+    -> refrain::status {
+    return owner_.release_effect(handle.raw());
+}
+
 auto host_context::alloc(std::uint64_t size, std::uint64_t alignment)
     -> refrain::result<std::span<std::uint8_t>> {
     if (size == 0) {

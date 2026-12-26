@@ -30,9 +30,10 @@ namespace refrain::mod {
 //              callers hold generation-stamped handles.
 //  - quiescing: new calls into the mod's provider slots are refused; the
 //              lifecycle waits a bounded time for in-flight calls to drain.
-//  - retired:  on_unload ran (or the mod was quarantined); the generation is
-//              stale and the code is never called again. A native library may
-//              still be mapped in the process (retire, never dlclose).
+//  - retired:  the mod's activations stopped and their effects unwound (or the
+//              mod was quarantined); the generation is stale and the code is
+//              never called again. A native library may still be mapped in the
+//              process (retire, never dlclose).
 //  - removed:  the receipt and the composition record are gone; content GC may
 //              collect the package blobs.
 
@@ -59,7 +60,7 @@ enum class unload_reason : std::uint8_t {
 [[nodiscard]] auto to_string(unload_reason reason) noexcept -> std::string_view;
 
 /// Default bounded wait for in-flight calls before a generation is retired.
-/// A mod whose on_unload cannot be reached in this window is quarantined
+/// A mod whose activation disposal cannot start in this window is quarantined
 /// instead of being called after its generation expired.
 inline constexpr std::chrono::milliseconds default_drain_timeout{5000};
 
@@ -124,8 +125,8 @@ struct composition_commit {
     std::vector<std::string> added{};
     std::vector<std::string> reloaded{};
     std::vector<std::string> removed{};
-    /// Mods whose on_unload failed or whose calls did not drain; they are never
-    /// called again and need a restart to be re-installed.
+    /// Mods whose effect disposal failed or whose calls did not drain; they
+    /// are never called again and need a restart to be re-installed.
     std::vector<std::string> quarantined{};
     std::size_t retired_native_generations{0};
 };

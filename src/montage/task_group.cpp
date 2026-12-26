@@ -1225,6 +1225,8 @@ task_group::~task_group() {
     }
 }
 
+void task_group::abandon() noexcept { state_.reset(); }
+
 void task_group::configure(task_group_config config) noexcept {
     if (!state_) {
         return;

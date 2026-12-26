@@ -76,8 +76,9 @@ Every external manifest declares `[entry].loader`, the loader that executes the
 package, and carries that loader's payload. External native mods use
 `loader = "native"` with `[entry].native` and implement the C entry ABI in
 `include/refrain/mod/entry.h`; the native loader reads the member from the
-installed package, calls `refrain_mod_main`, validates the descriptor ABI, and
-invokes `on_load` with the sealed host core table. External WASM mods use
+installed package, calls `refrain_mod_main`, validates the versioned submod
+descriptor table, and activates each submod through `apply(scope, config)` over
+the sealed host scope and effect API. External WASM mods use
 `loader = "wasm"` with `[entry].wasm` and are executed by the sandboxed wasm
 loader when the build links the WebAssembly runtime; [WASM mods](#wasm-mods)
 describes the guest ABI, the budgets and the build switch. [Mod
@@ -175,7 +176,7 @@ declarations are required and both are validated before any guest code runs:
    ```cpp
    // statically linked mod factory; the table is the provider's own generated
    // `refrain_services_mod_loader_vtable` and its state pointer
-   auto on_load(refrain::mod::host &host) -> refrain::status {
+   auto make_loader(refrain::mod::host &host) -> refrain::status {
        const refrain::mod::provider_api api{
            .vtable = &loader_vtable,
            .self = &loader_state,
@@ -186,9 +187,10 @@ declarations are required and both are validated before any guest code runs:
    }
    ```
 
-   An installed native package has no C++ host symbol: its entry point
-   (`include/refrain/mod/entry.h`) receives the sealed `refrain:host.core`
-   table and registers through the stable C surface of that contract.
+   An installed native package has no C++ host symbol: its submod `apply`
+   (`include/refrain/mod/entry.h`) receives the versioned host scope with the
+   sealed `refrain:host.core` table and registers through the stable C surface
+   of that contract.
 
    ```c
    refrain_host_core_provider_ref api = {
@@ -201,7 +203,8 @@ declarations are required and both are validated before any guest code runs:
                                 sizeof("refrain:mod.loader") - 1};
    const refrain_str instance = {(const uint8_t *)"com.example.loader",
                                  sizeof("com.example.loader") - 1};
-   host_core->register_provider(host_core_self, service, instance, &api);
+   scope->host_core->register_provider(scope->host_core_self, service, instance,
+                                       &api);
    ```
 
 The host loads loader providers in a bootstrap phase before the rest of the
@@ -263,7 +266,7 @@ content store itself.
 | Loader | Execution | Unload semantics | Status |
 |---|---|---|---|
 | `builtin` | host-owned: pairs the built-in image manifests with the statically linked code and calls the factory of every selected provider | `restart_required` | shipped |
-| `native` | host-owned: materialises the installed `[entry].native` member out of the content store, checks the entry ABI, opens the shared library and calls the entry point | `retire` | shipped |
+| `native` | host-owned: materialises the installed `[entry].native` member out of the content store, validates the entry ABI and submod descriptor table, opens the shared library and activates each submod through `apply(scope, config)` | `retire` | shipped |
 | `wasm` | host bootstrap: materialises the installed `[entry].wasm` member from the receipt-checked content store, validates the guest ABI and its imports, instantiates the module in a fresh store with size/memory/instruction budgets, calls its `on_load` hook and dispatches bounded callbacks through the sealed `refrain:script.host` service | `clean` | shipped when built (`REFRAIN_WITH_WASM`) |
 | `lua` | fail-closed placeholder: no Lua runtime ships, so every package naming `lua` is refused with the missing runtime named | `clean` | fail-closed |
 | `com.example.loader` | package-provided: the declared provider mod registers a `refrain:mod.loader` instance and runs its guests itself | declared by the provider | via `[loaders]` |
@@ -753,7 +756,7 @@ A consumer declares the range it uses:
 
 `[contract_requires]` maps a custom service id to the range the consumer
 accepts. The hard dependency in `[requires]` is what orders the load: a
-consumer that calls the provider from its own `on_load` must require the
+consumer that calls the provider from its own submod `apply` must require the
 provider mod, so the provider is loaded first. The host checks the requirement
 after the whole composition is assembled and fails closed when no declaring mod
 is present.
@@ -948,10 +951,10 @@ engine symbol):
 #include <refrain/contracts/host/core.hpp>
 #include <refrain/permissions/client.hpp>
 
-// `context` is the `refrain_mod_context` passed to on_load; `host_core` stays
-// valid for the process lifetime.
-const refrain::host::core::provider host{*context->host_core,
-                                         context->host_core_self};
+// `scope` is passed to the submod's `apply`; the sealed host table stays
+// valid for the process lifetime and the lookup belongs to this activation.
+const refrain::host::core::provider host{*scope->host_core,
+                                         scope->host_core_self};
 const auto service = host.query_service("refrain:permissions", "");
 if (service) {
     const auto client = refrain::permissions::client::bind(service->vtable,
@@ -983,21 +986,49 @@ without touching the published policy.
 
 A native mod exports `refrain_mod_main` (or the symbol named by
 `[entry].symbol`) with `REFRAIN_MOD_MAIN` and returns a process-lifetime
-`refrain_mod_desc`:
+`refrain_mod_desc` in entry ABI 2. The descriptor exports a table of submod
+descriptors; each activation unit declares its id, required and provided
+services, optional configuration schema and `apply(scope, config)`. A
+descriptor that exports no submod table has one default submod whose id equals
+the mod id and whose activation entry is the descriptor's `apply`:
 
 ```c
 #include <refrain/mod/entry.h>
 
-static refrain_status on_load(const refrain_mod_context *ctx, void **user) {
-    /* query/register services through ctx->host_core */
-    return REFRAIN_STATUS_OK;
+static void release_cache(void *context) { (void)context; }
+
+static refrain_status apply(const refrain_mod_scope *scope, refrain_str config)
+{
+    (void)config;
+    if (scope == nullptr || scope->host_core == nullptr ||
+        scope->abi_major != REFRAIN_MOD_SCOPE_ABI_MAJOR) {
+        return 1;
+    }
+    refrain_host_core_provider_ref ref = {
+        .struct_size = REFRAIN_HOST_CORE_PROVIDER_REF_SIZE,
+        .vtable = &example_vtable,
+        .self = &example_state,
+        .abi_major = 1,
+    };
+    const refrain_str service = {(const uint8_t *)"refrain:data.packs",
+                                 sizeof("refrain:data.packs") - 1};
+    const refrain_str instance = {NULL, 0};
+    refrain_status status = scope->host_core->register_provider(
+        scope->host_core_self, service, instance, &ref);
+    if (status != REFRAIN_STATUS_OK) {
+        return status;
+    }
+    refrain_host_core_handle_registration effect = 0;
+    return scope->host_core->register_effect(
+        scope->host_core_self, &release_cache, &example_state, &effect);
 }
 
 static const refrain_mod_desc desc = {
     .struct_size = sizeof(refrain_mod_desc),
     .abi_major = REFRAIN_MOD_ABI_MAJOR,
-    .on_load = &on_load,
-    .on_unload = NULL,
+    .submods = NULL,
+    .submod_count = 0,
+    .apply = &apply,
 };
 
 REFRAIN_MOD_MAIN(refrain_mod_main) {
@@ -1006,29 +1037,80 @@ REFRAIN_MOD_MAIN(refrain_mod_main) {
 }
 ```
 
-The manifest declares the native loader and the packaged member:
+`refrain_mod_scope` is the versioned view of one activation: it carries the
+mod and submod ids, `abi_major`, the capability bits (`EFFECTS`), and the
+sealed `refrain:host.core` table with its context. Every registration made
+through `host.core` while `apply` runs — including `register_provider` and
+`register_effect` — becomes a reversible effect of the active submod. Returning
+a non-zero status rolls those effects back last-in-first-out and fails the
+load or staged change without publishing a new generation. `register_effect`
+returns an opaque handle for closure-style cleanup; `release_effect` runs that
+cleanup early, and an unknown or already released handle reports `stale`.
+
+The manifest declares the native loader, the packaged member, and the same
+submod metadata the descriptor exports:
 
 ```toml
 [entry]
 loader = "native"
 native = "lib/x86_64-linux/libexample.so"
 symbol = "refrain_mod_main"   # optional
+
+[submods.example]
+provides = ["refrain:data.packs"]
+
+[submods.consumer]
+config = "refrain::core::block_pos"
+
+[submods.consumer.requires."refrain:data.packs"]
+version = ">=1.0.0"
+mode = "exclusive"
+optional = false
 ```
+
+A mod that declares no `[submods]` table has one default submod with its own
+id. The descriptor's submod ids, requirements, provided services and config
+schema must match the manifest metadata exactly; missing, duplicate or
+mismatched submod declarations fail with an `invalid_argument` diagnostic
+naming the symbol and submod. Entry ABI 1 callback descriptors are rejected
+with `version_mismatch`: the entry header has no load or unload callback fields
+and no per-mod user pointer.
 
 The native loader reads the member from the installed package (verifying it
 against the install receipt), copies it into a private host directory the
-dynamic loader can open, and validates the manifest entry ABI, the descriptor
-`struct_size`, `abi_major` and `on_load` before calling `on_load`; failures
-abort startup with the mod id. The shared library stays loaded for the process
-lifetime and `on_unload` runs at shutdown, which is the loader's `retire`
-semantics.
+dynamic loader can open, and validates the descriptor `struct_size`,
+`abi_major` and submod table before activation. Each enabled submod is mounted
+as a Montage activation on a child scope; its `apply` receives the effective
+overlay configuration text, and the submod's overlay configuration namespace
+`mod/<mod_id>/submod/<local>` is published as an effect and cleared when the
+activation stops. A disabled submod is not activated. Reloading a mod stages
+the replacement activation beside the running one, publishes the new provider
+generation at the commit and then stops the old activation, unwinding its
+effects last-in-first-out; submods whose required provider generation changed
+are stopped and re-applied in dependency order. The shared library stays mapped
+for the process lifetime and retired mappings are counted per mod, which is the
+loader's `retire` semantics.
+
+A first-time staged install of a multi-submod native mod whose submod requires a
+service provided by a sibling submod that is not already active in the
+committed composition is refused; install it at startup or reload after the
+provider is active. Staged reloads of an already active service bind the
+committed provider during staging and rebuild the dependent submods after the
+commit.
 
 ## Host runtime
 
 The server exposes a stable runtime API to mods through sealed services.
 `refrain:host.core` is registered by the host bootstrap before any mod factory
-runs; it covers logging, time, host memory, read-only config namespaces and service
-lookup/registration. A mod that keeps a provider lookup across ticks uses
+runs; it covers logging, time, host memory, read-only config namespaces, service
+lookup/registration and reversible effect registration/release. During a native
+submod `apply`, provider registrations and `register_effect` cleanup callbacks
+belong to that activation and unwind in last-in-first-out order when it stops;
+a disposer failure is recorded and quarantines the activation instead of
+skipping the remaining disposers. Releasing an effect handle is legal only
+from the owning submod's `apply`; a release from another mod or submod, outside
+the active apply context, or off the owning thread reports `permission_denied`
+and leaves the handle live for retry. A mod that keeps a provider lookup across ticks uses
 `query_service_handle`, which returns the provider table together with the
 committed `(service, instance)` generation, and re-checks it with
 `validate_handle` at each tick boundary. A replaced or retired generation
@@ -1047,10 +1129,12 @@ sibling `<name>.toml` files as their namespaces and `mods/<id>.toml` as
 `mod/<id>`; without the option no namespace is mounted and config reads return
 `unsupported`. The effective overlay configuration of an external mod's
 manifest submod is exposed as the in-memory namespace
-`mod/<mod_id>/submod/<local>` before the host loads the mod, while
-`mod/<mod_id>` keeps its file-backed namespace; a mod reads both with the same
-`config_get_*` calls. When the submod activation stops, the in-memory override
-layer is cleared and the namespace stays mounted. Built-in server submods
+`mod/<mod_id>/submod/<local>`, while `mod/<mod_id>` keeps its file-backed
+namespace; a mod reads both with the same `config_get_*` calls. A loader that
+reads its namespace during load sees the publication before the host loads the
+package; a native submod's publication and clear are effects of its activation,
+so the document is present while the activation is active and cleared when it
+stops. Built-in server submods
 declare their configuration schemas under `schema/server/submods.rsc` and apply
 the effective overlay table to the registrations they own. A sealed service is
 not a gamepack provider: a mod cannot declare it in `[provides]` or replace it
@@ -1164,8 +1248,9 @@ staged -> active -> quiescing -> retired -> removed
   callers hold generation-stamped handles.
 - `quiescing`: the generation stops accepting new calls. The lifecycle waits a
   bounded time (five seconds) for calls that are already inside it.
-- `retired`: the loader's unload hook ran (or the mod was quarantined) and the
-  generation's handles fail as `stale`. Native code may still be mapped.
+- `retired`: the mod's activations stopped and their effects unwound (or the
+  mod was quarantined) and the generation's handles fail as `stale`. Native
+  code may still be mapped.
 - `removed`: the composition record and the install receipt are gone; content
   garbage collection may reclaim the package blobs.
 
@@ -1173,8 +1258,9 @@ Staging does the slow work outside the tick: reading the package, verifying a
 receipt, opening a shared library, building the replacement provider table.
 The publish is one call at the next tick boundary (the server runtime commits
 before the tick body). It swaps every staged provider slot at once, advances
-the composition epoch, retires the old generations and runs their unload hooks.
-No package or store I/O happens inside the tick.
+the composition epoch, stops the retained activations (unwinding their effects
+last-in-first-out) and retires the old generations. No package or store I/O
+happens inside the tick.
 
 ### Restart-required mods
 
@@ -1253,11 +1339,13 @@ generations stay mapped and are counted per mod; after eight generations a
 further reload is refused and the operator must restart the server. The limit
 is configurable by the embedding (`host::set_native_retire_limit`).
 
-A mod whose `on_unload` reports a failure, or whose in-flight calls do not drain
-within the bounded wait, is **quarantined**: the host skips its unload hook,
-never calls it again, and refuses to install or reload that id until the process
-restarts. A drain timeout quarantines instead of silently continuing to call an
-implementation whose lifetime can no longer be proven.
+A mod whose effect disposal reports a failure, or whose in-flight calls do not
+drain within the bounded wait, is **quarantined**: the host records the
+disposal failure, still unwinds the remaining effects in reverse order after a
+failed disposer, never calls the mod again, and refuses to install or reload
+that id until the process restarts. A drain timeout quarantines instead of
+silently continuing to call an implementation whose lifetime can no longer be
+proven.
 
 Script loaders declare `clean` unload: destroying the guest runtime releases
 its state completely, so they never accumulate retired mappings. The `wasm`

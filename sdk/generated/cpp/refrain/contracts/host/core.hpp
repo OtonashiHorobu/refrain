@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b13ee3fa60548ede
+// Schema hash: 6f1a9b12ce0f549f
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_HOST_CORE_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_HOST_CORE_HPP
@@ -43,6 +43,18 @@ enum class host_error : std::uint32_t { // enum 'host_error'
     /// re-query instead of calling the table it holds.
     stale = 13,
 };
+
+namespace detail {
+struct registration_tag;
+} // namespace detail
+
+/// Opaque handle of one registered effect; 0 is invalid.
+using registration = ::refrain::contracts::handle<detail::registration_tag>;
+
+/// Cleanup callback of one reversible host effect. It runs on the activation
+/// owner thread; an exception that escapes is contained and reported as a
+/// failed disposer.
+using effect_cleanup = void (*)(void * context);
 
 using host_version = ::refrain_host_core_host_version;
 /// Zero-initialized `host_version` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
@@ -104,7 +116,7 @@ static_assert(offsetof(provider_handle, epoch) == 48);
 
 inline constexpr std::string_view service_id = "refrain:host.core";
 inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 2;
+inline constexpr std::uint32_t abi_minor = 3;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::both;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::any;
@@ -203,6 +215,9 @@ class provider final {
     /// Register the calling mod's provider during load. The host checks the
     /// manifest `[provides]`, the gamepack plan and the vtable ABI header.
     /// Sealed services are rejected here; they are registered by the host.
+    /// During a native submod `apply` the registration is recorded as an
+    /// effect of that activation and its provider slot is removed when the
+    /// activation stops or rolls back.
     [[nodiscard]] auto register_provider(std::string_view service, std::string_view instance, const ::refrain::host::core::provider_ref &ref) const -> std::expected<void, ::refrain::host::core::host_error> {
         const auto abi_ref = ::refrain::contracts::with_struct_size(ref);
         if (const auto code = table_->register_provider(self_, ::refrain::contracts::to_borrowed(service), ::refrain::contracts::to_borrowed(instance), &abi_ref); code != REFRAIN_STATUS_OK) {
@@ -264,6 +279,33 @@ class provider final {
     /// passes the same `service` and `instance` it queried with.
     [[nodiscard]] auto validate_handle(std::string_view service, std::string_view instance, std::uint64_t generation) const -> std::expected<void, ::refrain::host::core::host_error> {
         if (const auto code = table_->validate_handle(self_, ::refrain::contracts::to_borrowed(service), ::refrain::contracts::to_borrowed(instance), generation); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::host::core::host_error>(code));
+        }
+        return {};
+    }
+
+    /// Register one reversible host effect owned by the current submod
+    /// activation. Only legal while a native submod `apply` is running. The
+    /// host invokes `cleanup(context)` when the effect is released early or
+    /// when the activation stops, in last-in-first-out order; a failed
+    /// cleanup is recorded and quarantines the activation.
+    [[nodiscard]] auto register_effect(::refrain::host::core::effect_cleanup cleanup, void * context) const -> std::expected<::refrain::host::core::registration, ::refrain::host::core::host_error> {
+        ::refrain_host_core_handle_registration value{};
+        if (const auto code = table_->register_effect(self_, static_cast<refrain_host_core_effect_cleanup>(cleanup), context, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::host::core::host_error>(code));
+        }
+        return ::refrain::host::core::registration{value};
+    }
+
+    /// Release one effect registered by the current submod before its
+    /// activation stops. Only legal while the owning submod's `apply` is
+    /// running: a handle owned by another mod or submod, a release outside the
+    /// active apply context, or a release off the owning thread reports
+    /// `permission_denied` and stays live for retry; an unknown or already
+    /// released handle reports `stale`. A failed cleanup is recorded and
+    /// quarantines the activation.
+    [[nodiscard]] auto release_effect(::refrain::host::core::registration handle) const -> std::expected<void, ::refrain::host::core::host_error> {
+        if (const auto code = table_->release_effect(self_, handle.raw()); code != REFRAIN_STATUS_OK) {
             return std::unexpected(static_cast<::refrain::host::core::host_error>(code));
         }
         return {};

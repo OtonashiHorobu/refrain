@@ -81,7 +81,15 @@ struct provider_handle {
     u64 epoch;
 }
 
-service core : 1.2.0 {
+/// Cleanup callback of one reversible host effect. It runs on the activation
+/// owner thread; an exception that escapes is contained and reported as a
+/// failed disposer.
+callback effect_cleanup = fn(opaque_ptr context) -> void;
+
+/// Opaque handle of one registered effect; 0 is invalid.
+handle<registration>;
+
+service core : 1.3.0 {
     side = both;
     thread = any;
     composition = sealed;
@@ -135,6 +143,9 @@ service core : 1.2.0 {
     /// Register the calling mod's provider during load. The host checks the
     /// manifest `[provides]`, the gamepack plan and the vtable ABI header.
     /// Sealed services are rejected here; they are registered by the host.
+    /// During a native submod `apply` the registration is recorded as an
+    /// effect of that activation and its provider slot is removed when the
+    /// activation stops or rolls back.
     #[thread(main)] #[can_fail]
     fn register_provider(string service, string instance, provider_ref ref)
         -> result<void, host_error>;
@@ -177,4 +188,23 @@ service core : 1.2.0 {
     #[thread(any)] #[can_fail]
     fn validate_handle(string service, string instance, u64 generation)
         -> result<void, host_error>;
+
+    /// Register one reversible host effect owned by the current submod
+    /// activation. Only legal while a native submod `apply` is running. The
+    /// host invokes `cleanup(context)` when the effect is released early or
+    /// when the activation stops, in last-in-first-out order; a failed
+    /// cleanup is recorded and quarantines the activation.
+    #[thread(main)] #[can_fail]
+    fn register_effect(effect_cleanup cleanup, opaque_ptr context)
+        -> result<registration, host_error>;
+
+    /// Release one effect registered by the current submod before its
+    /// activation stops. Only legal while the owning submod's `apply` is
+    /// running: a handle owned by another mod or submod, a release outside the
+    /// active apply context, or a release off the owning thread reports
+    /// `permission_denied` and stays live for retry; an unknown or already
+    /// released handle reports `stale`. A failed cleanup is recorded and
+    /// quarantines the activation.
+    #[thread(main)] #[can_fail]
+    fn release_effect(registration handle) -> result<void, host_error>;
 }

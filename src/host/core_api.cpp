@@ -348,6 +348,61 @@ auto host_register_provider(void *self, refrain_str service,
     return REFRAIN_STATUS_OK;
 }
 
+auto host_register_effect(void *self, refrain_host_core_effect_cleanup cleanup,
+                          void *context,
+                          refrain_host_core_handle_registration *out)
+    -> refrain_status {
+    if (self == nullptr || out == nullptr) {
+        clear_error();
+        set_error("register_effect: null argument");
+        return static_cast<refrain_status>(core::host_error::invalid_argument);
+    }
+    if (cleanup == nullptr) {
+        clear_error();
+        set_error("register_effect: cleanup callback is null");
+        return static_cast<refrain_status>(core::host_error::invalid_argument);
+    }
+    clear_error();
+    try {
+        auto registered{context_of(self)->register_effect(
+            static_cast<core::effect_cleanup>(cleanup), context)};
+        if (!registered) {
+            set_error(registered.error());
+            return static_cast<refrain_status>(
+                to_host_error(registered.error().code));
+        }
+        *out = registered->raw();
+    } catch (...) {
+        set_error("register_effect: host threw");
+        return static_cast<refrain_status>(core::host_error::internal);
+    }
+    return REFRAIN_STATUS_OK;
+}
+
+auto host_release_effect(void *self,
+                         refrain_host_core_handle_registration handle)
+    -> refrain_status {
+    if (self == nullptr) {
+        clear_error();
+        set_error("release_effect: null argument");
+        return static_cast<refrain_status>(core::host_error::invalid_argument);
+    }
+    clear_error();
+    try {
+        auto released{
+            context_of(self)->release_effect(core::registration{handle})};
+        if (!released) {
+            set_error(released.error());
+            return static_cast<refrain_status>(
+                to_host_error(released.error().code));
+        }
+    } catch (...) {
+        set_error("release_effect: host threw");
+        return static_cast<refrain_status>(core::host_error::internal);
+    }
+    return REFRAIN_STATUS_OK;
+}
+
 auto host_alloc(void *self, std::uint64_t size, std::uint64_t alignment,
                 refrain_mut_bytes *out) -> refrain_status {
     if (self == nullptr || out == nullptr) {
@@ -418,6 +473,8 @@ auto core_vtable() noexcept -> const refrain_host_core_vtable & {
         .last_error_message = &host_last_error_message,
         .query_service_handle = &host_query_service_handle,
         .validate_handle = &host_validate_handle,
+        .register_effect = &host_register_effect,
+        .release_effect = &host_release_effect,
     };
     return table;
 }

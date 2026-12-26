@@ -400,6 +400,12 @@ class scope {
     [[nodiscard]] auto find_child(std::string_view name) const
         -> std::shared_ptr<scope>;
 
+    /// Detach one exact child without unwinding it and clear its parent link.
+    /// Returns the exclusively owned handle; the caller is responsible for its
+    /// lifetime and must not keep using it through the parent afterwards.
+    [[nodiscard]] auto detach_child(const scope *target)
+        -> refrain::result<std::shared_ptr<scope>>;
+
     /// Derive a child scope that never falls back to the parent for `service`.
     /// The child can bind its own slot for that key; while unbound, resolution
     /// fails with `not_found` (no parent lookup).
@@ -587,6 +593,10 @@ class scope {
     /// `kind:owner:key[:payload]` lines, ordered by declaration index.
     [[nodiscard]] auto effect_snapshot(bool include_payload = false) const
         -> std::vector<std::string>;
+    /// Mark every registered effect inactive without invoking any disposer.
+    /// Later unwinding and scope destruction skip these entries; used for a
+    /// quarantined native activation whose code may still be executing.
+    void abandon_effects() noexcept;
 
     /// Attach a job pool used by `parallel` dispatches. Null uses the shared
     /// fallback pool in the core event runtime.
@@ -616,10 +626,6 @@ class scope {
     /// affinity thread and the child must have no active effects.
     [[nodiscard]] auto discard_child(std::string_view name)
         -> refrain::result<std::shared_ptr<scope>>;
-    /// Detach one exact child without unwinding it and clear its parent.
-    [[nodiscard]] auto detach_child(const scope *target)
-        -> refrain::result<std::shared_ptr<scope>>;
-
     [[nodiscard]] auto release_effect(std::uint64_t id) -> refrain::status;
     [[nodiscard]] auto release_effect_if_active(std::uint64_t id)
         -> refrain::status;

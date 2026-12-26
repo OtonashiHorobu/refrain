@@ -580,4 +580,58 @@ auto verify_composition_digest(std::string_view expected,
                     expected, actual))};
 }
 
+auto external_submod_config_namespace(std::string_view mod_id,
+                                      std::string_view submod_id)
+    -> result<std::string> {
+    std::string local{};
+    if (submod_id.starts_with(mod_id) && submod_id.size() > mod_id.size() &&
+        submod_id[mod_id.size()] == ':') {
+        local = std::string{submod_id.substr(mod_id.size() + 1U)};
+    } else {
+        local = std::string{submod_id};
+    }
+    if (local.empty()) {
+        return std::unexpected{make_error(
+            error_code::invalid_argument,
+            fmt::format("submod '{}' has no local name for its config "
+                        "namespace",
+                        submod_id))};
+    }
+    return fmt::format("mod/{}/submod/{}", mod_id, local);
+}
+
+auto publish_external_submod_config(core::config::store *store,
+                                    std::string_view mod_id,
+                                    const montage::submod_descriptor &submod,
+                                    const config_overlay &overlay)
+    -> result<std::string> {
+    if (!overlay.enabled(submod.id, true)) {
+        return std::string{};
+    }
+    const auto config{overlay.config(submod.id)};
+    if (!config.has_value() || config->empty()) {
+        return std::string{};
+    }
+    if (store == nullptr) {
+        return std::unexpected{make_error(
+            error_code::unsupported,
+            fmt::format("submod '{}': overlay configuration requires a "
+                        "host config store",
+                        submod.id))};
+    }
+    auto namespace_name{external_submod_config_namespace(mod_id, submod.id)};
+    if (!namespace_name) {
+        return std::unexpected{std::move(namespace_name.error())};
+    }
+    auto document{core::config::document::parse_text(*config, *namespace_name)};
+    if (!document) {
+        return std::unexpected{std::move(document.error())};
+    }
+    if (auto applied{store->apply_document(*namespace_name, *document)};
+        !applied) {
+        return std::unexpected{std::move(applied.error())};
+    }
+    return std::move(*namespace_name);
+}
+
 } // namespace refrain::mod
