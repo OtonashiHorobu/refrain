@@ -1743,7 +1743,7 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
         .abi_major = REFRAIN_HOST_CORE_ABI_MAJOR,
     };
     if (auto registered = s.mods.register_sealed_provider(
-            "refrain:host.core", host_core_api, "1.2.0");
+            "refrain:host.core", host_core_api, "1.3.0");
         !registered) {
         return report_fatal(registered.error());
     }

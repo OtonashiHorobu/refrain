@@ -208,18 +208,22 @@ auto activate_server_mods(mod::host &host, const mod::composition &composition,
             return applied;
         }
         // Publish effective submod overlay configuration before host load so a
-        // mod reading its namespace in on_load observes the overlay values.
-        // Track every publication so load failure rolls it back and host
+        // non-native loader reading its namespace during load observes the
+        // overlay values. Native submods publish their namespace inside the
+        // host-owned activation effect so stopping the activation clears it.
+        // Track every early publication so load failure rolls it back and host
         // destruction cleans up any namespace that never reaches a composition
         // activation disposer.
         std::vector<std::string> published{};
         auto publish_all = [&]() -> status {
             for (const auto &entry : effective.load_order) {
-                if (!entry.is_external()) {
+                if (!entry.is_external() ||
+                    (entry.entry.has_value() &&
+                     entry.entry->loader == mod::native_loader_id)) {
                     continue;
                 }
                 for (const auto &submod : entry.submods) {
-                    auto namespace_name{publish_external_submod_config(
+                    auto namespace_name{mod::publish_external_submod_config(
                         host.config(), entry.id, submod, overlay)};
                     if (!namespace_name) {
                         return std::unexpected{

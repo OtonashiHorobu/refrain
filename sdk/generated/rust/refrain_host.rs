@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b13ee3fa60548ede
+// Schema hash: e69c7fe145566682
 
 // Rust bindings for the sealed Refrain host contracts.
 // C ABI layout is authoritative; this file mirrors it.
@@ -57,6 +57,11 @@ pub mod core {
     pub const HOST_ERROR_ALREADY_EXISTS: host_error = 11;
     pub const HOST_ERROR_IO_ERROR: host_error = 12;
     pub const HOST_ERROR_STALE: host_error = 13;
+
+    pub type registration = u64;
+    pub const REGISTRATION_INVALID: registration = 0;
+
+    pub type effect_cleanup = Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void)>;
 
     #[repr(C)]
     pub struct host_version {
@@ -117,6 +122,8 @@ pub mod core {
         pub config_get_string: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, ns: RefrainStr, key: RefrainStr, out_value: *mut RefrainStr) -> RefrainStatus>,
         pub query_service: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, service: RefrainStr, instance: RefrainStr, out_value: *mut provider_ref) -> RefrainStatus>,
         pub register_provider: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, service: RefrainStr, instance: RefrainStr, r#ref: *const provider_ref) -> RefrainStatus>,
+        pub register_effect: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, cleanup: effect_cleanup, context: *mut ::core::ffi::c_void, out_value: *mut registration) -> RefrainStatus>,
+        pub release_effect: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, handle: registration) -> RefrainStatus>,
         pub alloc: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, size: u64, alignment: u64, out_value: *mut RefrainMutBytes) -> RefrainStatus>,
         pub free: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, block: RefrainMutBytes) -> ()>,
         pub last_error_message: Option<unsafe extern "C" fn(self_: *mut ::core::ffi::c_void, out_value: *mut RefrainStr) -> RefrainStatus>,
@@ -126,7 +133,7 @@ pub mod core {
 
     pub const REFRAIN_HOST_CORE_SERVICE_ID: &str = "refrain:host.core";
     pub const REFRAIN_HOST_CORE_ABI_MAJOR: u32 = 1;
-    pub const REFRAIN_HOST_CORE_ABI_MINOR: u32 = 2;
+    pub const REFRAIN_HOST_CORE_ABI_MINOR: u32 = 3;
     pub const REFRAIN_HOST_CORE_ABI_PATCH: u32 = 0;
 
 } // pub mod core

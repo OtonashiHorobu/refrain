@@ -53,8 +53,8 @@ namespace {
 
 constexpr refrain::log::logger log_mod{"mod"};
 constexpr refrain::log::logger log_loader{"mod-loader"};
-constexpr refrain::core::exception_diagnostic g_unload_exceptions{
-    log_mod, "mod shutdown hook"};
+constexpr refrain::core::exception_diagnostic g_cleanup_exceptions{
+    log_mod, "mod shutdown disposal"};
 
 } // namespace
 
@@ -261,6 +261,300 @@ using mod::static_mod_registry;
         summary += service;
     }
     return summary;
+}
+
+[[nodiscard]] auto to_mod_string_view(refrain_str text) noexcept
+    -> std::string_view {
+    if (text.data == nullptr || text.len == 0) {
+        return {};
+    }
+    return std::string_view{reinterpret_cast<const char *>(text.data),
+                            static_cast<std::size_t>(text.len)};
+}
+
+struct parsed_native_submod {
+    std::string id{};
+    std::vector<montage::service_requirement> required{};
+    std::vector<std::string> provides{};
+    std::string config_schema{};
+    refrain_mod_apply apply{nullptr};
+};
+
+[[nodiscard]] auto expected_manifest_submods(const mod_manifest &manifest)
+    -> std::vector<montage::submod_descriptor> {
+    if (!manifest.submods.empty()) {
+        return manifest.submods;
+    }
+    return {montage::default_submod_descriptor(manifest.common.id)};
+}
+
+[[nodiscard]] auto requirement_key(const montage::service_requirement &value)
+    -> std::string {
+    return fmt::format("{}|{}|{}|{}|{}", value.service, value.version_range,
+                       static_cast<std::uint32_t>(value.mode), value.instance,
+                       value.optional ? 1 : 0);
+}
+
+[[nodiscard]] auto
+sorted_requirement_keys(const std::vector<montage::service_requirement> &values)
+    -> std::vector<std::string> {
+    std::vector<std::string> keys{};
+    keys.reserve(values.size());
+    for (const auto &value : values) {
+        keys.push_back(requirement_key(value));
+    }
+    std::sort(keys.begin(), keys.end());
+    return keys;
+}
+
+[[nodiscard]] auto sorted_provides(std::vector<std::string> values)
+    -> std::vector<std::string> {
+    std::sort(values.begin(), values.end());
+    return values;
+}
+
+[[nodiscard]] auto normalize_submod_id(std::string_view mod_id,
+                                       std::string_view raw_id) -> std::string {
+    if (raw_id.empty() || raw_id == mod_id) {
+        return std::string{mod_id};
+    }
+    const auto prefix{fmt::format("{}:", mod_id)};
+    if (raw_id.starts_with(prefix)) {
+        return std::string{raw_id};
+    }
+    return fmt::format("{}{}", prefix, raw_id);
+}
+
+[[nodiscard]] auto parse_native_submods(const mod_manifest &manifest,
+                                        const refrain_mod_desc *desc,
+                                        std::string_view symbol_name,
+                                        std::vector<parsed_native_submod> &out)
+    -> status {
+    if (desc->struct_size <
+        offsetof(refrain_mod_desc, abi_major) + sizeof(desc->abi_major)) {
+        return std::unexpected{
+            fail(error_code::version_mismatch,
+                 fmt::format("'{}' descriptor struct_size {} is too small",
+                             symbol_name, desc->struct_size))};
+    }
+    if (desc->abi_major != REFRAIN_MOD_ABI_MAJOR) {
+        if (desc->abi_major == 1U) {
+            return std::unexpected{fail(
+                error_code::version_mismatch,
+                fmt::format("'{}' uses legacy entry ABI 1 callback descriptor; "
+                            "entry ABI {} exports submod descriptors driven by "
+                            "apply(scope, config)",
+                            symbol_name, REFRAIN_MOD_ABI_MAJOR))};
+        }
+        return std::unexpected{fail(
+            error_code::version_mismatch,
+            fmt::format("'{}' entry ABI major {} does not match {}; entry ABI "
+                        "{} exports submod descriptors driven by "
+                        "apply(scope, config)",
+                        symbol_name, desc->abi_major, REFRAIN_MOD_ABI_MAJOR,
+                        REFRAIN_MOD_ABI_MAJOR))};
+    }
+    if (desc->struct_size < REFRAIN_MOD_DESC_MIN_SIZE) {
+        return std::unexpected{fail(
+            error_code::version_mismatch,
+            fmt::format("'{}' descriptor struct_size {} is smaller than "
+                        "the entry ABI {} descriptor size {}",
+                        symbol_name, desc->struct_size, REFRAIN_MOD_ABI_MAJOR,
+                        REFRAIN_MOD_DESC_MIN_SIZE))};
+    }
+    constexpr std::uint32_t max_native_submods{4096};
+    if (desc->submod_count > max_native_submods) {
+        return std::unexpected{fail(
+            error_code::invalid_argument,
+            fmt::format("'{}' descriptor declares {} submods, above the "
+                        "supported bound of {}",
+                        symbol_name, desc->submod_count, max_native_submods))};
+    }
+    if (desc->submod_count > 0 && desc->submods == nullptr) {
+        return std::unexpected{
+            fail(error_code::invalid_argument,
+                 fmt::format("'{}' descriptor has a null submod table with "
+                             "submod_count {}",
+                             symbol_name, desc->submod_count))};
+    }
+    if (desc->submod_count == 0) {
+        if (desc->apply == nullptr) {
+            return std::unexpected{
+                fail(error_code::invalid_argument,
+                     fmt::format("'{}' descriptor has no default submod apply "
+                                 "entry",
+                                 symbol_name))};
+        }
+        out.push_back(parsed_native_submod{
+            .id = std::string{manifest.common.id},
+            .apply = desc->apply,
+        });
+        return status_ok();
+    }
+    out.reserve(desc->submod_count);
+    for (std::uint32_t index{0}; index < desc->submod_count; ++index) {
+        const auto &submod{desc->submods[index]};
+        if (submod.struct_size < sizeof(refrain_mod_submod_desc)) {
+            return std::unexpected{
+                fail(error_code::version_mismatch,
+                     fmt::format("'{}' submod {} descriptor struct_size {} is "
+                                 "too small",
+                                 symbol_name, index, submod.struct_size))};
+        }
+        if (submod.apply == nullptr) {
+            return std::unexpected{
+                fail(error_code::invalid_argument,
+                     fmt::format("'{}' submod {} has no apply entry",
+                                 symbol_name, index))};
+        }
+        parsed_native_submod parsed{};
+        parsed.id = normalize_submod_id(manifest.common.id,
+                                        to_mod_string_view(submod.id));
+        parsed.apply = submod.apply;
+        parsed.config_schema =
+            std::string{to_mod_string_view(submod.config_schema)};
+        if (submod.requirement_count > 0 && submod.requirements == nullptr) {
+            return std::unexpected{
+                fail(error_code::invalid_argument,
+                     fmt::format("'{}' submod '{}' has a null requires table",
+                                 symbol_name, parsed.id))};
+        }
+        parsed.required.reserve(submod.requirement_count);
+        for (std::uint32_t req_index{0}; req_index < submod.requirement_count;
+             ++req_index) {
+            const auto &raw{submod.requirements[req_index]};
+            if (raw.struct_size < sizeof(refrain_mod_service_requirement)) {
+                return std::unexpected{
+                    fail(error_code::version_mismatch,
+                         fmt::format("'{}' submod '{}' requirement {} "
+                                     "struct_size {} is too small",
+                                     symbol_name, parsed.id, req_index,
+                                     raw.struct_size))};
+            }
+            if (raw.mode > REFRAIN_COMPOSITION_SEALED) {
+                return std::unexpected{fail(
+                    error_code::invalid_argument,
+                    fmt::format("'{}' submod '{}' requirement {} has "
+                                "unknown composition mode {}",
+                                symbol_name, parsed.id, req_index, raw.mode))};
+            }
+            if (raw.optional > 1U) {
+                return std::unexpected{fail(
+                    error_code::invalid_argument,
+                    fmt::format("'{}' submod '{}' requirement {} has invalid "
+                                "optional flag {}",
+                                symbol_name, parsed.id, req_index,
+                                raw.optional))};
+            }
+            montage::service_requirement requirement{};
+            requirement.service = std::string{to_mod_string_view(raw.service)};
+            requirement.version_range =
+                std::string{to_mod_string_view(raw.version_range)};
+            requirement.mode =
+                static_cast<refrain::contracts::composition_kind>(raw.mode);
+            requirement.instance =
+                std::string{to_mod_string_view(raw.instance)};
+            requirement.optional = raw.optional != 0;
+            parsed.required.push_back(std::move(requirement));
+        }
+        if (submod.provides_count > 0 && submod.provides == nullptr) {
+            return std::unexpected{
+                fail(error_code::invalid_argument,
+                     fmt::format("'{}' submod '{}' has a null provides table",
+                                 symbol_name, parsed.id))};
+        }
+        parsed.provides.reserve(submod.provides_count);
+        for (std::uint32_t provide_index{0};
+             provide_index < submod.provides_count; ++provide_index) {
+            parsed.provides.emplace_back(
+                to_mod_string_view(submod.provides[provide_index]));
+        }
+        const auto duplicate{
+            std::find_if(out.begin(), out.end(),
+                         [&parsed](const parsed_native_submod &other) {
+                             return other.id == parsed.id;
+                         })};
+        if (duplicate != out.end()) {
+            return std::unexpected{
+                fail(error_code::invalid_argument,
+                     fmt::format("'{}' exports duplicate submod id '{}'",
+                                 symbol_name, parsed.id))};
+        }
+        out.push_back(std::move(parsed));
+    }
+    return status_ok();
+}
+
+[[nodiscard]] auto
+match_native_submods(const mod_manifest &manifest, std::string_view symbol_name,
+                     const std::vector<parsed_native_submod> &parsed,
+                     std::vector<montage::submod_descriptor> &descriptors,
+                     std::vector<refrain_mod_apply> &applies) -> status {
+    const auto expected{expected_manifest_submods(manifest)};
+    if (parsed.size() != expected.size()) {
+        return std::unexpected{fail(
+            error_code::invalid_argument,
+            fmt::format("'{}' exports {} submod(s) but mod '{}' declares {} in "
+                        "[submods]; the manifest metadata and the descriptor "
+                        "table must declare the same submods",
+                        symbol_name, parsed.size(), manifest.common.id,
+                        expected.size()))};
+    }
+    descriptors.reserve(expected.size());
+    applies.reserve(expected.size());
+    for (const auto &descriptor : expected) {
+        const auto found{
+            std::find_if(parsed.begin(), parsed.end(),
+                         [&descriptor](const parsed_native_submod &candidate) {
+                             return candidate.id == descriptor.id;
+                         })};
+        if (found == parsed.end()) {
+            return std::unexpected{
+                fail(error_code::invalid_argument,
+                     fmt::format("'{}' does not export declared submod '{}'",
+                                 symbol_name, descriptor.id))};
+        }
+        montage::submod_descriptor checked{};
+        checked.id = descriptor.id;
+        checked.mod_id = descriptor.mod_id;
+        checked.required = found->required;
+        checked.provides = found->provides;
+        checked.config_schema = found->config_schema;
+        if (auto valid{montage::validate_submod_descriptor(checked)}; !valid) {
+            return std::unexpected{
+                fail(error_code::invalid_argument,
+                     fmt::format("'{}' submod '{}' descriptor: {}", symbol_name,
+                                 descriptor.id, valid.error().message))};
+        }
+        if (sorted_requirement_keys(found->required) !=
+            sorted_requirement_keys(descriptor.required)) {
+            return std::unexpected{fail(
+                error_code::invalid_argument,
+                fmt::format("'{}' submod '{}' requires metadata does not match "
+                            "the manifest [submods] declaration",
+                            symbol_name, descriptor.id))};
+        }
+        if (sorted_provides(found->provides) !=
+            sorted_provides(descriptor.provides)) {
+            return std::unexpected{fail(
+                error_code::invalid_argument,
+                fmt::format("'{}' submod '{}' provides metadata does not match "
+                            "the manifest [submods] declaration",
+                            symbol_name, descriptor.id))};
+        }
+        if (found->config_schema != descriptor.config_schema) {
+            return std::unexpected{
+                fail(error_code::invalid_argument,
+                     fmt::format(
+                         "'{}' submod '{}' config schema '{}' does not match "
+                         "the manifest [submods] declaration '{}'",
+                         symbol_name, descriptor.id, found->config_schema,
+                         descriptor.config_schema))};
+        }
+        descriptors.push_back(descriptor);
+        applies.push_back(found->apply);
+    }
+    return status_ok();
 }
 
 // ---------------------------------------------------------------------------
@@ -1230,6 +1524,7 @@ auto host::load_one(const composition &plan, const package_source &package,
     current_static_descriptor_ = nullptr;
     current_mod_selected_provider_ = selected_provider;
     current_load_has_code_ = false;
+    current_load_host_managed_ = false;
     current_mod_registered_slots_.clear();
     clear_loader_dispatch_error();
 
@@ -1242,6 +1537,7 @@ auto host::load_one(const composition &plan, const package_source &package,
             owner.current_static_descriptor_ = nullptr;
             owner.current_mod_selected_provider_ = false;
             owner.current_load_has_code_ = false;
+            owner.current_load_host_managed_ = false;
             owner.current_loader_id_.clear();
             owner.current_loader_sandboxed_ = false;
             owner.current_contract_records_.clear();
@@ -1314,11 +1610,12 @@ auto host::load_one(const composition &plan, const package_source &package,
                                         : mod_lifecycle_state::active,
                       .generation = generation,
                       .provided_slots = current_mod_registered_slots_,
-                      .submods = manifest->submods};
+                      .submods = manifest->submods,
+                      .host_managed_activations = current_load_host_managed_};
 }
 
 host::~host() {
-    unload_external_mods();
+    shutdown_native_mods();
     remove_materialized_entries();
     clear_tracked_submod_configs();
 }
@@ -1349,31 +1646,38 @@ void host::clear_tracked_submod_configs() noexcept {
     } catch (...) {
         // Shutdown-only cleanup must not terminate the host; record the
         // failure with the bounded unload exception counter.
-        g_unload_exceptions.record();
+        g_cleanup_exceptions.record();
     }
 }
 
-void host::unload_external_mods() noexcept {
+void host::shutdown_native_mods() noexcept {
     for (auto entry{external_mods_.rbegin()}; entry != external_mods_.rend();
          ++entry) {
         if (entry->released) {
             continue;
         }
+        entry->released = true;
         try {
-            if (entry->on_unload_ex != nullptr) {
-                static_cast<void>(entry->on_unload_ex(
-                    entry->user,
-                    static_cast<std::uint32_t>(unload_reason::shutdown)));
-            } else if (entry->on_unload != nullptr) {
-                entry->on_unload(entry->user);
+            if (entry->activations != nullptr) {
+                auto report{entry->activations->stop_all()};
+                if (!report.ok()) {
+                    entry->quarantined = true;
+                    g_cleanup_exceptions.record();
+                }
             }
         } catch (...) {
-            // A mod must not terminate the host during shutdown; record the
-            // failure with a bounded diagnostic and keep releasing entries.
-            g_unload_exceptions.record();
+            // A disposer must not terminate the host during shutdown; record
+            // the failure with a bounded diagnostic and keep releasing
+            // entries.
+            g_cleanup_exceptions.record();
         }
-        entry->released = true;
+        entry->activations.reset();
+        if (entry->library != nullptr) {
+            retired_native_libraries_.push_back(std::move(entry->library));
+        }
     }
+    effect_handles_.clear();
+    native_config_publications_.clear();
     // Process/host teardown: the mappings are only unmapped here, never while
     // the server is running.
     external_mods_.clear();
@@ -1907,7 +2211,8 @@ auto host::load_with_loader(const loader_binding &binding,
         }
         handle = loaded->raw();
         // A loader that returned an instance handle executed mod code; the
-        // lifecycle layer uses this to decide whether an unload hook must run.
+        // lifecycle layer uses this to decide whether the instance owns
+        // activation effects to stop.
         if (activate_code && handle != 0) {
             current_load_has_code_ = true;
         }
@@ -2081,6 +2386,566 @@ auto host::builtin_load(std::uint64_t &handle) -> status {
     return status_ok();
 }
 
+auto host::remove_provider_registration(std::string_view service,
+                                        std::string_view instance,
+                                        std::uint64_t serial) -> status {
+    auto removed{services_.remove_provider(serial)};
+    if (removed) {
+        return status_ok();
+    }
+    if (removed.error().code == error_code::not_found) {
+        return status_ok();
+    }
+    if (removed.error().code != error_code::already_exists) {
+        return removed;
+    }
+    // The candidate is still selected or staged: retire its slot so the
+    // registry stops referencing the table, then drop the candidate.
+    auto retired{services_.stage_retire(service, instance)};
+    if (!retired && retired.error().code != error_code::not_found) {
+        return retired;
+    }
+    removed = services_.remove_provider(serial);
+    if (removed) {
+        return status_ok();
+    }
+    if (removed.error().code != error_code::already_exists) {
+        return removed;
+    }
+    // An immediate activation selected the slot outside staging; publish the
+    // retirement so the active slot releases the serial before removal.
+    if (auto committed{services_.commit_epoch()}; !committed) {
+        return std::unexpected{std::move(committed.error())};
+    }
+    return services_.remove_provider(serial);
+}
+
+auto host::record_provider_effect(std::string_view service,
+                                  std::string_view instance,
+                                  std::uint64_t serial) -> status {
+    if (current_native_scope_ == nullptr) {
+        return status_ok();
+    }
+    auto *scope{current_native_scope_};
+    const std::string service_name{service};
+    const std::string instance_name{instance};
+    const std::string owner{current_native_submod_};
+    auto effect{scope->effect(
+        [this, service_name, instance_name, serial]() -> status {
+            return remove_provider_registration(service_name, instance_name,
+                                                serial);
+        },
+        montage::registration_kind::provider_slot, service_name, owner)};
+    if (effect.failed()) {
+        return std::unexpected{*effect.failure()};
+    }
+    return scope->retain(std::move(effect));
+}
+
+auto host::withdraw_native_config_publication(std::string const &name,
+                                              std::uint64_t publication)
+    -> status {
+    auto found{native_config_publications_.find(name)};
+    if (found != native_config_publications_.end()) {
+        auto &entries{found->second};
+        const auto entry{std::find_if(entries.begin(), entries.end(),
+                                      [publication](const auto &candidate) {
+                                          return candidate.first == publication;
+                                      })};
+        if (entry != entries.end()) {
+            entries.erase(entry);
+        }
+        if (entries.empty()) {
+            native_config_publications_.erase(found);
+            if (config_ == nullptr) {
+                return status_ok();
+            }
+            return config_->clear_document(name);
+        }
+        if (config_ != nullptr) {
+            return config_->apply_document(name, entries.back().second);
+        }
+        return status_ok();
+    }
+    if (config_ == nullptr) {
+        return status_ok();
+    }
+    return config_->clear_document(name);
+}
+
+auto host::publish_native_submod_config(montage::scope &scope,
+                                        std::string_view mod_id,
+                                        std::string_view submod_id,
+                                        std::string_view config) -> status {
+    if (config.empty()) {
+        return status_ok();
+    }
+    if (config_ == nullptr) {
+        return std::unexpected{fail(
+            error_code::unsupported,
+            fmt::format("submod '{}': overlay configuration requires a host "
+                        "config store",
+                        submod_id))};
+    }
+    auto namespace_name{external_submod_config_namespace(mod_id, submod_id)};
+    if (!namespace_name) {
+        return std::unexpected{std::move(namespace_name.error())};
+    }
+    auto document{config::document::parse_text(config, *namespace_name)};
+    if (!document) {
+        return std::unexpected{std::move(document.error())};
+    }
+    if (auto applied{config_->apply_document(*namespace_name, *document)};
+        !applied) {
+        return std::unexpected{std::move(applied.error())};
+    }
+    const std::string name{*namespace_name};
+    const auto publication_id{next_config_publication_++};
+    native_config_publications_[name].emplace_back(publication_id,
+                                                   std::move(*document));
+    const std::string owner{submod_id};
+    auto effect{scope.effect(
+        [this, name, publication_id]() -> status {
+            return withdraw_native_config_publication(name, publication_id);
+        },
+        montage::registration_kind::listener, "overlay-config", owner)};
+    if (effect.failed()) {
+        static_cast<void>(
+            withdraw_native_config_publication(name, publication_id));
+        return std::unexpected{*effect.failure()};
+    }
+    if (auto retained{scope.retain(std::move(effect))}; !retained) {
+        return retained;
+    }
+    return status_ok();
+}
+
+auto host::register_effect(void (*cleanup)(void *), void *context)
+    -> result<std::uint64_t> {
+    if (cleanup == nullptr) {
+        return std::unexpected{
+            fail(error_code::invalid_argument,
+                 "register_effect() requires a cleanup callback")};
+    }
+    if (current_native_scope_ == nullptr) {
+        return std::unexpected{fail(
+            error_code::not_initialized,
+            "register_effect() is only legal while a native submod apply is "
+            "running")};
+    }
+    const auto id{next_effect_handle_++};
+    auto *scope{current_native_scope_};
+    const std::string owner{current_native_submod_};
+    auto effect{scope->effect(
+        [this, id, cleanup, context]() -> status {
+            effect_handles_.erase(id);
+            try {
+                cleanup(context);
+            } catch (...) {
+                return std::unexpected{make_error(
+                    error_code::mod_error,
+                    fmt::format("native effect cleanup for handle {} threw an "
+                                "exception",
+                                id))};
+            }
+            return status_ok();
+        },
+        montage::registration_kind::listener, "effect", owner)};
+    if (effect.failed()) {
+        return std::unexpected{*effect.failure()};
+    }
+    auto &entry{effect_handles_[id]};
+    entry.scope = scope;
+    entry.handle = std::move(effect);
+    return id;
+}
+
+auto host::release_effect(std::uint64_t handle) -> status {
+    const auto found{effect_handles_.find(handle)};
+    if (found == effect_handles_.end()) {
+        return std::unexpected{
+            fail(error_code::stale,
+                 fmt::format("native effect handle {} is not active", handle))};
+    }
+    auto entry{std::move(found->second)};
+    effect_handles_.erase(found);
+    return entry.handle.release();
+}
+
+auto host::sync_native_requirements(external_mod_state &state, bool rebuild)
+    -> bool {
+    if (state.released || state.activations == nullptr ||
+        state.scope == nullptr) {
+        return false;
+    }
+    const auto generation_of =
+        [this](
+            const montage::service_requirement &requirement) -> std::uint64_t {
+        auto handle{services_.query(requirement.service, requirement.instance)};
+        return handle ? handle->generation : std::uint64_t{0};
+    };
+    const auto current_generations{[&]() {
+        std::map<std::string, std::uint64_t> out{};
+        for (const auto &item : state.activations->activations()) {
+            for (const auto &requirement : item->descriptor().required) {
+                out.insert_or_assign(requirement.key(),
+                                     generation_of(requirement));
+            }
+        }
+        return out;
+    }};
+    auto current{current_generations()};
+    bool newly_quarantined{false};
+    if (rebuild && !state.quarantined) {
+        std::set<std::string> affected{};
+        for (const auto &item : state.activations->activations()) {
+            for (const auto &requirement : item->descriptor().required) {
+                const auto key{requirement.key()};
+                const auto old{state.requirement_generations.find(key)};
+                const auto now{current.contains(key) ? current.at(key)
+                                                     : std::uint64_t{0}};
+                const bool changed{old == state.requirement_generations.end()
+                                       ? now != 0
+                                       : old->second != now};
+                if (changed) {
+                    affected.insert(std::string{item->id()});
+                }
+            }
+        }
+        if (!affected.empty()) {
+            bool propagated{true};
+            while (propagated) {
+                propagated = false;
+                for (const auto &item : state.activations->activations()) {
+                    if (affected.contains(std::string{item->id()})) {
+                        continue;
+                    }
+                    for (const auto &requirement :
+                         item->descriptor().required) {
+                        for (const auto &provider :
+                             state.activations->activations()) {
+                            if (!affected.contains(
+                                    std::string{provider->id()})) {
+                                continue;
+                            }
+                            const auto &provided{
+                                provider->descriptor().provides};
+                            if (std::find(provided.begin(), provided.end(),
+                                          requirement.service) !=
+                                provided.end()) {
+                                affected.insert(std::string{item->id()});
+                                propagated = true;
+                                break;
+                            }
+                        }
+                        if (affected.contains(std::string{item->id()})) {
+                            break;
+                        }
+                    }
+                }
+            }
+            const auto order{state.activations->order()};
+            bool stop_failed{false};
+            std::string stop_message{};
+            for (auto it{order.rbegin()}; it != order.rend(); ++it) {
+                if (!affected.contains(*it)) {
+                    continue;
+                }
+                auto report{state.activations->stop(*it)};
+                if (!report.ok() && !stop_failed) {
+                    stop_failed = true;
+                    stop_message = report.errors.front().message;
+                }
+            }
+            if (stop_failed) {
+                state.quarantined = true;
+                newly_quarantined = true;
+                record_quarantine(
+                    state.id,
+                    fmt::format("mod '{}' submod stop failed during dependency "
+                                "rebuild: {}; the instance is quarantined",
+                                state.id, stop_message));
+            } else {
+                static_cast<void>(state.scope->refresh_bindings());
+                for (const auto &item : state.activations->activations()) {
+                    for (const auto &requirement :
+                         item->descriptor().required) {
+                        if (auto bound{state.scope->bind_current(
+                                requirement.service, requirement.mode,
+                                requirement.instance,
+                                requirement.version_range)};
+                            !bound && !requirement.optional &&
+                            bound.error().code != error_code::not_found) {
+                            static_cast<void>(bound);
+                        }
+                    }
+                }
+                auto activated{state.activations->activate()};
+                if (!activated) {
+                    state.quarantined = true;
+                    newly_quarantined = true;
+                    record_quarantine(
+                        state.id,
+                        fmt::format(
+                            "mod '{}' submod dependency rebuild failed: "
+                            "{}; the instance is quarantined",
+                            state.id, activated.error().message));
+                }
+            }
+        }
+        current = current_generations();
+    }
+    state.requirement_generations = std::move(current);
+    return newly_quarantined;
+}
+
+void host::rebuild_native_dependents(std::vector<std::string> &quarantined) {
+    for (auto &state : external_mods_) {
+        if (state.released || state.quarantined) {
+            continue;
+        }
+        if (sync_native_requirements(state, true)) {
+            quarantined.push_back(state.id);
+        }
+    }
+}
+
+auto host::apply_native_submod(std::uint64_t handle, refrain_mod_apply apply,
+                               montage::scope &frame,
+                               std::string_view submod_id,
+                               std::string_view config) -> status {
+    auto *state{find_external_mod(handle)};
+    if (state == nullptr || state->released) {
+        return std::unexpected{
+            fail(error_code::not_found,
+                 fmt::format("native submod '{}' has no live mod instance",
+                             submod_id))};
+    }
+    if (apply == nullptr) {
+        return std::unexpected{fail(
+            error_code::invalid_argument,
+            fmt::format("native submod '{}' has no apply entry", submod_id))};
+    }
+    if (auto published{
+            publish_native_submod_config(frame, state->id, submod_id, config)};
+        !published) {
+        return published;
+    }
+    const auto saved_mod{current_mod_};
+    const auto saved_version{current_mod_version_};
+    const auto saved_provides{current_mod_provides_};
+    const auto saved_planned_slots{current_mod_planned_slots_};
+    const auto saved_planned_instances{current_mod_planned_instances_};
+    const auto saved_chain_slots{current_mod_chain_slots_};
+    const auto saved_default_slots{current_mod_default_slots_};
+    const auto saved_selected{current_mod_selected_provider_};
+    const auto saved_loader{current_loader_id_};
+    const auto saved_sandboxed{current_loader_sandboxed_};
+    const auto saved_scope{current_native_scope_};
+    const auto saved_native_handle{current_native_handle_};
+    const auto saved_submod{current_native_submod_};
+    const bool inside_load{current_manifest_ != nullptr};
+    const auto saved_registered_slots{current_mod_registered_slots_};
+    current_mod_ = state->id;
+    current_mod_version_ = state->version;
+    current_mod_provides_ = state->provides;
+    current_mod_planned_slots_ = state->planned_slots;
+    current_mod_planned_instances_ = state->planned_instances;
+    current_mod_chain_slots_ = state->chain_slots;
+    current_mod_default_slots_ = state->default_slots;
+    current_mod_selected_provider_ = state->selected_provider;
+    current_loader_id_ = std::string{native_loader_id};
+    current_loader_sandboxed_ = state->sandboxed;
+    current_native_scope_ = &frame;
+    current_native_handle_ = handle;
+    current_native_submod_ = std::string{submod_id};
+    const auto restore{[&] {
+        current_mod_ = saved_mod;
+        current_mod_version_ = saved_version;
+        current_mod_provides_ = saved_provides;
+        current_mod_planned_slots_ = saved_planned_slots;
+        current_mod_planned_instances_ = saved_planned_instances;
+        current_mod_chain_slots_ = saved_chain_slots;
+        current_mod_default_slots_ = saved_default_slots;
+        current_mod_selected_provider_ = saved_selected;
+        current_loader_id_ = saved_loader;
+        current_loader_sandboxed_ = saved_sandboxed;
+        current_native_scope_ = saved_scope;
+        current_native_handle_ = saved_native_handle;
+        current_native_submod_ = saved_submod;
+        if (!inside_load) {
+            current_mod_registered_slots_ = saved_registered_slots;
+        }
+    }};
+    refrain_mod_scope scope_view{};
+    scope_view.struct_size =
+        static_cast<std::uint32_t>(sizeof(refrain_mod_scope));
+    scope_view.abi_major = REFRAIN_MOD_SCOPE_ABI_MAJOR;
+    scope_view.capabilities = REFRAIN_MOD_SCOPE_CAPABILITY_EFFECTS;
+    scope_view.mod_id = to_refrain_str(state->id);
+    scope_view.mod_version = to_refrain_str(state->version);
+    scope_view.submod_id = to_refrain_str(submod_id);
+    scope_view.host_core = state->host_core;
+    scope_view.host_core_self = state->host_core_self;
+    refrain_status applied_status{REFRAIN_STATUS_OK};
+    try {
+        applied_status = apply(&scope_view, to_refrain_str(config));
+    } catch (...) {
+        restore();
+        return std::unexpected{
+            fail(error_code::mod_error,
+                 fmt::format(
+                     "external mod '{}' submod '{}' apply threw an exception",
+                     state->id, submod_id))};
+    }
+    restore();
+    if (applied_status != REFRAIN_STATUS_OK) {
+        return std::unexpected{
+            fail(from_mod_status(applied_status),
+                 fmt::format(
+                     "external mod '{}' submod '{}' apply failed with status "
+                     "{}",
+                     state->id, submod_id, applied_status))};
+    }
+    return status_ok();
+}
+
+auto host::activate_native_submods(
+    external_mod_state &state,
+    const std::vector<montage::submod_descriptor> &descriptors,
+    const std::vector<refrain_mod_apply> &applies) -> status {
+    if (descriptors.size() != applies.size()) {
+        return std::unexpected{
+            fail(error_code::invalid_argument,
+                 fmt::format("native mod '{}' descriptor table size mismatch",
+                             state.id))};
+    }
+    state.activations =
+        std::make_unique<montage::activation_manager>(*state.scope);
+    std::vector<bool> enabled(descriptors.size(), true);
+    for (std::size_t index{0}; index < descriptors.size(); ++index) {
+        const auto &descriptor{descriptors[index]};
+        if (config_overlay_.has_value() &&
+            !config_overlay_->enabled(descriptor.id, true)) {
+            enabled[index] = false;
+            continue;
+        }
+        for (const auto &requirement : descriptor.required) {
+            auto bound{state.scope->bind_current(
+                requirement.service, requirement.mode, requirement.instance,
+                requirement.version_range)};
+            if (!bound && !requirement.optional &&
+                bound.error().code != error_code::not_found) {
+                state.activations.reset();
+                return std::unexpected{fail(
+                    bound.error().code,
+                    fmt::format("native mod '{}' submod '{}' requires '{}': {}",
+                                state.id, descriptor.id, requirement.key(),
+                                bound.error().message))};
+            }
+        }
+    }
+    for (std::size_t index{0}; index < descriptors.size(); ++index) {
+        if (!enabled[index]) {
+            continue;
+        }
+        const auto &descriptor{descriptors[index]};
+        auto activation_descriptor{descriptor};
+        const auto apply_fn{applies[index]};
+        const auto submod_id{descriptor.id};
+        const auto handle{state.handle};
+        activation_descriptor.apply = [this, handle, apply_fn, submod_id](
+                                          montage::scope &frame,
+                                          std::string_view config) -> status {
+            return apply_native_submod(handle, apply_fn, frame, submod_id,
+                                       config);
+        };
+        std::string config{};
+        if (config_overlay_.has_value()) {
+            if (auto configured{config_overlay_->config(descriptor.id)};
+                configured.has_value()) {
+                config = *configured;
+            }
+        }
+        auto registered{state.activations->register_submod(
+            std::move(activation_descriptor), config)};
+        if (!registered) {
+            auto failure{std::move(registered.error())};
+            auto report{state.activations->stop_all()};
+            if (!report.ok()) {
+                failure.message +=
+                    fmt::format("; activation rollback disposal failed: {}",
+                                report.errors.front().message);
+            }
+            state.activations.reset();
+            return std::unexpected{std::move(failure)};
+        }
+    }
+    auto activated{state.activations->activate()};
+    if (!activated) {
+        auto failure{std::move(activated.error())};
+        auto report{state.activations->stop_all()};
+        if (!report.ok()) {
+            failure.message +=
+                fmt::format("; activation rollback disposal failed: {}",
+                            report.errors.front().message);
+        }
+        state.activations.reset();
+        return std::unexpected{std::move(failure)};
+    }
+    static_cast<void>(sync_native_requirements(state, false));
+    return status_ok();
+}
+
+auto host::retire_native_library(external_mod_state &state) noexcept -> void {
+    if (state.library == nullptr) {
+        return;
+    }
+    retired_native_libraries_.push_back(std::move(state.library));
+    ++native_retired_generations_[state.id];
+}
+
+auto host::stop_native_instance(external_mod_state &state, unload_reason reason)
+    -> status {
+    if (state.released) {
+        return status_ok();
+    }
+    state.released = true;
+    montage::disposal_report report{};
+    if (state.activations != nullptr) {
+        report = state.activations->stop_all();
+    }
+    state.activations.reset();
+    if (state.scope != nullptr) {
+        for (auto it{effect_handles_.begin()}; it != effect_handles_.end();) {
+            if (it->second.scope == state.scope.get()) {
+                it = effect_handles_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    state.scope.reset();
+    retire_native_library(state);
+    if (!report.ok()) {
+        state.quarantined = true;
+        record_quarantine(
+            state.id,
+            fmt::format("effect disposal failed for {}@{} with reason '{}': "
+                        "{}; the instance is quarantined and never called "
+                        "again",
+                        state.id, state.version, to_string(reason),
+                        report.errors.front().message));
+        return std::unexpected{fail(
+            error_code::mod_error,
+            fmt::format("mod '{}' effect disposal failed while stopping with "
+                        "reason '{}'; the instance is quarantined and the "
+                        "server must be restarted to load it again",
+                        state.id, to_string(reason)))};
+    }
+    return status_ok();
+}
+
 auto host::native_validate(std::string_view native_path,
                            std::string_view wasm_path, std::uint32_t abi,
                            bool activate_code) -> status {
@@ -2101,19 +2966,9 @@ auto host::native_validate(std::string_view native_path,
         // no library is opened. The structural checks above still ran.
         return status_ok();
     }
-    // The manifest declares the entry ABI the package was built against. A
-    // mismatch is rejected before the library is opened, so no mod code runs
-    // against a host it cannot understand.
-    if (abi != REFRAIN_MOD_ABI_MAJOR) {
-        const auto mod_id{current_manifest_ == nullptr
-                              ? std::string{"?"}
-                              : current_manifest_->common.id};
-        return std::unexpected{fail(
-            error_code::version_mismatch,
-            fmt::format("external mod '{}' was built for entry ABI {}, this "
-                        "host provides {}",
-                        mod_id, abi, REFRAIN_MOD_ABI_MAJOR))};
-    }
+    // The manifest abi is the common package ABI; the entry library declares
+    // its own entry ABI in the descriptor returned by its entry point.
+    static_cast<void>(abi);
     return status_ok();
 }
 
@@ -2238,70 +3093,61 @@ auto host::open_native_instance(std::uint64_t &handle) -> status {
             fail(error_code::parse_error,
                  fmt::format("'{}' returned a null descriptor", symbol_name))};
     }
-    // The unload hook was added after the first descriptors were written: a
-    // smaller struct is a valid v1 descriptor and is accepted with the legacy
-    // hook, a larger one must cover exactly the fields this host knows.
-    if (desc->struct_size < REFRAIN_MOD_DESC_V1_SIZE) {
-        return std::unexpected{
-            fail(error_code::version_mismatch,
-                 fmt::format("'{}' descriptor struct_size {} is too small",
-                             symbol_name, desc->struct_size))};
+    std::vector<parsed_native_submod> parsed_submods{};
+    if (auto parsed{
+            parse_native_submods(manifest, desc, symbol_name, parsed_submods)};
+        !parsed) {
+        return std::unexpected{annotate(std::move(parsed.error()), entry.path)};
     }
-    if (desc->abi_major != REFRAIN_MOD_ABI_MAJOR) {
-        return std::unexpected{fail(
-            error_code::version_mismatch,
-            fmt::format("'{}' entry ABI major {} does not match {}",
-                        symbol_name, desc->abi_major, REFRAIN_MOD_ABI_MAJOR))};
-    }
-    if (desc->on_load == nullptr) {
+    std::vector<montage::submod_descriptor> descriptors{};
+    std::vector<refrain_mod_apply> applies{};
+    if (auto matched{match_native_submods(manifest, symbol_name, parsed_submods,
+                                          descriptors, applies)};
+        !matched) {
         return std::unexpected{
-            fail(error_code::invalid_argument,
-                 fmt::format("'{}' descriptor has no on_load callback",
-                             symbol_name))};
-    }
-
-    refrain_mod_context context{};
-    context.struct_size = static_cast<std::uint32_t>(sizeof(context));
-    context.mod_id = to_refrain_str(manifest.common.id);
-    context.mod_version = to_refrain_str(manifest.common.version);
-    context.host_core = init.host_core;
-    context.host_core_self = init.host_core_self;
-    void *user{nullptr};
-    refrain_status on_load_status{REFRAIN_STATUS_OK};
-    try {
-        on_load_status = desc->on_load(&context, &user);
-    } catch (...) {
-        return std::unexpected{
-            annotate(fail(error_code::unknown,
-                          fmt::format("external mod '{}' on_load threw",
-                                      manifest.common.id)),
-                     entry.path)};
-    }
-    if (on_load_status != REFRAIN_STATUS_OK) {
-        return std::unexpected{
-            annotate(fail(from_mod_status(on_load_status),
-                          fmt::format("external mod '{}' on_load failed "
-                                      "with status {}",
-                                      manifest.common.id, on_load_status)),
-                     entry.path)};
+            annotate(std::move(matched.error()), entry.path)};
     }
 
     const auto new_handle{next_instance_handle_++};
-    external_mods_.push_back(external_mod_state{
-        .library = std::move(library),
-        .on_unload_ex =
-            desc->struct_size >= offsetof(refrain_mod_desc, on_unload_ex) +
-                                     sizeof(refrain_mod_on_unload_ex)
-                ? desc->on_unload_ex
-                : nullptr,
-        .on_unload = desc->on_unload,
-        .user = user,
-        .handle = new_handle,
-        .id = manifest.common.id,
-        .version = manifest.common.version,
-    });
+    auto child_scope{host_scope_.child(
+        fmt::format("mod:{}:{}", manifest.common.id, new_handle))};
+    if (!child_scope) {
+        return std::unexpected{
+            annotate(std::move(child_scope.error()), entry.path)};
+    }
+    external_mod_state state{};
+    state.library = std::move(library);
+    state.descriptor = desc;
+    state.host_core = init.host_core;
+    state.host_core_self = init.host_core_self;
+    state.scope = std::move(*child_scope);
+    state.provides = current_mod_provides_;
+    state.planned_slots = current_mod_planned_slots_;
+    state.planned_instances = current_mod_planned_instances_;
+    state.chain_slots = current_mod_chain_slots_;
+    state.default_slots = current_mod_default_slots_;
+    state.selected_provider = current_mod_selected_provider_;
+    state.sandboxed = current_loader_sandboxed_;
+    state.handle = new_handle;
+    state.id = manifest.common.id;
+    state.version = manifest.common.version;
+    external_mods_.push_back(std::move(state));
+    auto &created{external_mods_.back()};
+    if (auto activated{activate_native_submods(created, descriptors, applies)};
+        !activated) {
+        auto failure{std::move(activated.error())};
+        created.released = true;
+        created.activations.reset();
+        created.scope.reset();
+        if (created.library != nullptr) {
+            retired_native_libraries_.push_back(std::move(created.library));
+        }
+        external_mods_.pop_back();
+        return std::unexpected{annotate(std::move(failure), entry.path)};
+    }
     handle = new_handle;
     current_load_has_code_ = true;
+    current_load_host_managed_ = true;
     return status_ok();
 }
 
@@ -2355,47 +3201,7 @@ auto host::release_loader_instance(std::uint64_t instance, unload_reason reason)
                  fmt::format("the native loader does not own instance {}",
                              instance))};
     }
-    if (state->released) {
-        return status_ok();
-    }
-    refrain_status callback_status{REFRAIN_STATUS_OK};
-    try {
-        if (state->on_unload_ex != nullptr) {
-            callback_status = state->on_unload_ex(
-                state->user, static_cast<std::uint32_t>(reason));
-        } else if (state->on_unload != nullptr) {
-            state->on_unload(state->user);
-        }
-    } catch (...) {
-        // A mod callback must never unwind into the host; an exception is a
-        // failed unload and quarantines the instance like a non-zero status.
-        callback_status = static_cast<refrain_status>(REFRAIN_HANDLE_INVALID);
-    }
-    state->released = true;
-    if (callback_status != REFRAIN_STATUS_OK) {
-        state->quarantined = true;
-        ++native_retired_generations_[state->id];
-        record_quarantine(
-            state->id,
-            fmt::format("on_unload failed for {}@{} with reason '{}' (status "
-                        "{}); the instance is quarantined and never called "
-                        "again",
-                        state->id, state->version, to_string(reason),
-                        callback_status));
-        return std::unexpected{
-            fail(error_code::mod_error,
-                 fmt::format("mod '{}' on_unload failed with status {}; the "
-                             "instance is quarantined and the server must be "
-                             "restarted to load it again",
-                             state->id, callback_status))};
-    }
-    if (state->library != nullptr) {
-        // Retire, never dlclose: a call that started before the commit may
-        // still be inside this mapping.
-        retired_native_libraries_.push_back(std::move(state->library));
-        ++native_retired_generations_[state->id];
-    }
-    return status_ok();
+    return stop_native_instance(*state, reason);
 }
 
 auto host::load(const composition &plan, std::span<const std::byte> image)
@@ -2584,6 +3390,15 @@ auto host::load(const composition &plan, const package_resolver &resolve)
         epoch_ = 1;
         for (const auto &mod : mods_) {
             mod_generations_[mod.id] = mod.generation;
+        }
+        for (auto &state : external_mods_) {
+            if (state.released) {
+                continue;
+            }
+            if (state.scope != nullptr) {
+                static_cast<void>(state.scope->refresh_bindings());
+            }
+            static_cast<void>(sync_native_requirements(state, false));
         }
         for (const auto &service : sealed_services_) {
             if (auto sealed{services_.seal(service)}; !sealed) {
@@ -2905,7 +3720,7 @@ auto host::verify_plan_activation(const composition &plan, bool staged) const
 /// allocates. Reached only from the `load()` error paths, which return
 /// `status`.
 void host::enter_failed_state() {
-    unload_external_mods();
+    shutdown_native_mods();
     remove_materialized_entries();
     // `freeze()` only runs at the very end of a successful load, so the
     // registry is still mutable here and `clear()` cannot fail.
@@ -3616,6 +4431,9 @@ void host::abort_staged_internals() noexcept {
         current_loader_id_.clear();
         current_loader_sandboxed_ = false;
         current_load_has_code_ = false;
+        current_load_host_managed_ = false;
+        current_native_scope_ = nullptr;
+        current_native_submod_.clear();
         current_mod_registered_slots_.clear();
         services_.abort_staging();
     } catch (...) {
@@ -3662,7 +4480,7 @@ auto host::commit_epoch() -> result<composition_commit> {
     // boundary, immediately before the atomic switch, so the staging window
     // (which can be seconds of package IO) never refuses a running tick's
     // calls. A timeout is not a reason to call a retired implementation again:
-    // the mod is quarantined and its unload hook is skipped.
+    // the mod is quarantined and its activation disposal is skipped.
     std::map<std::string, std::string> forced_quarantine{};
     std::vector<std::pair<std::string, std::string>> quiesced{};
     for (const auto &mod : staged_retire_mods_) {
@@ -3722,8 +4540,9 @@ auto host::commit_epoch() -> result<composition_commit> {
 
     const auto change{*staged_change_};
     composition_commit committed{.epoch = epoch_ + 1, .digest = {}};
-    // Retire the old generations: the loader's unload hook runs with the
-    // reason, native mappings move to the retired list (never dlclose).
+    // Retire the old generations: the loader unload dispatch stops native
+    // activations and unwinds their effects with the reason, and native
+    // mappings move to the retired list (never dlclose).
     for (const auto &mod : staged_retire_mods_) {
         const auto forced{forced_quarantine.find(mod.id)};
         unload_reason reason{unload_reason::uninstall};
@@ -3788,13 +4607,6 @@ auto host::commit_epoch() -> result<composition_commit> {
     }
     publish_declared_custom_services();
     committed.removed = change.removed;
-    committed.quarantined.erase(
-        std::unique(committed.quarantined.begin(), committed.quarantined.end()),
-        committed.quarantined.end());
-    std::sort(committed.added.begin(), committed.added.end());
-    std::sort(committed.reloaded.begin(), committed.reloaded.end());
-    std::sort(committed.quarantined.begin(), committed.quarantined.end());
-    committed.retired_native_generations = retired_native_libraries_.size();
 
     staged_mods_.clear();
     staged_retire_mods_.clear();
@@ -3811,6 +4623,15 @@ auto host::commit_epoch() -> result<composition_commit> {
         plan_ = std::move(*staged_next_composition_);
     }
     staged_next_composition_.reset();
+
+    rebuild_native_dependents(committed.quarantined);
+    committed.quarantined.erase(
+        std::unique(committed.quarantined.begin(), committed.quarantined.end()),
+        committed.quarantined.end());
+    std::sort(committed.added.begin(), committed.added.end());
+    std::sort(committed.reloaded.begin(), committed.reloaded.end());
+    std::sort(committed.quarantined.begin(), committed.quarantined.end());
+    committed.retired_native_generations = retired_native_libraries_.size();
 
     committed.digest = composition_digest();
     log_mod.info(
@@ -4385,6 +5206,14 @@ auto host::register_provider(std::string_view service,
             provided_slot{.service = std::string{service},
                           .instance = resolved_instance,
                           .serial = *serial});
+        if (auto recorded{
+                record_provider_effect(service, resolved_instance, *serial)};
+            !recorded) {
+            current_mod_registered_slots_.pop_back();
+            static_cast<void>(remove_provider_registration(
+                service, resolved_instance, *serial));
+            return recorded;
+        }
         return status_ok();
     }
     auto serial{services_.add_provider_serial(std::move(info))};
@@ -4401,6 +5230,34 @@ auto host::register_provider(std::string_view service,
         provided_slot{.service = std::string{service},
                       .instance = resolved_instance,
                       .serial = *serial});
+    if (auto recorded{
+            record_provider_effect(service, resolved_instance, *serial)};
+        !recorded) {
+        current_mod_registered_slots_.pop_back();
+        static_cast<void>(
+            remove_provider_registration(service, resolved_instance, *serial));
+        return recorded;
+    }
+    if (auto *state{find_external_mod(current_native_handle_)};
+        state != nullptr && state->activations != nullptr) {
+        for (const auto &item : state->activations->activations()) {
+            for (const auto &requirement : item->descriptor().required) {
+                if (requirement.service != service) {
+                    continue;
+                }
+                const auto wanted{requirement.instance.empty()
+                                      ? std::string{kernel::service_registry::
+                                                        default_instance}
+                                      : requirement.instance};
+                if (wanted != resolved_instance) {
+                    continue;
+                }
+                static_cast<void>(state->scope->bind_current(
+                    requirement.service, requirement.mode, requirement.instance,
+                    requirement.version_range));
+            }
+        }
+    }
     return status_ok();
 }
 

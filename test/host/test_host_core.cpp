@@ -148,6 +148,28 @@ class fake_context final : public host::context {
         return refrain::status_ok();
     }
 
+    [[nodiscard]] auto register_effect(core::effect_cleanup cleanup,
+                                       void *userdata)
+        -> refrain::result<core::registration> override {
+        if (cleanup == nullptr) {
+            return std::unexpected{refrain::make_error(
+                refrain::error_code::invalid_argument, "null cleanup")};
+        }
+        registered_cleanup = cleanup;
+        registered_context = userdata;
+        return core::registration{77};
+    }
+
+    [[nodiscard]] auto release_effect(core::registration handle)
+        -> refrain::status override {
+        released_effect = handle.raw();
+        if (handle.raw() == 0) {
+            return std::unexpected{refrain::make_error(
+                refrain::error_code::stale, "stale effect")};
+        }
+        return refrain::status_ok();
+    }
+
     [[nodiscard]] auto alloc(std::uint64_t size, std::uint64_t alignment)
         -> refrain::result<std::span<std::uint8_t>> override {
         if (size == 0) {
@@ -176,6 +198,9 @@ class fake_context final : public host::context {
     std::string registered_service{};
     std::string registered_instance{};
     core::provider_ref registered_ref{};
+    core::effect_cleanup registered_cleanup{nullptr};
+    void *registered_context{nullptr};
+    std::uint64_t released_effect{0};
     std::uint64_t allocated_alignment{0};
     std::uint64_t freed_bytes{0};
     std::vector<std::uint8_t> allocation{};
@@ -249,6 +274,36 @@ const suite host_core_tests = [] {
         const auto message{api.last_error_message()};
         expect(message.has_value());
         expect(*message == "sealed service");
+    };
+
+    "host/core effect registration forwards cleanup and release"_test = [] {
+        fake_context fake;
+        const auto api{host::make_core_provider(fake)};
+        int marker{0};
+        auto cleanup = [](void *context) { *static_cast<int *>(context) = 1; };
+        const auto registered{api.register_effect(cleanup, &marker)};
+        expect(registered.has_value());
+        if (registered) {
+            expect(registered->raw() == 77U);
+        }
+        expect(fake.registered_cleanup == cleanup);
+        expect(fake.registered_context == &marker);
+
+        const auto released{api.release_effect(core::registration{77})};
+        expect(released.has_value());
+        expect(fake.released_effect == 77U);
+
+        const auto null_cleanup{api.register_effect(
+            static_cast<core::effect_cleanup>(nullptr), nullptr)};
+        expect(!null_cleanup.has_value());
+        if (!null_cleanup) {
+            expect(null_cleanup.error() == core::host_error::invalid_argument);
+        }
+        const auto stale{api.release_effect(core::registration{0})};
+        expect(!stale.has_value());
+        if (!stale) {
+            expect(stale.error() == core::host_error::stale);
+        }
     };
 
     "host/core generation handle carries the registry stamp and stale maps to "
@@ -429,6 +484,31 @@ const suite host_core_tests = [] {
         expect(disabled.error().code == refrain::error_code::unsupported);
     };
 
+    "host/core app context rejects effects outside a native submod apply"_test =
+        [] {
+            refrain::mod::host owner{};
+            refrain::app::host_context context{owner};
+            auto cleanup = [](void *) {};
+            const auto registered{context.register_effect(cleanup, nullptr)};
+            expect(!registered.has_value());
+            if (!registered) {
+                expect(registered.error().code ==
+                       refrain::error_code::not_initialized);
+            }
+            const auto null_cleanup{context.register_effect(
+                static_cast<core::effect_cleanup>(nullptr), nullptr)};
+            expect(!null_cleanup.has_value());
+            if (!null_cleanup) {
+                expect(null_cleanup.error().code ==
+                       refrain::error_code::invalid_argument);
+            }
+            const auto stale{context.release_effect(core::registration{1})};
+            expect(!stale.has_value());
+            if (!stale) {
+                expect(stale.error().code == refrain::error_code::stale);
+            }
+        };
+
     "host/core C ABI guards null and struct_size"_test = [] {
         fake_context fake;
         const auto &table{host::core_vtable()};
@@ -460,6 +540,19 @@ const suite host_core_tests = [] {
                static_cast<refrain_status>(core::host_error::invalid_argument));
         expect(table.register_provider(&fake, {}, {}, &ref) ==
                static_cast<refrain_status>(core::host_error::version_mismatch));
+
+        refrain_host_core_handle_registration effect{};
+        expect(table.register_effect(nullptr, nullptr, nullptr, &effect) ==
+               static_cast<refrain_status>(core::host_error::invalid_argument));
+        expect(table.register_effect(&fake, nullptr, nullptr, &effect) ==
+               static_cast<refrain_status>(core::host_error::invalid_argument));
+        expect(table.register_effect(
+                   &fake, [](void *) {}, nullptr, nullptr) ==
+               static_cast<refrain_status>(core::host_error::invalid_argument));
+        expect(table.release_effect(nullptr, 0) ==
+               static_cast<refrain_status>(core::host_error::invalid_argument));
+        expect(table.release_effect(&fake, 0) ==
+               static_cast<refrain_status>(core::host_error::stale));
     };
 };
 

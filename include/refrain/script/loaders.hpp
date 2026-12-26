@@ -65,9 +65,9 @@ namespace detail {
 struct loader_state;
 } // namespace detail
 
-/// Guest ABI major a wasm mod is built against. It follows the host runtime
-/// ABI major because the guest ABI only changes with the host; the manifest
-/// `[mod].abi` is validated against it before any guest code runs.
+/// Guest ABI major a wasm mod is built against. The manifest `[mod].abi` is
+/// validated against it before any guest code runs; this guest ABI is
+/// independent of the native mod entry ABI.
 inline constexpr std::uint32_t guest_abi_major{1};
 
 /// Resource budgets one wasm guest may hold. A provider can be constructed with

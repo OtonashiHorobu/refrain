@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b13ee3fa60548ede
+// Schema hash: e69c7fe145566682
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_HOST_CORE_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_HOST_CORE_ABI_H
@@ -35,6 +35,15 @@ typedef uint32_t refrain_host_core_host_error; // enum 'host_error'
 #define REFRAIN_HOST_CORE_HOST_ERROR_ALREADY_EXISTS ((refrain_host_core_host_error)(11))
 #define REFRAIN_HOST_CORE_HOST_ERROR_IO_ERROR ((refrain_host_core_host_error)(12))
 #define REFRAIN_HOST_CORE_HOST_ERROR_STALE ((refrain_host_core_host_error)(13))
+
+// Opaque handle of one registered effect; 0 is invalid.
+typedef uint64_t refrain_host_core_handle_registration;
+#define REFRAIN_HOST_CORE_HANDLE_REGISTRATION_INVALID ((refrain_host_core_handle_registration)(REFRAIN_HANDLE_INVALID))
+
+// Cleanup callback of one reversible host effect. It runs on the activation
+// owner thread; an exception that escapes is contained and reported as a
+// failed disposer.
+typedef void (*refrain_host_core_effect_cleanup)(void * context);
 
 struct refrain_host_core_host_version {
     uint32_t struct_size;
@@ -81,7 +90,7 @@ struct refrain_host_core_provider_handle {
 
 #define REFRAIN_HOST_CORE_SERVICE_ID "refrain:host.core"
 #define REFRAIN_HOST_CORE_ABI_MAJOR 1u
-#define REFRAIN_HOST_CORE_ABI_MINOR 2u
+#define REFRAIN_HOST_CORE_ABI_MINOR 3u
 #define REFRAIN_HOST_CORE_ABI_PATCH 0u
 #define REFRAIN_HOST_CORE_SIDE REFRAIN_SIDE_BOTH
 #define REFRAIN_HOST_CORE_THREAD REFRAIN_THREAD_ANY
@@ -133,8 +142,23 @@ typedef struct refrain_host_core_vtable {
     // Register the calling mod's provider during load. The host checks the
     // manifest `[provides]`, the gamepack plan and the vtable ABI header.
     // Sealed services are rejected here; they are registered by the host.
+    // During a native submod `apply` the registration is recorded as an
+    // effect of that activation and its provider slot is removed when the
+    // activation stops or rolls back.
     // attributes: #[thread(main)] #[can_fail]
     refrain_status (*register_provider)(void *self, refrain_str service, refrain_str instance, const refrain_host_core_provider_ref *ref);
+    // Register one reversible host effect owned by the current submod
+    // activation. Only legal while a native submod `apply` is running. The
+    // host invokes `cleanup(context)` when the effect is released early or
+    // when the activation stops, in last-in-first-out order; a failed
+    // cleanup is recorded and quarantines the activation.
+    // attributes: #[thread(main)] #[can_fail]
+    refrain_status (*register_effect)(void *self, refrain_host_core_effect_cleanup cleanup, void * context, refrain_host_core_handle_registration *out_value);
+    // Release one effect registered by the current submod before its
+    // activation stops. An unknown or already released handle reports
+    // `stale`.
+    // attributes: #[thread(main)] #[can_fail]
+    refrain_status (*release_effect)(void *self, refrain_host_core_handle_registration handle);
     // Allocate a host-owned block. The caller releases it with `free`.
     // attributes: #[thread(any)] #[can_fail]
     refrain_status (*alloc)(void *self, uint64_t size, uint64_t alignment, refrain_mut_bytes *out_value);

@@ -4,8 +4,15 @@
 
 // Stable entry ABI for external native mods. A shared library exports
 // `refrain_mod_main` (or the symbol named by `[entry].symbol`) with
-// `REFRAIN_MOD_MAIN`; the host calls it during mod loading, then calls the
-// returned descriptor's `on_load` with the sealed `refrain:host.core` table.
+// `REFRAIN_MOD_MAIN`; the host calls it during mod loading and reads the
+// returned descriptor. The descriptor exports a table of submod descriptors;
+// each submod is activated only through its `apply(scope, config)` entry,
+// which registers reversible effects over the versioned host scope API.
+//
+// There is no load or unload callback and no per-mod user pointer: activation
+// lasts as long as the effects registered by `apply`, and stopping the
+// activation unwinds those effects last-in-first-out. A mod built against
+// entry ABI version 1 exported callback fields and is rejected by this host.
 //
 // Include guard is the classic C form because the header is part of the
 // public C ABI (C11 consumers), like <refrain/contracts/abi.h>.
@@ -22,7 +29,14 @@
 extern "C" {
 #endif
 
-#define REFRAIN_MOD_ABI_MAJOR 1u
+#define REFRAIN_MOD_ABI_MAJOR 2u
+/// Version of the host scope view defined by this entry ABI header.
+#define REFRAIN_MOD_SCOPE_ABI_MAJOR REFRAIN_MOD_ABI_MAJOR
+
+/// Scope capability bit: the host records registrations made through the
+/// `refrain:host.core` table as effects of the active submod, exposes
+/// `register_effect`/`release_effect`, and unwinds them on stop.
+#define REFRAIN_MOD_SCOPE_CAPABILITY_EFFECTS 1u
 
 /// Process-owned host runtime table passed to the mod entry point. Strings
 /// are borrowed from the host for the duration of the call; the mod must
@@ -43,58 +57,93 @@ typedef struct refrain_mod_init {
     refrain_allocator allocator;
 } refrain_mod_init;
 
-/// Per-mod context passed to `on_load`. The mod may query/register services
-/// through `host_core`; the host validates the manifest and gamepack plan.
-typedef struct refrain_mod_context {
+typedef struct refrain_mod_scope refrain_mod_scope;
+typedef struct refrain_mod_service_requirement refrain_mod_service_requirement;
+typedef struct refrain_mod_submod_desc refrain_mod_submod_desc;
+
+/// Activation entry of one submod. `scope` exposes the sealed host core
+/// table and the identity of the activation; `config` is the effective
+/// configuration table text of the submod, empty when none applies. Both
+/// arguments are borrowed for the duration of the call. Every registration
+/// made through `scope` belongs to the activation and is removed when the
+/// activation stops; returning a non-zero status rolls the activation back
+/// in last-in-first-out order without publishing a new generation.
+typedef refrain_status (*refrain_mod_apply)(const refrain_mod_scope *scope,
+                                            refrain_str config);
+
+/// Versioned host scope view passed to one `apply` call.
+typedef struct refrain_mod_scope {
     uint32_t struct_size;
-    const refrain_host_core_vtable *host_core;
-    void *host_core_self;
+    /// `REFRAIN_MOD_SCOPE_ABI_MAJOR`, the entry ABI major that defines this
+    /// scope layout.
+    uint32_t abi_major;
+    /// `REFRAIN_MOD_SCOPE_CAPABILITY_*` bits the host provides.
+    uint32_t capabilities;
+    uint32_t reserved;
     refrain_str mod_id;
     refrain_str mod_version;
-} refrain_mod_context;
+    refrain_str submod_id;
+    /// Sealed `refrain:host.core` table and context; both stay valid for the
+    /// process lifetime. Registrations are effects of this activation.
+    const refrain_host_core_vtable *host_core;
+    void *host_core_self;
+} refrain_mod_scope;
 
-/// Called once during mod loading. `user` is mod-owned state passed back to
-/// `on_unload`; it may stay null.
-typedef refrain_status (*refrain_mod_on_load)(
-    const refrain_mod_context *context, void **user);
+/// One required service of a submod. `mode` uses the `REFRAIN_COMPOSITION_*`
+/// values of the stable C ABI; `version_range` is a SemVer range, empty for
+/// any version; `instance` is empty for the default instance.
+typedef struct refrain_mod_service_requirement {
+    uint32_t struct_size;
+    uint32_t mode;
+    uint32_t optional;
+    uint32_t reserved;
+    refrain_str service;
+    refrain_str version_range;
+    refrain_str instance;
+} refrain_mod_service_requirement;
 
-/// Why the host is unloading one instance. This mirrors the loader contract's
-/// reason enum so the two surfaces stay consistent.
-typedef enum refrain_mod_unload_reason {
-    REFRAIN_MOD_UNLOAD_SHUTDOWN = 0,
-    REFRAIN_MOD_UNLOAD_RELOAD = 1,
-    REFRAIN_MOD_UNLOAD_UNINSTALL = 2,
-} refrain_mod_unload_reason;
+/// One activation unit exported by a native mod. `id` is a local name or the
+/// full `<mod_id>[:<local-name>]` id; the table must match the metadata
+/// declared in the manifest's `[submods]` table (or the single default submod
+/// carrying the mod id when the manifest declares none).
+typedef struct refrain_mod_submod_desc {
+    uint32_t struct_size;
+    uint32_t reserved;
+    refrain_str id;
+    const refrain_mod_service_requirement *requirements;
+    uint32_t requirement_count;
+    uint32_t reserved2;
+    const refrain_str *provides;
+    uint32_t provides_count;
+    uint32_t reserved3;
+    refrain_str config_schema;
+    refrain_mod_apply apply;
+} refrain_mod_submod_desc;
 
-/// Called at host shutdown, after the service registry is no longer used.
-/// Optional; the library stays loaded until after this callback returns.
-typedef void (*refrain_mod_on_unload)(void *user);
-
-/// Reason-aware unload hook. Called instead of `on_unload` when the descriptor
-/// advertises it. A non-zero status reports that the mod could not release its
-/// resources; the host then quarantines the instance instead of calling it
-/// again.
-typedef refrain_status (*refrain_mod_on_unload_ex)(void *user, uint32_t reason);
-
+/// Mod entry descriptor. `submods` is the exported descriptor table. When
+/// `submod_count` is zero the mod has one default submod whose id equals the
+/// mod id and whose activation entry is `apply`; otherwise `apply` is ignored
+/// and every submod descriptor carries its own entry.
 typedef struct refrain_mod_desc {
     uint32_t struct_size;
+    /// Must equal `REFRAIN_MOD_ABI_MAJOR`.
     uint32_t abi_major;
-    refrain_mod_on_load on_load;
-    refrain_mod_on_unload on_unload;
-    /// Optional; present when `struct_size` covers this field (the host accepts
-    /// a descriptor written before the field existed and calls `on_unload`
-    /// instead).
-    refrain_mod_on_unload_ex on_unload_ex;
+    const refrain_mod_submod_desc *submods;
+    uint32_t submod_count;
+    uint32_t reserved;
+    refrain_mod_apply apply;
 } refrain_mod_desc;
 
-/// Smallest accepted `refrain_mod_desc::struct_size`: a descriptor written
-/// before `on_unload_ex` existed ends here.
-#define REFRAIN_MOD_DESC_V1_SIZE (offsetof(refrain_mod_desc, on_unload_ex))
+/// Smallest accepted `refrain_mod_desc::struct_size` for entry ABI 2.
+/// A legacy callback descriptor (entry ABI 1) has a different layout and is
+/// rejected by its `abi_major` before any field after it is read.
+#define REFRAIN_MOD_DESC_MIN_SIZE                                              \
+    (offsetof(refrain_mod_desc, apply) + sizeof(refrain_mod_apply))
 #ifdef __cplusplus
-static_assert(REFRAIN_MOD_DESC_V1_SIZE >= 4u,
+static_assert(REFRAIN_MOD_DESC_MIN_SIZE == sizeof(refrain_mod_desc),
               "refrain_mod_desc layout changed");
 #else
-_Static_assert(REFRAIN_MOD_DESC_V1_SIZE >= 4u,
+_Static_assert(REFRAIN_MOD_DESC_MIN_SIZE == sizeof(refrain_mod_desc),
                "refrain_mod_desc layout changed");
 #endif
 
@@ -109,8 +158,18 @@ typedef const refrain_mod_desc *(*refrain_mod_main_fn)(
 
 /// Define the exported entry point:
 ///
+///   static refrain_status apply(const refrain_mod_scope *scope,
+///                               refrain_str config) {
+///       /* register effects through scope->host_core */
+///       return REFRAIN_STATUS_OK;
+///   }
+///
 ///   REFRAIN_MOD_MAIN(refrain_mod_main) {
-///       static const refrain_mod_desc desc{...};
+///       static const refrain_mod_desc desc = {
+///           .struct_size = sizeof(refrain_mod_desc),
+///           .abi_major = REFRAIN_MOD_ABI_MAJOR,
+///           .apply = &apply,
+///       };
 ///       return &desc;
 ///   }
 #define REFRAIN_MOD_MAIN(name)                                                 \

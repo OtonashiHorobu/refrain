@@ -49,8 +49,9 @@ using contract_script_error = script_abi::script_error;
 
 constexpr refrain::log::logger log_loader{"mod-loader-wasm"};
 
-static_assert(guest_abi_major == REFRAIN_MOD_ABI_MAJOR,
-              "the wasm guest ABI major follows the host runtime ABI major");
+// The wasm guest ABI is independent of the native mod entry ABI: a wasm
+// module compares against the common package ABI it was built for, while a
+// native descriptor declares its own entry ABI major.
 
 /// One loader failure: contract error code plus the detail the host appends to
 /// its own message. The ABI carries the code only, so the message travels

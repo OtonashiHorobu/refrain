@@ -79,7 +79,8 @@ cached generation is still committed.
 Staging is the IO half (read and verify the package, open a shared library,
 build the provider table) and runs on the command/installation thread. The
 commit is the tick half: it swaps the staged slots, advances the epoch, drains
-in-flight calls with a bounded wait and runs the old generations' unload hooks.
+in-flight calls with a bounded wait and stops the old generations' activations,
+unwinding the effects they registered last-in-first-out.
 A failed staging attempt rolls back to the previous epoch. Native libraries are
 never unloaded from the process; retired mappings are counted per mod and
 capped, after which a reload requires a restart.

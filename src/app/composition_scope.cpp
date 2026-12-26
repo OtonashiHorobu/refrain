@@ -16,27 +16,10 @@
 
 namespace refrain::app {
 
-/// Host config namespace for one external mod's manifest submod:
-/// `mod/<mod_id>/submod/<local>`, keeping the existing `mod/<mod_id>` file
-/// namespace untouched.
-[[nodiscard]] auto external_submod_config_namespace(std::string_view mod_id,
-                                                    std::string_view submod_id)
+auto external_submod_config_namespace(std::string_view mod_id,
+                                      std::string_view submod_id)
     -> result<std::string> {
-    std::string local{};
-    if (submod_id.starts_with(mod_id) && submod_id.size() > mod_id.size() &&
-        submod_id[mod_id.size()] == ':') {
-        local = std::string{submod_id.substr(mod_id.size() + 1U)};
-    } else {
-        local = std::string{submod_id};
-    }
-    if (local.empty()) {
-        return std::unexpected{make_error(
-            error_code::invalid_argument,
-            fmt::format("submod '{}' has no local name for its config "
-                        "namespace",
-                        submod_id))};
-    }
-    return fmt::format("mod/{}/submod/{}", mod_id, local);
+    return mod::external_submod_config_namespace(mod_id, submod_id);
 }
 
 auto publish_external_submod_config(core::config::store *store,
@@ -44,33 +27,7 @@ auto publish_external_submod_config(core::config::store *store,
                                     const montage::submod_descriptor &submod,
                                     const mod::config_overlay &overlay)
     -> result<std::string> {
-    if (!overlay.enabled(submod.id, true)) {
-        return std::string{};
-    }
-    const auto config{overlay.config(submod.id)};
-    if (!config.has_value() || config->empty()) {
-        return std::string{};
-    }
-    if (store == nullptr) {
-        return std::unexpected{make_error(
-            error_code::unsupported,
-            fmt::format("submod '{}': overlay configuration requires a "
-                        "host config store",
-                        submod.id))};
-    }
-    auto namespace_name{external_submod_config_namespace(mod_id, submod.id)};
-    if (!namespace_name) {
-        return std::unexpected{std::move(namespace_name.error())};
-    }
-    auto document{core::config::document::parse_text(*config, *namespace_name)};
-    if (!document) {
-        return std::unexpected{std::move(document.error())};
-    }
-    if (auto applied{store->apply_document(*namespace_name, *document)};
-        !applied) {
-        return std::unexpected{std::move(applied.error())};
-    }
-    return std::move(*namespace_name);
+    return mod::publish_external_submod_config(store, mod_id, submod, overlay);
 }
 
 scoped_composition::scoped_composition(std::shared_ptr<montage::scope> scope)
@@ -224,7 +181,7 @@ auto composition_scope::mount_builtin(montage::submod_descriptor descriptor)
 auto composition_scope::mount_external_mods(
     std::span<const mod::loaded_mod> mods) -> status {
     for (const auto &mod : mods) {
-        if (!mod.external) {
+        if (!mod.external || mod.host_managed_activations) {
             continue;
         }
         if (!mod.submods.empty()) {
@@ -233,7 +190,7 @@ auto composition_scope::mount_external_mods(
                     descriptor.mod_id = mod.id;
                 }
                 if (!descriptor.apply) {
-                    auto namespace_name{external_submod_config_namespace(
+                    auto namespace_name{mod::external_submod_config_namespace(
                         mod.id, descriptor.id)};
                     if (!namespace_name) {
                         return std::unexpected{

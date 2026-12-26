@@ -81,6 +81,11 @@ class host_context final : public refrain::host::context,
     register_provider(std::string_view service, std::string_view instance,
                       const refrain::host::core::provider_ref &ref)
         -> refrain::status override;
+    [[nodiscard]] auto
+    register_effect(refrain::host::core::effect_cleanup cleanup, void *userdata)
+        -> refrain::result<refrain::host::core::registration> override;
+    [[nodiscard]] auto release_effect(refrain::host::core::registration handle)
+        -> refrain::status override;
 
     [[nodiscard]] auto alloc(std::uint64_t size, std::uint64_t alignment)
         -> refrain::result<std::span<std::uint8_t>> override;

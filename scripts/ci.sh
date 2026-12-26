@@ -158,6 +158,7 @@ CI_SERVER_ARGS=(--eula-file "$CI_EULA_FILE" --accept-eula
     --data-dir "$CI_DATA_DIR" --no-data-download)
 cat > "$ABI_CHECK" <<'ABI_EOF'
 #include <refrain/contracts.h>
+#include <refrain/mod/entry.h>
 int main(void) { return 0; }
 ABI_EOF
 cc -std=c11 -Wall -Wextra -Wpedantic -Werror -Iinclude -Isdk/generated/c \

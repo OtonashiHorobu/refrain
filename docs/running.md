@@ -657,9 +657,9 @@ the slot the wrapper occupies.
 Queries pin the chain they walk. Before the first wrapper is called, a query
 takes an in-flight lease on every wrapper slot it will consult and releases the
 leases when the answer is complete. A commit that retires or replaces a wrapper
-waits for those leases to drain before the loader's unload hook runs, so a query
-racing the commit finishes on the previous table instead of calling a retired
-one. A query that starts while the commit is switching the slots cannot lease
+waits for those leases to drain before the retired activation stops and its
+effects unwind, so a query racing the commit finishes on the previous table
+instead of calling a retired one. A query that starts while the commit is switching the slots cannot lease
 the quiescing wrapper and is answered `denied` rather than from the base policy
 alone: dropping a wrapper's deny for the duration of the drain would widen
 permissions, so an incompletely applied chain fails closed. The next epoch
@@ -953,7 +953,7 @@ composition keeps calling the current generation.
 - `hot_reload = true` makes `mods reload <id>` rebuild the active generation as
   the next one. After the commit, handles from the previous generation fail as
   stale; a call that started before the switch is drained for up to five
-  seconds before the loader's unload hook runs.
+  seconds before the retired activation stops and its effects unwind.
 - With a gate off nothing is staged. `mods install`/`mods uninstall` still
   change the content store and report `restart required`; `mods reload` is
   refused with the gate named. The change lands on the next start.

@@ -579,7 +579,7 @@ const suite mod_lifecycle_wiring_tests = [] {
             };
             expect(fixture.host
                        .register_sealed_provider("refrain:host.core",
-                                                 host_core_api, "1.2.0")
+                                                 host_core_api, "1.3.0")
                        .has_value());
             auto activated{refrain::app::activate_server_mods(
                 fixture.host, *plan, std::span<const std::byte>{})};
@@ -899,7 +899,7 @@ const suite mod_lifecycle_wiring_tests = [] {
             };
             expect(fixture.host
                        .register_sealed_provider("refrain:host.core",
-                                                 host_core_api, "1.2.0")
+                                                 host_core_api, "1.3.0")
                        .has_value());
             expect(refrain::app::activate_server_mods(
                        fixture.host, *plan, std::span<const std::byte>{})
