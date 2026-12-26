@@ -1641,6 +1641,81 @@ suite<"montage/async"> async_task_group_tests = [] {
             expect(wait_accounting_zero(second));
         };
 
+    "external stop resolves cross-group callback waits without deadlock"_test =
+        [] {
+            for (const bool cancel_wait : {false, true}) {
+                task_group first{task_group_config{
+                    .max_outstanding_tasks = 4,
+                    .max_buffered_bytes = 1024,
+                    .drain_grace = 20ms,
+                }};
+                task_group second{task_group_config{
+                    .max_outstanding_tasks = 4,
+                    .max_buffered_bytes = 1024,
+                    .drain_grace = 20ms,
+                }};
+                count_gate callbacks_ready{2};
+                gate external_calling;
+                gate release_first_callback;
+                gate first_in_second_stop;
+                gate second_callback_returned;
+                std::atomic<int> completions{0};
+                task_group_report external_report{};
+                task_group_report second_stop_report{};
+                task_group_report nested_stop_report{};
+                expect(first
+                           .spawn([](task_context &)
+                                      -> task { co_return status_ok(); },
+                                  [&](status) {
+                                      completions.fetch_add(1);
+                                      callbacks_ready.increment();
+                                      static_cast<void>(
+                                          release_first_callback.wait());
+                                      first_in_second_stop.set();
+                                      second_stop_report = second.stop(2s);
+                                  })
+                           .has_value());
+                expect(second
+                           .spawn([](task_context &)
+                                      -> task { co_return status_ok(); },
+                                  [&](status) {
+                                      completions.fetch_add(1);
+                                      callbacks_ready.increment();
+                                      static_cast<void>(
+                                          first_in_second_stop.wait());
+                                      std::this_thread::sleep_for(20ms);
+                                      if (cancel_wait) {
+                                          first.cancel();
+                                      } else {
+                                          nested_stop_report = first.stop(2s);
+                                      }
+                                      second_callback_returned.set();
+                                  })
+                           .has_value());
+                expect(callbacks_ready.wait());
+                std::thread external{[&] {
+                    external_calling.set();
+                    external_report = first.stop(2s);
+                }};
+                expect(external_calling.wait());
+                std::this_thread::sleep_for(40ms);
+                release_first_callback.set();
+                expect(second_callback_returned.wait());
+                external.join();
+                expect(external_report.drained);
+                expect(!external_report.timed_out);
+                expect(second_stop_report.drained);
+                expect(!second_stop_report.timed_out);
+                if (!cancel_wait) {
+                    expect(!nested_stop_report.drained);
+                    expect(nested_stop_report.timed_out);
+                }
+                expect(wait_accounting_zero(first));
+                expect(wait_accounting_zero(second));
+                expect(completions.load() == 2);
+            }
+        };
+
     "tick dispatch never spawns tasks or touches the task group"_test = [] {
         kernel::service_registry registry;
         scope s{registry, affinity::current()};

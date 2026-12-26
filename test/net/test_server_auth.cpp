@@ -973,9 +973,9 @@ suite<"net/auth"> server_auth_tests = [] {
                 return test.has_packet(loser,
                                        login_cb::login_disconnect::packet_id);
             }));
+            expect(wait_until([&] { return test.wire->close_calls() == 1; }));
             expect(test.codec->released(loser) == 1);
             expect(test.codec->released(winner) == 0);
-            expect(test.wire->close_calls() == 1);
             expect(test.disconnect_reason(loser).find(
                        "You logged in from another location") !=
                    std::string::npos);

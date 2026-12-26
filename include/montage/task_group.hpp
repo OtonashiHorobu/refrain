@@ -75,8 +75,10 @@ class task_operation {
 
     explicit task_operation(
         std::shared_ptr<detail::task_operation_state> state) noexcept;
+    explicit task_operation(refrain::error_code failure) noexcept;
 
     std::shared_ptr<detail::task_operation_state> state_{};
+    refrain::error_code failure_{refrain::error_code::success};
 };
 
 /// Execution context handed to one coroutine task. Every await point observes
@@ -193,8 +195,11 @@ class task {
 /// state alive. A blocking body therefore extends teardown past the grace
 /// window; the grace bound covers suspended work. Non-reentrant stop also
 /// waits for accepted completion callbacks to return, including when a
-/// callback stops another group; a wait cycle between callbacks publishes
-/// provisionally and leaves the final report to a later non-reentrant caller.
+/// callback signals another group. A wait cycle between executing tasks or
+/// callbacks signals without waiting and returns a non-final report so a later
+/// non-reentrant caller can finish teardown. An accepted completion callback
+/// that blocks permanently prevents non-reentrant cancel, retire or stop from
+/// returning, just as a permanently blocking task body extends teardown.
 class task_group {
   public:
     task_group() noexcept;
