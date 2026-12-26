@@ -63,7 +63,7 @@ namespace data = refrain::data;
 using refrain::error_code;
 using refrain::data::content_store;
 using refrain::data::digest32;
-using refrain::data::ed25519_keypair;
+using refrain::data::ml_dsa_65_keypair;
 using refrain::mod::install_policy_config;
 using refrain::mod::rfmod_install_options;
 using refrain::mod::rfmod_install_result;
@@ -132,7 +132,8 @@ struct temp_workspace {
 // keys / packages
 // ---------------------------------------------------------------------------
 
-[[nodiscard]] auto keypair_from(std::string_view seed_hex) -> ed25519_keypair {
+[[nodiscard]] auto keypair_from(std::string_view seed_hex)
+    -> ml_dsa_65_keypair {
     auto seed{data::parse_seed_hex(seed_hex)};
     expect(static_cast<bool>(seed)) << "test seed is invalid";
     if (!seed) {
@@ -140,26 +141,26 @@ struct temp_workspace {
     }
     auto pair{data::keypair_from_seed(*seed)};
     expect(static_cast<bool>(pair)) << "test key derivation failed";
-    return pair ? *pair : ed25519_keypair{};
+    return pair ? *pair : ml_dsa_65_keypair{};
 }
 
-[[nodiscard]] auto keypair_a() -> ed25519_keypair {
+[[nodiscard]] auto keypair_a() -> ml_dsa_65_keypair {
     return keypair_from(seed_a);
 }
 
-[[nodiscard]] auto keypair_b() -> ed25519_keypair {
+[[nodiscard]] auto keypair_b() -> ml_dsa_65_keypair {
     return keypair_from(seed_b);
 }
 
 [[nodiscard]] auto signing_with(std::string_view key_id,
-                                const ed25519_keypair &pair)
+                                const ml_dsa_65_keypair &pair)
     -> rfmod_signing_options {
     return rfmod_signing_options{.secret_key = pair.secret_key,
                                  .key_id = std::string{key_id}};
 }
 
 [[nodiscard]] auto trusted_with(std::string_view key_id,
-                                const ed25519_keypair &pair)
+                                const ml_dsa_65_keypair &pair)
     -> rfmod_trusted_key {
     return rfmod_trusted_key{.key_id = std::string{key_id},
                              .public_key = pair.public_key};

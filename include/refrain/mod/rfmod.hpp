@@ -71,8 +71,8 @@ namespace refrain::mod {
 //                  mode = 0o644 }` (manifest.toml cannot hash itself; the
 //                  signature covers it instead);
 //   [packaging]    tool / tool_version / zstd_level / deterministic = true /
-//                  format_version = 1 (deterministic build record);
-//   [signature]    scheme = "ed25519", key_id, sig (only for signed packages;
+//                  format_version = 2 (deterministic build record);
+//   [signature]    scheme = "ml-dsa-65", key_id, sig (only for signed packages;
 //                  always the last table of the file).
 //
 // `[files]` paths are safe relative UTF-8 paths: non-empty, no leading '/', no
@@ -119,7 +119,7 @@ namespace refrain::mod {
 
 /// `.rfmod` container format version (`[packaging].format_version`, and the
 /// optional `[mod].format_version`). Integer, not SemVer.
-inline constexpr std::uint32_t rfmod_format_version{1};
+inline constexpr std::uint32_t rfmod_format_version{2};
 
 /// Root manifest file name inside every `.rfmod`.
 inline constexpr std::string_view rfmod_manifest_path{"manifest.toml"};
@@ -159,9 +159,9 @@ struct rfmod_file_record {
 
 /// Parsed `[signature]` table of a signed package.
 struct rfmod_signature_info {
-    std::string scheme{};  ///< "ed25519" (checked by `verify_rfmod`)
+    std::string scheme{};  ///< "ml-dsa-65" (checked by `verify_rfmod`)
     std::string key_id{};  ///< non-empty key identifier (key rotation/audit)
-    std::string sig_hex{}; ///< 128 lowercase hex characters
+    std::string sig_hex{}; ///< 6618 lowercase hex characters
 };
 
 /// A public key the caller trusts, addressed by its manifest `key_id`.
@@ -170,13 +170,13 @@ struct rfmod_signature_info {
 /// to key bytes. An unknown `key_id` is never trusted implicitly.
 struct rfmod_trusted_key {
     std::string key_id{};
-    data::ed25519_public_key public_key{};
+    data::ml_dsa_65_public_key public_key{};
 };
 
-/// Signing material for `pack_mod_directory` (64-byte libsodium layout; derive
-/// it from a seed with `data::keypair_from_seed`).
+/// Signing material for `pack_mod_directory` (expanded ML-DSA-65 secret key;
+/// derive it from a seed with `data::keypair_from_seed`).
 struct rfmod_signing_options {
-    data::ed25519_secret_key secret_key{};
+    data::ml_dsa_65_secret_key secret_key{};
     std::string key_id{};
 };
 
@@ -186,7 +186,7 @@ struct rfmod_signing_options {
 /// receipt or a signer pin can tell a renamed/reused `key_id` from the key that
 /// signed the previous version. Signer continuity compares this value, not the
 /// (caller-chosen) key id alone.
-[[nodiscard]] auto public_key_fingerprint(const data::ed25519_public_key &key)
+[[nodiscard]] auto public_key_fingerprint(const data::ml_dsa_65_public_key &key)
     -> std::string;
 
 /// Signature continuity policy for updates of an already installed mod id
@@ -246,7 +246,7 @@ struct rfmod_write_options {
     /// every package this code produces is readable with default options.
     std::size_t max_files{rfmod_default_max_files};
     std::size_t max_file_bytes{rfmod_default_max_file_bytes};
-    /// Sign the package manifest with Ed25519. `nullopt` produces an unsigned
+    /// Sign the package manifest with ML-DSA-65. `nullopt` produces an unsigned
     /// package that still carries `[files]`/`[packaging]` (unsigned third-party
     /// mods are allowed). `pack_mod_directory` only; the pure
     /// container builders ignore it.
@@ -313,7 +313,8 @@ struct packed_rfmod {
 /// already contains package tables is rejected with `invalid_argument`
 /// (double packaging). `mode` is recorded as 0644 because the deterministic
 /// tar writer emits 0644 for every member. Packaging the same tree with the
-/// same options is byte-identical, signed or not (Ed25519 is deterministic).
+/// same options is byte-identical, signed or not (ML-DSA-65 signing is
+/// deterministic).
 [[nodiscard]] auto pack_mod_directory(std::string_view mod_directory,
                                       std::string_view output_path,
                                       const rfmod_write_options &options = {})
@@ -415,7 +416,7 @@ struct rfmod_verification {
 ///  4. signature policy:
 ///     - unsigned: `require_signature` → `not_found`; else success with
 ///       `signed_package = false`;
-///     - signed, scheme != "ed25519" → `invalid_argument`;
+///     - signed, scheme != "ml-dsa-65" → `invalid_argument`;
 ///     - matching trusted key: verification failure → `parse_error`, success
 ///       → `trusted = true`;
 ///     - no matching key: non-empty `trusted_keys` → `not_found`, else

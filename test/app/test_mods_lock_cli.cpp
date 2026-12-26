@@ -154,7 +154,7 @@ struct cli_output {
 /// Pack the checked-in synthetic signed fixture with the deterministic CI key.
 [[nodiscard]] auto pack_signed_fixture(const fs::path &archive_path,
                                        std::string &public_key_hex)
-    -> refrain::result<data::ed25519_keypair> {
+    -> refrain::result<data::ml_dsa_65_keypair> {
     auto seed{data::parse_seed_hex(ci_seed_hex)};
     expect(static_cast<bool>(seed));
     auto keypair{data::keypair_from_seed(*seed)};

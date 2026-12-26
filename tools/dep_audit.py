@@ -65,8 +65,6 @@ UPSTREAM_REPOS = {
     # Content container: block compression + content addressing.
     "zstd": "facebook/zstd",
     "blake3": "BLAKE3-team/BLAKE3",
-    # Ed25519 detached signatures for signed `.rfmod` manifests.
-    "libsodium": "jedisct1/libsodium",
     # zlib-ng compat drop-in packaged as zlib/1.3.1.
     "zlib": "zlib-ng/zlib-ng",
 }
@@ -228,7 +226,7 @@ def cci_latest(package: str) -> str | None:
         return None
     # ConanCenter also publishes `cci.YYYYMMDD` snapshots for some projects.
     # They are not release numbers and must not outrank real versions when the
-    # package has a semver release list (libsodium: cci.20220430 vs 1.0.22).
+    # package has a semver release list (cci.20220430 vs 1.0.22).
     releases = [version for version in versions
                 if not version.startswith("cci.")]
     return max(releases or versions, key=version_key)
@@ -275,7 +273,7 @@ def github_latest(package: str) -> str | None:
     if not tag:
         return None
     # Upstream release tags occasionally carry a channel suffix that is not
-    # part of the version (libsodium publishes `1.0.22-RELEASE`); compare
+    # part of the version (upstream publish tags such as `1.0.22-RELEASE`); compare
     # versions, not tag spelling.
     for suffix in ("-RELEASE", "-FINAL", "-STABLE"):
         tag = tag.removesuffix(suffix)

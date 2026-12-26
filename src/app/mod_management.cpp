@@ -295,7 +295,7 @@ verify_lines(const refrain::mod::rfmod_reader &reader,
         fmt::format("manifest blake3 is {}", hex(verified.manifest_digest)));
     if (verified.signed_package) {
         lines.push_back(fmt::format(
-            "signature is ed25519 with key id '{}', {}", verified.key_id,
+            "signature is ml-dsa-65 with key id '{}', {}", verified.key_id,
             verified.trusted ? "trusted" : "not trusted"));
     } else {
         lines.push_back("signature is absent, the package is unsigned");

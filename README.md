@@ -176,7 +176,7 @@ the configuration files, the console commands and the conversion tools.
   tick-indexed replay format, deterministic state hashes, autosave and a
   watchdog.
 - **Mods.** Mod manifests with SemVer dependency ranges, gamepack composition
-  with one provider per service, native C entry points, Ed25519 package
+  with one provider per service, native C entry points, ML-DSA-65 package
   signatures and a BLAKE3 content-addressed store.
 - **Contracts.** Services declared in RIDL with versioned C ABI and C++ wrappers;
   data and packet layouts declared in RSC. Generated headers are checked for

@@ -461,7 +461,7 @@ SEED=000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
 cmp "$RFMOD_DIR/a.rfmod" "$RFMOD_DIR/b.rfmod" || die "rfmod pack is not deterministic"
 grep -q "packed refrain.test.rfmod@1.0.0: 4 file(s)" "$RFMOD_DIR/pack.txt" \
     || die "rfmod pack: unexpected member count"
-grep -q '^signature: ed25519 key_id=ci-test' "$RFMOD_DIR/pack.txt" \
+grep -q '^signature: ml-dsa-65 key_id=ci-test' "$RFMOD_DIR/pack.txt" \
     || die "rfmod pack: signed output missing"
 RF_PUB="$(sed -n 's/^public key: //p' "$RFMOD_DIR/pack.txt")"
 [[ -n "$RF_PUB" ]] || die "rfmod pack: signing public key missing"
