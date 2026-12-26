@@ -4,6 +4,8 @@
 
 #include <refrain/platform/file.hpp>
 
+#include "../file_staging.hpp"
+
 #if defined(_WIN32)
 
 #include <refrain/core/error.hpp>
@@ -103,47 +105,78 @@ namespace {
     return suffix;
 }
 
-[[nodiscard]] auto write_temp_file(const std::filesystem::path &path,
-                                   std::span<const std::byte> data) -> status {
-    const HANDLE handle =
-        ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
-                      FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (handle == INVALID_HANDLE_VALUE) {
-        return std::unexpected{io_failure("failed to create temporary file",
-                                          "<temp>", ::GetLastError())};
-    }
-    std::size_t written{0};
-    DWORD last_error{ERROR_SUCCESS};
-    bool ok = true;
-    while (written < data.size()) {
-        DWORD chunk{0};
-        const auto *first = data.data() + written;
-        // DWORD-sized writes: a plain static_cast truncates data > 4 GiB (and a
-        // size that is an exact multiple of 2^32 would loop forever).
-        const auto remaining = static_cast<DWORD>(std::min<std::size_t>(
-            data.size() - written, std::numeric_limits<DWORD>::max()));
-        if (::WriteFile(handle, first, remaining, &chunk, nullptr) == 0) {
+/// Exclusively create a sibling staging file. CREATE_NEW alone follows a
+/// dangling symbolic link at the final component and creates its target, so
+/// FILE_FLAG_OPEN_REPARSE_POINT is required: with both flags any existing path,
+/// including a live or dangling link, fails with ERROR_FILE_EXISTS (or
+/// ERROR_ALREADY_EXISTS) instead of being opened or followed. Callers retry
+/// those errors with a fresh suffix.
+[[nodiscard]] auto
+create_staging_file(const std::filesystem::path &path) noexcept -> HANDLE {
+    return ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+                         nullptr);
+}
+
+/// Create a fresh sibling staging file and write `data` into it, returning the
+/// created path for the caller's atomic move.
+[[nodiscard]] auto
+write_temp_file(const std::filesystem::path &target,
+                std::span<const std::byte> data,
+                const detail::staging_suffix_source &next_suffix)
+    -> result<std::filesystem::path> {
+    constexpr int max_attempts{32};
+    for (int attempt{0}; attempt < max_attempts; ++attempt) {
+        const std::filesystem::path staging{target.wstring() + next_suffix()};
+        const HANDLE handle = create_staging_file(staging);
+        if (handle == INVALID_HANDLE_VALUE) {
+            const DWORD native_error{::GetLastError()};
+            if (native_error == ERROR_FILE_EXISTS ||
+                native_error == ERROR_ALREADY_EXISTS) {
+                continue;
+            }
+            return std::unexpected{io_failure("failed to create temporary file",
+                                              "<temp>", native_error)};
+        }
+        std::size_t written{0};
+        DWORD last_error{ERROR_SUCCESS};
+        bool ok = true;
+        while (written < data.size()) {
+            DWORD chunk{0};
+            const auto *first = data.data() + written;
+            // DWORD-sized writes: a plain static_cast truncates data > 4 GiB
+            // (and a size that is an exact multiple of 2^32 would loop
+            // forever).
+            const auto remaining = static_cast<DWORD>(std::min<std::size_t>(
+                data.size() - written, std::numeric_limits<DWORD>::max()));
+            if (::WriteFile(handle, first, remaining, &chunk, nullptr) == 0) {
+                last_error = ::GetLastError();
+                ok = false;
+                break;
+            }
+            if (chunk == 0) { // defensive: no progress would hang the loop
+                last_error = ERROR_WRITE_FAULT;
+                ok = false;
+                break;
+            }
+            written += chunk;
+        }
+        if (ok && ::FlushFileBuffers(handle) == 0) {
             last_error = ::GetLastError();
             ok = false;
-            break;
         }
-        if (chunk == 0) { // defensive: no progress would hang the loop
-            last_error = ERROR_WRITE_FAULT;
-            ok = false;
-            break;
+        (void)::CloseHandle(handle);
+        if (!ok) {
+            (void)::DeleteFileW(staging.c_str());
+            return std::unexpected{io_failure(
+                "failed to write/flush temporary file", "<temp>", last_error)};
         }
-        written += chunk;
+        return staging;
     }
-    if (ok && ::FlushFileBuffers(handle) == 0) {
-        last_error = ::GetLastError();
-        ok = false;
-    }
-    (void)::CloseHandle(handle);
-    if (!ok) {
-        return std::unexpected{io_failure(
-            "failed to write/flush temporary file", "<temp>", last_error)};
-    }
-    return status_ok();
+    return std::unexpected{
+        make_error(error_code::io_error,
+                   "failed to create temporary file for '" + to_utf8(target) +
+                       "': too many staging name collisions")};
 }
 
 /// Current user's SID, copied into a buffer owned by the caller.
@@ -351,7 +384,9 @@ auto read_only_file::read(std::span<std::byte> out) -> result<std::size_t> {
     return static_cast<std::size_t>(count);
 }
 
-auto atomic_replace(std::string_view path, std::span<const std::byte> data)
+auto detail::atomic_replace_with_suffix(std::string_view path,
+                                        std::span<const std::byte> data,
+                                        staging_suffix_source next_suffix)
     -> status {
     if (path.empty()) {
         return std::unexpected{
@@ -364,17 +399,16 @@ auto atomic_replace(std::string_view path, std::span<const std::byte> data)
     }
     // Atomic: two threads replacing the same path concurrently must never pick
     // the same temporary name.
-    const std::filesystem::path temp{target.wstring() + temp_suffix()};
-
-    if (auto written = write_temp_file(temp, data); !written) {
-        (void)::DeleteFileW(temp.c_str());
-        return written;
+    auto staging = write_temp_file(target, data, next_suffix);
+    if (!staging) {
+        return std::unexpected{std::move(staging.error())};
     }
+
     // Indexers, scanners and concurrent replacers can hold the target open for
     // a moment; MoveFileEx then reports a sharing violation. A short bounded
     // retry keeps the atomic-replace contract without masking permanent errors.
     for (int attempt{0}; attempt < 32; ++attempt) {
-        if (::MoveFileExW(temp.c_str(), target.c_str(),
+        if (::MoveFileExW(staging->c_str(), target.c_str(),
                           MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) !=
             0) {
             return status_ok();
@@ -384,7 +418,7 @@ auto atomic_replace(std::string_view path, std::span<const std::byte> data)
             native_error != ERROR_ACCESS_DENIED) {
             const auto failure{
                 io_failure("failed to replace file", path, native_error)};
-            (void)::DeleteFileW(temp.c_str());
+            (void)::DeleteFileW(staging->c_str());
             return std::unexpected{failure};
         }
         // Another writer replacing the same path only holds it for the
@@ -398,8 +432,14 @@ auto atomic_replace(std::string_view path, std::span<const std::byte> data)
     }
     const auto failure{
         io_failure("failed to replace file", path, ::GetLastError())};
-    (void)::DeleteFileW(temp.c_str());
+    (void)::DeleteFileW(staging->c_str());
     return std::unexpected{failure};
+}
+
+auto atomic_replace(std::string_view path, std::span<const std::byte> data)
+    -> status {
+    return detail::atomic_replace_with_suffix(path, data,
+                                              [] { return temp_suffix(); });
 }
 
 auto temp_directory() -> std::string {

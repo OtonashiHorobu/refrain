@@ -753,6 +753,43 @@ const suite vfs_tests = [] {
         }
     };
 
+    // The snapshot is captured at open(), but read() re-reads the host path.
+    // A symlink substituted for a scanned file must be refused at open rather
+    // than followed outside the pack root.
+    "vfs/dir pack refuses a scanned file replaced with a symlink"_test = [] {
+        temp_directory scratch{make_temp_directory()};
+        const auto root{scratch.path / "symlink-swap-pack"};
+        expect(write_scratch_file(root, "data/real.json", "real"));
+        const auto outside{scratch.path / "outside.json"};
+        expect(refrain::core::io::write_text(utf8_path(outside), "outside")
+                   .has_value());
+
+        auto opened{open_dir_pack(utf8_path(root))};
+        expect(static_cast<bool>(opened));
+        if (!opened) {
+            return;
+        }
+        vfs stack;
+        expect(stack.mount(std::move(*opened)).has_value());
+        stack.freeze();
+        expect(stack.read_text("data/real.json").value_or("") == "real");
+
+        const auto scanned{root / path_from_utf8("data/real.json")};
+        std::error_code error;
+        fs::remove(scanned, error);
+        expect(!error) << "failed to remove scanned fixture file";
+        fs::create_symlink(outside, scanned, error);
+        if (error) {
+            return; // no symlink support/privilege on this host
+        }
+
+        const auto read{stack.read("data/real.json")};
+        expect(!read);
+        if (!read) {
+            expect(read.error().code == refrain::error_code::permission_denied);
+        }
+    };
+
     "vfs/empty stack behaves like an empty merged view"_test = [] {
         vfs stack;
         stack.freeze();

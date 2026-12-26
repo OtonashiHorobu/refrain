@@ -133,7 +133,11 @@ class dir_pack final : public pack {
                                                 "' has no file '" +
                                                 std::string{path} + "'")};
         }
-        return core::io::read_file(join_path(root_, path));
+        // Directory-pack enumeration skips symlinks, so a link swapped in for
+        // a previously scanned file must be refused at open rather than read
+        // through to a target outside the pack root.
+        return core::io::read_file(join_path(root_, path),
+                                   {.allow_symlink = false});
     }
 
   private:
