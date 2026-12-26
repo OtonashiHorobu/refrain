@@ -5,6 +5,7 @@
 #pragma once
 
 #include <montage/effect.hpp>
+#include <montage/task_group.hpp>
 #include <refrain/contracts/abi.hpp>
 #include <refrain/core/error.hpp>
 #include <refrain/core/event.hpp>
@@ -309,6 +310,11 @@ class scope {
     /// children, so a retained child handle keeps the catalog alive.
     scope(const refrain::kernel::service_registry &registry, affinity aff,
           std::shared_ptr<const contract_catalog> contracts);
+    /// Cancel and drain this scope's task group before releasing its children
+    /// and effects. Suspended task frames are destroyed before the destructor
+    /// returns; a task body still executing is waited for until it reaches an
+    /// await point or returns, so a blocking body extends destruction past the
+    /// configured grace window.
     ~scope();
 
     scope(const scope &) = delete;
@@ -334,6 +340,20 @@ class scope {
         -> const refrain::kernel::service_registry & {
         return registry_;
     }
+    /// Async task group owned by this scope. Tasks are spawned only through
+    /// this group; the tick dispatch path never spawns one implicitly.
+    [[nodiscard]] auto tasks() noexcept -> task_group & { return tasks_; }
+    [[nodiscard]] auto tasks() const noexcept -> const task_group & {
+        return tasks_;
+    }
+    /// Cancel and drain this scope's task group, recording a timeout in the
+    /// disposal report when the grace window expires with work outstanding.
+    /// Suspended frames are destroyed synchronously inside the grace window;
+    /// an actively executing task is waited for until it yields or returns,
+    /// which extends this call past grace for a blocking body.
+    [[nodiscard]] auto stop_tasks() noexcept -> task_group_report;
+    [[nodiscard]] auto stop_tasks(std::chrono::milliseconds grace) noexcept
+        -> task_group_report;
     [[nodiscard]] auto domain() const noexcept -> scope_domain {
         return domain_;
     }
@@ -637,6 +657,7 @@ class scope {
         -> std::string_view;
 
     std::string name_{};
+    task_group tasks_{};
     montage::affinity affinity_{};
     const refrain::kernel::service_registry &registry_;
     /// Shared contract catalog when this scope owns it; children inherit the

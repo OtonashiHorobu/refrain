@@ -108,6 +108,7 @@ auto scoped_composition::teardown_once(bool require_affinity) -> status {
 
     // Callbacks run outside the mutex so a disposer can re-enter the scope.
     auto stopped{activations_.stop_all(require_affinity)};
+    auto tasks{scope_->stop_tasks()};
     auto unwound{scope_->unwind_all(require_affinity)};
 
     lock.lock();
@@ -118,6 +119,14 @@ auto scoped_composition::teardown_once(bool require_affinity) -> status {
     teardown_cv_.notify_all();
     if (!stopped.ok()) {
         return stopped.result();
+    }
+    if (!tasks.drained) {
+        if (tasks.failure.has_value()) {
+            return std::unexpected{*tasks.failure};
+        }
+        return std::unexpected{make_error(
+            error_code::timeout,
+            "scope: async task group did not drain within the grace window")};
     }
     return unwound.result();
 }

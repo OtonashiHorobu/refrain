@@ -582,6 +582,7 @@ to_interval(const std::vector<core::version_comparator> &group)
     case error_code::out_of_memory:
     case error_code::mod_error:
     case error_code::stale:
+    case error_code::limit_exceeded:
         return loader_abi::mod_loader_error::internal;
     }
     return loader_abi::mod_loader_error::internal;

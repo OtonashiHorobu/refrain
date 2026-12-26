@@ -271,6 +271,9 @@ scope::~scope() {
     // Children are destroyed before this scope's own effects, so nested
     // registrations unwind from the innermost scope outwards.
     try {
+        // Cancel and drain async work before any scope state it can reference
+        // is released.
+        (void)stop_tasks();
         // Wait for in-flight parent traversals to release their guards before
         // destroying children or any member of this scope.
         self_link_->detach();
@@ -306,6 +309,21 @@ auto scope::root() const -> parent_guard {
         up = current.get()->parent();
     }
     return current;
+}
+
+auto scope::stop_tasks() noexcept -> task_group_report {
+    return stop_tasks(tasks_.config().drain_grace);
+}
+
+auto scope::stop_tasks(std::chrono::milliseconds grace) noexcept
+    -> task_group_report {
+    auto report{tasks_.stop(grace)};
+    if (!report.drained) {
+        record_callback_failure(
+            refrain::error_code::timeout,
+            "scope: async task group did not drain within the grace window");
+    }
+    return report;
 }
 
 auto scope::check_affinity() const -> refrain::status {

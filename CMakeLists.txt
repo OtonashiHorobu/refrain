@@ -185,9 +185,10 @@ find_package(LibArchive CONFIG REQUIRED)
 find_package(Crc32c CONFIG REQUIRED)
 # Standalone Asio is the async/network runtime base. The CCI recipe is a
 # header-only interface target (`asio::asio`) that also exports
-# ASIO_STANDALONE, so no Boost headers are needed. Asio is a kernel
-# implementation detail: only src/core/async.cpp includes it, and no public
-# header may.
+# ASIO_STANDALONE, so no Boost headers are needed. Asio is private to the
+# kernel and network implementations; no public header includes it. Every
+# translation unit that includes Asio must use the same feature macros so
+# inline executor and allocator definitions are identical across the process.
 find_package(Threads REQUIRED)
 set(OpenSSL_DIR "${CMAKE_BINARY_DIR}/generators" CACHE PATH "" FORCE)
 find_package(OpenSSL CONFIG REQUIRED)
@@ -197,14 +198,6 @@ find_package(asio CONFIG REQUIRED)
 # as a metadata backend. The simulation always needs it, so the package is
 # found unconditionally even when the reflection glue is disabled.
 find_package(EnTT CONFIG REQUIRED)
-# Optional Linux io_uring backend for Asio's file classes. liburing is
-# Linux-only, so the option is forced OFF by the Conan toolchain elsewhere;
-# sockets/timers then stay on Asio's epoll reactor and block-level reads use a
-# project worker thread (Asio 1.38 exposes no file classes on Linux without
-# ASIO_HAS_IO_URING).
-if(REFRAIN_WITH_IO_URING)
-    find_package(liburing CONFIG REQUIRED)
-endif()
 if(REFRAIN_BUILD_TESTS)
     find_package(ut CONFIG REQUIRED)
 endif()
@@ -361,6 +354,7 @@ refrain_add_library(
     src/montage/scope.cpp
     src/montage/submod.cpp
     src/montage/activation.cpp
+    src/montage/task_group.cpp
     src/kernel/crash.cpp
     "${CMAKE_BINARY_DIR}/generated/version.cpp")
 
@@ -388,16 +382,15 @@ if(REFRAIN_WITH_CRASHPAD)
 endif()
 target_link_libraries(refrain-kernel PRIVATE refrain-platform)
 
-# Asio is PRIVATE to the kernel; only src/core/async.cpp includes it
-# and include/refrain/core/async.hpp exposes a PIMPL handle only. The CCI asio
-# target already carries ASIO_STANDALONE; ASIO_NO_DEPRECATED keeps the
-# deprecated Asio 1.x interfaces out of the build. ASIO_NO_TYPEID is required
-# because the whole project builds with -fno-rtti (Asio's any_io_executor uses
-# typeid to detect same-context executors; the portable branch tracks
-# outstanding work instead). With io_uring enabled, ASIO_HAS_IO_URING switches
-# Asio's stream_file/random_access_file service to the liburing backend (Linux
-# only) - without it Asio does not expose its file classes on Linux at all.
-# The defines are harmless for the other kernel TUs: they do not include Asio.
+# Asio is PRIVATE to the kernel; include/refrain/core/async.hpp and
+# include/montage/task_group.hpp expose PIMPL handles only. The CCI asio target
+# already carries ASIO_STANDALONE; ASIO_NO_DEPRECATED keeps the deprecated
+# Asio 1.x interfaces out of the build. ASIO_NO_TYPEID is required because the
+# whole project builds with -fno-rtti (Asio's any_io_executor uses typeid to
+# detect same-context executors; the portable branch tracks outstanding work
+# instead). The network target uses the same two defines and neither target
+# defines ASIO_HAS_IO_URING, so all Asio translation units share one inline
+# configuration.
 target_link_libraries(refrain-kernel PRIVATE asio::asio)
 if(WIN32)
     # Standalone Asio's Windows backend calls Winsock (WSAStartup/WSACleanup);
@@ -406,10 +399,6 @@ if(WIN32)
 endif()
 target_compile_definitions(refrain-kernel PRIVATE ASIO_NO_DEPRECATED=1
                                                   ASIO_NO_TYPEID=1)
-if(REFRAIN_WITH_IO_URING)
-    target_link_libraries(refrain-kernel PRIVATE liburing::liburing)
-    target_compile_definitions(refrain-kernel PRIVATE ASIO_HAS_IO_URING=1)
-endif()
 
 # Reflection is part of the kernel's public surface (PUBLIC linkage): any
 # target linking refrain-kernel can include <refrain/reflect.hpp> without extra
@@ -1225,6 +1214,5 @@ message(STATUS "[Refrain] crashpad=${REFRAIN_WITH_CRASHPAD} wasm=${REFRAIN_WITH_
                "reflection=${REFRAIN_USE_REFLECTION} "
                "mimalloc=${REFRAIN_WITH_MIMALLOC} "
                "global-new=${REFRAIN_MIMALLOC_OVERRIDE_NEW} "
-               "io-uring=${REFRAIN_WITH_IO_URING} "
                "tests=${REFRAIN_BUILD_TESTS} bench=${REFRAIN_BUILD_BENCH} "
                "bench-variants=${REFRAIN_BUILD_BENCH_VARIANTS}")

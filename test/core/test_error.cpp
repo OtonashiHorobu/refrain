@@ -18,6 +18,8 @@ using namespace boost::ut;
         expect(refrain::to_string(refrain::error_code::io_error) == "io_error");
         expect(refrain::to_string(refrain::error_code::mod_error) ==
                "mod_error");
+        expect(refrain::to_string(refrain::error_code::limit_exceeded) ==
+               "limit_exceeded");
     };
 
     "make_error carries code and message"_test = [] {

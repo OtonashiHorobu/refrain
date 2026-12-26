@@ -127,8 +127,8 @@ def pinned_dependencies() -> dict[str, str]:
     Mirrors `tools/vendor_check.py::conanfile_requirements`: requirements
     behind an option that defaults to False are not part of the default graph
     and must not be audited as if they were. Conditions that do not test a
-    recipe option (e.g. `options.with_io_uring and settings.os == "Linux"`)
-    keep both branches, matching vendor_check.
+    recipe option (e.g. a host-setting check) keep both branches, matching
+    vendor_check.
     """
     tree = ast.parse(open(os.path.join(ROOT, "conanfile.py"),
                           encoding="utf-8").read())

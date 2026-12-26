@@ -33,21 +33,6 @@ option(REFRAIN_WITH_MIMALLOC
        "Use mimalloc as the engine's general-purpose allocation backend" ON)
 option(REFRAIN_MIMALLOC_OVERRIDE_NEW
        "Replace the process-wide operator new/delete pair with mimalloc" ON)
-# Standalone Asio is the async/network runtime base; io_uring is an
-# optional Linux-only file-I/O backend (liburing). Without it Asio keeps its
-# epoll reactor for sockets/timers, but on Linux it exposes no file classes at
-# all - block-level reads then stay on a project worker thread. The Conan
-# toolchain forces this OFF on non-Linux hosts (the liburing recipe is
-# Linux-only); the plain-cmake default below matches so a Windows/macOS build
-# without the Conan variable still configures.
-if(WIN32 OR APPLE)
-    set(REFRAIN_WITH_IO_URING_DEFAULT OFF)
-else()
-    set(REFRAIN_WITH_IO_URING_DEFAULT ON)
-endif()
-option(REFRAIN_WITH_IO_URING
-       "Enable Asio's io_uring file backend (Linux + liburing)"
-       ${REFRAIN_WITH_IO_URING_DEFAULT})
 # --- build-time mod profile -------------------------------------------------
 # The profile is the source of truth for which first-party mods are compiled
 # into the binary (see docs/building.md). The default matches the vanilla

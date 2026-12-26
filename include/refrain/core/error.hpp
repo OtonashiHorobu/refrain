@@ -37,6 +37,10 @@ enum class error_code : std::int32_t {
     /// re-query the current provider instead. Appended so the numeric values
     /// of the earlier codes stay stable.
     stale,
+    /// A bounded resource (outstanding async tasks or buffered bytes) would
+    /// exceed its configured limit. The rejected work was not started; the
+    /// caller may retry after in-flight work completes or releases capacity.
+    limit_exceeded,
 };
 
 [[nodiscard]] auto to_string(error_code code) noexcept -> std::string_view;

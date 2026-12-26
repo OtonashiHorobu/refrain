@@ -47,6 +47,7 @@ namespace host_kernel = refrain::host::kernel;
         return host_kernel::kernel_error::out_of_memory;
     case error_code::stale:
     case error_code::mod_error:
+    case error_code::limit_exceeded:
         return host_kernel::kernel_error::internal;
     }
     return host_kernel::kernel_error::internal;

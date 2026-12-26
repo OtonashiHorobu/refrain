@@ -40,6 +40,8 @@ auto to_string(error_code code) noexcept -> std::string_view {
         return "mod_error";
     case error_code::stale:
         return "stale";
+    case error_code::limit_exceeded:
+        return "limit_exceeded";
     }
     return "unknown";
 }
