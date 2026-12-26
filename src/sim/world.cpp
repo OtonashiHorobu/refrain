@@ -2236,9 +2236,8 @@ auto world::stored_spawn_free(const block_pos &pos)
 auto world::locate_surface_spawn(const chunk_pos &center,
                                  std::int32_t chunk_radius)
     -> result<std::optional<surface_spawn>> {
-    if (chunk_radius < 0) {
-        chunk_radius = 0;
-    }
+    constexpr std::int32_t max_search_radius{32};
+    chunk_radius = std::clamp(chunk_radius, std::int32_t{0}, max_search_radius);
     const auto centered_column =
         [](const world &level, const chunk &column, std::int32_t world_x,
            std::int32_t world_z) -> std::optional<std::int32_t> {
@@ -2320,12 +2319,13 @@ auto world::locate_surface_spawn(const chunk_pos &center,
     };
 
     const auto span{chunk_radius * 2 + 1};
-    const auto candidates{span * span};
+    const auto candidates{static_cast<std::int64_t>(span) *
+                          static_cast<std::int64_t>(span)};
     std::int32_t x_offset{0};
     std::int32_t z_offset{0};
     std::int32_t delta_x{0};
     std::int32_t delta_z{-1};
-    for (std::int32_t index{0}; index < candidates; ++index) {
+    for (std::int64_t index{0}; index < candidates; ++index) {
         if (x_offset >= -chunk_radius && x_offset <= chunk_radius &&
             z_offset >= -chunk_radius && z_offset <= chunk_radius) {
             const chunk_pos column_pos{center.x + x_offset,
@@ -2370,26 +2370,23 @@ auto world::locate_surface_spawn(const chunk_pos &center,
     const auto &column{**center_column};
     const auto world_x{center.x * 16 + 8};
     const auto world_z{center.z * 16 + 8};
-    const auto free_at = [this, &column, world_x, world_z](std::int32_t y) {
-        return y >= build_min_y() && y <= build_max_y() &&
-               body_free_in_column(column, static_cast<double>(world_x) + 0.5,
-                                   static_cast<double>(y),
-                                   static_cast<double>(world_z) + 0.5);
-    };
-    auto y{std::int32_t{64}};
-    while (!free_at(y) && y < build_max_y()) {
-        ++y;
+    for (auto y{build_max_y() - 1}; y >= build_min_y(); --y) {
+        const auto state{block_in_column(column, world_x, y, world_z)};
+        const auto &shape{collision_of(state)};
+        if (shape.fluid != fluid_kind::none || shape.passable) {
+            continue;
+        }
+        const auto candidate_y{y + 1};
+        if (candidate_y < build_min_y() || candidate_y > build_max_y()) {
+            continue;
+        }
+        if (body_free_in_column(column, static_cast<double>(world_x) + 0.5,
+                                static_cast<double>(candidate_y),
+                                static_cast<double>(world_z) + 0.5)) {
+            return surface_spawn{.x = world_x, .y = candidate_y, .z = world_z};
+        }
     }
-    --y;
-    while (free_at(y) && y > build_min_y()) {
-        --y;
-    }
-    ++y;
-    if (!free_at(y)) {
-        return std::optional<surface_spawn>{};
-    }
-    return std::optional<surface_spawn>{
-        surface_spawn{.x = world_x, .y = y, .z = world_z}};
+    return std::optional<surface_spawn>{};
 }
 
 auto world::player_box_grounded(const player_aabb &box) const noexcept -> bool {

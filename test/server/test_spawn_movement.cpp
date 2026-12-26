@@ -7,6 +7,7 @@
 #include <refrain/sim/player_physics.hpp>
 #include <refrain/sim/world.hpp>
 #include <refrain/world/create.hpp>
+#include <refrain/world/model.hpp>
 #include <refrain/world/store.hpp>
 
 #include <boost/ut.hpp>
@@ -18,6 +19,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "support/scratch_directory.hpp"
 
@@ -82,6 +84,50 @@ namespace world = refrain::world;
     return chunk;
 }
 
+/// Stone seabed through y=59 with water at y=60..63 in the spawn column.
+[[nodiscard]] auto water_over_seabed_column() -> storage::chunk {
+    storage::chunk chunk{};
+    chunk.format_version = world::chunk_format_version;
+    chunk.status = storage::chunk_status::full;
+    chunk.y_pos = -4;
+    storage::section_record section{};
+    section.y = 3;
+    section.block_count = static_cast<std::uint16_t>(world::section_volume);
+    section.kind = storage::section_kind::palette;
+    section.bits_per_entry = world::bits_for_palette(2);
+    section.palette.push_back(storage::palette_entry{
+        .key = "minecraft:stone",
+        .count = static_cast<std::uint16_t>(world::section_volume),
+        .state = 0,
+    });
+    section.palette.push_back(storage::palette_entry{
+        .key = "minecraft:water",
+        .count = static_cast<std::uint16_t>(world::section_volume),
+        .state = 1,
+    });
+    section.biome_kind = storage::section_kind::single_value;
+    section.biome_bits_per_entry = 0;
+    section.biome_palette.push_back("minecraft:plains");
+    std::vector<std::uint32_t> indices(world::section_volume, 0);
+    for (std::int32_t local_y{0}; local_y < 16; ++local_y) {
+        const auto world_y{3 * 16 + local_y};
+        if (world_y < 60) {
+            continue;
+        }
+        for (std::int32_t local_z{0}; local_z < 16; ++local_z) {
+            for (std::int32_t local_x{0}; local_x < 16; ++local_x) {
+                indices[static_cast<std::size_t>((local_y * 16 + local_z) * 16 +
+                                                 local_x)] = 1;
+            }
+        }
+    }
+    const auto packed{world::pack_palette_indices(
+        indices, section.bits_per_entry, section.palette.size(), section.data)};
+    expect(static_cast<bool>(packed));
+    chunk.sections.push_back(std::move(section));
+    return chunk;
+}
+
 struct direct_handles {
     int dummy{0};
     server::server_service_handles handles{
@@ -138,6 +184,10 @@ void expect_spawn_and_movement(server::world_port &port, sim::world &level) {
         expect(!level.block_solid(state));
         expect(level.block_fluid(state) == sim::world::fluid_kind::none);
     }
+    const auto support{level.block_at(sim::block_pos{
+        spawn_x, static_cast<std::int16_t>(spawn_y - 1), spawn_z})};
+    expect(level.block_solid(support));
+    expect(level.block_fluid(support) == sim::world::fluid_kind::none);
     const auto moved{level.submit_player_move(
         *record, sim::player_move_request{.x = record->x + 0.1,
                                           .y = record->y,
@@ -275,7 +325,8 @@ suite spawn_movement_tests = [] {
         }
     };
 
-    "server/spawn/a free persisted spawn is left unchanged"_test = [] {
+    boost::ut::tag("slow") /
+        "server/spawn/a free persisted spawn is left unchanged"_test = [] {
         const test_support::scratch_directory directory{};
         const auto world_path{directory.path() / "world"};
         expect(static_cast<bool>(
@@ -324,6 +375,110 @@ suite spawn_movement_tests = [] {
                 expect(persisted->spawn_y == 64);
             }
         }
+    };
+
+    boost::ut::tag("slow") /
+        "server/spawn/a missing spawn chunk is generated before spawn "
+        "verification"_test = [] {
+        const auto content{content_root()};
+        if (content.empty()) {
+            std::fprintf(stderr,
+                         "spawn movement: datapack snapshot missing; set "
+                         "REFRAIN_CONTENT_DATA_ROOT or run "
+                         "scripts/fetch-content.sh <server.jar>\n");
+            return;
+        }
+        const test_support::scratch_directory directory{};
+        const auto world_path{directory.path() / "world"};
+        expect(static_cast<bool>(
+            world::create_world(world_path.string(), 1005637968, "world")));
+        {
+            auto store{world::world_store::open(world_path.string())};
+            expect(static_cast<bool>(store));
+            if (!store) {
+                return;
+            }
+            // Only a distant column exists; the spawn chunk is absent and the
+            // persisted placeholder is embedded in the origin terrain once
+            // generated.
+            expect(static_cast<bool>(
+                store->write_chunk({2, 0}, stone_section_at_64())));
+            expect(static_cast<bool>(store->commit()));
+            expect(!store->contains({0, 0}));
+        }
+        direct_handles handles{};
+        auto port{server::make_world_port(handles.handles)};
+        expect(port != nullptr);
+        if (!port) {
+            return;
+        }
+        server::server_run_options options{};
+        options.world_path = world_path.string();
+        options.data_dir =
+            std::string{REFRAIN_SOURCE_DIR} + "/content/vanilla/26.3";
+        options.datapack_root = content;
+        options.ticks = 2;
+        expect(server::run_server(options, handles.handles, *port) == 0);
+        auto *level{port->sim_world()};
+        expect(level != nullptr);
+        if (level == nullptr) {
+            return;
+        }
+        auto *record{level->players().first()};
+        expect(record != nullptr);
+        if (record == nullptr) {
+            return;
+        }
+        expect(record->y > 64.0) << record->y;
+        expect_spawn_and_movement(*port, *level);
+        const auto chosen_x{static_cast<std::int32_t>(std::floor(record->x))};
+        const auto chosen_y{
+            static_cast<std::int32_t>(std::floor(record->y + 1.0e-4))};
+        const auto chosen_z{static_cast<std::int32_t>(std::floor(record->z))};
+        port->close();
+
+        auto store{world::world_store::open(world_path.string())};
+        expect(static_cast<bool>(store));
+        if (store) {
+            expect(store->contains({0, 0}));
+            const auto persisted{store->level()};
+            expect(static_cast<bool>(persisted));
+            if (persisted) {
+                expect(persisted->spawn_x == chosen_x);
+                expect(persisted->spawn_y == chosen_y);
+                expect(persisted->spawn_z == chosen_z);
+            }
+        }
+    };
+
+    "server/spawn/an obstructed spawn with no supported surface fails "
+    "clearly"_test = [] {
+        const test_support::scratch_directory directory{};
+        const auto world_path{directory.path() / "world"};
+        expect(static_cast<bool>(
+            world::create_world(world_path.string(), 0, "world")));
+        {
+            auto store{world::world_store::open(world_path.string())};
+            expect(static_cast<bool>(store));
+            if (!store) {
+                return;
+            }
+            expect(static_cast<bool>(
+                store->write_chunk({0, 0}, water_over_seabed_column())));
+            expect(static_cast<bool>(store->write_spawn(0, 55, 0)));
+            expect(static_cast<bool>(store->commit()));
+        }
+        direct_handles handles{};
+        auto port{server::make_world_port(handles.handles)};
+        expect(port != nullptr);
+        if (!port) {
+            return;
+        }
+        server::server_run_options options{};
+        options.world_path = world_path.string();
+        options.ticks = 1;
+        expect(server::run_server(options, handles.handles, *port) == 1);
+        port->close();
     };
 };
 

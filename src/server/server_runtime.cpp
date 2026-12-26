@@ -53,6 +53,8 @@
 
 #include <montage/scope.hpp>
 
+#include <fmt/format.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -517,6 +519,11 @@ namespace {
                                        bool fresh_world) -> status {
     auto *sim_level{world.sim_world()};
     if (sim_level == nullptr) {
+        if (fresh_world) {
+            log_world.warn("the world port cannot inspect stored columns, so "
+                           "the fresh world spawn is not relocated to a safe "
+                           "surface");
+        }
         // TODO: resolve and persist a safe surface spawn through the contract
         // world port once `refrain:world` exposes a level-record write and a
         // way to read stored columns that are not loaded yet; this path keeps
@@ -532,34 +539,100 @@ namespace {
             return std::unexpected{located.error()};
         }
         chosen = *located;
-    } else {
-        auto obstructed{level.spawn_y < refrain::sim::world::build_min_y() ||
-                        level.spawn_y > refrain::sim::world::build_max_y()};
-        if (!obstructed) {
-            auto free{sim_level->stored_spawn_free(refrain::sim::block_pos{
-                level.spawn_x, static_cast<std::int16_t>(level.spawn_y),
-                level.spawn_z})};
-            if (!free) {
-                return std::unexpected{free.error()};
+        if (!chosen.has_value()) {
+            // Seven by seven chunks held no supported free surface; widen to
+            // the reference eleven by eleven search square before giving up.
+            auto widened{refrain::server::generate_spawn_area(
+                world,
+                refrain::server::world_bootstrap_config{
+                    .data_root = rt.datapack_root,
+                    .templates_root = rt.templates_root,
+                    .seed = level.seed,
+                    .radius = 5,
+                },
+                center)};
+            if (!widened) {
+                return std::unexpected{make_error(
+                    widened.error().code,
+                    fmt::format("failed to widen the spawn search around "
+                                "chunk {},{}: {}",
+                                center.x, center.z, widened.error().message))};
             }
-            if (free->has_value() && !**free) {
-                obstructed = true;
+            log_world.info("generated {} spawn chunks for a wider spawn "
+                           "search around chunk {},{}",
+                           *widened, center.x, center.z);
+            auto resized{sim_level->locate_surface_spawn(center, 5)};
+            if (!resized) {
+                return std::unexpected{resized.error()};
             }
+            chosen = *resized;
         }
+        if (!chosen.has_value()) {
+            return std::unexpected{make_error(
+                error_code::not_found,
+                fmt::format("no safe surface spawn with solid support was "
+                            "found in the 11 by 11 chunks around chunk {},{}",
+                            center.x, center.z))};
+        }
+    } else {
+        if (!sim_level->store().contains(center)) {
+            auto generated{refrain::server::generate_spawn_area(
+                world,
+                refrain::server::world_bootstrap_config{
+                    .data_root = rt.datapack_root,
+                    .templates_root = rt.templates_root,
+                    .seed = level.seed,
+                    .radius = 0,
+                },
+                center)};
+            if (!generated) {
+                return std::unexpected{make_error(
+                    generated.error().code,
+                    fmt::format("failed to generate the missing spawn chunk "
+                                "around chunk {},{} needed to verify the "
+                                "persisted spawn: {}",
+                                center.x, center.z,
+                                generated.error().message))};
+            }
+            log_world.info("generated {} spawn chunks around the missing "
+                           "spawn chunk at {},{}",
+                           *generated, center.x, center.z);
+        }
+        auto free{sim_level->stored_spawn_free(refrain::sim::block_pos{
+            level.spawn_x, static_cast<std::int16_t>(level.spawn_y),
+            level.spawn_z})};
+        if (!free) {
+            return std::unexpected{free.error()};
+        }
+        if (!free->has_value()) {
+            return std::unexpected{make_error(
+                error_code::io_error,
+                fmt::format("could not verify the persisted spawn at ({}, "
+                            "{}, {}): chunk {},{} is not stored",
+                            level.spawn_x, level.spawn_y, level.spawn_z,
+                            center.x, center.z))};
+        }
+        const auto obstructed{
+            level.spawn_y < refrain::sim::world::build_min_y() ||
+            level.spawn_y > refrain::sim::world::build_max_y() || !**free};
         if (obstructed) {
             auto located{sim_level->locate_surface_spawn(center, 3)};
             if (!located) {
                 return std::unexpected{located.error()};
             }
             chosen = *located;
+            if (!chosen.has_value()) {
+                return std::unexpected{make_error(
+                    error_code::not_found,
+                    fmt::format("the persisted spawn at ({}, {}, {}) is "
+                                "obstructed and no safe surface spawn with "
+                                "solid support was found around chunk {},{}",
+                                level.spawn_x, level.spawn_y, level.spawn_z,
+                                center.x, center.z))};
+            }
         }
     }
     if (!chosen.has_value()) {
-        if (fresh_world) {
-            log_world.warn("failed to find a safe surface spawn around chunk "
-                           "{},{}",
-                           center.x, center.z);
-        }
         return status_ok();
     }
     if (chosen->x == level.spawn_x && chosen->y == level.spawn_y &&

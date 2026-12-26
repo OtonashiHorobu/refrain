@@ -607,9 +607,9 @@ class world {
     /// coordinates. A player placed at `(x + 0.5, y, z + 0.5)` stands in the
     /// free cell above the grounding block.
     struct surface_spawn {
-        std::int32_t x{0};
-        std::int32_t y{64};
-        std::int32_t z{0};
+        std::int32_t x;
+        std::int32_t y;
+        std::int32_t z;
     };
 
     void set_spawn_point(spawn_point value) noexcept;
@@ -628,10 +628,12 @@ class world {
     /// Locate a safe surface spawn in the stored columns around the spawn
     /// chunk `center`. Chunks are visited in the reference spiral order and
     /// columns from the chunk's minimum corner; the selected position has a
-    /// full supporting cube below it and free feet and head space. Falls back
-    /// to moving the center column's height to the nearest free space above
-    /// the terrain when no scanned column passes. Returns nullopt when no
-    /// stored column can provide a safe position.
+    /// solid supporting block below it and free feet and head space. Falls
+    /// back to the center column and selects its topmost solid-supported free
+    /// space when no scanned column passes. Returns nullopt when no stored
+    /// column can provide a supported safe position; it never selects an
+    /// unsupported cell above water or air. `chunk_radius` is clamped to a
+    /// bounded search square so extreme values cannot overflow the walk.
     [[nodiscard]] auto locate_surface_spawn(const chunk_pos &center,
                                             std::int32_t chunk_radius)
         -> result<std::optional<surface_spawn>>;
