@@ -46,6 +46,8 @@ struct task_group_config {
 struct task_group_report {
     bool drained{true};
     bool timed_out{false};
+    /// Tasks still outstanding when the grace window expired; zero for a
+    /// drained stop.
     std::size_t outstanding{0};
     std::optional<refrain::error> failure{};
 
@@ -182,9 +184,14 @@ class task {
 /// asynchronous work started on behalf of a scope, an activation or a
 /// connection. Coroutine tasks are spawned only through `spawn()`; the tick
 /// and packet dispatch paths never create a task implicitly. A task body must
-/// suspend through task_context operations rather than block a strand worker;
-/// stopping retires the generation and destroys suspended frames so late work
-/// cannot resume against released scope state.
+/// suspend through task_context operations rather than block a strand worker.
+/// Stopping retires the generation and destroys suspended frames
+/// synchronously before returning, so late work cannot resume against
+/// released scope state. A task that is still executing when the grace window
+/// expires cannot be preempted: stop waits until it reaches an await point or
+/// returns and its frame is finalized, while callers keep the owning scope
+/// state alive. A blocking body therefore extends teardown past the grace
+/// window; the grace bound covers suspended work.
 class task_group {
   public:
     task_group() noexcept;
@@ -209,19 +216,28 @@ class task_group {
           std::function<void(refrain::status)> completion = {},
           std::size_t buffered_bytes = 0) -> refrain::status;
 
-    /// Signal cancellation to every task in this group without waiting.
+    /// Signal cancellation to every task in this group without waiting for
+    /// tasks. An accepted completion callback in flight returns before
+    /// cancellation is published, and no callback starts afterwards.
     void cancel() noexcept;
     /// Signal cancellation, wait at most the configured grace window for all
     /// tasks to finish, then retire the generation. A group that does not
     /// drain is reported as timed out and late completions are discarded.
+    /// Suspended abandoned frames are destroyed synchronously before this
+    /// returns. If a task is actively executing at the deadline, stop waits
+    /// for it to reach an await point or return before its frame is finalized
+    /// and before returning, so a blocking body extends teardown past grace.
+    /// Calling stop from one of the group's own task bodies or completion
+    /// callbacks retires immediately without waiting for the caller.
     [[nodiscard]] auto stop() noexcept -> task_group_report;
     /// Like `stop()` with an explicit grace window.
     [[nodiscard]] auto stop(std::chrono::milliseconds grace) noexcept
         -> task_group_report;
 
-    /// Retire the current generation without waiting. In-flight tasks fail
-    /// with `stale` at their next await point and their completions are
-    /// discarded.
+    /// Retire the current generation without waiting for tasks. An accepted
+    /// completion callback in flight returns before retirement is published.
+    /// In-flight tasks fail with `stale` at their next await point and their
+    /// completions are discarded.
     void retire() noexcept;
     /// Open a fresh generation after a stop or retirement. Old tasks keep
     /// their captured generation and cannot mutate the new one.

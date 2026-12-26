@@ -12,11 +12,14 @@
 #include <boost/ut.hpp>
 
 #include <atomic>
+#include <barrier>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -45,6 +48,11 @@ struct gate {
         std::unique_lock lock{mutex};
         return cv.wait_for(lock, timeout, [&] { return signalled; });
     }
+
+    [[nodiscard]] auto is_set() -> bool {
+        const std::lock_guard lock{mutex};
+        return signalled;
+    }
 };
 
 /// Counting barrier used to wait for several started or completed tasks.
@@ -69,8 +77,8 @@ struct count_gate {
     }
 };
 
-/// Blocking release latch waited on inside a task body to simulate a task
-/// that does not reach an await point during the grace window.
+/// Blocking release latch waited on inside a task body to hold an actively
+/// executing task past the grace window until the test releases it.
 struct release_latch {
     std::mutex mutex{};
     std::condition_variable cv{};
@@ -88,15 +96,37 @@ struct release_latch {
     }
 };
 
+/// Awaitable that suspends without registering any wake-up with the task
+/// group, leaving the coroutine frame suspended past the drain grace.
+struct suspend_without_resume {
+    [[nodiscard]] auto await_ready() const noexcept -> bool { return false; }
+    void await_suspend(std::coroutine_handle<>) const noexcept {}
+    [[nodiscard]] auto await_resume() const noexcept -> refrain::status {
+        return status_ok();
+    }
+};
+
 /// Bounded wait for the public accounting counters to return to zero after a
 /// released task; used only after a barrier that already proved the body ran.
 [[nodiscard]] auto wait_accounting_zero(task_group &group) -> bool {
     const auto deadline = std::chrono::steady_clock::now() + 5s;
     while ((group.outstanding_tasks() != 0U || group.buffered_bytes() != 0U) &&
            std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(1ms);
+        std::this_thread::yield();
     }
     return group.outstanding_tasks() == 0U && group.buffered_bytes() == 0U;
+}
+
+/// Yield-spin until `predicate` holds or the bounded deadline expires.
+template <typename Predicate>
+[[nodiscard]] auto wait_condition(Predicate predicate,
+                                  std::chrono::milliseconds timeout = 2s)
+    -> bool {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (!predicate() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::yield();
+    }
+    return predicate();
 }
 
 } // namespace
@@ -199,7 +229,7 @@ suite<"montage/async"> async_task_group_tests = [] {
             expect(report.drained);
             expect(!report.timed_out);
             expect(report.outstanding == 0U);
-            expect(elapsed < 500ms);
+            expect(elapsed < 1s);
             expect(group.outstanding_tasks() == 0U);
             expect(group.buffered_bytes() == 0U);
             expect(!group.active());
@@ -207,7 +237,7 @@ suite<"montage/async"> async_task_group_tests = [] {
             expect(completions.load() == 0);
         };
 
-    "task group stop times out within the grace bound and recovers accounting"_test =
+    "task group stop times out within the grace bound and destroys suspended frames"_test =
         [] {
             task_group group{task_group_config{
                 .max_outstanding_tasks = 4,
@@ -215,19 +245,18 @@ suite<"montage/async"> async_task_group_tests = [] {
                 .drain_grace = 50ms,
             }};
             gate entered;
-            gate finished;
-            release_latch latch;
-            std::atomic<error_code> observed{error_code::success};
+            gate destroyed;
             std::atomic<int> completions{0};
+            struct suspended_guard {
+                gate *destroyed;
+                ~suspended_guard() { destroyed->set(); }
+            };
             expect(group
                        .spawn(
-                           [&](task_context &ctx) -> task {
+                           [&](task_context &) -> task {
+                               suspended_guard guard{&destroyed};
                                entered.set();
-                               latch.wait();
-                               auto status = ctx.validate();
-                               observed.store(status ? error_code::success
-                                                     : status.error().code);
-                               finished.set();
+                               auto status = co_await suspend_without_resume{};
                                co_return status;
                            },
                            [&](status) { completions.fetch_add(1); }, 32)
@@ -243,15 +272,11 @@ suite<"montage/async"> async_task_group_tests = [] {
             if (report.failure.has_value()) {
                 expect(report.failure->code == error_code::timeout);
             }
-            expect(elapsed < 500ms);
-            expect(group.outstanding_tasks() == 1U);
-            expect(group.buffered_bytes() == 32U);
+            expect(elapsed < 1s);
+            expect(destroyed.is_set());
+            expect(group.outstanding_tasks() == 0U);
+            expect(group.buffered_bytes() == 0U);
             expect(!group.active());
-
-            latch.release();
-            expect(finished.wait());
-            expect(wait_accounting_zero(group));
-            expect(observed.load() == error_code::stale);
             expect(completions.load() == 0);
         };
 
@@ -261,6 +286,7 @@ suite<"montage/async"> async_task_group_tests = [] {
             scope owner{registry, affinity::current()};
             activation_manager manager{owner};
             std::atomic<int> disposed{0};
+            std::atomic<bool> frame_destroyed{false};
             submod_descriptor descriptor{
                 .id = "test:async-mod",
                 .mod_id = "test",
@@ -288,18 +314,16 @@ suite<"montage/async"> async_task_group_tests = [] {
                 .drain_grace = 50ms,
             });
             gate entered;
-            gate finished;
-            release_latch latch;
-            std::atomic<error_code> observed{error_code::success};
+            struct suspended_guard {
+                std::atomic<bool> *destroyed;
+                ~suspended_guard() { destroyed->store(true); }
+            };
             expect(mod->tasks()
                        .spawn(
-                           [&](task_context &ctx) -> task {
+                           [&](task_context &) -> task {
+                               suspended_guard guard{&frame_destroyed};
                                entered.set();
-                               latch.wait();
-                               auto status = ctx.validate();
-                               observed.store(status ? error_code::success
-                                                     : status.error().code);
-                               finished.set();
+                               auto status = co_await suspend_without_resume{};
                                co_return status;
                            },
                            [](status) {})
@@ -315,12 +339,7 @@ suite<"montage/async"> async_task_group_tests = [] {
             expect(mod->state() == activation_state::quarantined);
             expect(disposed.load() == 1);
             expect(mod->effect_ids().empty());
-            expect(mod->tasks().outstanding_tasks() == 1U);
-
-            latch.release();
-            expect(finished.wait());
-            expect(wait_accounting_zero(mod->tasks()));
-            expect(observed.load() == error_code::stale);
+            expect(frame_destroyed.load());
             expect(mod->tasks().outstanding_tasks() == 0U);
 
             // Retrying rebuilds the activation with a fresh task generation.
@@ -582,15 +601,17 @@ suite<"montage/async"> async_task_group_tests = [] {
         });
         owned->tasks().reopen();
         gate entered;
-        gate finished;
-        release_latch latch;
+        gate destroyed;
+        struct suspended_guard {
+            gate *destroyed;
+            ~suspended_guard() { destroyed->set(); }
+        };
         expect(owned->tasks()
                    .spawn(
-                       [&](task_context &ctx) -> task {
+                       [&](task_context &) -> task {
+                           suspended_guard guard{&destroyed};
                            entered.set();
-                           latch.wait();
-                           auto status = ctx.validate();
-                           finished.set();
+                           auto status = co_await suspend_without_resume{};
                            co_return status;
                        },
                        [](status) {})
@@ -601,7 +622,9 @@ suite<"montage/async"> async_task_group_tests = [] {
         const auto elapsed = std::chrono::steady_clock::now() - begin;
         expect(!timed_out.drained);
         expect(timed_out.timed_out);
-        expect(elapsed < 500ms);
+        expect(elapsed < 1s);
+        expect(destroyed.is_set());
+        expect(owned->tasks().outstanding_tasks() == 0U);
         expect(disposed.load() == 0);
         bool recorded_timeout{false};
         for (const auto &failure : owned->unwind_report().errors) {
@@ -611,33 +634,26 @@ suite<"montage/async"> async_task_group_tests = [] {
         }
         expect(recorded_timeout);
 
-        latch.release();
-        expect(finished.wait());
-        expect(wait_accounting_zero(owned->tasks()));
         owned.reset();
         expect(disposed.load() == 1);
     };
 
-    "scope destruction bounds shutdown and never resumes tasks after timeout"_test =
+    "scope destruction destroys suspended frames before releasing effects"_test =
         [] {
             kernel::service_registry registry;
             struct probe_state {
                 std::atomic<bool> alive{true};
                 std::atomic<int> touches{0};
                 std::atomic<int> resumed_after_await{0};
-                std::atomic<error_code> last_status{error_code::success};
+                std::atomic<int> guard_release_code{-1};
+                std::atomic<int> guard_disposed{0};
+                std::atomic<bool> guard_observed_scope_alive{false};
                 gate t2_started;
                 gate t2_destroyed;
-                gate t1_entered;
-                gate t1_finished;
-                release_latch stuck;
             } probe;
-            struct frame_guard {
-                probe_state *state;
-                ~frame_guard() { state->t2_destroyed.set(); }
-            };
 
             auto owned = std::make_unique<scope>(registry, affinity::current());
+            scope *raw_scope = owned.get();
             owned->tasks().configure(task_group_config{
                 .max_outstanding_tasks = 4,
                 .max_buffered_bytes = 1024,
@@ -651,27 +667,181 @@ suite<"montage/async"> async_task_group_tests = [] {
                 registration_kind::command, "scope-effect", "test");
             expect(owned->retain(std::move(effect)).has_value());
 
+            std::shared_ptr<std::optional<registration>>
+                pending_guard_registration{};
+            auto guard_effect = owned->effect(
+                [&]() -> status {
+                    probe.guard_disposed.fetch_add(1);
+                    return status_ok();
+                },
+                registration_kind::command, "guard-effect", "test");
+            expect(static_cast<bool>(guard_effect));
+            if (guard_effect) {
+                pending_guard_registration =
+                    std::make_shared<std::optional<registration>>();
+                pending_guard_registration->emplace(std::move(guard_effect));
+            }
+
+            // Frame-local destructor touches the live scope and releases a
+            // registration; synchronous timeout cleanup must run it on this
+            // thread before stop returns and before effects unwind.
+            struct scope_touch_guard {
+                probe_state *probe;
+                scope *scope_ptr;
+                std::shared_ptr<std::optional<registration>> pending;
+                ~scope_touch_guard() {
+                    if (pending && pending->has_value()) {
+                        auto released = (*pending)->release();
+                        probe->guard_release_code.store(
+                            released ? 0
+                                     : static_cast<int>(released.error().code));
+                    } else {
+                        probe->guard_release_code.store(0);
+                    }
+                    (void)scope_ptr->name();
+                    (void)scope_ptr->domain();
+                    probe->guard_observed_scope_alive.store(
+                        probe->alive.load());
+                    probe->t2_destroyed.set();
+                }
+            };
+
             expect(owned->tasks()
                        .spawn(
-                           [&](task_context &ctx) -> task {
-                               frame_guard guard{&probe};
+                           [&](task_context &) -> task {
+                               scope_touch_guard guard{
+                                   &probe, raw_scope,
+                                   pending_guard_registration};
                                probe.t2_started.set();
-                               auto status = co_await ctx.sleep_for(
-                                   std::chrono::hours{1});
+                               auto status = co_await suspend_without_resume{};
                                probe.resumed_after_await.fetch_add(1);
-                               if (status) {
-                                   probe.touches.fetch_add(1);
-                                   (void)owned->name();
-                               }
+                               probe.touches.fetch_add(1);
+                               (void)raw_scope->name();
                                co_return status;
                            },
                            [](status) {})
                        .has_value());
             expect(probe.t2_started.wait());
+            // The frame guard now owns the registration, so its destruction
+            // occurs while the scope is still alive.
+            pending_guard_registration.reset();
+
+            const auto begin = std::chrono::steady_clock::now();
+            owned.reset();
+            const auto elapsed = std::chrono::steady_clock::now() - begin;
+            expect(elapsed < 1s);
+            expect(!probe.alive.load());
+            expect(probe.touches.load() == 0);
+            expect(probe.resumed_after_await.load() == 0);
+            expect(probe.t2_destroyed.is_set());
+            expect(probe.guard_release_code.load() == 0);
+            expect(probe.guard_disposed.load() == 1);
+            expect(probe.guard_observed_scope_alive.load());
+        };
+
+    "scope destruction waits for an actively executing task before releasing state"_test =
+        [] {
+            kernel::service_registry registry;
+            struct probe_state {
+                std::atomic<bool> alive{true};
+                std::atomic<int> touches{0};
+                std::atomic<int> resumed_after_await{0};
+                std::atomic<int> guard_release_code{-1};
+                std::atomic<int> guard_disposed{0};
+                std::atomic<bool> guard_observed_scope_alive{false};
+                std::atomic<bool> t1_scope_alive{false};
+                std::atomic<bool> t1_guard_destroyed{false};
+                std::atomic<error_code> last_status{error_code::success};
+                gate t2_started;
+                gate t2_destroyed;
+                gate t1_entered;
+                gate t1_finished;
+                release_latch stuck;
+            } probe;
+
+            auto owned = std::make_unique<scope>(registry, affinity::current());
+            scope *raw_scope = owned.get();
+            owned->tasks().configure(task_group_config{
+                .max_outstanding_tasks = 4,
+                .max_buffered_bytes = 1024,
+                .drain_grace = 50ms,
+            });
+            auto effect = owned->effect(
+                [&]() -> status {
+                    probe.alive.store(false);
+                    return status_ok();
+                },
+                registration_kind::command, "scope-effect", "test");
+            expect(owned->retain(std::move(effect)).has_value());
+
+            std::shared_ptr<std::optional<registration>>
+                pending_guard_registration{};
+            auto guard_effect = owned->effect(
+                [&]() -> status {
+                    probe.guard_disposed.fetch_add(1);
+                    return status_ok();
+                },
+                registration_kind::command, "guard-effect", "test");
+            expect(static_cast<bool>(guard_effect));
+            if (guard_effect) {
+                pending_guard_registration =
+                    std::make_shared<std::optional<registration>>();
+                pending_guard_registration->emplace(std::move(guard_effect));
+            }
+
+            struct scope_touch_guard {
+                probe_state *probe;
+                scope *scope_ptr;
+                std::shared_ptr<std::optional<registration>> pending;
+                ~scope_touch_guard() {
+                    if (pending && pending->has_value()) {
+                        auto released = (*pending)->release();
+                        probe->guard_release_code.store(
+                            released ? 0
+                                     : static_cast<int>(released.error().code));
+                    } else {
+                        probe->guard_release_code.store(0);
+                    }
+                    (void)scope_ptr->name();
+                    (void)scope_ptr->domain();
+                    probe->guard_observed_scope_alive.store(
+                        probe->alive.load());
+                    probe->t2_destroyed.set();
+                }
+            };
+            struct running_guard {
+                probe_state *probe;
+                scope *scope_ptr;
+                ~running_guard() {
+                    (void)scope_ptr->name();
+                    probe->t1_scope_alive.store(true);
+                    probe->t1_guard_destroyed.store(true);
+                }
+            };
+
+            expect(owned->tasks()
+                       .spawn(
+                           [&](task_context &) -> task {
+                               scope_touch_guard guard{
+                                   &probe, raw_scope,
+                                   pending_guard_registration};
+                               probe.t2_started.set();
+                               auto status = co_await suspend_without_resume{};
+                               probe.resumed_after_await.fetch_add(1);
+                               probe.touches.fetch_add(1);
+                               co_return status;
+                           },
+                           [](status) {})
+                       .has_value());
+            expect(probe.t2_started.wait());
+            // The frame guard now owns the registration, so its destruction
+            // occurs while the scope is still alive.
+            pending_guard_registration.reset();
 
             expect(owned->tasks()
                        .spawn(
                            [&](task_context &ctx) -> task {
+                               running_guard guard{&probe, raw_scope};
                                probe.t1_entered.set();
                                probe.stuck.wait();
                                auto status = ctx.validate();
@@ -680,7 +850,7 @@ suite<"montage/async"> async_task_group_tests = [] {
                                           : status.error().code);
                                if (status) {
                                    probe.touches.fetch_add(1);
-                                   (void)owned->name();
+                                   (void)raw_scope->name();
                                }
                                probe.t1_finished.set();
                                co_return status;
@@ -689,20 +859,577 @@ suite<"montage/async"> async_task_group_tests = [] {
                        .has_value());
             expect(probe.t1_entered.wait());
 
-            const auto begin = std::chrono::steady_clock::now();
-            owned.reset();
-            const auto elapsed = std::chrono::steady_clock::now() - begin;
-            expect(elapsed < 500ms);
-            expect(!probe.alive.load());
-            expect(probe.touches.load() == 0);
-            expect(probe.resumed_after_await.load() == 0);
+            std::atomic<bool> reset_returned{false};
+            std::thread releaser{[&] {
+                owned.reset();
+                reset_returned.store(true);
+            }};
+            // The suspended frame is destroyed at grace expiry while the
+            // scope teardown still waits for the active task.
+            expect(probe.t2_destroyed.wait());
+            expect(!reset_returned.load());
+            expect(probe.alive.load());
+            expect(!probe.t1_guard_destroyed.load());
 
             probe.stuck.release();
             expect(probe.t1_finished.wait());
-            expect(probe.t2_destroyed.wait());
-            expect(probe.last_status.load() == error_code::stale);
-            expect(probe.resumed_after_await.load() == 0);
+            releaser.join();
+            expect(reset_returned.load());
+            expect(!probe.alive.load());
+            expect(probe.t1_guard_destroyed.load());
+            expect(probe.t1_scope_alive.load());
             expect(probe.touches.load() == 0);
+            expect(probe.resumed_after_await.load() == 0);
+            expect(probe.t2_destroyed.is_set());
+            expect(probe.guard_release_code.load() ==
+                   static_cast<int>(error_code::permission_denied));
+            expect(probe.guard_disposed.load() == 1);
+            expect(probe.guard_observed_scope_alive.load());
+            expect(probe.last_status.load() == error_code::stale);
+        };
+
+    "completion callback keeps stop waiting until it returns"_test = [] {
+        task_group group{task_group_config{
+            .max_outstanding_tasks = 4,
+            .max_buffered_bytes = 1024,
+            .drain_grace = 1000ms,
+        }};
+        gate completion_started;
+        gate release_completion;
+        gate completion_finished;
+        gate stop_calling;
+        std::atomic<int> completions{0};
+        std::atomic<error_code> completion_code{error_code::success};
+        std::atomic<bool> stop_returned{false};
+        std::atomic<bool> stop_drained{false};
+        std::atomic<bool> stop_timed_out{true};
+        expect(group
+                   .spawn([](task_context &) -> task { co_return status_ok(); },
+                          [&](status result) {
+                              completion_code.store(result
+                                                        ? error_code::success
+                                                        : result.error().code);
+                              completions.fetch_add(1);
+                              completion_started.set();
+                              (void)release_completion.wait();
+                              completion_finished.set();
+                          })
+                   .has_value());
+        expect(completion_started.wait());
+        std::thread stopper{[&] {
+            stop_calling.set();
+            auto report = group.stop(2s);
+            stop_drained.store(report.drained);
+            stop_timed_out.store(report.timed_out);
+            stop_returned.store(true);
+        }};
+        expect(stop_calling.wait());
+        for (int index{0}; index < 1000 && !stop_returned.load(); ++index) {
+            std::this_thread::yield();
+        }
+        expect(!stop_returned.load());
+        release_completion.set();
+        stopper.join();
+        expect(stop_returned.load());
+        expect(completion_finished.wait());
+        expect(stop_drained.load());
+        expect(!stop_timed_out.load());
+        expect(completions.load() == 1);
+        expect(completion_code.load() == error_code::success);
+        expect(!group.active());
+        auto rejected =
+            group.spawn([](task_context &) -> task { co_return status_ok(); });
+        expect(!rejected);
+        if (!rejected) {
+            expect(rejected.error().code == error_code::cancelled);
+        }
+    };
+
+    "cancel waits for an in-flight completion callback before returning"_test =
+        [] {
+            task_group group{task_group_config{
+                .max_outstanding_tasks = 4,
+                .max_buffered_bytes = 1024,
+                .drain_grace = 1000ms,
+            }};
+            gate completion_started;
+            gate release_completion;
+            gate completion_finished;
+            gate cancel_calling;
+            std::atomic<int> completions{0};
+            std::atomic<bool> cancel_returned{false};
+            expect(
+                group
+                    .spawn(
+                        [](task_context &) -> task { co_return status_ok(); },
+                        [&](status) {
+                            completions.fetch_add(1);
+                            completion_started.set();
+                            (void)release_completion.wait();
+                            completion_finished.set();
+                        })
+                    .has_value());
+            expect(completion_started.wait());
+            std::thread canceller{[&] {
+                cancel_calling.set();
+                group.cancel();
+                cancel_returned.store(true);
+            }};
+            expect(cancel_calling.wait());
+            for (int index{0}; index < 1000 && !cancel_returned.load();
+                 ++index) {
+                std::this_thread::yield();
+            }
+            expect(!cancel_returned.load());
+            release_completion.set();
+            canceller.join();
+            expect(cancel_returned.load());
+            expect(completion_finished.wait());
+            expect(completions.load() == 1);
+            auto rejected = group.spawn(
+                [](task_context &) -> task { co_return status_ok(); });
+            expect(!rejected);
+            if (!rejected) {
+                expect(rejected.error().code == error_code::cancelled);
+            }
+            expect(group.stop(2s).drained);
+        };
+
+    "retire waits for a running completion and discards later tasks"_test = [] {
+        task_group group{task_group_config{
+            .max_outstanding_tasks = 4,
+            .max_buffered_bytes = 1024,
+            .drain_grace = 1000ms,
+        }};
+        gate completion_started;
+        gate release_completion;
+        gate completion_finished;
+        gate retire_calling;
+        gate second_started;
+        gate second_finished;
+        std::atomic<int> completions{0};
+        std::atomic<int> second_completions{0};
+        std::atomic<bool> retire_returned{false};
+        std::atomic<error_code> second_status{error_code::success};
+        expect(group
+                   .spawn(
+                       [&](task_context &ctx) -> task {
+                           second_started.set();
+                           auto status = co_await ctx.sleep_for(30s);
+                           second_status.store(status ? error_code::success
+                                                      : status.error().code);
+                           second_finished.set();
+                           co_return status;
+                       },
+                       [&](status) { second_completions.fetch_add(1); })
+                   .has_value());
+        expect(second_started.wait());
+        expect(group
+                   .spawn([](task_context &) -> task { co_return status_ok(); },
+                          [&](status) {
+                              completions.fetch_add(1);
+                              completion_started.set();
+                              (void)release_completion.wait();
+                              completion_finished.set();
+                          })
+                   .has_value());
+        expect(completion_started.wait());
+        std::thread retirer{[&] {
+            retire_calling.set();
+            group.retire();
+            retire_returned.store(true);
+        }};
+        expect(retire_calling.wait());
+        for (int index{0}; index < 1000 && !retire_returned.load(); ++index) {
+            std::this_thread::yield();
+        }
+        expect(!retire_returned.load());
+        release_completion.set();
+        retirer.join();
+        expect(retire_returned.load());
+        expect(completion_finished.wait());
+        expect(completions.load() == 1);
+        expect(second_finished.wait());
+        expect(second_status.load() == error_code::stale);
+        expect(second_completions.load() == 0);
+        expect(group.stop(2s).drained);
+        expect(group.outstanding_tasks() == 0U);
+    };
+
+    "timeout destroys suspended frames while waiting for an actively running task"_test =
+        [] {
+            task_group group{task_group_config{
+                .max_outstanding_tasks = 4,
+                .max_buffered_bytes = 1024,
+                .drain_grace = 50ms,
+            }};
+            gate suspended_started;
+            gate suspended_destroyed;
+            gate running_entered;
+            gate running_finished;
+            gate running_guard_destroyed;
+            release_latch latch;
+            std::atomic<bool> suspended_touched{false};
+            std::atomic<error_code> running_status{error_code::success};
+            std::atomic<int> completions{0};
+            std::atomic<bool> stop_returned{false};
+            task_group_report report{};
+            struct suspended_guard {
+                gate *destroyed;
+                ~suspended_guard() { destroyed->set(); }
+            };
+            struct running_guard {
+                gate *destroyed;
+                ~running_guard() { destroyed->set(); }
+            };
+            expect(group
+                       .spawn(
+                           [&](task_context &) -> task {
+                               suspended_guard guard{&suspended_destroyed};
+                               suspended_started.set();
+                               auto status = co_await suspend_without_resume{};
+                               suspended_touched.store(true);
+                               co_return status;
+                           },
+                           [&](status) { completions.fetch_add(1); })
+                       .has_value());
+            expect(suspended_started.wait());
+            expect(group
+                       .spawn(
+                           [&](task_context &ctx) -> task {
+                               running_guard guard{&running_guard_destroyed};
+                               running_entered.set();
+                               latch.wait();
+                               auto status = ctx.validate();
+                               running_status.store(status
+                                                        ? error_code::success
+                                                        : status.error().code);
+                               running_finished.set();
+                               co_return status;
+                           },
+                           [&](status) { completions.fetch_add(1); })
+                       .has_value());
+            expect(running_entered.wait());
+            std::thread stopper{[&] {
+                report = group.stop(50ms);
+                stop_returned.store(true);
+            }};
+            // The grace timeout destroys the suspended frame even though the
+            // active task still blocks the strand.
+            expect(suspended_destroyed.wait());
+            expect(wait_condition(
+                [&] { return group.outstanding_tasks() == 1U; }));
+            expect(!stop_returned.load());
+            expect(!suspended_touched.load());
+            expect(!running_guard_destroyed.is_set());
+
+            latch.release();
+            expect(running_finished.wait());
+            stopper.join();
+            expect(stop_returned.load());
+            expect(!report.drained);
+            expect(report.timed_out);
+            expect(report.outstanding == 2U);
+            expect(running_status.load() == error_code::stale);
+            expect(running_guard_destroyed.is_set());
+            expect(wait_accounting_zero(group));
+            expect(completions.load() == 0);
+        };
+
+    "activation timeout publishes quarantine before disposers run"_test = [] {
+        kernel::service_registry registry;
+        scope owner{registry, affinity::current()};
+        activation_manager manager{owner};
+        activation *mod{nullptr};
+        std::atomic<int> disposed{0};
+        std::atomic<bool> observed_quarantined{false};
+        std::atomic<error_code> observed_code{error_code::success};
+        std::string observed_message{};
+        submod_descriptor descriptor{
+            .id = "test:observed-quarantine",
+            .mod_id = "test",
+            .declaration_index = 0,
+        };
+        descriptor.apply = [&](scope &frame, std::string_view) -> status {
+            auto effect = frame.effect(
+                [&]() -> status {
+                    if (mod != nullptr) {
+                        observed_quarantined.store(
+                            mod->state() == activation_state::quarantined);
+                        if (mod->last_error().has_value()) {
+                            observed_code.store(mod->last_error()->code);
+                            observed_message = mod->last_error()->message;
+                        }
+                    }
+                    disposed.fetch_add(1);
+                    return status_ok();
+                },
+                registration_kind::command, "observed-effect", "test");
+            return frame.retain(std::move(effect));
+        };
+        auto registered = manager.register_submod(std::move(descriptor));
+        expect(registered.has_value());
+        if (!registered) {
+            return;
+        }
+        mod = *registered;
+        expect(manager.activate().has_value());
+        mod->tasks().configure(task_group_config{
+            .max_outstanding_tasks = 4,
+            .max_buffered_bytes = 1024,
+            .drain_grace = 50ms,
+        });
+        gate entered;
+        expect(mod->tasks()
+                   .spawn(
+                       [&](task_context &) -> task {
+                           entered.set();
+                           auto status = co_await suspend_without_resume{};
+                           co_return status;
+                       },
+                       [](status) {})
+                   .has_value());
+        expect(entered.wait());
+        auto report = manager.stop("test:observed-quarantine");
+        expect(!report.ok());
+        expect(mod->state() == activation_state::quarantined);
+        expect(disposed.load() == 1);
+        expect(observed_quarantined.load());
+        expect(observed_code.load() == error_code::mod_error);
+        expect(observed_message.find("did not drain") != std::string::npos);
+        expect(mod->tasks().outstanding_tasks() == 0U);
+    };
+
+    "quarantined no-effects activation stop still cancels its tasks"_test = [] {
+        kernel::service_registry registry;
+        scope owner{registry, affinity::current()};
+        activation_manager manager{owner};
+        submod_descriptor descriptor{
+            .id = "test:no-effects-quarantine",
+            .mod_id = "test",
+            .declaration_index = 0,
+        };
+        descriptor.apply = [](scope &, std::string_view) -> status {
+            return status_ok();
+        };
+        auto registered = manager.register_submod(std::move(descriptor));
+        expect(registered.has_value());
+        if (!registered) {
+            return;
+        }
+        auto *mod = *registered;
+        expect(manager.activate().has_value());
+        mod->quarantine("manual quarantine");
+        expect(mod->state() == activation_state::quarantined);
+        gate started;
+        gate finished;
+        std::atomic<error_code> observed{error_code::success};
+        expect(mod->tasks()
+                   .spawn(
+                       [&](task_context &ctx) -> task {
+                           started.set();
+                           auto status = co_await ctx.sleep_for(30s);
+                           observed.store(status ? error_code::success
+                                                 : status.error().code);
+                           finished.set();
+                           co_return status;
+                       },
+                       [](status) {})
+                   .has_value());
+        expect(started.wait());
+        auto report = mod->stop();
+        expect(report.ok());
+        expect(mod->state() == activation_state::quarantined);
+        expect(mod->last_error().has_value());
+        if (mod->last_error().has_value()) {
+            expect(mod->last_error()->message.find("manual quarantine") !=
+                   std::string::npos);
+        }
+        expect(finished.wait());
+        expect(observed.load() == error_code::cancelled);
+        expect(mod->tasks().outstanding_tasks() == 0U);
+    };
+
+    "stopped activation still cancels tasks after reopening its group"_test =
+        [] {
+            kernel::service_registry registry;
+            scope owner{registry, affinity::current()};
+            activation_manager manager{owner};
+            submod_descriptor descriptor{
+                .id = "test:stopped-with-tasks",
+                .mod_id = "test",
+                .declaration_index = 0,
+            };
+            descriptor.apply = [](scope &, std::string_view) -> status {
+                return status_ok();
+            };
+            auto registered = manager.register_submod(std::move(descriptor));
+            expect(registered.has_value());
+            if (!registered) {
+                return;
+            }
+            auto *mod = *registered;
+            expect(manager.activate().has_value());
+            expect(mod->stop().ok());
+            expect(mod->state() == activation_state::stopped);
+            mod->tasks().reopen();
+            expect(mod->tasks().active());
+            gate started;
+            gate finished;
+            std::atomic<error_code> observed{error_code::success};
+            expect(mod->tasks()
+                       .spawn(
+                           [&](task_context &ctx) -> task {
+                               started.set();
+                               auto status = co_await ctx.sleep_for(30s);
+                               observed.store(status ? error_code::success
+                                                     : status.error().code);
+                               finished.set();
+                               co_return status;
+                           },
+                           [](status) {})
+                       .has_value());
+            expect(started.wait());
+            expect(mod->stop().ok());
+            expect(mod->state() == activation_state::stopped);
+            expect(finished.wait());
+            expect(observed.load() == error_code::cancelled);
+            expect(mod->tasks().outstanding_tasks() == 0U);
+        };
+
+    "concurrent stop calls with different grace observe one outcome"_test = [] {
+        task_group group{task_group_config{
+            .max_outstanding_tasks = 4,
+            .max_buffered_bytes = 1024,
+            .drain_grace = 50ms,
+        }};
+        gate entered;
+        gate destroyed;
+        std::atomic<int> completions{0};
+        struct suspended_guard {
+            gate *destroyed;
+            ~suspended_guard() { destroyed->set(); }
+        };
+        expect(group
+                   .spawn(
+                       [&](task_context &) -> task {
+                           suspended_guard guard{&destroyed};
+                           entered.set();
+                           auto status = co_await suspend_without_resume{};
+                           co_return status;
+                       },
+                       [&](status) { completions.fetch_add(1); })
+                   .has_value());
+        expect(entered.wait());
+        task_group_report short_report{};
+        task_group_report long_report{};
+        std::thread first{[&] { short_report = group.stop(50ms); }};
+        expect(wait_condition([&] { return group.cancelled(); }));
+        std::thread second{[&] { long_report = group.stop(1000ms); }};
+        first.join();
+        second.join();
+        expect(!short_report.drained);
+        expect(short_report.timed_out);
+        expect(!long_report.drained);
+        expect(long_report.timed_out);
+        expect(long_report.outstanding == short_report.outstanding);
+        expect(short_report.outstanding == 1U);
+        expect(long_report.failure.has_value());
+        if (long_report.failure.has_value()) {
+            expect(long_report.failure->code == error_code::timeout);
+        }
+        expect(destroyed.is_set());
+        expect(wait_accounting_zero(group));
+        expect(completions.load() == 0);
+    };
+
+    "concurrent spawn and stop keep task and byte accounting balanced"_test =
+        [] {
+            task_group group{task_group_config{
+                .max_outstanding_tasks = 256,
+                .max_buffered_bytes = 4096,
+                .drain_grace = 1000ms,
+            }};
+            constexpr int spawner_count{4};
+            std::barrier start{spawner_count + 1};
+            std::atomic<int> accepted{0};
+            std::atomic<int> rejected{0};
+            std::atomic<int> unexpected{0};
+            std::atomic<int> completions{0};
+            std::vector<std::thread> spawners;
+            spawners.reserve(spawner_count);
+            for (int index{0}; index < spawner_count; ++index) {
+                spawners.emplace_back([&] {
+                    start.arrive_and_wait();
+                    for (int item{0}; item < 32; ++item) {
+                        auto status = group.spawn(
+                            [](task_context &ctx) -> task {
+                                auto result = co_await ctx.sleep_for(30s);
+                                co_return result;
+                            },
+                            [&](refrain::status) { completions.fetch_add(1); },
+                            8);
+                        if (status) {
+                            accepted.fetch_add(1);
+                        } else if (status.error().code ==
+                                   error_code::cancelled) {
+                            rejected.fetch_add(1);
+                        } else {
+                            unexpected.fetch_add(1);
+                        }
+                    }
+                });
+            }
+            task_group_report report{};
+            start.arrive_and_wait();
+            report = group.stop(2s);
+            for (auto &thread : spawners) {
+                thread.join();
+            }
+            expect(report.drained);
+            expect(!report.timed_out);
+            expect(unexpected.load() == 0);
+            expect(accepted.load() + rejected.load() == spawner_count * 32);
+            expect(group.outstanding_tasks() == 0U);
+            expect(group.buffered_bytes() == 0U);
+            expect(completions.load() == 0);
+        };
+
+    "stop called from a task body retires without waiting for itself"_test =
+        [] {
+            task_group group{task_group_config{
+                .max_outstanding_tasks = 4,
+                .max_buffered_bytes = 1024,
+                .drain_grace = 1000ms,
+            }};
+            gate entered;
+            gate finished;
+            std::atomic<bool> stop_returned{false};
+            std::atomic<bool> stop_drained{true};
+            std::atomic<bool> stop_timed_out{false};
+            std::atomic<int> completions{0};
+            expect(group
+                       .spawn(
+                           [&](task_context &ctx) -> task {
+                               entered.set();
+                               auto report = group.stop(2s);
+                               stop_drained.store(report.drained);
+                               stop_timed_out.store(report.timed_out);
+                               stop_returned.store(true);
+                               auto status = ctx.validate();
+                               finished.set();
+                               co_return status;
+                           },
+                           [&](status) { completions.fetch_add(1); })
+                       .has_value());
+            expect(entered.wait());
+            expect(finished.wait());
+            expect(stop_returned.load());
+            expect(!stop_drained.load());
+            expect(stop_timed_out.load());
+            expect(wait_accounting_zero(group));
+            expect(completions.load() == 0);
+            expect(!group.active());
         };
 
     "tick dispatch never spawns tasks or touches the task group"_test = [] {

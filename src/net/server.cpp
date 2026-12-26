@@ -175,6 +175,12 @@ struct server_settings {
     std::size_t max_inbound_packets_total{8192};
     /// Bytes all connections may have queued together.
     std::size_t max_inbound_bytes_total{8U * 1024U * 1024U};
+    /// Outstanding connection-scoped async tasks one connection may own.
+    std::size_t max_connection_tasks{64};
+    /// Buffered bytes connection-scoped async tasks may reserve together.
+    std::size_t max_connection_task_bytes{1024U * 1024U};
+    /// Grace window for draining a connection's task group on close or erase.
+    std::int64_t connection_task_drain_ms{1000};
     /// Extra connection slots above `status.max_players` for the status list,
     /// reconnects and the login burst.
     static constexpr std::size_t connection_margin{8};
@@ -258,6 +264,9 @@ struct server::impl {
         mutable std::mutex mutex{};
         std::atomic<bool> closed{false};
         connection_state_data data{};
+        /// Bounded async work owned by this connection. Configured on open,
+        /// stopped and retired when the connection leaves the table.
+        montage::task_group tasks{};
     };
 
     struct live_connection {
@@ -469,6 +478,12 @@ struct server::impl {
                                     std::string server_hash,
                                     std::string remote_ip) -> bool;
     void finish_auth(std::uint64_t id, result<session_profile> verified);
+    void apply_auth_result(std::uint64_t id, session_profile profile);
+    [[nodiscard]] auto submit_connection_task(
+        std::uint64_t connection_id,
+        std::function<montage::task(montage::task_context &)> work,
+        std::function<void(refrain::status)> completion,
+        std::size_t buffered_bytes) -> refrain::status;
     /// False once `address` used its login attempt budget for the window.
     [[nodiscard]] auto register_login_attempt(std::string_view address) -> bool;
     void enqueue_lifecycle(lifecycle_kind kind, std::uint64_t connection_id,
@@ -623,6 +638,15 @@ auto server::impl::erase_connection(std::uint64_t id) -> bool {
         shard.entries.erase(found);
     }
     live_connections.fetch_sub(1, std::memory_order_relaxed);
+    // Cancel, drain and retire connection-scoped async work before effects or
+    // session state are released. Task completion callbacks of retired work are
+    // discarded by the group and cannot run after stop returns.
+    if (auto task_report{live->tasks.stop()}; !task_report.drained) {
+        log_net.warn(
+            "connection {} task group did not drain within {}ms, {} tasks "
+            "remain",
+            id, config.connection_task_drain_ms, task_report.outstanding);
+    }
     // The entry was in the table, so this call owns the removal and is the only
     // one that releases the session. Closing twice, or a transport callback
     // that arrives after a local close, finds no entry and is a no-op.
@@ -765,8 +789,11 @@ void server::impl::stop() {
             keepalive_thread.join();
         }
         if (socket) {
+            // Stop transport callbacks and join the I/O threads, but keep the
+            // transport object alive until every connection task group has
+            // drained: an accepted completion can still send through it while
+            // retirement is being published.
             socket->stop();
-            socket.reset();
         }
         // A transport that stops before it reports a close leaves its entries
         // in the table. Removing them here releases those sessions through the
@@ -774,6 +801,9 @@ void server::impl::stop() {
         for (const auto &entry : connection_snapshot()) {
             static_cast<void>(erase_connection(entry.id));
         }
+        // No connection task remains after every group has stopped, so the
+        // transport can be released without racing a completion callback.
+        socket.reset();
     }
     // The transport threads are joined by now, so nothing can enqueue another
     // event. Deliver every remaining event so a disconnect observed just
@@ -811,6 +841,12 @@ void server::impl::on_open(std::uint64_t id) {
     live->data.limiter.configure(config.rate_limit);
     live->data.last_packet_ns = now_ns();
     live->data.opened_ns = live->data.last_packet_ns;
+    live->tasks.configure(montage::task_group_config{
+        .max_outstanding_tasks = config.max_connection_tasks,
+        .max_buffered_bytes = config.max_connection_task_bytes,
+        .drain_grace =
+            std::chrono::milliseconds{config.connection_task_drain_ms},
+    });
     if (socket) {
         live->data.peer_address = socket->peer_address(id);
     }
@@ -1839,7 +1875,35 @@ void server::impl::finish_auth(std::uint64_t id,
         reject(id, "malformed or unexpected packet");
         return;
     }
+    auto live{find_connection(id)};
+    if (!live || live->closed.load(std::memory_order_acquire)) {
+        return;
+    }
     auto profile{std::move(*verified)};
+    auto work = [](montage::task_context &ctx) -> montage::task {
+        auto status = co_await ctx.checkpoint();
+        co_return status;
+    };
+    auto completion = [this, id, profile = std::move(profile)](
+                          refrain::status result) mutable {
+        if (!result) {
+            return;
+        }
+        apply_auth_result(id, std::move(profile));
+    };
+    auto submitted{
+        live->tasks.spawn(std::move(work), std::move(completion), 0)};
+    if (!submitted) {
+        if (submitted.error().code == error_code::limit_exceeded) {
+            send_login_disconnect(id, "Too many pending connection operations");
+            reject(id, "connection task limit exceeded");
+        }
+        return;
+    }
+}
+
+void server::impl::apply_auth_result(std::uint64_t id,
+                                     session_profile profile) {
     bool applied{false};
     if (!with_connection(id, [&profile, &applied](connection_state_data &data) {
             if (data.state != connection_state::login || !data.online_pending) {
@@ -1856,6 +1920,20 @@ void server::impl::finish_auth(std::uint64_t id,
         return;
     }
     complete_login(id);
+}
+
+auto server::impl::submit_connection_task(
+    std::uint64_t connection_id,
+    std::function<montage::task(montage::task_context &)> work,
+    std::function<void(refrain::status)> completion, std::size_t buffered_bytes)
+    -> refrain::status {
+    auto live{find_connection(connection_id)};
+    if (!live || live->closed.load(std::memory_order_acquire)) {
+        return std::unexpected{
+            make_error(error_code::not_found, "net: connection is not open")};
+    }
+    return live->tasks.spawn(std::move(work), std::move(completion),
+                             buffered_bytes);
 }
 
 auto server::impl::register_login_attempt(std::string_view address) -> bool {
@@ -4687,6 +4765,25 @@ auto server::start(server_inputs inputs, core::config::view view)
         return std::unexpected{std::move(checked.error())};
     }
     config.max_inbound_bytes_total = static_cast<std::size_t>(configured);
+    if (auto checked{
+            assign_range("max_connection_tasks", 64, 1, 1'000'000, configured)};
+        !checked) {
+        return std::unexpected{std::move(checked.error())};
+    }
+    config.max_connection_tasks = static_cast<std::size_t>(configured);
+    if (auto checked{assign_range("max_connection_task_bytes",
+                                  1LL * 1024LL * 1024LL, 1,
+                                  256LL * 1024LL * 1024LL, configured)};
+        !checked) {
+        return std::unexpected{std::move(checked.error())};
+    }
+    config.max_connection_task_bytes = static_cast<std::size_t>(configured);
+    if (auto checked{assign_range("connection_task_drain_ms", 1000, 1, 600'000,
+                                  configured)};
+        !checked) {
+        return std::unexpected{std::move(checked.error())};
+    }
+    config.connection_task_drain_ms = configured;
     config.spawn_x = inputs.spawn_x;
     config.spawn_y = inputs.spawn_y;
     config.spawn_z = inputs.spawn_z;
@@ -4755,6 +4852,19 @@ void server::stop() noexcept {
     if (impl_) {
         impl_->stop();
     }
+}
+
+auto server::submit_connection_task(
+    std::uint64_t connection_id,
+    std::function<montage::task(montage::task_context &)> work,
+    std::function<void(refrain::status)> completion, std::size_t buffered_bytes)
+    -> refrain::status {
+    if (!impl_) {
+        return std::unexpected{
+            make_error(error_code::not_found, "net: connection is not open")};
+    }
+    return impl_->submit_connection_task(connection_id, std::move(work),
+                                         std::move(completion), buffered_bytes);
 }
 
 void server::tick() {

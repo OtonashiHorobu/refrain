@@ -405,6 +405,9 @@ max_inbound_packets = 256
 max_inbound_bytes = 1048576
 max_inbound_packets_total = 8192
 max_inbound_bytes_total = 8388608
+max_connection_tasks = 64
+max_connection_task_bytes = 1048576
+connection_task_drain_ms = 1000
 
 [status]
 enabled = true          # false: close status handshakes without a response
@@ -452,6 +455,15 @@ normal client, and 0 disables it. `online_mode` also bounds session
 verification: the request runs on a small worker pool with a bounded queue
 rather than on the network I/O thread, and one client address may start at most
 eight login attempts per minute.
+
+`max_connection_tasks` and `max_connection_task_bytes` bound asynchronous work
+owned by one connection; exhausting either budget rejects new work without
+affecting other connections. `connection_task_drain_ms` is the grace window
+used when a connection closes or the server stops. Suspended task frames are
+cancelled, destroyed and their completions discarded before the session is
+released. A task body that is still executing when the grace window expires
+is waited for until it reaches an await point or returns, so a blocking body
+extends teardown past the grace window.
 
 `[broadcast]` bounds the work one tick spends on the player list and on entity
 visibility. The byte counts are tick work budgets, not wire limits:

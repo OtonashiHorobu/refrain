@@ -107,7 +107,9 @@ class activation {
     }
     /// Async task group owned by this activation. Stopping the activation
     /// cancels and drains it before releasing effects; a grace timeout
-    /// quarantines the activation.
+    /// quarantines the activation. Suspended task frames are destroyed before
+    /// effect disposal; an actively executing task is waited for until it
+    /// yields or returns, so a blocking body extends teardown past grace.
     [[nodiscard]] auto tasks() noexcept -> task_group & { return tasks_; }
     [[nodiscard]] auto tasks() const noexcept -> const task_group & {
         return tasks_;
@@ -123,11 +125,13 @@ class activation {
     /// unwound LIFO and no new generation is published.
     [[nodiscard]] auto apply_impl(std::string_view config) -> refrain::status;
 
-    /// Unwind this activation's effects LIFO and transition to stopped.
-    /// A failing disposer still unwinds the remaining effects and leaves the
-    /// activation quarantined. A quarantined activation that still holds live
-    /// effects is unwound as well; an already stopped activation returns an
-    /// empty report.
+    /// Stop this activation's task group and unwind its effects LIFO, then
+    /// transition to stopped. A timeout quarantines the activation and records
+    /// the timeout error before disposers run. A failing disposer still
+    /// unwinds the remaining effects and leaves the activation quarantined.
+    /// A quarantined activation that still holds live effects is unwound as
+    /// well; an already stopped activation still drains its task group and
+    /// returns an empty report when no failure or new timeout occurs.
     [[nodiscard]] auto stop() -> disposal_report;
 
     void set_state(activation_state state) noexcept;

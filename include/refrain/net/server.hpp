@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <montage/task_group.hpp>
 #include <refrain/core/config.hpp>
 #include <refrain/core/error.hpp>
 #include <refrain/net/crypto.hpp>
@@ -415,6 +416,22 @@ class server {
     /// lifecycle events that were still queued. Call it after `tick()` is no
     /// longer running.
     void stop() noexcept;
+    /// Submit connection-scoped asynchronous work to the connection's bounded
+    /// task group. Returns `not_found` for an unknown or closed connection,
+    /// `cancelled` when the connection is closing, `limit_exceeded` when the
+    /// per-connection task or buffered-byte budget is exhausted, and
+    /// `invalid_argument` for empty work. Closing or erasing the connection
+    /// cancels, drains and retires its task group before effects or session
+    /// state are released; suspended task frames are destroyed before stop
+    /// returns and completion callbacks of retired work are discarded. A task
+    /// body still executing when the grace window expires is waited for until
+    /// it reaches an await point or returns, so a blocking body extends close
+    /// past the configured grace.
+    [[nodiscard]] auto submit_connection_task(
+        std::uint64_t connection_id,
+        std::function<montage::task(montage::task_context &)> work,
+        std::function<void(refrain::status)> completion = {},
+        std::size_t buffered_bytes = 0) -> refrain::status;
     /// Upper bound on the join events one `tick()` applies. A join storm
     /// queues far more than this; applying all of them would make the tick's
     /// work grow with the number of connections logging in at once, so the

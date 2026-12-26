@@ -21,6 +21,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -47,6 +48,7 @@ struct task_runtime {
     auto operator=(const task_runtime &) -> task_runtime & = delete;
 };
 
+/// Returns the shared runtime, or an empty pointer when worker startup failed.
 [[nodiscard]] auto shared_task_runtime() -> std::shared_ptr<task_runtime>;
 
 struct task_operation_state;
@@ -82,10 +84,20 @@ struct task_group_state : std::enable_shared_from_this<task_group_state> {
     std::atomic<std::uint64_t> generation{1};
     std::atomic<bool> cancelled{false};
     std::atomic<bool> retired{false};
-    std::atomic<bool> stopped{false};
     /// Tasks in generations at or below this value were abandoned after a
-    /// grace timeout; suspended frames are destroyed instead of resumed.
+    /// grace timeout; their frames are destroyed instead of resumed.
     std::atomic<std::uint64_t> abandon_through{0};
+    std::atomic<bool> stopped{false};
+
+    /// Serializes stop() ownership so concurrent callers observe one outcome.
+    bool stop_in_progress{false};
+    std::optional<task_group_report> stop_report{};
+    /// Guards completion acceptance and callback invocation against
+    /// cancellation/retirement publication. Recursive so a completion callback
+    /// may query or signal the same group without deadlocking.
+    std::recursive_mutex callback_mutex{};
+    /// Guards coroutine frame ownership, execution state and destruction.
+    std::mutex frame_mutex{};
 
     mutable std::mutex executor_mutex{};
     std::shared_ptr<task_runtime> runtime{};
@@ -121,29 +133,26 @@ struct task_record : std::enable_shared_from_this<task_record> {
     std::function<void(refrain::status)> completion{};
     std::coroutine_handle<task::promise_type> handle{};
     std::uint64_t generation{0};
+    /// All fields below are guarded by `state->frame_mutex`.
+    bool executing{false};
     bool finalized{false};
-    bool discarded{false};
+    bool abandoned{false};
 };
-
-/// Destroy one task frame and recover its outstanding-task and byte
-/// accounting. Runs on the owning group's strand. When `discard` is true the
-/// completion callback is skipped.
-void finalize_task_record(const std::shared_ptr<task_record> &record,
-                          bool discard) noexcept;
-
-/// Complete a task that never produced a coroutine frame (allocation or
-/// invocation failure, or an empty task result).
-void finish_task_without_frame(const std::shared_ptr<task_record> &record,
-                               refrain::status result, bool discard) noexcept;
-
-/// Destroy every still-tracked task of an abandoned generation. Runs on the
-/// owning group's strand after a grace timeout.
-void cleanup_abandoned_tasks(
-    const std::shared_ptr<task_group_state> &state) noexcept;
 
 /// Entry point posted to the group strand to start one task.
 void spawn_task_record(const std::shared_ptr<task_record> &record,
                        std::function<task(task_context &)> work) noexcept;
+
+/// Resume a task from an await point on its strand. Acquires the frame mutex,
+/// refuses abandoned or already-finalized frames, and resumes outside it.
+void resume_task_record(const std::shared_ptr<task_record> &record) noexcept;
+
+/// Destroy every non-executing task frame of an abandoned generation
+/// synchronously on the stopping thread. Executing frames are marked
+/// abandoned; their resume wrapper destroys them once they yield or return,
+/// and stop waits for that finalization before releasing scope state.
+void abandon_tasks_synchronously(
+    const std::shared_ptr<task_group_state> &state) noexcept;
 
 struct task_finish_access {
     [[nodiscard]] static auto release(task &handle) noexcept

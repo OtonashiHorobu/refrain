@@ -310,6 +310,11 @@ class scope {
     /// children, so a retained child handle keeps the catalog alive.
     scope(const refrain::kernel::service_registry &registry, affinity aff,
           std::shared_ptr<const contract_catalog> contracts);
+    /// Cancel and drain this scope's task group before releasing its children
+    /// and effects. Suspended task frames are destroyed before the destructor
+    /// returns; a task body still executing is waited for until it reaches an
+    /// await point or returns, so a blocking body extends destruction past the
+    /// configured grace window.
     ~scope();
 
     scope(const scope &) = delete;
@@ -343,6 +348,9 @@ class scope {
     }
     /// Cancel and drain this scope's task group, recording a timeout in the
     /// disposal report when the grace window expires with work outstanding.
+    /// Suspended frames are destroyed synchronously inside the grace window;
+    /// an actively executing task is waited for until it yields or returns,
+    /// which extends this call past grace for a blocking body.
     [[nodiscard]] auto stop_tasks() noexcept -> task_group_report;
     [[nodiscard]] auto stop_tasks(std::chrono::milliseconds grace) noexcept
         -> task_group_report;

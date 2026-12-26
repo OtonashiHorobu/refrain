@@ -140,10 +140,6 @@ auto activation::apply_impl(std::string_view config) -> refrain::status {
 auto activation::stop() -> disposal_report { return stop(true); }
 
 auto activation::stop(bool require_affinity) -> disposal_report {
-    if (state_ == activation_state::stopped ||
-        (state_ == activation_state::quarantined && effect_ids_.empty())) {
-        return {};
-    }
     if (require_affinity) {
         if (auto checked{owner_.check_affinity()}; !checked) {
             // Off-owner teardown must not clear the effect ids: the owner
@@ -155,31 +151,43 @@ auto activation::stop(bool require_affinity) -> disposal_report {
         }
     }
     const bool was_quarantined{state_ == activation_state::quarantined};
-    set_state(activation_state::stopping);
-    // Signal cancellation and wait for the group within its grace window
-    // before releasing effects or provider generations.
+    const bool was_stopped{state_ == activation_state::stopped};
+    if (!was_quarantined && !was_stopped) {
+        set_state(activation_state::stopping);
+    }
+    // Always stop the owned task group, including stopped activations and
+    // quarantined activations with no effects. Cancellation, drain and timeout
+    // retirement happen before effects or provider generations are released.
     auto task_report{tasks_.stop()};
+    const bool timed_out{!task_report.drained};
+    std::string timeout_reason{"async task group did not drain within the "
+                               "grace window"};
+    if (timed_out && task_report.failure.has_value()) {
+        timeout_reason = task_report.failure->message;
+    }
+    if (timed_out) {
+        // Publish quarantine and its timeout error before unwinding effects so
+        // disposers observe the quarantined state and the failure reason.
+        quarantine(timeout_reason);
+    } else if (was_quarantined) {
+        set_state(activation_state::quarantined);
+    }
     auto report{owner_.unwind_ids(effect_ids_, require_affinity)};
     effect_ids_.clear();
-    if (!task_report.drained) {
-        std::string detail{"async task group did not drain within the grace "
-                           "window"};
-        if (task_report.failure.has_value()) {
-            detail = task_report.failure->message;
-        }
+    if (timed_out) {
         report.errors.insert(
             report.errors.begin(),
-            refrain::make_error(
-                refrain::error_code::timeout,
-                fmt::format("submod '{}': {}", descriptor_.id, detail)));
+            refrain::make_error(refrain::error_code::timeout,
+                                fmt::format("submod '{}': {}", descriptor_.id,
+                                            timeout_reason)));
     }
     if (was_quarantined) {
         // A quarantined activation stays quarantined even after its remaining
         // effects are unwound; a retry or explicit operator action owns the
         // next state transition.
         set_state(activation_state::quarantined);
-    } else if (!task_report.drained) {
-        quarantine(report.errors.front().message);
+    } else if (timed_out) {
+        // Quarantined against the new task generation before the unwind.
     } else if (!report.ok()) {
         // The remaining effects already unwound; leaving the failed one
         // attributed to this activation lets a retry rebuild it from scratch.
@@ -578,11 +586,17 @@ auto activation_manager::stop(std::string_view id) -> disposal_report {
     }
     auto &item{**it};
     const auto previous{item.state()};
-    if (previous == activation_state::stopped) {
-        return report;
-    }
     report = item.stop();
     if (previous == activation_state::quarantined) {
+        return report;
+    }
+    if (previous == activation_state::stopped) {
+        // Stopping an already-stopped activation still drains owned tasks; a
+        // new timeout can move it into quarantine and is reported once.
+        if (!report.ok() && item.state() == activation_state::quarantined) {
+            record(item, activation_state::quarantined,
+                   report.errors.front().message);
+        }
         return report;
     }
     if (report.ok()) {
