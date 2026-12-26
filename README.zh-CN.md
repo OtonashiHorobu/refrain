@@ -112,7 +112,7 @@ build/Release/bin/refrain-server --world /path/to/rwf-world
 - **世界生成。** 由数据包驱动的主世界、下界与末地地形、生物群系选择、地表规则、雕刻器、地物、结构和模板片段。不随附任何游戏资产；服务器在首次接受的启动中从目标游戏版本本地解包数据。
 - **世界格式。** RWF v1 区域文件使用 A/B 索引提交和 CRC32C 校验，支持无损 Anvil 导入/导出、`world fsck`、压缩和离线 palette 重建。
 - **运行时。** 基于小型线程集的固定 20 Hz tick 循环、stdin 控制台、按 tick 索引的重放格式、确定性状态哈希、自动保存和 watchdog。
-- **Mod。** 带 SemVer 依赖范围的 mod 清单、每个服务一个 provider 的 gamepack 组合、原生 C 入口、Ed25519 包签名和 BLAKE3 内容寻址存储。
+- **Mod。** 带 SemVer 依赖范围的 mod 清单、每个服务一个 provider 的 gamepack 组合、原生 C 入口、ML-DSA-65 包签名和 BLAKE3 内容寻址存储。
 - **契约。** 以 RIDL 声明的服务和带版本号的 C ABI/C++ 包装；以 RSC 声明的数据和数据包布局。生成的头文件在 CI 中检查漂移。
 - **工具链。** `refrain-tools` 转换世界、校验 gamepack 与 mod、打包与校验包、运行协议机器人和负载客户端、记录与比较数据包捕获、生成 schema 并本地提取游戏数据。
 - **测试。** Boost.UT 测试套件、合成 fixture、golden 文件、覆盖所有 serverbound 解码器的 fuzz 冒烟测试、参考世界生成 oracle 和 `scripts/soak.sh` 负载基线。

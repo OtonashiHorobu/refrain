@@ -1084,7 +1084,7 @@ Install one package:
 
 ```bash
 refrain-tools mods install package.rfmod --store /path/to/store \
-    --key-hex <64-hex-public-key> --key-id first-party
+    --key-hex <3904-hex-public-key> --key-id first-party
 refrain-tools mods installed --store /path/to/store
 ```
 
@@ -1096,7 +1096,7 @@ installed receipts and may run a mark-sweep GC.
 
 An install is one transaction:
 
-1. verify the package (structure, per-file BLAKE3, Ed25519 signature);
+1. verify the package (structure, per-file BLAKE3, ML-DSA-65 signature);
 2. check the update policy (see below);
 3. unpack the verified members into `<store>/content/.staging/<id>-<version>-...`;
 4. commit the members to the CAS in one batch;
@@ -1322,8 +1322,8 @@ for one invocation.
 require = true            # reject unsigned packages / unknown signers
 policy = "strict"         # or "trusted-any" for a self-hosted store
 
-[trust]                   # trust anchors, key id -> Ed25519 public key hex
-"first-party" = "<64 lowercase hex characters>"
+[trust]                   # trust anchors, key id -> ML-DSA-65 public key hex
+"first-party" = "<3904 lowercase hex characters>"
 
 [install]
 allow_downgrade = false

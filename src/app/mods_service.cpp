@@ -613,7 +613,7 @@ auto run_mods_load(const mods_load_options &options) -> int {
     return keys;
 }
 
-/// Parse repeatable `<key-id>:<64-hex-public-key>` trust-anchor specs (the
+/// Parse repeatable `<key-id>:<3904-hex-public-key>` trust-anchor specs (the
 /// same syntax the server uses for `--content-trusted-key`).
 [[nodiscard]] auto
 parse_trusted_key_specs(std::string_view command,
@@ -628,7 +628,7 @@ parse_trusted_key_specs(std::string_view command,
             return std::unexpected{refrain::make_error(
                 refrain::error_code::invalid_argument,
                 fmt::format("{}: --trusted-key '{}' must be "
-                            "<key-id>:<64-hex-public-key>",
+                            "<key-id>:<3904-hex-public-key>",
                             command, spec))};
         }
         auto public_key{data::parse_public_key_hex(
@@ -712,7 +712,7 @@ auto run_mods_pack(const mods_pack_options &options) -> int {
     std::cout << "archive: " << packed->archive_path << '\n';
     std::cout << "blake3: " << data::to_hex(packed->archive_digest) << '\n';
     if (write_options.signing) {
-        std::cout << "signature: ed25519 key_id=" << options.key_id << '\n';
+        std::cout << "signature: ml-dsa-65 key_id=" << options.key_id << '\n';
         std::cout << "public key: " << public_key_hex << '\n';
     } else {
         std::cout << "signature: unsigned\n";
@@ -902,7 +902,8 @@ auto run_mods_install(const mods_install_options &options) -> int {
     std::cout << "manifest blake3: " << data::to_hex(installed->manifest_digest)
               << '\n';
     if (installed->signed_package) {
-        std::cout << "signature: ed25519 key_id=" << installed->key_id << '\n';
+        std::cout << "signature: ml-dsa-65 key_id=" << installed->key_id
+                  << '\n';
     } else {
         std::cout << "signature: unsigned\n";
     }

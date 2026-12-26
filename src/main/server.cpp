@@ -174,7 +174,7 @@ parse_content_trusted_keys(const std::vector<std::string> &specs)
             return std::unexpected{refrain::make_error(
                 refrain::error_code::invalid_argument,
                 fmt::format("refrain-server: --content-trusted-key '{}' must "
-                            "be <key-id>:<64-hex-public-key>",
+                            "be <key-id>:<3904-hex-public-key>",
                             spec))};
         }
         auto public_key{refrain::data::parse_public_key_hex(
@@ -297,28 +297,29 @@ constexpr std::array<default_config_file, 8> k_default_config_files{{
              "# Warn when one tick stalls longer than this; 0 disables.\n"
              "watchdog_timeout_ms = 5000\n"},
     {.name = "mods.toml",
-     .text = "# Refrain mod install and trust policy.\n"
-             "#\n"
-             "# Trust anchors are keyed by the manifest key_id and hold the\n"
-             "# Ed25519 public key as 64 lowercase hex characters. Without a\n"
-             "# configured anchor a signed package is never trusted, and\n"
-             "# `require = true` rejects unsigned packages outright.\n"
-             "\n"
-             "[signature]\n"
-             "require = true\n"
-             "policy = \"strict\"\n"
-             "\n"
-             "[trust]\n"
-             "\n"
-             "[install]\n"
-             "allow_downgrade = false\n"
-             "replace_same_version = false\n"
-             "keep_signer_pin = false\n"
-             "\n"
-             "# Explicit signer rotation allowlist:\n"
-             "# [rotation.\"example.mod\"]\n"
-             "# old_key_id = \"example-2025\"\n"
-             "# new_key_id = \"example-2026\"\n"},
+     .text =
+         "# Refrain mod install and trust policy.\n"
+         "#\n"
+         "# Trust anchors are keyed by the manifest key_id and hold the\n"
+         "# ML-DSA-65 public key as 3904 lowercase hex characters. Without a\n"
+         "# configured anchor a signed package is never trusted, and\n"
+         "# `require = true` rejects unsigned packages outright.\n"
+         "\n"
+         "[signature]\n"
+         "require = true\n"
+         "policy = \"strict\"\n"
+         "\n"
+         "[trust]\n"
+         "\n"
+         "[install]\n"
+         "allow_downgrade = false\n"
+         "replace_same_version = false\n"
+         "keep_signer_pin = false\n"
+         "\n"
+         "# Explicit signer rotation allowlist:\n"
+         "# [rotation.\"example.mod\"]\n"
+         "# old_key_id = \"example-2025\"\n"
+         "# new_key_id = \"example-2026\"\n"},
     {.name = "mods_admin.toml",
      .text =
          "# Refrain mod administration: hot lifecycle gates. The server\n"

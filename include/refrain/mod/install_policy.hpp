@@ -30,8 +30,8 @@ namespace refrain::mod {
 //   require = true          # reject unsigned packages / unknown signers
 //   policy = "strict"       # "strict" or "trusted-any" (self-hosted only)
 //
-//   [trust]                 # trust anchors, key id -> Ed25519 public key hex
-//   "refrain.first-party" = "<64 lowercase hex characters>"
+//   [trust]                 # trust anchors, key id -> ML-DSA-65 public key hex
+//   "refrain.first-party" = "<3904 lowercase hex characters>"
 //
 //   [install]
 //   allow_downgrade = false        # --allow-downgrade overrides one run
