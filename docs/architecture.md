@@ -601,6 +601,19 @@ through the kernel job system. Ownership of a world or content store is never
 shared between the simulation thread and an I/O thread without an explicit
 handoff.
 
+## Hash primitives
+
+`refrain::core::hash` provides dependency-free deterministic derivations that
+reproduce Java-compatible world generation, biome seed obfuscation and offline
+player UUID calculations. MD5 and SHA-256 in that header never authenticate
+peers, verify integrity or protect secrets. FNV-1a is a non-cryptographic
+mixer, and CRC32C is a non-cryptographic checksum.
+
+New security features use OpenSSL EVP, BLAKE3 or libsodium instead of MD5 or
+SHA-1. Protocol-mandated uses stay confined to `refrain::net`: SHA-1 computes
+the Minecraft online-mode login hash, and MD5 derives the offline player UUID.
+OpenSSL EVP known-answer tests pin the compatibility digests.
+
 ## Error handling
 
 Functions return `refrain::result<T>` or `refrain::status`. Errors carry a code,

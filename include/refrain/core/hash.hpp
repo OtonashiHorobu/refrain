@@ -5,12 +5,19 @@
 // Shared deterministic hash primitives used by simulation, world generation,
 // data containers, event dispatch and network helpers.
 //
-// MD5 (RFC 1321) and SHA-256 (FIPS 180-4) are deterministic derivation
-// functions here, not integrity or authentication primitives. They are
-// self-contained so every library target can use the same implementation
-// without depending on a crypto backend. 64-bit FNV-1a uses the canonical
-// offset basis and prime; a truncated basis produces different values for the
-// same input and is never used.
+// MD5 (RFC 1321) and SHA-256 (FIPS 180-4) are compatibility-only deterministic
+// derivations that reproduce Java-compatible world generation, biome seed
+// obfuscation and offline player UUID calculations. They are never integrity,
+// authentication or secret-storage primitives, and no new security use of MD5
+// or SHA-1 may be introduced here or at a call site. New security features use
+// OpenSSL EVP, BLAKE3 or libsodium; the SHA-1 helper in `refrain::net` exists
+// only because the Minecraft online-mode login protocol fixes that algorithm.
+// These functions stay self-contained so every library target shares one
+// implementation without depending on a crypto backend.
+//
+// 64-bit FNV-1a is a non-cryptographic deterministic mixer, never a security
+// primitive. It uses the canonical offset basis and prime; a truncated basis
+// produces different values for the same input and is never used.
 
 #pragma once
 
@@ -29,7 +36,7 @@ inline constexpr std::uint64_t fnv_offset_basis{14695981039346656037ULL};
 /// 64-bit FNV-1a prime (0x100000001b3).
 inline constexpr std::uint64_t fnv_prime{1099511628211ULL};
 
-/// FNV-1a over `bytes`, starting from `state`.
+/// Non-cryptographic FNV-1a over `bytes`, starting from `state`.
 ///
 /// Passing the result of one call as the state of the next lets callers hash a
 /// sequence of fields with one algorithm instead of concatenating buffers.
@@ -43,7 +50,8 @@ fnv1a_64(std::span<const std::byte> bytes,
     return state;
 }
 
-/// FNV-1a over the raw bytes of `text`, starting from `state`.
+/// Non-cryptographic FNV-1a over the raw bytes of `text`, starting from
+/// `state`.
 [[nodiscard]] constexpr auto
 fnv1a_64(std::string_view text, std::uint64_t state = fnv_offset_basis) noexcept
     -> std::uint64_t {
@@ -55,7 +63,8 @@ fnv1a_64(std::string_view text, std::uint64_t state = fnv_offset_basis) noexcept
     return state;
 }
 
-/// FNV-1a over the eight little-endian bytes of `value`, starting from `state`.
+/// Non-cryptographic FNV-1a over the eight little-endian bytes of `value`,
+/// starting from `state`.
 [[nodiscard]] constexpr auto
 fnv1a_64_le(std::uint64_t value,
             std::uint64_t state = fnv_offset_basis) noexcept -> std::uint64_t {
@@ -231,7 +240,11 @@ inline void sha256_block(const std::byte *block,
 
 } // namespace detail
 
-/// Raw 16-byte MD5 digest of `data` in RFC 1321 byte order.
+/// Compatibility-only raw 16-byte MD5 digest of `data` in RFC 1321 byte order.
+///
+/// Reproduces reference derivations for world generation and offline player
+/// UUIDs. Never use this digest for authentication, integrity or secret
+/// storage; new security features use OpenSSL EVP, BLAKE3 or libsodium.
 [[nodiscard]] inline auto md5(std::span<const std::byte> data) noexcept
     -> std::array<std::byte, 16> {
     std::array<std::uint32_t, 4> state{0x67452301U, 0xefcdab89U, 0x98badcfeU,
@@ -271,14 +284,20 @@ inline void sha256_block(const std::byte *block,
     return digest;
 }
 
-/// Convenience MD5 overload for text. The bytes are hashed verbatim; callers
-/// pass UTF-8 encoded strings.
+/// Compatibility-only MD5 overload for text. The bytes are hashed verbatim;
+/// callers pass UTF-8 encoded strings. See the span overload for the security
+/// boundary.
 [[nodiscard]] inline auto md5(std::string_view text) noexcept
     -> std::array<std::byte, 16> {
     return md5(std::as_bytes(std::span<const char>{text.data(), text.size()}));
 }
 
-/// Raw 32-byte SHA-256 digest of `data` in FIPS 180-4 byte order.
+/// Compatibility-only raw 32-byte SHA-256 digest of `data` in FIPS 180-4 byte
+/// order.
+///
+/// Reproduces the Java-compatible biome seed obfuscation derivation. Never use
+/// this digest as an integrity or authentication primitive; new security
+/// features use OpenSSL EVP, BLAKE3 or libsodium.
 [[nodiscard]] inline auto sha256(std::span<const std::byte> data) noexcept
     -> std::array<std::byte, 32> {
     std::array<std::uint32_t, 8> hash{0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U,
@@ -319,7 +338,8 @@ inline void sha256_block(const std::byte *block,
     return digest;
 }
 
-/// Convenience SHA-256 overload for text. The bytes are hashed verbatim.
+/// Compatibility-only SHA-256 overload for text. The bytes are hashed verbatim.
+/// See the span overload for the security boundary.
 [[nodiscard]] inline auto sha256(std::string_view text) noexcept
     -> std::array<std::byte, 32> {
     return sha256(

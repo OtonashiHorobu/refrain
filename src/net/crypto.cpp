@@ -16,10 +16,11 @@
 //
 // No OpenSSL algorithm is implemented here: key generation, decryption, the
 // stream cipher and SHA-1 are EVP calls. MD5 comes from the shared core hash
-// implementation so digests used for deterministic derivation stay available
-// even in builds without OpenSSL. The few non-EVP calls are encoding helpers
-// (`EVP_PKEY_get1_encoded_public_key`, `OPENSSL_free`, `OPENSSL_cleanse`,
-// `ERR_clear_error`).
+// implementation as a compatibility-only deterministic derivation for the
+// offline player UUID, so it stays available even in builds without OpenSSL.
+// MD5 is never used here as an EVP security primitive. The few non-EVP calls
+// are encoding helpers (`EVP_PKEY_get1_encoded_public_key`, `OPENSSL_free`,
+// `OPENSSL_cleanse`, `ERR_clear_error`).
 
 #include <refrain/net/crypto.hpp>
 
@@ -341,6 +342,8 @@ auto sha1(std::string_view text) -> result<sha1_digest> {
 }
 
 auto md5(std::span<const std::byte> data) -> result<md5_digest> {
+    // Compatibility-only Java UUID derivation; never authentication or
+    // integrity. Security features use OpenSSL EVP, BLAKE3 or libsodium.
     const auto digest{core::hash::md5(data)};
     md5_digest out{};
     std::memcpy(out.data(), digest.data(), out.size());

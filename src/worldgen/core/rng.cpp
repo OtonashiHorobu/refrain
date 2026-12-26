@@ -282,6 +282,9 @@ auto xoroshiro_random_source::fork_positional()
 namespace random_support {
 
 auto seed_from_hash_of(std::string_view name) noexcept -> seed128bit {
+    // Java-compatible deterministic seed derivation from a name, not a
+    // security primitive: the input is worldgen data and the output seeds a
+    // reproducible random stream.
     const auto digest = core::hash::md5(name);
     return seed128bit{
         .seed_lo = be64(digest.data()),
