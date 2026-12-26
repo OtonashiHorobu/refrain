@@ -319,6 +319,8 @@ auto offline_profile(std::string_view name) -> result<profile> {
 
     std::string material{"OfflinePlayer:"};
     material.append(name);
+    // Java-compatible deterministic UUID derivation, not authentication:
+    // online-mode identity is checked by the session server over TLS.
     auto digest{md5(std::as_bytes(
         std::span<const char>{material.data(), material.size()}))};
     secure_zero(

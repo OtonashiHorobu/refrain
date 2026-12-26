@@ -917,7 +917,11 @@ if(REFRAIN_BUILD_TESTS)
         refrain-script-loaders libzip::zip LZ4::lz4_static xxHash::xxhash
         Boost::ut glaze::glaze EnTT::EnTT zstd::libzstd_static
         # the vendored-package test calls <zlib.h> directly
-        ZLIB::ZLIB)
+        ZLIB::ZLIB
+        # test-only OpenSSL EVP digests pin the compatibility hash
+        # implementations to an independent reference; the kernel stays
+        # dependency-free
+        openssl::openssl)
     if(REFRAIN_WITH_MIMALLOC)
         # Tests assert the global operator new/delete override is live via
         # mi_is_in_heap_region(), so they need the mimalloc headers/lib too.

@@ -22,8 +22,14 @@ namespace refrain::net {
 // Scope: the primitives the Java Edition login handshake needs - an RSA-1024
 // keypair (the protocol fixes the modulus size), PKCS#1 v1.5 decryption of the
 // client's shared secret and verify token, the AES-128-CFB8 stream cipher that
-// encrypts every frame after the handshake, SHA-1/MD5 digests for the login
-// hash and the offline player UUID, and secure zeroization of secret buffers.
+// encrypts every frame after the handshake, the SHA-1 login hash fixed by the
+// online-mode protocol, the compatibility-only MD5 derivation for the offline
+// player UUID, and secure zeroization of secret buffers.
+//
+// MD5 and SHA-1 are confined to those protocol-mandated derivations. Neither is
+// an integrity or authentication primitive for general use: new security
+// features use OpenSSL EVP, BLAKE3 or libsodium and must not introduce new
+// MD5 or SHA-1 security uses.
 //
 // OpenSSL is an implementation detail of `src/net/crypto.cpp`: this header
 // never includes an OpenSSL header, and the implementation is compiled only
@@ -154,20 +160,22 @@ class secret_buffer {
 ///
 /// Returns `unsupported` when the build has no OpenSSL or the provider refuses
 /// SHA-1 (for example a FIPS-only configuration); any other failure is
-/// reported as `unknown`. SHA-1 is required by the login hash and is not used
-/// as a collision-resistant primitive here.
+/// reported as `unknown`. SHA-1 is fixed by the Minecraft online-mode login
+/// protocol and is not used as a collision-resistant primitive here.
 [[nodiscard]] auto sha1(std::span<const std::byte> data) -> result<sha1_digest>;
 
 /// Convenience overload for text input; the bytes of `text` are hashed as-is.
 [[nodiscard]] auto sha1(std::string_view text) -> result<sha1_digest>;
 
-/// MD5 digest, used only to derive the deterministic offline-mode player UUID
-/// (Java `UUID.nameUUIDFromBytes("OfflinePlayer:" + name)`).
+/// Compatibility-only MD5 digest, used only to derive the deterministic
+/// offline-mode player UUID (Java `UUID.nameUUIDFromBytes("OfflinePlayer:" +
+/// name)`).
 ///
-/// MD5 is not used as a security primitive anywhere else in the engine and
-/// this helper must not be reused for authentication, signatures or integrity
-/// checks. It comes from the shared core hash implementation and does not
-/// depend on OpenSSL availability.
+/// MD5 is never used as a security primitive here and this helper must not be
+/// reused for authentication, signatures or integrity checks; new security
+/// features use OpenSSL EVP, BLAKE3 or libsodium. It comes from the shared
+/// core hash compatibility implementation and does not depend on OpenSSL
+/// availability.
 [[nodiscard]] auto md5(std::span<const std::byte> data) -> result<md5_digest>;
 
 /// Convenience overload for text input.

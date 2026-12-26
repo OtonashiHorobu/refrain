@@ -58,6 +58,8 @@ auto get_fiddled_distance(jlong seed, jint x, jint y, jint z, double distance_x,
 } // namespace
 
 auto biome_manager::obfuscate_seed(jlong seed) -> jlong {
+    // Java-compatible deterministic seed obfuscation, not an integrity or
+    // authentication check: the input is a public world seed.
     std::array<std::byte, 8> bytes{};
     for (std::size_t i = 0; i < bytes.size(); ++i) {
         bytes[i] = static_cast<std::byte>(
