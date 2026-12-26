@@ -217,6 +217,15 @@ class world_store {
     /// with other writes to the same world.
     [[nodiscard]] auto write_level_time(std::int64_t time) -> status;
 
+    /// Replace `meta.level.spawn.pos` with `(x, y, z)` and atomically rewrite
+    /// `meta.rfw`; every other tag, including the remaining fields of the
+    /// `spawn` compound, and the single-record container are left intact. A
+    /// missing `meta.rfw` or `level` compound is an error (the store never
+    /// creates a world here). Callers serialize this with other writes to the
+    /// same world.
+    [[nodiscard]] auto write_spawn(std::int32_t x, std::int32_t y,
+                                   std::int32_t z) -> status;
+
     /// Strict identity validation of `meta.level`: DataVersion, spawn.pos,
     /// Time and LevelName must exist with the expected NBT types; a
     /// `world_gen_settings.dat` that exists must parse and carry `data.seed`.

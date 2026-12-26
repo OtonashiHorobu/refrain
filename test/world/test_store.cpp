@@ -564,7 +564,62 @@ suite world_store_gameplay = [] {
         if (!written) {
             expect(written.error().code == refrain::error_code::not_found);
         }
+        const auto spawn_written{store->write_spawn(1, 70, 2)};
+        expect(!spawn_written);
+        if (!spawn_written) {
+            expect(spawn_written.error().code ==
+                   refrain::error_code::not_found);
+        }
         expect(!io::exists(meta_path(*store)));
+    };
+
+    "write_spawn_updates_the_position_and_keeps_other_tags"_test = [] {
+        const temp_directory directory;
+        auto store{world::world_store::create(directory.sub("world-spawn"))};
+        expect(static_cast<bool>(store));
+        if (!store) {
+            return;
+        }
+        auto level{make_level()};
+        auto *spawn{level.get("spawn")};
+        expect(spawn != nullptr);
+        if (spawn == nullptr) {
+            return;
+        }
+        set(*spawn, "dimension", nbt::make_string("minecraft:overworld"));
+        set(*spawn, "yaw", nbt::make_float(12.5F));
+        set(level, "custom_flag", nbt::make_byte(7));
+        expect(write_meta(*store, make_meta(std::move(level))));
+        auto before{read_meta(*store)};
+        expect(before.has_value());
+        if (!before) {
+            return;
+        }
+
+        expect(static_cast<bool>(store->write_spawn(-12, 80, 34)));
+        const auto projected{store->level()};
+        expect(static_cast<bool>(projected));
+        if (projected) {
+            expect(projected->spawn_x == -12);
+            expect(projected->spawn_y == 80);
+            expect(projected->spawn_z == 34);
+        }
+        auto expected{*before};
+        auto *expected_level{expected.get("level")};
+        expect(expected_level != nullptr);
+        if (expected_level != nullptr) {
+            auto *expected_spawn{expected_level->get("spawn")};
+            expect(expected_spawn != nullptr);
+            if (expected_spawn != nullptr) {
+                expect(static_cast<bool>(expected_spawn->set(
+                    "pos", nbt::make_int_array({-12, 80, 34}))));
+            }
+        }
+        const auto after{read_meta(*store)};
+        expect(after.has_value());
+        if (after) {
+            expect(*after == expected);
+        }
     };
 };
 

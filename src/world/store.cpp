@@ -984,6 +984,56 @@ auto world_store::write_level_time(std::int64_t time) -> status {
     return rwf::write_record_file(path, *bytes);
 }
 
+auto world_store::write_spawn(std::int32_t x, std::int32_t y, std::int32_t z)
+    -> status {
+    if (!valid()) {
+        return failing(error_code::not_initialized, "world store is closed");
+    }
+    const auto path{join_path(impl_->root, "meta.rfw")};
+    if (!core::io::exists(path)) {
+        return failing(error_code::not_found, "meta.rfw is missing");
+    }
+    auto payload{rwf::read_record_file(path)};
+    if (!payload) {
+        return std::unexpected{payload.error()};
+    }
+    auto document{data::nbt::read(*payload)};
+    if (!document) {
+        return std::unexpected{document.error()};
+    }
+    auto *level{document->get("level")};
+    if (level == nullptr || level->as_compound() == nullptr) {
+        return failing(error_code::parse_error,
+                       "meta.rfw has no 'level' compound");
+    }
+    auto *spawn{level->get("spawn")};
+    if (spawn != nullptr && spawn->as_compound() == nullptr) {
+        return failing(error_code::parse_error,
+                       "meta.level.spawn must be a compound");
+    }
+    if (spawn == nullptr) {
+        if (auto inserted{level->set("spawn", data::nbt::make_compound())};
+            !inserted) {
+            return inserted;
+        }
+        spawn = level->get("spawn");
+    }
+    if (spawn == nullptr) {
+        return failing(error_code::parse_error,
+                       "meta.level.spawn could not be created");
+    }
+    if (auto written{spawn->set(
+            "pos", data::nbt::make_int_array(data::nbt::int_array{x, y, z}))};
+        !written) {
+        return written;
+    }
+    auto bytes{data::nbt::write(*document, "", data::nbt::compression::none)};
+    if (!bytes) {
+        return std::unexpected{bytes.error()};
+    }
+    return rwf::write_record_file(path, *bytes);
+}
+
 auto world_store::validate_level() -> result<level_info> {
     auto payload{read_meta()};
     if (!payload) {

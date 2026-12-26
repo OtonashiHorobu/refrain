@@ -19,6 +19,10 @@ namespace refrain::world {
 
 namespace {
 
+// TODO: choose the spawn from the generated terrain heightmaps once the world
+// exists; this level record is written before terrain generation, so the
+// server runtime must select and persist a safe surface spawn after the spawn
+// area is generated.
 constexpr std::int32_t initial_spawn_y = 64;
 
 void set_child(data::nbt::value &parent, std::string key,

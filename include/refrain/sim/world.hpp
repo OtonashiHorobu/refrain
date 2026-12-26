@@ -603,11 +603,38 @@ class world {
         float pitch{0.0F};
     };
 
+    /// A surface spawn position chosen from stored columns, in block
+    /// coordinates. A player placed at `(x + 0.5, y, z + 0.5)` stands in the
+    /// free cell above the grounding block.
+    struct surface_spawn {
+        std::int32_t x{0};
+        std::int32_t y{64};
+        std::int32_t z{0};
+    };
+
     void set_spawn_point(spawn_point value) noexcept;
     [[nodiscard]] auto spawn_point_value() const noexcept
         -> const spawn_point & {
         return spawn_;
     }
+
+    /// Inspect the stored column that holds `pos` and report whether a player
+    /// body at `(pos.x + 0.5, pos.y, pos.z + 0.5)` overlaps no solid collision
+    /// box and no fluid. Returns nullopt when the containing chunk is not
+    /// stored; a position outside the modeled build range is reported unsafe.
+    [[nodiscard]] auto stored_spawn_free(const block_pos &pos)
+        -> result<std::optional<bool>>;
+
+    /// Locate a safe surface spawn in the stored columns around the spawn
+    /// chunk `center`. Chunks are visited in the reference spiral order and
+    /// columns from the chunk's minimum corner; the selected position has a
+    /// full supporting cube below it and free feet and head space. Falls back
+    /// to moving the center column's height to the nearest free space above
+    /// the terrain when no scanned column passes. Returns nullopt when no
+    /// stored column can provide a safe position.
+    [[nodiscard]] auto locate_surface_spawn(const chunk_pos &center,
+                                            std::int32_t chunk_radius)
+        -> result<std::optional<surface_spawn>>;
 
     /// Difficulty (0 peaceful, 1 easy, 2 normal, 3 hard) and hardcore flag.
     /// They decide whether hunger can starve and how hard damage scales; the
@@ -800,6 +827,16 @@ class world {
 
     [[nodiscard]] auto decode_chunk(storage_chunk storage, const chunk_pos &pos)
         -> result<chunk>;
+    /// Decode the stored column at `pos` without adding it to the runtime
+    /// chunk map or spawning its entities. Returns nullopt when the store has
+    /// no column at `pos`.
+    [[nodiscard]] auto stored_column(const chunk_pos &pos)
+        -> result<std::optional<chunk>>;
+    /// True when a player body at the given position overlaps no solid
+    /// collision box and no fluid cell of `column`.
+    [[nodiscard]] auto body_free_in_column(const chunk &column, double x,
+                                           double y, double z) const noexcept
+        -> bool;
     /// Validate, allocate and write one block without queueing or draining a
     /// light update. Returns the block state the cell held before the write,
     /// which may be air from an absent section; callers compare it with `value`
