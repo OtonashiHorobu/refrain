@@ -1558,7 +1558,8 @@ const suite datapack_integration_tests = [] {
     };
 
     "datapack/lead synthetic fixture loads and validates"_test = [] {
-        const fs::path fixture{REFRAIN_SOURCE_DIR "/test/fixtures/datapack"};
+        const fs::path fixture{std::string{REFRAIN_SOURCE_DIR} +
+                               "/test/fixtures/datapack"};
         auto layer = open_layer(fixture, "refrain-fixture");
         expect(layer != nullptr);
         if (layer == nullptr) {

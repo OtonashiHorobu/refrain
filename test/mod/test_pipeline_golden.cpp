@@ -41,9 +41,9 @@ using namespace boost::ut;
 namespace fs = std::filesystem;
 namespace mod = refrain::mod;
 
-constexpr std::string_view source_root{REFRAIN_SOURCE_DIR};
-constexpr std::string_view golden_root{REFRAIN_SOURCE_DIR
-                                       "/test/fixtures/golden"};
+const std::string &source_root = REFRAIN_SOURCE_DIR;
+const std::string golden_root{
+    (fs::path{source_root} / "test/fixtures/golden").string()};
 
 [[nodiscard]] auto read_text(const fs::path &path) -> std::string {
     std::ifstream in{path, std::ios::binary};

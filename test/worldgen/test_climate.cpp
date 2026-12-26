@@ -29,8 +29,9 @@ using namespace refrain::worldgen;
 using json = data::json::value;
 
 auto read_fixture() -> std::unique_ptr<json> {
-    const auto text = core::io::read_text(
-        REFRAIN_SOURCE_DIR "/test/fixtures/worldgen/climate_vectors.json");
+    const auto text =
+        core::io::read_text(std::string{REFRAIN_SOURCE_DIR} +
+                            "/test/fixtures/worldgen/climate_vectors.json");
     if (!text) {
         return nullptr;
     }

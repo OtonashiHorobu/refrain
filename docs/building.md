@@ -315,6 +315,29 @@ cmake --preset conan-release -DREFRAIN_LTO=ON -DREFRAIN_ARCH_LEVEL=x86-64-v3 \
 cmake --build build/bench --target refrain-bench-runtime refrain-bench-light
 ```
 
+### Shared compiler cache
+
+Point `ccache` at a shared cache directory and normalize checkout paths so
+linked worktrees reuse the same translation-unit objects:
+
+```bash
+export CCACHE_DIR=/path/to/shared/ccache
+export CCACHE_BASEDIR="$(git rev-parse --show-toplevel)"
+export CCACHE_NOHASHDIR=1
+cmake --preset conan-release \
+    -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+    -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+```
+
+`CCACHE_BASEDIR` rewrites paths below the current worktree root and
+`CCACHE_NOHASHDIR` removes the compiler working directory from the hash.
+Quoting a worktree path in a compile definition defeats that normalization,
+so test translation units take their roots from the runtime environment
+instead: CTest exports `REFRAIN_SOURCE_DIR`, `REFRAIN_BUILD_DIR`,
+`REFRAIN_TEST_DYNAMIC_MOD` and `REFRAIN_TEST_EXTERNAL_MOD`, while a direct
+`refrain-tests` invocation derives the same paths from the executable location
+or the working directory. Both ways work from any current directory.
+
 ### Light engine benchmark
 
 `refrain-bench-light` measures the light engine through its own counters
