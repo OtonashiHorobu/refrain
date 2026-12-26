@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "test_paths.hpp"
+
 #include <boost/ut.hpp>
 
 #include <chrono>

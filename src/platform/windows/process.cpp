@@ -7,6 +7,7 @@
 #if defined(_WIN32)
 
 #include <refrain/core/error.hpp>
+#include <refrain/platform/file.hpp>
 
 #include <fmt/format.h>
 
@@ -428,6 +429,38 @@ auto unset_environment_variable(std::string_view name) -> status {
             error_code::io_error, "failed to unset an environment variable")};
     }
     return status_ok();
+}
+
+auto environment_variable(std::string_view name) -> std::optional<std::string> {
+    if (name.empty() || name.find('\0') != std::string_view::npos) {
+        return std::nullopt;
+    }
+    const auto wide_name = file::native_string(name);
+    const DWORD capacity =
+        ::GetEnvironmentVariableW(wide_name.c_str(), nullptr, 0);
+    if (capacity <= 1U) {
+        return std::nullopt;
+    }
+    std::wstring wide(capacity, L'\0');
+    const DWORD written =
+        ::GetEnvironmentVariableW(wide_name.c_str(), wide.data(), capacity);
+    if (written == 0U || written >= capacity) {
+        return std::nullopt;
+    }
+    wide.resize(written);
+    const int bytes = ::WideCharToMultiByte(CP_UTF8, 0, wide.data(),
+                                            static_cast<int>(wide.size()),
+                                            nullptr, 0, nullptr, nullptr);
+    if (bytes <= 0) {
+        return std::nullopt;
+    }
+    std::string utf8(static_cast<std::size_t>(bytes), '\0');
+    if (::WideCharToMultiByte(CP_UTF8, 0, wide.data(),
+                              static_cast<int>(wide.size()), utf8.data(), bytes,
+                              nullptr, nullptr) != bytes) {
+        return std::nullopt;
+    }
+    return utf8;
 }
 
 auto stderr_is_terminal() noexcept -> bool {

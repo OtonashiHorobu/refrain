@@ -36,7 +36,7 @@ namespace app = refrain::app;
 namespace fs = std::filesystem;
 namespace mod = refrain::mod;
 
-constexpr std::string_view k_source_root{REFRAIN_SOURCE_DIR};
+const std::string &k_source_root = REFRAIN_SOURCE_DIR;
 
 auto write_text(const fs::path &path, std::string_view text) -> bool {
     std::ofstream stream{path, std::ios::binary};

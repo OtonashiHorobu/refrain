@@ -384,6 +384,18 @@ auto unset_environment_variable(std::string_view name) -> status {
     return status_ok();
 }
 
+auto environment_variable(std::string_view name) -> std::optional<std::string> {
+    if (name.empty() || name.find('\0') != std::string_view::npos) {
+        return std::nullopt;
+    }
+    const std::string owned_name{name};
+    const char *value = std::getenv(owned_name.c_str());
+    if (value == nullptr || value[0] == '\0') {
+        return std::nullopt;
+    }
+    return std::string{value};
+}
+
 auto stderr_is_terminal() noexcept -> bool {
     return ::isatty(STDERR_FILENO) != 0;
 }

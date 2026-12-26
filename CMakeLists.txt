@@ -928,10 +928,15 @@ if(REFRAIN_BUILD_TESTS)
         list(APPEND REFRAIN_TEST_COMMON_LIBS mimalloc-static)
     endif()
     set(REFRAIN_TEST_COMMON_DEFS
-        REFRAIN_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
-        REFRAIN_MOD_HAS_DYNAMIC=$<BOOL:${REFRAIN_MOD_HAS_DYNAMIC}>
-        REFRAIN_TEST_EXTERNAL_MOD="$<TARGET_FILE:refrain-test-external-mod>"
-        REFRAIN_TEST_DYNAMIC_MOD="$<TARGET_FILE:refrain-test-dynamic-mod>")
+        REFRAIN_MOD_HAS_DYNAMIC=$<BOOL:${REFRAIN_MOD_HAS_DYNAMIC}>)
+    # Pass the same roots through CTest's environment instead of quoting them
+    # into compile definitions, so test objects are ccache-reusable across
+    # linked worktrees. Direct binary runs derive the roots at runtime.
+    set(REFRAIN_TEST_RUNTIME_ENV
+        "REFRAIN_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+        "REFRAIN_BUILD_DIR=${CMAKE_BINARY_DIR}"
+        "REFRAIN_TEST_EXTERNAL_MOD=$<TARGET_FILE:refrain-test-external-mod>"
+        "REFRAIN_TEST_DYNAMIC_MOD=$<TARGET_FILE:refrain-test-dynamic-mod>")
     function(refrain_configure_test_target target)
         target_include_directories(${target} PRIVATE ${REFRAIN_TEST_COMMON_INCLUDES})
         target_compile_definitions(${target} PRIVATE ${REFRAIN_TEST_COMMON_DEFS})
@@ -954,17 +959,24 @@ if(REFRAIN_BUILD_TESTS)
         add_library(${object_target} OBJECT ${ARGN})
         refrain_configure_test_target(${object_target})
         # Every test translation unit must see the same Boost.UT runner
-        # specialization before any suite registers itself.
+        # specialization and the runtime path macros before any suite
+        # registers itself.
         if(MSVC)
             target_compile_options(${object_target} PRIVATE
                                    "/FI${PROJECT_SOURCE_DIR}/test/support/test_profile.hpp")
         else()
-            target_compile_options(${object_target} PRIVATE -include
+            target_compile_options(${object_target} PRIVATE
+                                   -include
                                    "${PROJECT_SOURCE_DIR}/test/support/test_profile.hpp")
         endif()
         set_property(GLOBAL APPEND PROPERTY REFRAIN_TEST_GROUP_NAMES "${name}")
     endfunction()
-    refrain_add_test_group(main "${PROJECT_SOURCE_DIR}/test/main.cpp")
+    # The path helper is linked into every test executable through the main
+    # object group, so it is excluded from the misc source glob below.
+    set(REFRAIN_TEST_PATHS_SOURCE
+        "${PROJECT_SOURCE_DIR}/test/support/test_paths.cpp")
+    refrain_add_test_group(main "${PROJECT_SOURCE_DIR}/test/main.cpp"
+                                "${REFRAIN_TEST_PATHS_SOURCE}")
     refrain_test_sources_in_dir(worldgen_sources worldgen)
     refrain_test_sources_in_dir(server_sources server)
     refrain_test_sources_in_dir(mod_sources mod)
@@ -985,6 +997,7 @@ if(REFRAIN_BUILD_TESTS)
     refrain_test_sources_in_dir(script_sources script)
     refrain_test_sources_in_dir(fixtures_sources fixtures)
     refrain_test_sources_in_dir(support_sources support)
+    list(REMOVE_ITEM support_sources "${REFRAIN_TEST_PATHS_SOURCE}")
     refrain_test_sources_in_dir(protocol_sources protocol)
     refrain_test_sources_in_dir(contracts_sources contracts)
     refrain_test_sources_in_dir(archive_sources archive)
@@ -1042,6 +1055,8 @@ if(REFRAIN_BUILD_TESTS)
         add_dependencies(refrain-tests-${group} refrain-test-external-mod
                          refrain-test-dynamic-mod)
         add_test(NAME refrain-tests-${group} COMMAND refrain-tests-${group})
+        set_tests_properties(refrain-tests-${group} PROPERTIES
+                             ENVIRONMENT "${REFRAIN_TEST_RUNTIME_ENV}")
         list(APPEND REFRAIN_TEST_ALL_OBJECTS
              "$<TARGET_OBJECTS:refrain-test-objects-${group}>")
     endforeach()
