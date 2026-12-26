@@ -178,24 +178,65 @@ suite<"platform/process"> process_tests = [] {
         expect(!error);
     };
 
-    "platform/process: environment_variable reads a UTF-8 value and reports "
-    "unset"_test = [] {
-        constexpr std::string_view name{"REFRAIN_PROCESS_ENV_READBACK"};
+    "platform/process: environment_variable reads values and reports unset"_test =
+        [] {
+            constexpr std::string_view name{"REFRAIN_PROCESS_ENV_READBACK"};
+            const auto saved = refrain::platform::environment_variable(name);
+            expect(
+                refrain::platform::set_environment_variable(name, "value-123")
+                    .has_value());
+            expect(refrain::platform::environment_variable(name) ==
+                   std::optional<std::string>{"value-123"});
+            expect(refrain::platform::set_environment_variable(name, "")
+                       .has_value());
+            expect(!refrain::platform::environment_variable(name).has_value());
+            expect(
+                refrain::platform::set_environment_variable(name, "value-456")
+                    .has_value());
+            expect(refrain::platform::unset_environment_variable(name)
+                       .has_value());
+            expect(!refrain::platform::environment_variable(name).has_value());
+            if (saved) {
+                expect(refrain::platform::set_environment_variable(name, *saved)
+                           .has_value());
+            } else {
+                expect(refrain::platform::unset_environment_variable(name)
+                           .has_value());
+            }
+        };
+
+    "platform/process: environment_variable round trips a non-ASCII UTF-8 "
+    "value"_test = [] {
+        constexpr std::string_view name{"REFRAIN_PROCESS_ENV_UTF8"};
+        constexpr std::string_view value{"value-caf\xC3\xA9"};
         const auto saved = refrain::platform::environment_variable(name);
-        expect(refrain::platform::set_environment_variable(name, "value-123")
+#if defined(_WIN32)
+        const auto wide_name = refrain::platform::file::native_string(name);
+        const auto wide_value = refrain::platform::file::native_string(value);
+        expect(::SetEnvironmentVariableW(wide_name.c_str(),
+                                         wide_value.c_str()) != 0);
+        expect(refrain::platform::environment_variable(name) ==
+               std::optional<std::string>{value});
+        expect(::SetEnvironmentVariableW(wide_name.c_str(), nullptr) != 0);
+        expect(!refrain::platform::environment_variable(name).has_value());
+        if (saved) {
+            const auto wide_saved =
+                refrain::platform::file::native_string(*saved);
+            expect(::SetEnvironmentVariableW(wide_name.c_str(),
+                                             wide_saved.c_str()) != 0);
+        }
+#else
+        expect(refrain::platform::set_environment_variable(name, value)
                    .has_value());
         expect(refrain::platform::environment_variable(name) ==
-               std::optional<std::string>{"value-123"});
-        expect(
-            refrain::platform::set_environment_variable(name, "").has_value());
+               std::optional<std::string>{value});
+        expect(refrain::platform::unset_environment_variable(name).has_value());
         expect(!refrain::platform::environment_variable(name).has_value());
         if (saved) {
             expect(refrain::platform::set_environment_variable(name, *saved)
                        .has_value());
-        } else {
-            expect(refrain::platform::unset_environment_variable(name)
-                       .has_value());
         }
+#endif
     };
 
     "platform/process: null callback is invalid_argument"_test = [] {

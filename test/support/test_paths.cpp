@@ -275,7 +275,8 @@ suite<"support/test-paths"> test_paths_suite = [] {
             expect(!is_source_root(scratch.path()));
             expect(find_source_root(scratch.path()).empty());
 
-            const auto checkout = scratch.path() / "checkout-caf\xC3\xA9";
+            const auto checkout =
+                scratch.path() / from_utf8("checkout-caf\xC3\xA9");
             expect(make_source_tree(checkout));
             expect(is_source_root(checkout));
             expect(to_utf8(checkout).find("caf\xC3\xA9") != std::string::npos);
@@ -329,6 +330,26 @@ suite<"support/test-paths"> test_paths_suite = [] {
             }
             expect(dynamic_module_path(to_utf8(build)) == to_utf8(dynamic));
             expect(external_module_path(to_utf8(build)) == to_utf8(external));
+
+            const auto sidecar_only = scratch.path() / "sidecar-only";
+            expect(std::filesystem::create_directories(
+                       sidecar_only / "bin/modules", ec) &&
+                   !ec);
+            expect(
+                std::filesystem::create_directories(sidecar_only / "lib", ec) &&
+                !ec);
+            expect(refrain::core::io::write_text(
+                       to_utf8(sidecar_only /
+                               "bin/modules/refrain-test-dynamic-mod.pdb"),
+                       "sidecar")
+                       .has_value());
+            expect(refrain::core::io::write_text(
+                       to_utf8(sidecar_only /
+                               "lib/librefrain-test-external-mod.ilk"),
+                       "sidecar")
+                       .has_value());
+            expect(dynamic_module_path(to_utf8(sidecar_only)).empty());
+            expect(external_module_path(to_utf8(sidecar_only)).empty());
         };
 
     "environment overrides win when valid and fall back when invalid"_test =
