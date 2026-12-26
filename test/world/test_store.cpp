@@ -621,6 +621,46 @@ suite world_store_gameplay = [] {
             expect(*after == expected);
         }
     };
+
+    "spawn resolution marker roundtrips and resolved spawn clears it"_test =
+        [] {
+            const temp_directory directory;
+            auto store{
+                world::world_store::create(directory.sub("world-marker"))};
+            expect(static_cast<bool>(store));
+            if (!store) {
+                return;
+            }
+            expect(write_meta(*store, make_meta(make_level())));
+            expect(
+                static_cast<bool>(store->set_spawn_resolution_pending(true)));
+            const auto pending{store->spawn_resolution_pending()};
+            expect(pending.has_value());
+            if (pending) {
+                expect(*pending);
+            }
+            const auto resolved{store->write_resolved_spawn(3, 71, -4)};
+            expect(static_cast<bool>(resolved));
+            const auto cleared{store->spawn_resolution_pending()};
+            expect(cleared.has_value());
+            if (cleared) {
+                expect(!*cleared);
+            }
+            const auto level{store->level()};
+            expect(static_cast<bool>(level));
+            if (level) {
+                expect(level->spawn_x == 3);
+                expect(level->spawn_y == 71);
+                expect(level->spawn_z == -4);
+            }
+            expect(
+                static_cast<bool>(store->set_spawn_resolution_pending(false)));
+            const auto still_cleared{store->spawn_resolution_pending()};
+            expect(still_cleared.has_value());
+            if (still_cleared) {
+                expect(!*still_cleared);
+            }
+        };
 };
 
 suite world_store_region_eviction = [] {

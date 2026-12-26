@@ -480,6 +480,80 @@ suite spawn_movement_tests = [] {
         expect(server::run_server(options, handles.handles, *port) == 1);
         port->close();
     };
+
+    boost::ut::tag("slow") /
+        "server/spawn/a fresh unsupported all-water world fails closed on "
+        "every open"_test = [] {
+        const auto content{content_root()};
+        if (content.empty()) {
+            std::fprintf(stderr,
+                         "spawn movement: datapack snapshot missing; set "
+                         "REFRAIN_CONTENT_DATA_ROOT or run "
+                         "scripts/fetch-content.sh <server.jar>\n");
+            return;
+        }
+        const test_support::scratch_directory directory{};
+        const auto world_path{directory.path() / "world"};
+        // This seed's origin search square is all ocean with no supported
+        // land surface.
+        expect(static_cast<bool>(world::create_world(
+            world_path.string(), 6574897839399958644LL, "world")));
+        const auto open_once = [&world_path, &content]() {
+            direct_handles handles{};
+            auto port{server::make_world_port(handles.handles)};
+            expect(port != nullptr);
+            if (!port) {
+                return 1;
+            }
+            server::server_run_options options{};
+            options.world_path = world_path.string();
+            options.data_dir =
+                std::string{REFRAIN_SOURCE_DIR} + "/content/vanilla/26.3";
+            options.datapack_root = content;
+            options.ticks = 1;
+            const auto code{
+                server::run_server(options, handles.handles, *port)};
+            port->close();
+            return code;
+        };
+        expect(open_once() != 0);
+        {
+            auto store{world::world_store::open(world_path.string())};
+            expect(static_cast<bool>(store));
+            if (store) {
+                expect(store->contains({0, 0}));
+                const auto pending{store->spawn_resolution_pending()};
+                expect(pending.has_value());
+                if (pending) {
+                    expect(*pending);
+                }
+                const auto level{store->level()};
+                expect(static_cast<bool>(level));
+                if (level) {
+                    expect(level->spawn_x == 0);
+                    expect(level->spawn_y == 64);
+                    expect(level->spawn_z == 0);
+                }
+            }
+        }
+        expect(open_once() != 0);
+        {
+            auto store{world::world_store::open(world_path.string())};
+            expect(static_cast<bool>(store));
+            if (store) {
+                const auto pending{store->spawn_resolution_pending()};
+                expect(pending.has_value());
+                if (pending) {
+                    expect(*pending);
+                }
+                const auto level{store->level()};
+                expect(static_cast<bool>(level));
+                if (level) {
+                    expect(level->spawn_y == 64);
+                }
+            }
+        }
+    };
 };
 
 } // namespace
