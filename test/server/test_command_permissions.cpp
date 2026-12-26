@@ -4,7 +4,8 @@
 //
 // Permission gate at the command frontends: the server console holds every
 // node through the injected provider, and a composition without a permission
-// service keeps the declared op-level fallback for every node.
+// service defaults to the everyone fallback so administrative commands stay
+// hidden and denied.
 
 #include <refrain/command/command.hpp>
 #include <refrain/contracts/services/permissions.hpp>
@@ -83,41 +84,12 @@ const suite command_permission_gate_tests = [] {
         expect(saw_console_query);
     };
 
-    "commands/without a provider the declared op level decides"_test = [] {
-        auto environment{std::make_shared<server::command_environment>()};
-        server::register_runtime_commands(environment);
-        expect(!environment->permission_query);
-
-        command::player_source owner{"Alice", 1U, command::level::admin};
-        const auto owner_tree{environment->dispatcher.tree(owner)};
-        expect(owner_tree != nullptr);
-        if (owner_tree != nullptr) {
-            for (const auto *name :
-                 {"help", "list", "say", "gamemode", "defaultgamemode",
-                  "difficulty", "time", "weather", "hardcore", "mods"}) {
-                expect(tree_has_literal(*owner_tree, name)) << name;
-            }
-        }
-        command::player_source guest{"Bob", 2U, command::level::everyone};
-        const auto guest_tree{environment->dispatcher.tree(guest)};
-        expect(guest_tree != nullptr);
-        if (guest_tree != nullptr) {
-            expect(tree_has_literal(*guest_tree, "help"));
-            expect(tree_has_literal(*guest_tree, "list"));
-            for (const auto *name :
-                 {"say", "gamemode", "defaultgamemode", "difficulty", "time",
-                  "weather", "hardcore", "mods"}) {
-                expect(!tree_has_literal(*guest_tree, name)) << name;
-            }
-        }
-        expect(!environment->dispatcher.execute("mods list", guest));
-        expect(!environment->dispatcher.execute("gamemode creative", guest));
-    };
-
-    "commands/the default composition keeps the development fallback"_test =
+    "commands/without a provider every player gets the everyone fallback"_test =
         [] {
             auto environment{std::make_shared<server::command_environment>()};
-            auto bridge{server::make_command_bridge(environment)};
+            expect(environment->permission == command::level::everyone);
+            expect(!environment->permission_query);
+            const auto bridge{server::make_command_bridge(environment)};
             const auto id{refrain::net::uuid::parse(
                 "dd12be42-52a9-4a91-a8a1-11c01849e498")};
             expect(id.has_value());
@@ -129,13 +101,66 @@ const suite command_permission_gate_tests = [] {
             };
             const auto tree{bridge.tree(identity)};
             expect(tree != nullptr);
-            if (tree != nullptr) {
-                // The development fallback level is admin, the level the
-                // runtime applied to every player before a provider exists.
-                expect(tree_has_literal(*tree, "mods"));
-                expect(tree_has_literal(*tree, "gamemode"));
-                expect(tree_has_literal(*tree, "help"));
+            if (tree == nullptr) {
+                return;
             }
+            for (const auto *name :
+                 {"help", "list", "me", "msg", "tell", "w"}) {
+                expect(tree_has_literal(*tree, name)) << name;
+            }
+            for (const auto *name :
+                 {"say", "gamemode", "defaultgamemode", "difficulty", "time",
+                  "weather", "hardcore", "tp", "give", "mods", "permissions",
+                  "save-all"}) {
+                expect(!tree_has_literal(*tree, name)) << name;
+            }
+            const auto denied = [&](std::string_view line,
+                                    std::string_view node) {
+                const auto feedback{bridge.execute(identity, line)};
+                expect(feedback.handled) << line;
+                expect(!feedback.success) << line;
+                expect(feedback.message.find(node) != std::string::npos)
+                    << line << ": " << feedback.message;
+            };
+            denied("gamemode creative", "refrain.command.gamemode");
+            denied("give Alice stone 1", "refrain.command.give");
+            denied("tp 0 64 0", "refrain.command.teleport");
+            denied("hardcore on", "refrain.command.hardcore");
+            denied("mods list", "refrain.mods.admin");
+            denied("permissions check Alice refrain.command.help",
+                   "refrain.permissions.admin");
+        };
+
+    "commands/an explicit embedding override raises the provider-less fallback"_test =
+        [] {
+            auto environment{std::make_shared<server::command_environment>()};
+            environment->permission = command::level::admin;
+            const auto bridge{server::make_command_bridge(environment)};
+            const auto id{refrain::net::uuid::parse(
+                "dd12be42-52a9-4a91-a8a1-11c01849e498")};
+            expect(id.has_value());
+            const refrain::net::player_identity identity{
+                .connection = 1,
+                .id = id.value_or(refrain::net::uuid{}),
+                .name = "Alice",
+                .world = {},
+            };
+            const auto tree{bridge.tree(identity)};
+            expect(tree != nullptr);
+            if (tree == nullptr) {
+                return;
+            }
+            for (const auto *name : {"help", "list", "say", "gamemode",
+                                     "hardcore", "mods", "permissions"}) {
+                expect(tree_has_literal(*tree, name)) << name;
+            }
+            expect(!tree_has_literal(*tree, "save-all"));
+            // /mods passes the permission gate and reaches the missing service.
+            const auto feedback{bridge.execute(identity, "mods list")};
+            expect(feedback.handled);
+            expect(!feedback.success);
+            expect(feedback.message.find("unavailable") != std::string::npos)
+                << feedback.message;
         };
 };
 
