@@ -99,6 +99,8 @@ void set_error(std::string_view message) noexcept {
         return core::host_error::stale;
     case error_code::mod_error:
         return core::host_error::internal;
+    case error_code::limit_exceeded:
+        return core::host_error::limit_exceeded;
     }
     return core::host_error::internal;
 }

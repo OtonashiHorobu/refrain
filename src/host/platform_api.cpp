@@ -52,6 +52,8 @@ namespace host_platform = refrain::host::platform;
     case error_code::stale:
     case error_code::mod_error:
         return host_platform::platform_error::internal;
+    case error_code::limit_exceeded:
+        return host_platform::platform_error::limit_exceeded;
     }
     return host_platform::platform_error::internal;
 }

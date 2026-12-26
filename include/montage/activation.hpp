@@ -105,6 +105,13 @@ class activation {
         -> std::span<const std::uint64_t> {
         return effect_ids_;
     }
+    /// Async task group owned by this activation. Stopping the activation
+    /// cancels and drains it before releasing effects; a grace timeout
+    /// quarantines the activation.
+    [[nodiscard]] auto tasks() noexcept -> task_group & { return tasks_; }
+    [[nodiscard]] auto tasks() const noexcept -> const task_group & {
+        return tasks_;
+    }
 
     /// Resolve every required service and cache the handles. Missing required
     /// services return `not_found` and leave the activation pending; an
@@ -138,6 +145,7 @@ class activation {
     activation_state state_{activation_state::pending};
     std::uint64_t generation_{0};
     std::vector<std::uint64_t> effect_ids_{};
+    task_group tasks_{};
     std::optional<refrain::error> last_error_{};
 };
 

@@ -118,6 +118,7 @@ auto activation::apply_impl(std::string_view config) -> refrain::status {
     if (!applied) {
         (void)frame.unwind();
         effect_ids_.clear();
+        tasks_.retire();
         last_error_ = applied.error();
         return std::unexpected{refrain::make_error(
             applied.error().code,
@@ -128,8 +129,10 @@ auto activation::apply_impl(std::string_view config) -> refrain::status {
     frame.dismiss();
     effect_ids_.assign(frame.ids().begin(), frame.ids().end());
     last_error_.reset();
-    // A new generation is published only after apply succeeded.
+    // A new generation is published only after apply succeeded; reopen the
+    // task group so tasks spawned by the previous generation observe stale.
     ++generation_;
+    tasks_.reopen();
     state_ = activation_state::active;
     return refrain::status_ok();
 }
@@ -153,13 +156,30 @@ auto activation::stop(bool require_affinity) -> disposal_report {
     }
     const bool was_quarantined{state_ == activation_state::quarantined};
     set_state(activation_state::stopping);
+    // Signal cancellation and wait for the group within its grace window
+    // before releasing effects or provider generations.
+    auto task_report{tasks_.stop()};
     auto report{owner_.unwind_ids(effect_ids_, require_affinity)};
     effect_ids_.clear();
+    if (!task_report.drained) {
+        std::string detail{"async task group did not drain within the grace "
+                           "window"};
+        if (task_report.failure.has_value()) {
+            detail = task_report.failure->message;
+        }
+        report.errors.insert(
+            report.errors.begin(),
+            refrain::make_error(
+                refrain::error_code::timeout,
+                fmt::format("submod '{}': {}", descriptor_.id, detail)));
+    }
     if (was_quarantined) {
         // A quarantined activation stays quarantined even after its remaining
         // effects are unwound; a retry or explicit operator action owns the
         // next state transition.
         set_state(activation_state::quarantined);
+    } else if (!task_report.drained) {
+        quarantine(report.errors.front().message);
     } else if (!report.ok()) {
         // The remaining effects already unwound; leaving the failed one
         // attributed to this activation lets a retry rebuild it from scratch.

@@ -210,6 +210,8 @@ void drain_guest_logs(runtime &guest, std::string_view mod_id) {
     case error_code::mod_error:
     case error_code::stale:
         return loader_abi::mod_loader_error::io_error;
+    case error_code::limit_exceeded:
+        return loader_abi::mod_loader_error::internal;
     }
     return loader_abi::mod_loader_error::internal;
 }

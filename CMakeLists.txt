@@ -362,6 +362,7 @@ refrain_add_library(
     src/montage/scope.cpp
     src/montage/submod.cpp
     src/montage/activation.cpp
+    src/montage/task_group.cpp
     src/kernel/crash.cpp
     "${CMAKE_BINARY_DIR}/generated/version.cpp")
 
