@@ -36,6 +36,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -62,6 +63,16 @@ constexpr abi::status_entry sim_statuses[]{
     {refrain::error_code::invalid_argument,
      REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE},
 };
+
+/// Base sizes of the player records before the appended `client_driven` and
+/// `dead` fields. A consumer built against the older minor layout may pass
+/// these sizes, so the provider writes and reads appended fields only when the
+/// caller's capacity covers them.
+constexpr std::uint32_t player_info_base_size{static_cast<std::uint32_t>(
+    offsetof(refrain_services_sim_player_info, client_driven))};
+constexpr std::uint32_t player_registration_base_size{
+    static_cast<std::uint32_t>(
+        offsetof(refrain_services_sim_player_registration, client_driven))};
 
 /// Error sink for the block mutation calls: an out-of-range position is the
 /// only argument error the world reports, and the contract names it.
@@ -382,7 +393,6 @@ struct sim_provider {
     /// provider's table.
     static void project_player(const sim::player_state &record,
                                refrain_services_sim_player_info &out) {
-        out.struct_size = REFRAIN_SERVICES_SIM_PLAYER_INFO_SIZE;
         out.connection = record.connection;
         out.profile_id = abi::to_bytes(std::span<const std::uint8_t>{
             record.profile_id.data(), record.profile_id.size()});
@@ -398,8 +408,10 @@ struct sim_provider {
         out.game_mode = record.game_mode;
         out.health = record.health;
         out.view_distance = record.view_distance;
-        out.client_driven = record.client_driven ? 1 : 0;
-        out.dead = record.dead ? 1 : 0;
+        if (out.struct_size >= REFRAIN_SERVICES_SIM_PLAYER_INFO_SIZE) {
+            out.client_driven = record.client_driven ? 1 : 0;
+            out.dead = record.dead ? 1 : 0;
+        }
     }
 
     static auto player_count(void *self,
@@ -420,7 +432,7 @@ struct sim_provider {
     player_at(void *self, refrain_services_sim_handle_sim_world handle,
               std::uint32_t index, refrain_services_sim_player_info *out)
         -> refrain_status {
-        if (out == nullptr) {
+        if (out == nullptr || out->struct_size < player_info_base_size) {
             return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
         }
         auto *provider{static_cast<sim_provider *>(self)};
@@ -443,7 +455,7 @@ struct sim_provider {
         void *self, refrain_services_sim_handle_sim_world handle,
         std::uint64_t connection, refrain_services_sim_player_info *out)
         -> refrain_status {
-        if (out == nullptr) {
+        if (out == nullptr || out->struct_size < player_info_base_size) {
             return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
         }
         auto *provider{static_cast<sim_provider *>(self)};
@@ -469,8 +481,7 @@ struct sim_provider {
         if (registration == nullptr || out_value == nullptr) {
             return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
         }
-        if (registration->struct_size !=
-            REFRAIN_SERVICES_SIM_PLAYER_REGISTRATION_SIZE) {
+        if (registration->struct_size < player_registration_base_size) {
             return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
         }
         auto *provider{static_cast<sim_provider *>(self)};
@@ -495,7 +506,11 @@ struct sim_provider {
         record.z = registration->z;
         record.game_mode = registration->game_mode;
         record.inventory_slots = registration->inventory_slots;
-        record.client_driven = registration->client_driven != 0;
+        record.client_driven =
+            registration->struct_size >
+                offsetof(refrain_services_sim_player_registration,
+                         client_driven) &&
+            registration->client_driven != 0;
         auto added{world->add_player(std::move(record))};
         if (!added) {
             return entity_error(added.error());

@@ -466,12 +466,22 @@ class world_port {
 
     /// Capture dirty columns on the simulation thread. A contract provider
     /// returns lightweight descriptors that the writer encodes later; a
-    /// missing or failed snapshot path is an error, not an empty success.
+    /// missing or failed snapshot path is an error, not an empty success. A
+    /// caller that drops a returned batch without `write_pending()` must call
+    /// `discard_pending()` so provider-side captures are released.
     [[nodiscard]] virtual auto snapshot_pending()
         -> result<std::vector<sim::pending_snapshot>> = 0;
     [[nodiscard]] virtual auto
     write_pending(std::span<const sim::pending_snapshot> pending)
         -> result<std::vector<sim::snapshot_entry>> = 0;
+    /// Release provider-side captures referenced by `pending` without
+    /// writing them. The default is a no-op because a direct snapshot owns
+    /// its detached column; a provider that captures behind opaque tokens
+    /// frees them here when a batch is rejected or discarded.
+    virtual void
+    discard_pending(std::span<const sim::pending_snapshot> pending) noexcept {
+        static_cast<void>(pending);
+    }
     virtual void
     mark_clean(std::span<const sim::snapshot_entry> snapshot) noexcept = 0;
     [[nodiscard]] virtual auto flush() -> status = 0;

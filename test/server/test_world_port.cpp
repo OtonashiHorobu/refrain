@@ -38,6 +38,7 @@
 #include <refrain/mod/host.hpp>
 #include <refrain/server/chunk_packet.hpp>
 #include <refrain/server/command_bridge.hpp>
+#include <refrain/server/maintenance_service.hpp>
 #include <refrain/server/player_store.hpp>
 #include <refrain/server/server_runtime.hpp>
 #include <refrain/server/world_broker.hpp>
@@ -54,12 +55,16 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -172,6 +177,12 @@ struct recording_provider {
     int world_snapshot_releases{0};
     int world_clock_states{0};
     int world_light_tables{0};
+    int world_dirty_checks{0};
+    bool block_storage_writes{false};
+    bool storage_write_waiting{false};
+    bool release_storage_writes{false};
+    std::mutex storage_gate_mutex{};
+    std::condition_variable storage_gate_cv{};
     int world_compacts{0};
     int world_region_compacts{0};
     std::uint64_t world_region_min_bytes{0};
@@ -206,6 +217,7 @@ struct recording_provider {
     std::vector<refrain_services_world_snapshot_capture_entry>
         snapshot_capture_entries{};
     std::vector<std::uint8_t> encoded_snapshot_bytes{};
+    std::mutex snapshot_mutex{};
     std::string inventory_item_name{};
     std::string inventory_custom_name{};
     std::vector<refrain_services_sim_inventory_enchantment>
@@ -647,6 +659,22 @@ refrain_status record_world_chunk_revision(void *self,
     return REFRAIN_STATUS_OK;
 }
 
+refrain_status record_world_chunk_dirty(void *self,
+                                        const refrain_core_chunk_pos *pos,
+                                        std::uint8_t *out) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || pos == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+    }
+    ++provider->world_dirty_checks;
+    auto loaded{provider->world->ensure_chunk(chunk_pos(*pos))};
+    if (!loaded) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+    }
+    *out = (*loaded)->dirty ? 1 : 0;
+    return REFRAIN_STATUS_OK;
+}
+
 refrain_status
 record_world_snapshot_pending(void *self,
                               refrain_services_world_snapshot_batch *out) {
@@ -695,6 +723,7 @@ refrain_status record_world_snapshot_capture(
     }
     ++provider->world_snapshot_captures;
     auto pending{provider->world->snapshot_pending()};
+    const std::lock_guard lock{provider->snapshot_mutex};
     provider->snapshot_capture_entries.clear();
     provider->snapshot_capture_entries.reserve(pending.size());
     for (auto &entry : pending) {
@@ -727,12 +756,16 @@ record_world_snapshot_encode(void *self, std::uint64_t token,
         return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
     }
     ++provider->world_snapshot_encodes;
-    const auto found{provider->captured_snapshots.find(token)};
-    if (found == provider->captured_snapshots.end()) {
-        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+    sim::pending_snapshot captured{};
+    {
+        const std::lock_guard lock{provider->snapshot_mutex};
+        const auto found{provider->captured_snapshots.find(token)};
+        if (found == provider->captured_snapshots.end()) {
+            return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+        }
+        captured = std::move(found->second);
+        provider->captured_snapshots.erase(found);
     }
-    auto captured{std::move(found->second)};
-    provider->captured_snapshots.erase(found);
     auto encoded{provider->world->encode_snapshot(captured)};
     if (!encoded) {
         return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
@@ -742,9 +775,13 @@ record_world_snapshot_encode(void *self, std::uint64_t token,
     if (!bytes) {
         return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
     }
-    provider->encoded_snapshot_bytes.assign(
-        reinterpret_cast<const std::uint8_t *>(bytes->data()),
-        reinterpret_cast<const std::uint8_t *>(bytes->data()) + bytes->size());
+    {
+        const std::lock_guard lock{provider->snapshot_mutex};
+        provider->encoded_snapshot_bytes.assign(
+            reinterpret_cast<const std::uint8_t *>(bytes->data()),
+            reinterpret_cast<const std::uint8_t *>(bytes->data()) +
+                bytes->size());
+    }
     out->struct_size = REFRAIN_SERVICES_WORLD_SNAPSHOT_ENCODED_SIZE;
     out->payload = host_abi::to_bytes(
         std::span<const std::uint8_t>{provider->encoded_snapshot_bytes.data(),
@@ -756,6 +793,7 @@ void record_world_snapshot_release(void *self, std::uint64_t token) {
     auto *provider{static_cast<recording_provider *>(self)};
     if (provider != nullptr) {
         ++provider->world_snapshot_releases;
+        const std::lock_guard lock{provider->snapshot_mutex};
         provider->captured_snapshots.erase(token);
     }
 }
@@ -1155,7 +1193,6 @@ std::uint8_t record_sim_remove_entity(void *self,
 /// for the duration of the call.
 void fill_player_info(const sim::player_state &record,
                       refrain_services_sim_player_info &out) {
-    out.struct_size = REFRAIN_SERVICES_SIM_PLAYER_INFO_SIZE;
     out.connection = record.connection;
     out.profile_id = abi::to_borrowed(std::span<const std::uint8_t>{
         record.profile_id.data(), record.profile_id.size()});
@@ -1171,8 +1208,10 @@ void fill_player_info(const sim::player_state &record,
     out.game_mode = record.game_mode;
     out.health = record.health;
     out.view_distance = record.view_distance;
-    out.client_driven = record.client_driven ? 1 : 0;
-    out.dead = record.dead ? 1 : 0;
+    if (out.struct_size >= REFRAIN_SERVICES_SIM_PLAYER_INFO_SIZE) {
+        out.client_driven = record.client_driven ? 1 : 0;
+        out.dead = record.dead ? 1 : 0;
+    }
 }
 
 std::uint32_t record_sim_player_count(void *self,
@@ -1188,7 +1227,9 @@ refrain_status record_sim_player_at(void *self,
                                     refrain_services_sim_player_info *out) {
     auto *provider{static_cast<recording_provider *>(self)};
     ++provider->sim_player_reads;
-    if (provider == nullptr || out == nullptr) {
+    if (provider == nullptr || out == nullptr ||
+        out->struct_size <
+            offsetof(refrain_services_sim_player_info, client_driven)) {
         return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
     }
     const auto *record{provider->world->players().nth(index)};
@@ -1204,7 +1245,9 @@ refrain_status record_sim_player_by_connection(
     refrain_services_sim_player_info *out) {
     auto *provider{static_cast<recording_provider *>(self)};
     ++provider->sim_player_lookups;
-    if (provider == nullptr || out == nullptr) {
+    if (provider == nullptr || out == nullptr ||
+        out->struct_size <
+            offsetof(refrain_services_sim_player_info, client_driven)) {
         return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
     }
     const auto *record{
@@ -1224,8 +1267,8 @@ refrain_status record_sim_add_player(
     ++provider->sim_player_adds;
     if (provider == nullptr || registration == nullptr ||
         out_value == nullptr ||
-        registration->struct_size !=
-            REFRAIN_SERVICES_SIM_PLAYER_REGISTRATION_SIZE) {
+        registration->struct_size <
+            offsetof(refrain_services_sim_player_registration, client_driven)) {
         return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
     }
     const auto profile{abi::as_bytes(registration->profile_id)};
@@ -1239,7 +1282,10 @@ refrain_status record_sim_add_player(
     record.z = registration->z;
     record.game_mode = registration->game_mode;
     record.inventory_slots = registration->inventory_slots;
-    record.client_driven = registration->client_driven != 0;
+    record.client_driven =
+        registration->struct_size >
+            offsetof(refrain_services_sim_player_registration, client_driven) &&
+        registration->client_driven != 0;
     auto added{provider->world->add_player(std::move(record))};
     if (!added) {
         return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
@@ -1819,6 +1865,17 @@ record_storage_read(void *, refrain_core_handle_storage_world,
     return REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_NOT_FOUND;
 }
 
+void wait_storage_gate(recording_provider *provider) {
+    if (provider == nullptr || !provider->block_storage_writes) {
+        return;
+    }
+    std::unique_lock lock{provider->storage_gate_mutex};
+    provider->storage_write_waiting = true;
+    provider->storage_gate_cv.notify_all();
+    provider->storage_gate_cv.wait(
+        lock, [provider] { return provider->release_storage_writes; });
+}
+
 refrain_status record_storage_write(void *self,
                                     refrain_core_handle_storage_world,
                                     const refrain_services_storage_chunk_key *,
@@ -1827,6 +1884,7 @@ refrain_status record_storage_write(void *self,
     if (provider == nullptr) {
         return REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_IO_ERROR;
     }
+    wait_storage_gate(provider);
     ++provider->storage_writes;
     return REFRAIN_STATUS_OK;
 }
@@ -1849,6 +1907,7 @@ record_storage_write_level(void *self, refrain_core_handle_storage_world,
     if (provider == nullptr) {
         return REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_IO_ERROR;
     }
+    wait_storage_gate(provider);
     ++provider->storage_level_writes;
     return REFRAIN_STATUS_OK;
 }
@@ -1913,6 +1972,7 @@ const refrain_services_world_vtable recording_world_vtable{
     .snapshot_release = &record_world_snapshot_release,
     .store_clock_state = &record_world_store_clock_state,
     .set_block_light_table = &record_world_set_block_light_table,
+    .chunk_dirty = &record_world_chunk_dirty,
 };
 
 const refrain_services_sim_vtable recording_sim_vtable{
@@ -2418,7 +2478,33 @@ const refrain_services_storage_vtable recording_storage_vtable{
                 expect(*cached == *loaded);
             }
             expect(provider.world_revisions >= 1);
+            expect(provider.world_dirty_checks >= 1);
             expect(provider.world_payloads == payload_calls);
+            // A provider-side cleanup outside the port is reflected by the
+            // lightweight dirty query without reloading the payload.
+            if (interned) {
+                expect(opened->set_block(stone_pos, *interned).has_value());
+            }
+            const auto refreshed{port->chunk_load({0, 0})};
+            expect(refreshed.has_value());
+            const auto payloads_after_dirty{provider.world_payloads};
+            auto *live{opened->find_chunk({0, 0})};
+            expect(live != nullptr);
+            if (live != nullptr) {
+                expect(live->dirty);
+                sim::snapshot_entry ack{};
+                ack.pos = {0, 0};
+                ack.revision = live->revision;
+                const std::span<const sim::snapshot_entry> acks{&ack, 1};
+                opened->mark_clean(acks);
+                expect(!live->dirty);
+            }
+            const auto reflected{port->chunk_load({0, 0})};
+            expect(reflected.has_value());
+            if (reflected) {
+                expect(!(*reflected)->dirty);
+            }
+            expect(provider.world_payloads == payloads_after_dirty);
             expect(port->write_pending(std::span<const sim::pending_snapshot>{})
                        .has_value());
 
@@ -4672,6 +4758,76 @@ const refrain_services_storage_vtable recording_storage_vtable{
         expect(port->flush().has_value());
         expect(provider.world_clock_states == 1);
         expect(provider.world_snapshot_encodes == 0);
+        port->close();
+    };
+
+    "world port/contract discards pending snapshot captures on request and "
+    "when the writer queue is full"_test = [] {
+        test_support::scratch_directory directory{};
+        const auto world_path{directory.path() / "world"};
+        auto opened{open_flat_world(world_path, 19)};
+        expect(opened.has_value());
+        if (!opened) {
+            return;
+        }
+        recording_provider provider{.world = &*opened};
+        auto handles{recording_contract_handles(provider)};
+        auto port{server::make_world_port(handles)};
+        expect(port != nullptr);
+        if (!port) {
+            return;
+        }
+        expect(port->open(world_path.string()).has_value());
+        const auto dirt{port->intern_block("minecraft:dirt")};
+        expect(dirt.has_value());
+        if (dirt) {
+            expect(port->set_block({0, 2, 0}, *dirt).has_value());
+        }
+        const auto pending{port->snapshot_pending()};
+        expect(pending.has_value() && !pending->empty());
+        if (pending) {
+            port->discard_pending(*pending);
+            expect(provider.world_snapshot_releases ==
+                   static_cast<int>(pending->size()));
+            expect(provider.captured_snapshots.empty());
+        }
+        const auto releases_before{provider.world_snapshot_releases};
+        const auto captures_before{provider.world_snapshot_captures};
+
+        provider.block_storage_writes = true;
+        server::server_run_options options{};
+        options.autosave_interval_ticks = 1;
+        options.compact_interval_ticks = 0;
+        options.store_compact_interval_ticks = 0;
+        options.content_gc_interval_ticks = 0;
+        server::maintenance_service maintenance{};
+        expect(maintenance.start(*port, options).has_value());
+        std::unique_lock gate{provider.storage_gate_mutex};
+        for (int tick{1}; tick <= 20 && !provider.storage_write_waiting;
+             ++tick) {
+            gate.unlock();
+            maintenance.post_tick(tick);
+            gate.lock();
+        }
+        provider.storage_gate_cv.wait_for(
+            gate, std::chrono::seconds{2},
+            [&provider] { return provider.storage_write_waiting; });
+        expect(provider.storage_write_waiting);
+        for (int tick{21};
+             tick <= 60 && provider.world_snapshot_releases == releases_before;
+             ++tick) {
+            gate.unlock();
+            maintenance.post_tick(tick);
+            gate.lock();
+        }
+        expect(provider.world_snapshot_releases >= releases_before + 1);
+        expect(provider.world_snapshot_captures >= captures_before + 4);
+        provider.release_storage_writes = true;
+        gate.unlock();
+        provider.storage_gate_cv.notify_all();
+        maintenance.drain();
+        maintenance.stop();
+        expect(provider.captured_snapshots.empty());
         port->close();
     };
 

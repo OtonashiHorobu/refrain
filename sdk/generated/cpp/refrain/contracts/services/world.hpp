@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: fa198a5bca104ff0
+// Schema hash: b0d28186dae9947a
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_HPP
@@ -788,6 +788,16 @@ class provider final {
             return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
         }
         return {};
+    }
+
+    /// True when the loaded or stored column at `pos` has unsaved edits.
+    [[nodiscard]] auto chunk_dirty(const ::refrain::core::chunk_pos &pos) const -> std::expected<bool, ::refrain::services::world::world_error> {
+        const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
+        ::uint8_t value{};
+        if (const auto code = table_->chunk_dirty(self_, &abi_pos, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return (value != 0);
     }
 
   private:

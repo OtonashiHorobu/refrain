@@ -174,6 +174,9 @@ struct zstd_policy {
 /// Immutable encoded chunk snapshot used by the background writer.
 struct snapshot_entry {
     chunk_pos pos{};
+    /// The decoded column. Empty for a contract port batch whose captured
+    /// payload was written straight to storage; `mark_clean()` uses only
+    /// `pos` and `revision` in that case.
     storage_chunk chunk{};
     std::uint64_t revision{0};
     /// zstd level chosen by `compression_level_for()` when the snapshot was

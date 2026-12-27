@@ -66,6 +66,7 @@ class snapshot_writer {
         {
             const std::lock_guard lock{mutex_};
             if (pending_.size() >= 2) {
+                world_.discard_pending(batch);
                 return false;
             }
             pending_.push_back(std::move(batch));

@@ -664,7 +664,12 @@ void console_commands::execute(std::string_view line,
     }
     if (line == "entities") {
         const auto *entities{world.entities()};
-        if (entities == nullptr || entities->empty()) {
+        if (entities == nullptr) {
+            log_server.warn("the active world provider exposes no in-process "
+                            "entity table");
+            return;
+        }
+        if (entities->empty()) {
             log_server.info("no entities are loaded");
         } else {
             for (const auto &[id, value] : *entities) {

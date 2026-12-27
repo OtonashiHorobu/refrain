@@ -49,8 +49,8 @@ acquire_shared_sim_world(const services::storage::storage_handle &storage,
 /// Resolver registered by the first-party storage provider for its own
 /// provider table. It validates the owning instance and returns the open
 /// in-process store that belongs to that handle, or null.
-using shared_store_resolver = world::world_store *(*)(void *provider_self,
-                                                      void *opaque_store);
+using shared_store_resolver = world::world_store *(*)(
+    void *provider_self, std::uint64_t world_handle, void *opaque_store);
 
 /// Register the resolver for one first-party storage provider table. A null
 /// resolver removes the registration.

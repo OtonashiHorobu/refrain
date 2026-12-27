@@ -235,8 +235,9 @@ auto block_light_table::deserialize(std::span<const std::byte> bytes)
     }
     auto shape_count{cursor.read<std::uint32_t>()};
     auto property_count{cursor.read<std::uint32_t>()};
-    if (!shape_count || !property_count || *shape_count > bytes.size() / 16U ||
-        *property_count > bytes.size() / 8U) {
+    const auto remaining{bytes.size() - cursor.offset};
+    if (!shape_count || !property_count || *shape_count > remaining / 12U ||
+        *property_count > remaining / 10U) {
         return std::unexpected{light_parse_error("implausible counts")};
     }
     block_light_table table{};
@@ -279,6 +280,10 @@ auto block_light_table::deserialize(std::span<const std::byte> bytes)
         if (!key || !emission || !dampening || !shape) {
             return std::unexpected{
                 light_parse_error("truncated property record")};
+        }
+        if (*emission > max_light_level || *dampening > max_light_level) {
+            return std::unexpected{
+                light_parse_error("light level out of range")};
         }
         block_light_property property{.emission = *emission,
                                       .dampening = *dampening};

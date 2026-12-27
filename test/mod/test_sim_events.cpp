@@ -316,7 +316,8 @@ sim = "refrain.sim.vanilla@^1.0.0"
             static int store_owner_key{0};
             refrain::server::register_shared_store_resolver(
                 &store_owner_key,
-                [](void *, void *opaque) -> refrain::world::world_store * {
+                [](void *, std::uint64_t,
+                   void *opaque) -> refrain::world::world_store * {
                     return static_cast<refrain::world::world_store *>(opaque);
                 });
             sim_config.storage.owner.vtable = &store_owner_key;

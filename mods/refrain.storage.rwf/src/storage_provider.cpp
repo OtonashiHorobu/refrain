@@ -293,20 +293,20 @@ struct storage_provider {
 
 std::unique_ptr<storage_provider> active_storage_provider{};
 
-auto resolve_storage_store(void *self, void *opaque_store)
+auto resolve_storage_store(void *self, std::uint64_t world_handle,
+                           void *opaque_store)
     -> refrain::world::world_store * {
     if (self == nullptr || opaque_store == nullptr ||
         active_storage_provider == nullptr ||
         self != active_storage_provider.get()) {
         return nullptr;
     }
-    for (auto &[handle, entry] : active_storage_provider->worlds) {
-        static_cast<void>(handle);
-        if (&entry.store == opaque_store) {
-            return &entry.store;
-        }
+    const auto found{active_storage_provider->worlds.find(world_handle)};
+    if (found == active_storage_provider->worlds.end() ||
+        &found->second.store != opaque_store) {
+        return nullptr;
     }
-    return nullptr;
+    return &found->second.store;
 }
 
 auto storage_vtable() -> const refrain_services_storage_vtable & {

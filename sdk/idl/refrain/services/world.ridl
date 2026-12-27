@@ -450,4 +450,8 @@ service world : 1.4.0 {
     /// by the simulation's light table serializer.
     #[thread(sim)] #[can_fail]
     fn set_block_light_table(in bytes payload) -> result<void, world_error>;
+
+    /// True when the loaded or stored column at `pos` has unsaved edits.
+    #[thread(sim)] #[can_fail]
+    fn chunk_dirty(in chunk_pos pos) -> result<bool, world_error>;
 }

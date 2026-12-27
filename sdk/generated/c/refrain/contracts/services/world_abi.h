@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: fa198a5bca104ff0
+// Schema hash: b0d28186dae9947a
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_WORLD_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_WORLD_ABI_H
@@ -498,6 +498,9 @@ typedef struct refrain_services_world_vtable {
     // by the simulation's light table serializer.
     // attributes: #[thread(sim)] #[can_fail]
     refrain_status (*set_block_light_table)(void *self, refrain_bytes payload);
+    // True when the loaded or stored column at `pos` has unsaved edits.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*chunk_dirty)(void *self, const refrain_core_chunk_pos *pos, uint8_t *out_value);
 } refrain_services_world_vtable; // service refrain:world
 
 #define REFRAIN_SERVICES_WORLD_VTABLE_SIZE ((uint32_t)sizeof(refrain_services_world_vtable))

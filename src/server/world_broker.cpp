@@ -82,7 +82,9 @@ auto resolve_shared_store(const services::storage::storage_handle &storage)
                        "the storage handle does not belong to a first-party "
                        "in-process storage provider")};
     }
-    auto *store{resolver(storage.owner.self, storage.store)};
+    auto *store{resolver(storage.owner.self,
+                         static_cast<std::uint64_t>(storage.world),
+                         storage.store)};
     if (store == nullptr) {
         return std::unexpected{make_error(
             error_code::unsupported,

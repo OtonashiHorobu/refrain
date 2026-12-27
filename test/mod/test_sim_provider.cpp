@@ -172,6 +172,8 @@ namespace world = refrain::world;
         const sim::provider provider{
             *static_cast<const refrain_services_sim_vtable *>(sim_api->vtable),
             sim_api->self};
+        const auto &raw_table{
+            *static_cast<const refrain_services_sim_vtable *>(sim_api->vtable)};
         const storage_service::provider storage{
             *static_cast<const refrain_services_storage_vtable *>(
                 storage_api->vtable),
@@ -301,6 +303,96 @@ namespace world = refrain::world;
             expect(by_connection->entity_id == *alice);
         }
         expect(!provider.player_by_connection(*handle, 8U).has_value());
+
+        // An old consumer's 120-byte player projection and 96-byte
+        // registration remain safe: appended fields are written only when the
+        // caller's capacity covers them, and an old registration defaults
+        // `client_driven` to false without reading past its buffer.
+        constexpr auto legacy_info_size{
+            offsetof(refrain_services_sim_player_info, client_driven)};
+        constexpr auto legacy_registration_size{
+            offsetof(refrain_services_sim_player_registration, client_driven)};
+        alignas(refrain_services_sim_player_info)
+            std::array<std::uint8_t, REFRAIN_SERVICES_SIM_PLAYER_INFO_SIZE>
+                legacy_info_bytes{};
+        legacy_info_bytes.fill(0xA5U);
+        auto *legacy_info{reinterpret_cast<refrain_services_sim_player_info *>(
+            legacy_info_bytes.data())};
+        legacy_info->struct_size = static_cast<std::uint32_t>(legacy_info_size);
+        expect(raw_table.player_by_connection(sim_api->self, handle->raw(), 7U,
+                                              legacy_info) ==
+               REFRAIN_STATUS_OK);
+        expect(legacy_info->struct_size == legacy_info_size);
+        expect(legacy_info->connection == 7U);
+        for (auto index{legacy_info_size}; index < legacy_info_bytes.size();
+             ++index) {
+            expect(legacy_info_bytes[index] == 0xA5U);
+        }
+        legacy_info_bytes.fill(0xA5U);
+        legacy_info->struct_size = static_cast<std::uint32_t>(legacy_info_size);
+        expect(raw_table.player_at(sim_api->self, handle->raw(), 0U,
+                                   legacy_info) == REFRAIN_STATUS_OK);
+        expect(legacy_info->struct_size == legacy_info_size);
+        for (auto index{legacy_info_size}; index < legacy_info_bytes.size();
+             ++index) {
+            expect(legacy_info_bytes[index] == 0xA5U);
+        }
+        legacy_info_bytes.fill(0xA5U);
+        legacy_info->struct_size =
+            static_cast<std::uint32_t>(legacy_info_size - 8U);
+        expect(raw_table.player_by_connection(sim_api->self, handle->raw(), 7U,
+                                              legacy_info) ==
+               REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT);
+        expect(legacy_info->struct_size ==
+               static_cast<std::uint32_t>(legacy_info_size - 8U));
+        for (auto index{sizeof(std::uint32_t)};
+             index < legacy_info_bytes.size(); ++index) {
+            expect(legacy_info_bytes[index] == 0xA5U);
+        }
+        legacy_info_bytes.fill(0);
+        legacy_info->struct_size = REFRAIN_SERVICES_SIM_PLAYER_INFO_SIZE;
+        expect(raw_table.player_at(sim_api->self, handle->raw(), 1U,
+                                   legacy_info) == REFRAIN_STATUS_OK);
+        expect(legacy_info->struct_size ==
+               REFRAIN_SERVICES_SIM_PLAYER_INFO_SIZE);
+        expect(legacy_info->client_driven != 0);
+        expect(legacy_info->dead == 0);
+
+        auto legacy_registration{sim::make_player_registration()};
+        legacy_registration.struct_size =
+            static_cast<std::uint32_t>(legacy_registration_size);
+        legacy_registration.connection = 9;
+        legacy_registration.client_driven = 1;
+        legacy_registration.profile_id =
+            refrain::contracts::to_borrowed(std::span<const std::uint8_t>{});
+        legacy_registration.name = refrain::contracts::to_borrowed("Legacy");
+        legacy_registration.world =
+            refrain::contracts::to_borrowed("overworld");
+        legacy_registration.x = 0.5;
+        legacy_registration.y = 64.0;
+        legacy_registration.z = 0.5;
+        legacy_registration.game_mode = 0;
+        legacy_registration.inventory_slots = 4;
+        std::uint64_t legacy_id{0};
+        expect(raw_table.add_player(sim_api->self, handle->raw(),
+                                    &legacy_registration,
+                                    &legacy_id) == REFRAIN_STATUS_OK);
+        const auto legacy_player{provider.player_by_connection(*handle, 9U)};
+        expect(legacy_player.has_value());
+        if (legacy_player) {
+            expect(legacy_player->client_driven == 0);
+            expect(legacy_player->dead == 0);
+            expect(refrain::contracts::as_string_view(legacy_player->name) ==
+                   "Legacy");
+        }
+        legacy_registration.struct_size =
+            static_cast<std::uint32_t>(legacy_registration_size - 8U);
+        legacy_registration.connection = 10;
+        std::uint64_t rejected_id{0};
+        expect(raw_table.add_player(sim_api->self, handle->raw(),
+                                    &legacy_registration, &rejected_id) ==
+               REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT);
+        expect(raw_table.remove_player(sim_api->self, handle->raw(), 9U) == 1U);
 
         // Two connections cannot share a player, and a player needs a name.
         const auto duplicate{register_player(7, "Dup", 0)};
@@ -515,6 +607,90 @@ namespace world = refrain::world;
             if (!handle) {
                 expect(handle.error() == sim::sim_error::storage_unavailable);
             }
+        };
+
+    "sim/block light table roundtrips shapes and rejects malformed bytes"_test =
+        [] {
+            using table_type = refrain::sim::block_light_table;
+            table_type table{};
+            // More than four empty shapes must not be mistaken for an
+            // implausible count, and one shape carries a concrete box.
+            for (int index{0}; index < 6; ++index) {
+                static_cast<void>(
+                    table.append_shape(refrain::sim::block_light_shape{}));
+            }
+            refrain::sim::block_light_shape shaped{};
+            shaped.faces[0].push_back(refrain::sim::block_light_box{
+                .bounds = {0.0, 0.0, 0.0, 0.5, 0.5, 0.5}});
+            const auto *shape{table.append_shape(std::move(shaped))};
+            table.insert("minecraft:stone",
+                         refrain::sim::block_light_property{
+                             .emission = 0, .dampening = 15, .shape = shape});
+            table.insert("minecraft:torch",
+                         refrain::sim::block_light_property{.emission = 14,
+                                                            .dampening = 0});
+            const auto bytes{table.serialize()};
+            expect(!bytes.empty());
+            const auto parsed{table_type::deserialize(bytes)};
+            expect(parsed.has_value());
+            if (parsed) {
+                expect(parsed->shape_count() == 7U);
+                expect(parsed->size() == 2U);
+                const auto *stone{parsed->find("minecraft:stone")};
+                expect(stone != nullptr);
+                if (stone != nullptr) {
+                    expect(stone->dampening == 15);
+                    expect(stone->shape != nullptr);
+                    if (stone->shape != nullptr) {
+                        expect(stone->shape->faces[0].size() == 1U);
+                        expect(stone->shape->faces[0][0].bounds[3] == 0.5);
+                    }
+                }
+                const auto *torch{parsed->find("minecraft:torch")};
+                expect(torch != nullptr);
+                if (torch != nullptr) {
+                    expect(torch->emission == 14);
+                    expect(torch->shape == nullptr);
+                }
+            }
+
+            expect(
+                !table_type::deserialize(
+                     std::span<const std::byte>{bytes}.first(bytes.size() - 1))
+                     .has_value());
+            auto trailing{bytes};
+            trailing.push_back(std::byte{0});
+            expect(!table_type::deserialize(trailing).has_value());
+            auto bad_magic{bytes};
+            bad_magic[0] ^= std::byte{1};
+            expect(!table_type::deserialize(bad_magic).has_value());
+            auto bad_version{bytes};
+            bad_version[4] = std::byte{99};
+            expect(!table_type::deserialize(bad_version).has_value());
+            auto bad_count{bytes};
+            bad_count[8] = std::byte{0xFF};
+            bad_count[9] = std::byte{0xFF};
+            expect(!table_type::deserialize(bad_count).has_value());
+
+            table_type single{};
+            single.insert("minecraft:torch",
+                          refrain::sim::block_light_property{.emission = 14,
+                                                             .dampening = 0});
+            const auto single_bytes{single.serialize()};
+            auto bad_emission{single_bytes};
+            bad_emission[bad_emission.size() - 6] = std::byte{16};
+            expect(!table_type::deserialize(bad_emission).has_value());
+            auto bad_dampening{single_bytes};
+            bad_dampening[bad_dampening.size() - 5] = std::byte{16};
+            expect(!table_type::deserialize(bad_dampening).has_value());
+            auto bad_shape{single_bytes};
+            bad_shape[bad_shape.size() - 4] = std::byte{0};
+            bad_shape[bad_shape.size() - 3] = std::byte{0};
+            bad_shape[bad_shape.size() - 2] = std::byte{0};
+            bad_shape[bad_shape.size() - 1] = std::byte{0};
+            expect(!table_type::deserialize(bad_shape).has_value());
+            expect(!table_type::deserialize(std::span<const std::byte>{})
+                        .has_value());
         };
 };
 

@@ -565,6 +565,21 @@ struct world_provider {
         return REFRAIN_STATUS_OK;
     }
 
+    static auto chunk_dirty(void *self, const refrain_core_chunk_pos *pos,
+                            std::uint8_t *out_value) -> refrain_status {
+        auto *provider{static_cast<world_provider *>(self)};
+        if (provider == nullptr || pos == nullptr || out_value == nullptr ||
+            provider->world == nullptr) {
+            return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+        }
+        auto loaded{provider->world->ensure_chunk({pos->x, pos->z})};
+        if (!loaded) {
+            return world_failure(loaded.error());
+        }
+        *out_value = (*loaded)->dirty ? 1 : 0;
+        return REFRAIN_STATUS_OK;
+    }
+
     static auto block_key(void *self, std::uint32_t state) -> refrain_str {
         auto *provider{static_cast<world_provider *>(self)};
         if (provider == nullptr || provider->world == nullptr) {
@@ -1082,6 +1097,7 @@ auto world_vtable() -> const refrain_services_world_vtable & {
         .snapshot_release = &world_provider::snapshot_release,
         .store_clock_state = &world_provider::store_clock_state,
         .set_block_light_table = &world_provider::set_block_light_table,
+        .chunk_dirty = &world_provider::chunk_dirty,
     };
     return table;
 }

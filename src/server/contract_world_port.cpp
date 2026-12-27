@@ -1446,7 +1446,8 @@ class contract_world_port final : public world_port {
         auto abi_pos{to_core_chunk_pos(pos)};
         if (const auto found{chunk_cache_.find(pos)};
             found != chunk_cache_.end() &&
-            world_provider().table().chunk_revision != nullptr) {
+            world_provider().table().chunk_revision != nullptr &&
+            world_provider().table().chunk_dirty != nullptr) {
             auto revision{world_provider().chunk_revision(abi_pos)};
             if (!revision) {
                 return std::unexpected{world_failure(
@@ -1454,6 +1455,13 @@ class contract_world_port final : public world_port {
                     static_cast<std::uint32_t>(revision.error()))};
             }
             if (*revision == found->second.revision) {
+                auto dirty{world_provider().chunk_dirty(abi_pos)};
+                if (!dirty) {
+                    return std::unexpected{world_failure(
+                        "chunk_dirty",
+                        static_cast<std::uint32_t>(dirty.error()))};
+                }
+                found->second.dirty = *dirty;
                 return &found->second;
             }
         }
@@ -1590,12 +1598,31 @@ class contract_world_port final : public world_port {
                     world_failure("snapshot_capture",
                                   static_cast<std::uint32_t>(batch.error()))};
             }
+            if (batch->entries.len != 0 && batch->entries.data == nullptr) {
+                return std::unexpected{make_error(
+                    error_code::invalid_argument,
+                    "snapshot capture returned entries without a backing "
+                    "slice")};
+            }
+            const auto release_batch = [this, &batch]() noexcept {
+                if (world_provider().table().snapshot_release == nullptr) {
+                    return;
+                }
+                for (std::uint64_t index{0}; index < batch->entries.len;
+                     ++index) {
+                    const auto token{batch->entries.data[index].token};
+                    if (token != 0) {
+                        world_provider().snapshot_release(token);
+                    }
+                }
+            };
             std::vector<sim::pending_snapshot> out{};
             out.reserve(static_cast<std::size_t>(batch->entries.len));
             for (std::uint64_t index{0}; index < batch->entries.len; ++index) {
                 const auto &entry{batch->entries.data[index]};
                 if (entry.struct_size !=
                     REFRAIN_SERVICES_WORLD_SNAPSHOT_CAPTURE_ENTRY_SIZE) {
+                    release_batch();
                     return std::unexpected{make_error(
                         error_code::invalid_argument,
                         fmt::format(
@@ -1605,6 +1632,7 @@ class contract_world_port final : public world_port {
                             REFRAIN_SERVICES_WORLD_SNAPSHOT_CAPTURE_ENTRY_SIZE))};
                 }
                 if (entry.token == 0) {
+                    release_batch();
                     return std::unexpected{make_error(
                         error_code::invalid_argument,
                         fmt::format("snapshot capture entry {} carries no "
@@ -1672,6 +1700,7 @@ class contract_world_port final : public world_port {
     auto write_pending(std::span<const sim::pending_snapshot> pending)
         -> result<std::vector<sim::snapshot_entry>> override {
         if (storage_world_ == core::storage_world{}) {
+            discard_pending(pending);
             return std::unexpected{contract_error(
                 "write_pending", "the storage world is not open")};
         }
@@ -1743,14 +1772,6 @@ class contract_world_port final : public world_port {
                         static_cast<std::uint32_t>(encoded.error()))};
                 }
                 const auto bytes{abi::as_bytes(encoded->payload)};
-                auto storage{
-                    refrain::world::decode_chunk(std::span<const std::byte>{
-                        reinterpret_cast<const std::byte *>(bytes.data()),
-                        bytes.size()})};
-                if (!storage) {
-                    release_tokens(index + 1);
-                    return std::unexpected{std::move(storage.error())};
-                }
                 if (auto stored{write_encoded(entry.pos, bytes, entry.level)};
                     !stored) {
                     release_tokens(index + 1);
@@ -1758,7 +1779,6 @@ class contract_world_port final : public world_port {
                 }
                 written.push_back(sim::snapshot_entry{
                     .pos = entry.pos,
-                    .chunk = std::move(*storage),
                     .revision = entry.revision,
                     .level = entry.level,
                 });
@@ -1794,6 +1814,19 @@ class contract_world_port final : public world_port {
                             static_cast<std::uint32_t>(synced.error())))};
         }
         return written;
+    }
+
+    void discard_pending(
+        std::span<const sim::pending_snapshot> pending) noexcept override {
+        if (!world_open_ ||
+            world_provider().table().snapshot_release == nullptr) {
+            return;
+        }
+        for (const auto &entry : pending) {
+            if (entry.capture_token != 0) {
+                world_provider().snapshot_release(entry.capture_token);
+            }
+        }
     }
 
     void mark_clean(
