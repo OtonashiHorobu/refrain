@@ -477,6 +477,12 @@ struct server::impl {
     /// mutex so two completions of one identity cannot each close the other and
     /// leave neither in play.
     std::mutex duplicate_login_mutex{};
+    /// Serialises the player-limit check with the transition into play so
+    /// concurrent login completions and configuration finishes cannot both
+    /// observe a free slot. Held before every shard, connection and codec
+    /// mutex; a disconnect publishes `closed` before its teardown, so a freed
+    /// slot is visible to the next check immediately.
+    std::mutex player_limit_mutex{};
 
     [[nodiscard]] auto start() -> status;
     void stop();
@@ -1350,27 +1356,51 @@ void server::impl::handle(std::uint64_t id, std::span<const std::byte> body) {
                 reject(id, "malformed or unexpected packet");
                 return;
             }
-            const auto next_state{protocol->transition(
-                id, protocol_event::configuration_acknowledged)};
-            if (next_state != connection_state::play) {
-                reject(id, "malformed or unexpected packet");
-                return;
-            }
-            // Queue the join in the same critical section that publishes the
-            // play state. A close that observes the play state therefore
-            // always queues its leave after this join, and one that observes
-            // an earlier state queues no leave at all.
-            if (!with_connection(
-                    id, [this, id, next_state](connection_state_data &data) {
-                        data.state = next_state;
-                        // The frame decoder is empty once the client finishes
-                        // configuration; the pre-play budget no longer
-                        // applies.
-                        data.pre_play_buffered = 0;
-                        enqueue_lifecycle(lifecycle_kind::join, id,
-                                          data.profile, data.name, {});
-                    })) {
-                return;
+            // The limit check, the codec transition and the publication of the
+            // play state form one critical section: simultaneous configuration
+            // finishes cannot both observe a free slot, and a disconnect that
+            // publishes `closed` before teardown frees its slot immediately.
+            {
+                const std::lock_guard limit{player_limit_mutex};
+                if (playing_count() >= config.status.max_players) {
+                    const auto reason{
+                        static_message(messages::disconnect_server_full)};
+                    const auto component{reason.to_text_component()};
+                    send_packet(id, config_cb::disconnect::packet_id,
+                                config_cb::disconnect{.payload = component},
+                                config_cb::encode_disconnect);
+                    close(id);
+                    return;
+                }
+                const auto next_state{protocol->transition(
+                    id, protocol_event::configuration_acknowledged)};
+                if (next_state != connection_state::play) {
+                    reject(id, "malformed or unexpected packet");
+                    return;
+                }
+                // Queue the join in the same critical section that publishes
+                // the play state. A close that observes the play state
+                // therefore always queues its leave after this join, and one
+                // that observes an earlier state queues no leave at all.
+                const auto current{find_connection(id)};
+                if (!current) {
+                    return;
+                }
+                {
+                    const std::lock_guard lock{current->mutex};
+                    if (current->closed.load(std::memory_order_relaxed) ||
+                        current->data.state !=
+                            connection_state::configuration) {
+                        return;
+                    }
+                    current->data.state = next_state;
+                    // The frame decoder is empty once the client finishes
+                    // configuration; the pre-play budget no longer applies.
+                    current->data.pre_play_buffered = 0;
+                    enqueue_lifecycle(lifecycle_kind::join, id,
+                                      current->data.profile, current->data.name,
+                                      {});
+                }
             }
             send_play_login(id);
             return;
@@ -1773,6 +1803,18 @@ void server::impl::complete_login(std::uint64_t id) {
             const auto live{find_connection(id)};
             if (!live || live->closed.load(std::memory_order_acquire)) {
                 return;
+            }
+            {
+                const std::lock_guard limit{player_limit_mutex};
+                if (playing_count() >= config.status.max_players) {
+                    // Vanilla checks the limit before duplicate handling and
+                    // compression setup, so a full server refuses a relogin
+                    // rather than displacing the current session.
+                    send_login_disconnect(
+                        id, static_message(messages::disconnect_server_full));
+                    close(id);
+                    return;
+                }
             }
             uuid profile{};
             if (!with_connection(

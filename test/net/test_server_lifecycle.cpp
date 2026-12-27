@@ -201,7 +201,7 @@ struct fixture {
     std::vector<std::string> events{};
     std::string error{};
 
-    fixture() {
+    explicit fixture(int max_players = 20) {
         dir =
             std::filesystem::temp_directory_path() /
             ("refrain-net-lifecycle-" +
@@ -212,7 +212,9 @@ struct fixture {
             std::ofstream stream{dir / "network.toml",
                                  std::ios::binary | std::ios::trunc};
             stream << "bind_host = \"127.0.0.1\"\nport = 0\n"
-                      "online_mode = false\nmax_connections = 512\n";
+                      "online_mode = false\nmax_connections = 512\n"
+                      "[status]\nmax_players = "
+                   << max_players << "\n";
         }
         auto store{refrain::core::config::store::empty()};
         static_cast<void>(store.mount(
@@ -361,15 +363,17 @@ suite<"net/lifecycle"> server_lifecycle_tests = [] {
         };
 
     "net/server applies a bounded number of joins per tick"_test = [] {
-        fixture test{};
+        constexpr std::uint64_t first_connection{10};
+        constexpr std::uint64_t total{2 * net::server::max_joins_per_tick + 7};
+        // Raise the player limit above the join count so this test exercises
+        // the per-tick join bound rather than the player limit.
+        fixture test{static_cast<int>(total)};
         expect(static_cast<bool>(test.running));
         if (!test.running) {
             return;
         }
         // More joins than one tick may apply, so the bound has to carry the
         // remainder instead of dropping it.
-        constexpr std::uint64_t first_connection{10};
-        constexpr std::uint64_t total{2 * net::server::max_joins_per_tick + 7};
         for (std::uint64_t connection{first_connection};
              connection < first_connection + total; ++connection) {
             test.open(connection);
