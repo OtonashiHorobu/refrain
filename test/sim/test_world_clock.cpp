@@ -111,8 +111,33 @@ suite<"sim/world-clock"> world_clock_tests = [] {
         clock.set_total_ticks(6000);
         expect(clock.total_ticks() == 6000);
         expect(clock.snapshot().partial_tick == 0.0F);
+        clock.set_rate(0.5F);
+        clock.tick();
+        expect(clock.snapshot().partial_tick == 0.5F);
+        clock.add_total_ticks(500);
+        expect(clock.total_ticks() == 6500);
+        expect(clock.snapshot().partial_tick == 0.0F);
         clock.add_total_ticks(-7000);
         expect(clock.total_ticks() == 0);
+        expect(clock.snapshot().partial_tick == 0.0F);
+    };
+
+    "negative weather durations are stored as zero"_test = [] {
+        sim::world_clock clock{9};
+        clock.set_weather(true, true, -5, -10, -20);
+        const auto weather{clock.weather()};
+        expect(weather.raining);
+        expect(weather.thundering);
+        expect(weather.clear_weather_time == 0);
+        expect(weather.rain_time == 0);
+        expect(weather.thunder_time == 0);
+        clock.set_weather(false, false, -1, 300, -2);
+        const auto mixed{clock.weather()};
+        expect(!mixed.raining);
+        expect(!mixed.thundering);
+        expect(mixed.clear_weather_time == 0);
+        expect(mixed.rain_time == 300);
+        expect(mixed.thunder_time == 0);
     };
 
     "rain ramps its level towards one by one hundredth per tick"_test = [] {

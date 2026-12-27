@@ -94,8 +94,10 @@ class world_clock {
         return thundering_;
     }
 
-    /// Move the daylight clock, keeping the fractional part.
+    /// Move the daylight clock to `ticks` and reset its fractional carry.
     void set_total_ticks(std::int64_t ticks) noexcept;
+    /// Advance the daylight clock by `ticks` and reset its fractional carry.
+    /// The total never drops below zero.
     void add_total_ticks(std::int64_t ticks) noexcept;
     /// Restore the level age, for example from stored world data.
     void set_game_time(std::int64_t ticks) noexcept;
@@ -103,8 +105,8 @@ class world_clock {
     void set_rate(float rate) noexcept;
 
     /// Set the weather flags and clear or set the transition timers, matching
-    /// the reference's `/weather` command semantics. `-1` for a duration keeps
-    /// the timer at zero, which lets the state machine resample it.
+    /// the reference's `/weather` command semantics. A negative duration is
+    /// stored as zero, which lets the state machine resample that timer.
     void set_weather(bool raining, bool thundering, std::int32_t clear_time = 0,
                      std::int32_t rain_duration = 0,
                      std::int32_t thunder_duration = 0) noexcept;

@@ -5545,6 +5545,127 @@ const refrain_services_storage_vtable recording_storage_vtable{
         port2->close();
     };
 
+    "world port/set_block publishes the same block_changed event on both "
+    "ports"_test = [] {
+        test_support::scratch_directory directory{};
+        const auto direct_path{directory.path() / "direct"};
+        const auto contract_path{directory.path() / "contract"};
+        auto direct_world{open_flat_world(direct_path, 303)};
+        auto contract_world{open_flat_world(contract_path, 303)};
+        expect(direct_world.has_value() && contract_world.has_value());
+        if (!direct_world || !contract_world) {
+            return;
+        }
+        auto direct_port{server::make_borrowed_world_port(*direct_world)};
+        recording_provider provider{.world = &*contract_world};
+        auto contract_port{
+            server::make_world_port(recording_contract_handles(provider))};
+        expect(direct_port != nullptr && contract_port != nullptr);
+        if (!direct_port || !contract_port) {
+            return;
+        }
+        expect(contract_port->open(contract_path.string()).has_value());
+
+        std::vector<refrain::services::sim::block_changed> direct_events{};
+        std::vector<refrain::services::sim::block_changed> contract_events{};
+        const auto watch =
+            [](server::world_port &port,
+               std::vector<refrain::services::sim::block_changed> &events) {
+                expect(port.events() != nullptr);
+                if (port.events() == nullptr) {
+                    return;
+                }
+                (void)port.events()
+                    ->subscribe<refrain::services::sim::block_changed>(
+                        [&events](const refrain::services::sim::block_changed
+                                      &event) { events.push_back(event); });
+            };
+        watch(*direct_port, direct_events);
+        watch(*contract_port, contract_events);
+
+        const sim::block_pos pos{1, 2, 1};
+        const auto before{direct_port->block_at(pos)};
+        expect(before != sim::air_block);
+        expect(contract_port->block_at(pos) == before);
+        expect(direct_port->set_block(pos, sim::air_block).has_value());
+        expect(contract_port->set_block(pos, sim::air_block).has_value());
+        expect(direct_port->block_at(pos) == sim::air_block);
+        expect(contract_port->block_at(pos) == sim::air_block);
+        expect(direct_events.size() == 1U);
+        expect(contract_events.size() == direct_events.size());
+        if (direct_events.size() == 1U && contract_events.size() == 1U) {
+            const auto &left{direct_events.front()};
+            const auto &right{contract_events.front()};
+            expect(left.x == right.x);
+            expect(left.y == right.y);
+            expect(left.z == right.z);
+            expect(left.old_state == right.old_state);
+            expect(left.new_state == right.new_state);
+            expect(left.x == pos.x);
+            expect(left.y == pos.y);
+            expect(left.z == pos.z);
+            expect(left.old_state == before);
+            expect(left.new_state == sim::air_block);
+        }
+        expect(direct_port->set_block(pos, sim::air_block).has_value());
+        expect(contract_port->set_block(pos, sim::air_block).has_value());
+        expect(direct_events.size() == 1U);
+        expect(contract_events.size() == 1U);
+        contract_port->close();
+    };
+
+    "world port/contract clears the sim event listener on close and "
+    "destruction"_test = [] {
+        test_support::scratch_directory directory{};
+        const auto world_path{directory.path() / "world"};
+        auto opened{open_flat_world(world_path, 505)};
+        expect(opened.has_value());
+        if (!opened) {
+            return;
+        }
+        recording_provider provider{.world = &*opened};
+        auto handles{recording_contract_handles(provider)};
+        {
+            auto port{server::make_world_port(handles)};
+            expect(port != nullptr);
+            if (!port) {
+                return;
+            }
+            expect(port->open(world_path.string()).has_value());
+            expect(provider.sim_event_listeners == 1);
+            expect(provider.sim_event_listener != nullptr);
+            expect(provider.sim_event_listener_userdata == port.get());
+            port->close();
+            expect(provider.sim_event_listeners == 2);
+            expect(provider.sim_event_listener == nullptr);
+            expect(provider.sim_event_listener_userdata == nullptr);
+            expect(port->events() == nullptr);
+            refrain_services_sim_tick_event tick{};
+            tick.tick = 1;
+            notify_sim_event(provider,
+                             REFRAIN_SERVICES_SIM_EVENT_TICK_EVENT_TYPE, tick);
+        }
+        {
+            auto port{server::make_world_port(handles)};
+            expect(port != nullptr);
+            if (!port) {
+                return;
+            }
+            expect(port->open(world_path.string()).has_value());
+            expect(provider.sim_event_listeners == 3);
+            expect(provider.sim_event_listener != nullptr);
+            expect(provider.sim_event_listener_userdata == port.get());
+            port.reset();
+            expect(provider.sim_event_listeners == 4);
+            expect(provider.sim_event_listener == nullptr);
+            expect(provider.sim_event_listener_userdata == nullptr);
+            refrain_services_sim_tick_event tick{};
+            tick.tick = 2;
+            notify_sim_event(provider,
+                             REFRAIN_SERVICES_SIM_EVENT_TICK_EVENT_TYPE, tick);
+        }
+    };
+
     "world port/contract gameplay projections entities streams and clock "
     "match the direct port"_test = [] {
         test_support::scratch_directory directory{};

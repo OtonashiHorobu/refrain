@@ -344,13 +344,23 @@ compression settings, while every existing slot kept its offset.
 residency, snapshot lifecycle, maintenance, gameplay and spawn persistence,
 seed and item-rule calls, lightweight chunk revision and dirty queries, deferred snapshot
 capture/encoding/release calls, clock-state persistence and block-light
-rule installation. `refrain:sim`
+rule installation. `refrain:world` 1.5.0 appends the clock and weather
+projection and mutation calls (`clock_state`, `set_clock_ticks`,
+`add_clock_ticks`, `set_clock_paused`, `set_weather`) after the chunk-dirty
+query. `refrain:sim`
 moved from `1.0.0` to `1.1.0` when it gained the player projection and the
 connection-addressed player calls, and to `1.2.0` when it gained player state,
 inventory, damage and respawn calls plus seed and simulation settings,
 item-rule and block-light delivery, client-driven and dead projection fields,
-and movement-report validation. `refrain:storage` moved to `1.1.0` when it
-gained the optional `write_chunk_level` slot appended after `is_open`. The
+and movement-report validation. `refrain:sim` 1.3.0 appends
+`player_by_entity`, `set_player_food`, `add_player_experience`, `entity_count`,
+`entity_at`, `take_block_edits`, `take_light_changes` and the optional
+`set_event_listener` callback; `player_info` appends the food, saturation,
+experience, last-attacker, last-damage and selected-slot fields, and
+`entity_info`, `light_section_change`, `block_edit_batch` and
+`light_change_batch` carry the new projections and streams.
+`refrain:storage` moved to `1.1.0` when it gained the optional
+`write_chunk_level` slot appended after `is_open`. The
 table records its full length in `struct_size`, so a consumer can reject a
 provider built against the older layout with a version error before
 dispatching the new slot.
@@ -426,12 +436,12 @@ version produced.
 | `refrain:session.lifecycle` | 1.1.0 | instanced |
 | `refrain:session.status` | 1.1.0 | instanced |
 | `refrain:session.tab` | 1.1.0 | instanced |
-| `refrain:sim` | 1.2.0 | exclusive |
+| `refrain:sim` | 1.3.0 | exclusive |
 | `refrain:storage` | 1.1.0 | exclusive |
 | `refrain:transport` | 1.1.0 | instanced |
 | `refrain:worldgen` | 1.0.0 | exclusive |
 | `refrain:world.migration` | 1.0.0 | exclusive |
-| `refrain:world` | 1.4.0 | exclusive |
+| `refrain:world` | 1.5.0 | exclusive |
 | `refrain:host.core` | 1.2.0 | sealed |
 | `refrain:host.kernel` | 1.2.0 | sealed |
 | `refrain:host.metadata` | 1.1.0 | sealed |

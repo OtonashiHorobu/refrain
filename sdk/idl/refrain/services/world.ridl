@@ -475,11 +475,12 @@ service world : 1.5.0 {
     #[thread(sim)] #[can_fail]
     fn clock_state() -> result<clock_state, world_error>;
 
-    /// Move the daylight clock to `ticks`, keeping the fractional part.
+    /// Move the daylight clock to `ticks` and reset its fractional carry.
     #[thread(sim)] #[can_fail]
     fn set_clock_ticks(i64 ticks) -> result<void, world_error>;
 
-    /// Advance the daylight clock by `ticks`, keeping the fractional part.
+    /// Advance the daylight clock by `ticks` and reset its fractional carry.
+    /// The total never drops below zero.
     #[thread(sim)] #[can_fail]
     fn add_clock_ticks(i64 ticks) -> result<void, world_error>;
 
@@ -487,8 +488,8 @@ service world : 1.5.0 {
     #[thread(sim)] #[can_fail]
     fn set_clock_paused(bool paused) -> result<void, world_error>;
 
-    /// Set the weather flags and transition timers. A negative duration leaves
-    /// that timer at zero so the state machine resamples it.
+    /// Set the weather flags and transition timers. A negative duration is
+    /// stored as zero so the state machine resamples that timer.
     #[thread(sim)] #[can_fail]
     fn set_weather(bool raining, bool thundering, i32 clear_time,
                    i32 rain_duration, i32 thunder_duration)

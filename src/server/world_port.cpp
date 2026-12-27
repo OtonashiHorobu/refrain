@@ -721,7 +721,21 @@ class direct_world_port final : public world_port {
 
     auto set_block(const sim::block_pos &pos, sim::block_state_id value)
         -> status override {
-        return world().set_block(pos, value);
+        const auto previous{world().block_at(pos)};
+        auto changed{world().set_block(pos, value)};
+        if (!changed) {
+            return std::unexpected{std::move(changed.error())};
+        }
+        if (previous != value) {
+            publish_event(services::sim::block_changed{
+                .x = static_cast<std::int32_t>(pos.x),
+                .y = static_cast<std::int32_t>(pos.y),
+                .z = static_cast<std::int32_t>(pos.z),
+                .old_state = previous,
+                .new_state = value,
+            });
+        }
+        return status_ok();
     }
 
     auto set_blocks(std::span<const sim::block_change> changes)

@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: f9e198da15acc7bc
+// Schema hash: 0fadd0242848d28f
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_WORLD_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_WORLD_ABI_H
@@ -525,17 +525,18 @@ typedef struct refrain_services_world_vtable {
     // Read the overworld clock and weather snapshot.
     // attributes: #[thread(sim)] #[can_fail]
     refrain_status (*clock_state)(void *self, refrain_services_world_clock_state *out_value);
-    // Move the daylight clock to `ticks`, keeping the fractional part.
+    // Move the daylight clock to `ticks` and reset its fractional carry.
     // attributes: #[thread(sim)] #[can_fail]
     refrain_status (*set_clock_ticks)(void *self, int64_t ticks);
-    // Advance the daylight clock by `ticks`, keeping the fractional part.
+    // Advance the daylight clock by `ticks` and reset its fractional carry.
+    // The total never drops below zero.
     // attributes: #[thread(sim)] #[can_fail]
     refrain_status (*add_clock_ticks)(void *self, int64_t ticks);
     // Pause or resume the daylight clock.
     // attributes: #[thread(sim)] #[can_fail]
     refrain_status (*set_clock_paused)(void *self, uint8_t paused);
-    // Set the weather flags and transition timers. A negative duration leaves
-    // that timer at zero so the state machine resamples it.
+    // Set the weather flags and transition timers. A negative duration is
+    // stored as zero so the state machine resamples that timer.
     // attributes: #[thread(sim)] #[can_fail]
     refrain_status (*set_weather)(void *self, uint8_t raining, uint8_t thundering, int32_t clear_time, int32_t rain_duration, int32_t thunder_duration);
 } refrain_services_world_vtable; // service refrain:world

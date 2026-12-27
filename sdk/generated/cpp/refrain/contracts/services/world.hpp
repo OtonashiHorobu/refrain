@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: f9e198da15acc7bc
+// Schema hash: 0fadd0242848d28f
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_HPP
@@ -833,7 +833,7 @@ class provider final {
         return value;
     }
 
-    /// Move the daylight clock to `ticks`, keeping the fractional part.
+    /// Move the daylight clock to `ticks` and reset its fractional carry.
     [[nodiscard]] auto set_clock_ticks(std::int64_t ticks) const -> std::expected<void, ::refrain::services::world::world_error> {
         if (const auto code = table_->set_clock_ticks(self_, ticks); code != REFRAIN_STATUS_OK) {
             return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
@@ -841,7 +841,8 @@ class provider final {
         return {};
     }
 
-    /// Advance the daylight clock by `ticks`, keeping the fractional part.
+    /// Advance the daylight clock by `ticks` and reset its fractional carry.
+    /// The total never drops below zero.
     [[nodiscard]] auto add_clock_ticks(std::int64_t ticks) const -> std::expected<void, ::refrain::services::world::world_error> {
         if (const auto code = table_->add_clock_ticks(self_, ticks); code != REFRAIN_STATUS_OK) {
             return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
@@ -857,8 +858,8 @@ class provider final {
         return {};
     }
 
-    /// Set the weather flags and transition timers. A negative duration leaves
-    /// that timer at zero so the state machine resamples it.
+    /// Set the weather flags and transition timers. A negative duration is
+    /// stored as zero so the state machine resamples that timer.
     [[nodiscard]] auto set_weather(bool raining, bool thundering, std::int32_t clear_time, std::int32_t rain_duration, std::int32_t thunder_duration) const -> std::expected<void, ::refrain::services::world::world_error> {
         if (const auto code = table_->set_weather(self_, static_cast<std::uint8_t>(raining), static_cast<std::uint8_t>(thundering), clear_time, rain_duration, thunder_duration); code != REFRAIN_STATUS_OK) {
             return std::unexpected(static_cast<::refrain::services::world::world_error>(code));

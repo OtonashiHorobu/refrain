@@ -275,6 +275,8 @@ class contract_world_port final : public world_port {
     explicit contract_world_port(server_service_handles handles)
         : handles_{std::move(handles)} {}
 
+    ~contract_world_port() override { close(); }
+
     auto open(std::string_view path) -> status override {
         if (handles_.world == nullptr || handles_.sim == nullptr ||
             handles_.storage == nullptr) {
@@ -370,8 +372,7 @@ class contract_world_port final : public world_port {
             return;
         }
         opened_ = false;
-        event_listener_available_ = false;
-        event_bus_.clear();
+        detach_event_listener();
         // The providers hold views over the storage handle, so they close
         // before the store they were given does.
         if (world_open_) {
@@ -387,6 +388,18 @@ class contract_world_port final : public world_port {
             storage_world_ = {};
         }
         chunk_cache_.clear();
+    }
+
+    /// Clear the provider's event listener while the sim world is still open;
+    /// the callback borrows this port and must not outlive it.
+    void detach_event_listener() noexcept {
+        if (sim_world_ != services::sim::sim_world{} &&
+            sim_provider().table().set_event_listener != nullptr) {
+            static_cast<void>(sim_provider().set_event_listener(
+                sim_world_, nullptr, nullptr));
+        }
+        event_listener_available_ = false;
+        event_bus_.clear();
     }
 
     auto level() -> result<world::level_projection> override {

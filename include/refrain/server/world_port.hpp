@@ -580,16 +580,17 @@ class world_port {
     /// state call. A port whose provider exposes only an in-process clock
     /// returns it from `clock()` and serves this call from the same state.
     [[nodiscard]] virtual auto read_clock() -> result<clock_projection> = 0;
-    /// Move the daylight clock to `ticks`, keeping the fractional part.
+    /// Move the daylight clock to `ticks` and reset its fractional carry.
     [[nodiscard]] virtual auto set_clock_ticks(std::int64_t ticks)
         -> status = 0;
-    /// Advance the daylight clock by `ticks`, keeping the fractional part.
+    /// Advance the daylight clock by `ticks` and reset its fractional carry.
+    /// The total never drops below zero.
     [[nodiscard]] virtual auto add_clock_ticks(std::int64_t ticks)
         -> status = 0;
     /// Pause or resume the daylight clock.
     [[nodiscard]] virtual auto set_clock_paused(bool paused) -> status = 0;
-    /// Set weather flags and transition timers. A negative duration leaves
-    /// that timer at zero so the state machine resamples it.
+    /// Set weather flags and transition timers. A negative duration is stored
+    /// as zero so the state machine resamples that timer.
     [[nodiscard]] virtual auto
     set_weather(bool raining, bool thundering, std::int32_t clear_time,
                 std::int32_t rain_duration, std::int32_t thunder_duration)

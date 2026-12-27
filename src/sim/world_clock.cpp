@@ -180,9 +180,9 @@ void world_clock::set_weather(bool raining, bool thundering,
                               std::int32_t clear_time,
                               std::int32_t rain_duration,
                               std::int32_t thunder_duration) noexcept {
-    clear_weather_time_ = clear_time;
-    rain_time_ = rain_duration;
-    thunder_time_ = thunder_duration;
+    clear_weather_time_ = std::max<std::int32_t>(clear_time, 0);
+    rain_time_ = std::max<std::int32_t>(rain_duration, 0);
+    thunder_time_ = std::max<std::int32_t>(thunder_duration, 0);
     raining_ = raining;
     thundering_ = thundering;
 }
