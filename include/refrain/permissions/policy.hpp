@@ -354,7 +354,7 @@ struct decision_explanation {
 /// configuration order; `members` are the configured subject keys that join the
 /// group, sorted: the global `[grants]` memberships first, then the
 /// `[context_grants]` memberships sorted by context name and subject key, each
-/// written as `<subject key> (context '<name>')`.
+/// written as \<subject key\> (context '\<name\>').
 struct group_listing {
     std::string name{};
     std::vector<std::string> nodes{};

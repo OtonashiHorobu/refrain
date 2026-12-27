@@ -106,7 +106,7 @@ struct profile_check_result {
     -> std::vector<std::string>;
 
 /// Diagnostic for a gamepack/mods.lock pin the binary does not contain:
-/// `mod '<id>' is not built into this binary (profile=<name>, build <id>)`.
+/// mod '\<id\>' is not built into this binary (profile=\<name\>, build \<id\>).
 [[nodiscard]] auto format_unbuilt_mod_error(std::string_view source,
                                             std::span<const std::string> ids)
     -> std::string;
