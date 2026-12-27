@@ -254,12 +254,12 @@ struct server::impl {
     /// codec, which takes the codec's own internal mutex. Nothing takes a
     /// connection mutex while holding the codec mutex, no path holds two
     /// connection mutexes at once, and the table's shard mutex is never held
-    /// while a connection mutex is acquired. The close path publishes `closed`
-    /// with an atomic exchange, then takes `mutex` only to snapshot the leave
-    /// identity; a sender that already owns `mutex` completes at most one
+    /// while a connection mutex is acquired. The retire step queues the leave
+    /// and publishes `closed` together under `mutex` while the entry is still
+    /// in the table; a sender that already owns `mutex` completes at most one
     /// packet, and no path holds `mutex` while waiting for close. Removing the
-    /// table entry releases the protocol session, and that removal never holds
-    /// the shard lock or a connection mutex.
+    /// table entry releases the protocol session under `mutex` after the shard
+    /// lock has been released.
     struct connection {
         mutable std::mutex mutex{};
         std::atomic<bool> closed{false};
@@ -477,6 +477,25 @@ struct server::impl {
     /// mutex so two completions of one identity cannot each close the other and
     /// leave neither in play.
     std::mutex duplicate_login_mutex{};
+    /// Serialises the player-limit check with the transition into play so
+    /// concurrent login completions and configuration finishes cannot both
+    /// observe a free slot. Held before every shard, connection and codec
+    /// mutex; a disconnect publishes `closed` before its teardown, so a freed
+    /// slot is visible to the next check immediately.
+    std::mutex player_limit_mutex{};
+
+    struct retire_record {
+        std::string name{};
+        connection_state state{connection_state::handshake};
+        bool claimed{false};
+    };
+    /// Retire a connection that is still present in the table: queue its leave
+    /// while the session still occupies its play slot, then publish `closed`.
+    /// The order makes a waiting configuration finish enqueue its join after
+    /// the leave, never before it. Runs under the connection mutex.
+    [[nodiscard]] auto
+    retire_connection(const std::shared_ptr<connection> &live, std::uint64_t id)
+        -> retire_record;
 
     [[nodiscard]] auto start() -> status;
     void stop();
@@ -704,6 +723,24 @@ auto server::impl::erase_connection(std::uint64_t id) -> bool {
     return true;
 }
 
+auto server::impl::retire_connection(const std::shared_ptr<connection> &live,
+                                     std::uint64_t id) -> retire_record {
+    const std::lock_guard lock{live->mutex};
+    if (live->closed.load(std::memory_order_relaxed)) {
+        return {};
+    }
+    auto &data{live->data};
+    if (data.state == connection_state::play && !data.name.empty() &&
+        !data.leave_reported) {
+        data.leave_reported = true;
+        enqueue_lifecycle(lifecycle_kind::leave, id, data.profile, data.name,
+                          {});
+    }
+    live->closed.store(true, std::memory_order_release);
+    return retire_record{
+        .name = data.name, .state = data.state, .claimed = true};
+}
+
 auto server::impl::connection_snapshot() const -> std::vector<live_connection> {
     std::vector<live_connection> snapshot;
     for (const auto &shard : connection_table) {
@@ -900,35 +937,14 @@ void server::impl::on_open(std::uint64_t id) {
 }
 
 void server::impl::on_close(std::uint64_t id, std::string_view /*reason*/) {
-    std::uint64_t left_id{0};
-    uuid left_profile{};
-    std::string left_name{};
-    bool report_leave{false};
+    // Queue any leave and publish `closed` while the entry is still in the
+    // table, before the session teardown releases its play slot.
     if (const auto live{find_connection(id)}) {
-        {
-            const std::lock_guard lock{live->mutex};
-            auto &data{live->data};
-            if (data.state == connection_state::play && !data.name.empty()) {
-                left_id = id;
-                left_profile = data.profile;
-                left_name = data.name;
-                report_leave = !data.leave_reported;
-                data.leave_reported = true;
-            }
-        }
+        static_cast<void>(retire_connection(live, id));
     }
     // The transport reports an abrupt drop here without a disconnect packet.
     // This removal releases the session exactly as a local close does.
     static_cast<void>(erase_connection(id));
-    // `leave_reported` is the exactly-once guard for the leave event, so the
-    // path that claimed it reports it even when another path removed the entry
-    // first. The identity strings are copied into the queue: this runs on a
-    // transport thread, and the session is released by `tick()` or by the
-    // drain in `stop()`.
-    if (left_id != 0 && report_leave) {
-        enqueue_lifecycle(lifecycle_kind::leave, left_id, left_profile,
-                          left_name, {});
-    }
 }
 
 void server::impl::on_data(std::uint64_t id, std::span<const std::byte> bytes) {
@@ -1350,29 +1366,70 @@ void server::impl::handle(std::uint64_t id, std::span<const std::byte> body) {
                 reject(id, "malformed or unexpected packet");
                 return;
             }
-            const auto next_state{protocol->transition(
-                id, protocol_event::configuration_acknowledged)};
-            if (next_state != connection_state::play) {
+            // The limit check, connection validation, the codec transition and
+            // the publication of the play state form one critical section:
+            // simultaneous finishes cannot both observe a free slot, and a
+            // close that publishes `closed` before teardown both frees its
+            // slot immediately and queues its leave before a new join.
+            bool full{false};
+            bool invalid_transition{false};
+            bool accepted{false};
+            {
+                const std::lock_guard limit{player_limit_mutex};
+                const auto current{find_connection(id)};
+                if (current) {
+                    // `playing_count` locks each connection's mutex, so read
+                    // it before taking `current->mutex`. No other login or
+                    // configuration finish can enter play while the limit
+                    // mutex is held; a concurrent close only frees a slot.
+                    const bool reached_limit{playing_count() >=
+                                             config.status.max_players};
+                    const std::lock_guard lock{current->mutex};
+                    if (!current->closed.load(std::memory_order_relaxed) &&
+                        current->data.state ==
+                            connection_state::configuration) {
+                        if (reached_limit) {
+                            full = true;
+                        } else {
+                            const auto next_state{protocol->transition(
+                                id,
+                                protocol_event::configuration_acknowledged)};
+                            if (next_state != connection_state::play) {
+                                invalid_transition = true;
+                            } else {
+                                current->data.state = next_state;
+                                // The frame decoder is empty once the client
+                                // finishes configuration; the pre-play budget
+                                // no longer applies.
+                                current->data.pre_play_buffered = 0;
+                                enqueue_lifecycle(lifecycle_kind::join, id,
+                                                  current->data.profile,
+                                                  current->data.name, {});
+                                accepted = true;
+                            }
+                        }
+                    }
+                }
+            }
+            // Close and send run after releasing the limit and connection
+            // mutexes so they cannot block a concurrent disconnect.
+            if (full) {
+                const auto reason{
+                    static_message(messages::disconnect_server_full)};
+                const auto component{reason.to_text_component()};
+                send_packet(id, config_cb::disconnect::packet_id,
+                            config_cb::disconnect{.payload = component},
+                            config_cb::encode_disconnect);
+                close(id);
+                return;
+            }
+            if (invalid_transition) {
                 reject(id, "malformed or unexpected packet");
                 return;
             }
-            // Queue the join in the same critical section that publishes the
-            // play state. A close that observes the play state therefore
-            // always queues its leave after this join, and one that observes
-            // an earlier state queues no leave at all.
-            if (!with_connection(
-                    id, [this, id, next_state](connection_state_data &data) {
-                        data.state = next_state;
-                        // The frame decoder is empty once the client finishes
-                        // configuration; the pre-play budget no longer
-                        // applies.
-                        data.pre_play_buffered = 0;
-                        enqueue_lifecycle(lifecycle_kind::join, id,
-                                          data.profile, data.name, {});
-                    })) {
-                return;
+            if (accepted) {
+                send_play_login(id);
             }
-            send_play_login(id);
             return;
         }
         case config_sb::keep_alive::packet_id: {
@@ -1575,9 +1632,9 @@ auto server::impl::detach_duplicate_sessions(std::uint64_t id, uuid profile,
             continue;
         }
         const std::lock_guard lock{entry.handle->mutex};
-        // `closed` is published before the close path takes this mutex, so
-        // rechecking it here excludes a connection that began closing between
-        // the snapshot and the state read.
+        // The retire step publishes `closed` under this mutex, so rechecking it
+        // here excludes a connection that began closing between the snapshot
+        // and the state read.
         if (entry.handle->closed.load(std::memory_order_relaxed)) {
             continue;
         }
@@ -1598,47 +1655,32 @@ auto server::impl::detach_duplicate_sessions(std::uint64_t id, uuid profile,
     pending.reserve(duplicates.size());
     try {
         for (const auto duplicate : duplicates) {
-            auto live{detach_connection(duplicate)};
+            const auto live{find_connection(duplicate)};
             if (!live) {
                 continue;
             }
-            live->closed.store(true, std::memory_order_release);
-            connection_state state{connection_state::handshake};
-            try {
-                std::uint64_t leave_id{0};
-                uuid leave_profile{};
-                std::string leave_name;
-                bool notify_leave{false};
-                {
-                    const std::lock_guard lock{live->mutex};
-                    auto &data{live->data};
-                    state = data.state;
-                    if (state == connection_state::play && !data.name.empty() &&
-                        !data.leave_reported) {
-                        data.leave_reported = true;
-                        leave_id = duplicate;
-                        leave_profile = data.profile;
-                        leave_name = data.name;
-                        notify_leave = true;
-                    }
-                }
-                if (notify_leave) {
-                    enqueue_lifecycle(lifecycle_kind::leave, leave_id,
-                                      leave_profile, leave_name, {});
-                }
-            } catch (...) {
-                // cleanup-only: a lifecycle bookkeeping failure still retires
-                // the detached duplicate connection below.
+            // Queue any leave and publish `closed` while the entry is still
+            // in the table, then detach the duplicate's play slot.
+            const auto retired{retire_connection(live, duplicate)};
+            if (!retired.claimed) {
+                continue;
+            }
+            // Only the call that removes the entry owns its release; an
+            // abrupt close racing between retirement and detachment may have
+            // already detached and released it.
+            const auto detached{detach_connection(duplicate)};
+            if (!detached) {
+                continue;
             }
             try {
                 pending.push_back(pending_duplicate_close{
-                    .id = duplicate, .live = live, .state = state});
+                    .id = duplicate, .live = detached, .state = retired.state});
             } catch (...) {
                 // cleanup-only: retire the current and previously detached
                 // connections before propagating the bookkeeping failure.
                 finish_duplicate_sessions(std::move(pending), name);
                 try {
-                    release_connection(duplicate, live);
+                    release_connection(duplicate, detached);
                 } catch (...) {
                     // cleanup-only: still close the transport below.
                 }
@@ -1767,11 +1809,25 @@ void server::impl::complete_login(std::uint64_t id) {
     std::string name;
     bool failed{false};
     bool failed_before_completion{false};
+    bool reached_limit{false};
     try {
         {
             const std::lock_guard serial{duplicate_login_mutex};
             const auto live{find_connection(id)};
             if (!live || live->closed.load(std::memory_order_acquire)) {
+                return;
+            }
+            {
+                const std::lock_guard limit{player_limit_mutex};
+                reached_limit = playing_count() >= config.status.max_players;
+            }
+            if (reached_limit) {
+                // Vanilla checks the limit before duplicate handling and
+                // compression setup, so a full server refuses a relogin rather
+                // than displacing the current session.
+                send_login_disconnect(
+                    id, static_message(messages::disconnect_server_full));
+                close(id);
                 return;
             }
             uuid profile{};
@@ -2642,8 +2698,16 @@ void server::impl::send_play_login(std::uint64_t id) {
     send_entity_state();
     send_tab_list(id);
     // The join was queued when the connection entered play. Queue the ready
-    // signal here, after the login burst, for delivery by the same tick.
-    enqueue_lifecycle(lifecycle_kind::ready, id, profile, name, {});
+    // signal after the login burst only if the connection is still in play;
+    // a close during the burst must not publish ready after its leave.
+    if (const auto live{find_connection(id)}) {
+        const std::lock_guard lock{live->mutex};
+        const auto &data{live->data};
+        if (!live->closed.load(std::memory_order_relaxed) &&
+            data.state == connection_state::play && !data.leave_reported) {
+            enqueue_lifecycle(lifecycle_kind::ready, id, profile, name, {});
+        }
+    }
 }
 
 void server::impl::send_commands(std::uint64_t id) {
@@ -4603,35 +4667,18 @@ void server::impl::reject(std::uint64_t id, std::string_view reason) {
 
 void server::impl::close(std::uint64_t id) {
     const auto live{find_connection(id)};
-    if (!live || live->closed.exchange(true, std::memory_order_acq_rel)) {
+    if (!live) {
         return;
     }
-    std::string name;
-    connection_state state{connection_state::handshake};
-    std::uint64_t leave_id{0};
-    uuid leave_profile{};
-    bool notify_leave{false};
-    {
-        const std::lock_guard lock{live->mutex};
-        auto &data{live->data};
-        name = data.name;
-        state = data.state;
-        if (state == connection_state::play && !name.empty() &&
-            !data.leave_reported) {
-            data.leave_reported = true;
-            leave_id = id;
-            leave_profile = data.profile;
-            notify_leave = true;
-        }
+    const auto retired{retire_connection(live, id)};
+    if (!retired.claimed) {
+        return;
     }
-    if (notify_leave) {
-        enqueue_lifecycle(lifecycle_kind::leave, leave_id, leave_profile, name,
-                          {});
-    }
-    if (name.empty()) {
-        log_net.debug("connection {} closed in state {}", id, to_string(state));
+    if (retired.name.empty()) {
+        log_net.debug("connection {} closed in state {}", id,
+                      to_string(retired.state));
     } else {
-        log_net.info("player {} left with id {}", name, id);
+        log_net.info("player {} left with id {}", retired.name, id);
     }
     // A local close leaves through the same removal step as an abrupt drop,
     // so the session is released once. The transport callback that follows

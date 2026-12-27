@@ -124,6 +124,10 @@ inline constexpr known_message login_protocol_error{
 inline constexpr known_message disconnect_duplicate_login{
     .key = "multiplayer.disconnect.duplicate_login",
     .fallback = "You logged in from another location"};
+/// The configured player limit is already occupied. Vanilla key.
+inline constexpr known_message disconnect_server_full{
+    .key = "multiplayer.disconnect.server_full",
+    .fallback = "The server is full!"};
 /// An out-of-bounds movement report. Vanilla key.
 inline constexpr known_message disconnect_invalid_movement{
     .key = "multiplayer.disconnect.invalid_player_movement",
