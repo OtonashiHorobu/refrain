@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b0d28186dae9947a
+// Schema hash: 0fadd0242848d28f
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_METADATA_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_METADATA_HPP
@@ -1955,7 +1955,7 @@ inline constexpr std::array<field_entry, 2> refrain_services_sim_sim_config_fiel
     field_entry{"storage" , "refrain::services::storage::storage_handle", 8, 56, 0},
     field_entry{"seed" , "i64", 64, 8, 0},
 };
-inline constexpr std::array<field_entry, 16> refrain_services_sim_player_info_fields{
+inline constexpr std::array<field_entry, 24> refrain_services_sim_player_info_fields{
     field_entry{"connection" , "u64", 8, 8, 0},
     field_entry{"profile_id" , "bytes", 16, 16, 0},
     field_entry{"name" , "string", 32, 16, 0},
@@ -1972,6 +1972,14 @@ inline constexpr std::array<field_entry, 16> refrain_services_sim_player_info_fi
     field_entry{"view_distance" , "i32", 116, 4, 0},
     field_entry{"client_driven" , "bool", 120, 1, 0},
     field_entry{"dead" , "bool", 121, 1, 0},
+    field_entry{"food_level" , "i32", 124, 4, 0},
+    field_entry{"saturation" , "f32", 128, 4, 0},
+    field_entry{"experience_progress" , "f32", 132, 4, 0},
+    field_entry{"experience_level" , "i32", 136, 4, 0},
+    field_entry{"total_experience" , "i32", 140, 4, 0},
+    field_entry{"last_attacker" , "u64", 144, 8, 0},
+    field_entry{"last_damage" , "u32", 152, 4, 0},
+    field_entry{"selected_slot" , "u8", 156, 1, 0},
 };
 inline constexpr std::array<field_entry, 10> refrain_services_sim_player_registration_fields{
     field_entry{"connection" , "u64", 8, 8, 0},
@@ -1998,6 +2006,23 @@ inline constexpr std::array<field_entry, 7> refrain_services_sim_player_move_res
     field_entry{"yaw" , "f32", 32, 4, 0},
     field_entry{"pitch" , "f32", 36, 4, 0},
     field_entry{"view_distance" , "i32", 40, 4, 0},
+};
+inline constexpr std::array<field_entry, 5> refrain_services_sim_entity_info_fields{
+    field_entry{"id" , "u64", 8, 8, 0},
+    field_entry{"type" , "string", 16, 16, 0},
+    field_entry{"x" , "f64", 32, 8, 0},
+    field_entry{"y" , "f64", 40, 8, 0},
+    field_entry{"z" , "f64", 48, 8, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_services_sim_light_section_change_fields{
+    field_entry{"pos" , "refrain::core::chunk_pos", 4, 12, 0},
+    field_entry{"section_y" , "i8", 16, 1, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_services_sim_block_edit_batch_fields{
+    field_entry{"entries" , "slice<refrain::core::block_change>", 8, 16, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_services_sim_light_change_batch_fields{
+    field_entry{"entries" , "slice<refrain::services::sim::light_section_change>", 8, 16, 0},
 };
 inline constexpr std::array<enum_value_entry, 3> refrain_services_sim_damage_result_values{
     enum_value_entry{"unchanged" , 0},
@@ -2182,6 +2207,20 @@ inline constexpr std::array<field_entry, 4> refrain_services_world_gameplay_sett
     field_entry{"difficulty" , "i32", 12, 4, 0},
     field_entry{"difficulty_locked" , "bool", 16, 1, 0},
 };
+inline constexpr std::array<field_entry, 12> refrain_services_world_clock_state_fields{
+    field_entry{"game_time" , "i64", 8, 8, 0},
+    field_entry{"total_ticks" , "i64", 16, 8, 0},
+    field_entry{"partial_tick" , "f32", 24, 4, 0},
+    field_entry{"rate" , "f32", 28, 4, 0},
+    field_entry{"paused" , "bool", 32, 1, 0},
+    field_entry{"raining" , "bool", 33, 1, 0},
+    field_entry{"thundering" , "bool", 34, 1, 0},
+    field_entry{"rain_time" , "i32", 36, 4, 0},
+    field_entry{"thunder_time" , "i32", 40, 4, 0},
+    field_entry{"clear_weather_time" , "i32", 44, 4, 0},
+    field_entry{"rain_level" , "f32", 48, 4, 0},
+    field_entry{"thunder_level" , "f32", 52, 4, 0},
+};
 inline constexpr std::array<field_entry, 3> refrain_services_world_item_rule_fields{
     field_entry{"name" , "string", 8, 16, 0},
     field_entry{"max_stack_size" , "u16", 24, 2, 0},
@@ -2353,7 +2392,7 @@ inline constexpr std::array<field_entry, 19> refrain_storage_chunk_fields{
 };
 } // namespace detail
 
-inline constexpr std::array<type_entry, 448> types{
+inline constexpr std::array<type_entry, 453> types{
     type_entry{"refrain::core::core_error", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_core_core_error_values}},
     type_entry{"refrain::core::chunk_status", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_core_chunk_status_values}},
     type_entry{"refrain::core::block_face", 1, 1, 1, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_core_block_face_values}},
@@ -2744,10 +2783,14 @@ inline constexpr std::array<type_entry, 448> types{
     type_entry{"refrain::services::session_tab::tab_view", 0, 40, 8, std::span<const field_entry>{detail::refrain_services_session_tab_tab_view_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::sim::sim_error", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_services_sim_sim_error_values}},
     type_entry{"refrain::services::sim::sim_config", 0, 72, 8, std::span<const field_entry>{detail::refrain_services_sim_sim_config_fields}, std::span<const enum_value_entry>{}},
-    type_entry{"refrain::services::sim::player_info", 0, 128, 8, std::span<const field_entry>{detail::refrain_services_sim_player_info_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::services::sim::player_info", 0, 160, 8, std::span<const field_entry>{detail::refrain_services_sim_player_info_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::sim::player_registration", 0, 104, 8, std::span<const field_entry>{detail::refrain_services_sim_player_registration_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::sim::item_rule", 0, 32, 8, std::span<const field_entry>{detail::refrain_services_sim_item_rule_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::sim::player_move_result", 0, 48, 8, std::span<const field_entry>{detail::refrain_services_sim_player_move_result_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::services::sim::entity_info", 0, 56, 8, std::span<const field_entry>{detail::refrain_services_sim_entity_info_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::services::sim::light_section_change", 0, 20, 4, std::span<const field_entry>{detail::refrain_services_sim_light_section_change_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::services::sim::block_edit_batch", 0, 24, 8, std::span<const field_entry>{detail::refrain_services_sim_block_edit_batch_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::services::sim::light_change_batch", 0, 24, 8, std::span<const field_entry>{detail::refrain_services_sim_light_change_batch_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::sim::damage_result", 1, 1, 1, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_services_sim_damage_result_values}},
     type_entry{"refrain::services::sim::inventory_enchantment", 0, 32, 8, std::span<const field_entry>{detail::refrain_services_sim_inventory_enchantment_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::sim::inventory_item", 0, 64, 8, std::span<const field_entry>{detail::refrain_services_sim_inventory_item_fields}, std::span<const enum_value_entry>{}},
@@ -2779,6 +2822,7 @@ inline constexpr std::array<type_entry, 448> types{
     type_entry{"refrain::services::world::snapshot_encoded", 0, 24, 8, std::span<const field_entry>{detail::refrain_services_world_snapshot_encoded_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::world::snapshot_ack", 0, 24, 8, std::span<const field_entry>{detail::refrain_services_world_snapshot_ack_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::world::gameplay_settings", 0, 20, 4, std::span<const field_entry>{detail::refrain_services_world_gameplay_settings_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::services::world::clock_state", 0, 56, 8, std::span<const field_entry>{detail::refrain_services_world_clock_state_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::world::item_rule", 0, 32, 8, std::span<const field_entry>{detail::refrain_services_world_item_rule_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::world::object_store_stats", 0, 40, 8, std::span<const field_entry>{detail::refrain_services_world_object_store_stats_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::services::world::world_compact", 0, 96, 8, std::span<const field_entry>{detail::refrain_services_world_world_compact_fields}, std::span<const enum_value_entry>{}},
@@ -2804,7 +2848,7 @@ inline constexpr std::array<type_entry, 448> types{
     type_entry{"refrain::storage::chunk", 3, 0, 0, std::span<const field_entry>{detail::refrain_storage_chunk_fields}, std::span<const enum_value_entry>{}},
 };
 
-inline constexpr std::array<schema_source_entry, 448> schema_sources{
+inline constexpr std::array<schema_source_entry, 453> schema_sources{
     schema_source_entry{"idl/refrain/core.ridl", "refrain::core::block_change"},
     schema_source_entry{"idl/refrain/core.ridl", "refrain::core::block_face"},
     schema_source_entry{"idl/refrain/core.ridl", "refrain::core::block_pos"},
@@ -2873,10 +2917,14 @@ inline constexpr std::array<schema_source_entry, 448> schema_sources{
     schema_source_entry{"idl/refrain/services/session_status.ridl", "refrain::services::session_status::status_view"},
     schema_source_entry{"idl/refrain/services/session_tab.ridl", "refrain::services::session_tab::tab_request"},
     schema_source_entry{"idl/refrain/services/session_tab.ridl", "refrain::services::session_tab::tab_view"},
+    schema_source_entry{"idl/refrain/services/sim.ridl", "refrain::services::sim::block_edit_batch"},
     schema_source_entry{"idl/refrain/services/sim.ridl", "refrain::services::sim::damage_result"},
+    schema_source_entry{"idl/refrain/services/sim.ridl", "refrain::services::sim::entity_info"},
     schema_source_entry{"idl/refrain/services/sim.ridl", "refrain::services::sim::inventory_enchantment"},
     schema_source_entry{"idl/refrain/services/sim.ridl", "refrain::services::sim::inventory_item"},
     schema_source_entry{"idl/refrain/services/sim.ridl", "refrain::services::sim::item_rule"},
+    schema_source_entry{"idl/refrain/services/sim.ridl", "refrain::services::sim::light_change_batch"},
+    schema_source_entry{"idl/refrain/services/sim.ridl", "refrain::services::sim::light_section_change"},
     schema_source_entry{"idl/refrain/services/sim.ridl", "refrain::services::sim::player_info"},
     schema_source_entry{"idl/refrain/services/sim.ridl", "refrain::services::sim::player_move_result"},
     schema_source_entry{"idl/refrain/services/sim.ridl", "refrain::services::sim::player_registration"},
@@ -2894,6 +2942,7 @@ inline constexpr std::array<schema_source_entry, 448> schema_sources{
     schema_source_entry{"idl/refrain/services/transport.ridl", "refrain::services::transport::transport_event_kind"},
     schema_source_entry{"idl/refrain/services/transport.ridl", "refrain::services::transport::transport_protocol"},
     schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::chunk_payload"},
+    schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::clock_state"},
     schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::gameplay_settings"},
     schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::item_rule"},
     schema_source_entry{"idl/refrain/services/world.ridl", "refrain::services::world::level_info"},
@@ -3292,30 +3341,30 @@ inline constexpr std::array<event_entry, 13> events{
 }
 
 inline constexpr std::array<contract_entry, 21> contracts{
-    contract_entry{"refrain:host.core", 1, 3, 0, "b0d28186dae9947a", 16, "global", false},
-    contract_entry{"refrain:host.kernel", 1, 2, 0, "b0d28186dae9947a", 8, "global", false},
-    contract_entry{"refrain:host.metadata", 1, 1, 0, "b0d28186dae9947a", 8, "global", false},
-    contract_entry{"refrain:host.platform", 1, 1, 0, "b0d28186dae9947a", 12, "global", false},
-    contract_entry{"refrain:data.packs", 1, 0, 0, "b0d28186dae9947a", 4, "global", true},
-    contract_entry{"refrain:mod.loader", 1, 3, 0, "b0d28186dae9947a", 5, "instanced", true},
-    contract_entry{"refrain:net.protocol", 2, 2, 0, "b0d28186dae9947a", 14, "instanced", true},
-    contract_entry{"refrain:net.session", 1, 0, 0, "b0d28186dae9947a", 6, "global", true},
-    contract_entry{"refrain:net.translator", 1, 0, 0, "b0d28186dae9947a", 2, "global", true},
-    contract_entry{"refrain:permissions", 1, 0, 0, "b0d28186dae9947a", 5, "global", true},
-    contract_entry{"refrain:runtime", 2, 1, 0, "b0d28186dae9947a", 1, "global", true},
-    contract_entry{"refrain:script.host", 1, 2, 0, "b0d28186dae9947a", 1, "global", false},
-    contract_entry{"refrain:session.lifecycle", 1, 1, 0, "b0d28186dae9947a", 3, "instanced", true},
-    contract_entry{"refrain:session.status", 1, 1, 0, "b0d28186dae9947a", 1, "instanced", true},
-    contract_entry{"refrain:session.tab", 1, 1, 0, "b0d28186dae9947a", 1, "instanced", true},
-    contract_entry{"refrain:sim", 1, 2, 0, "b0d28186dae9947a", 39, "global", true},
-    contract_entry{"refrain:storage", 1, 1, 0, "b0d28186dae9947a", 7, "global", true},
-    contract_entry{"refrain:transport", 1, 1, 0, "b0d28186dae9947a", 9, "instanced", true},
-    contract_entry{"refrain:world", 1, 4, 0, "b0d28186dae9947a", 51, "per_world", true},
-    contract_entry{"refrain:world.migration", 1, 0, 0, "b0d28186dae9947a", 3, "global", true},
-    contract_entry{"refrain:worldgen", 1, 0, 0, "b0d28186dae9947a", 4, "global", true},
+    contract_entry{"refrain:host.core", 1, 3, 0, "0fadd0242848d28f", 16, "global", false},
+    contract_entry{"refrain:host.kernel", 1, 2, 0, "0fadd0242848d28f", 8, "global", false},
+    contract_entry{"refrain:host.metadata", 1, 1, 0, "0fadd0242848d28f", 8, "global", false},
+    contract_entry{"refrain:host.platform", 1, 1, 0, "0fadd0242848d28f", 12, "global", false},
+    contract_entry{"refrain:data.packs", 1, 0, 0, "0fadd0242848d28f", 4, "global", true},
+    contract_entry{"refrain:mod.loader", 1, 3, 0, "0fadd0242848d28f", 5, "instanced", true},
+    contract_entry{"refrain:net.protocol", 2, 2, 0, "0fadd0242848d28f", 14, "instanced", true},
+    contract_entry{"refrain:net.session", 1, 0, 0, "0fadd0242848d28f", 6, "global", true},
+    contract_entry{"refrain:net.translator", 1, 0, 0, "0fadd0242848d28f", 2, "global", true},
+    contract_entry{"refrain:permissions", 1, 0, 0, "0fadd0242848d28f", 5, "global", true},
+    contract_entry{"refrain:runtime", 2, 1, 0, "0fadd0242848d28f", 1, "global", true},
+    contract_entry{"refrain:script.host", 1, 2, 0, "0fadd0242848d28f", 1, "global", false},
+    contract_entry{"refrain:session.lifecycle", 1, 1, 0, "0fadd0242848d28f", 3, "instanced", true},
+    contract_entry{"refrain:session.status", 1, 1, 0, "0fadd0242848d28f", 1, "instanced", true},
+    contract_entry{"refrain:session.tab", 1, 1, 0, "0fadd0242848d28f", 1, "instanced", true},
+    contract_entry{"refrain:sim", 1, 3, 0, "0fadd0242848d28f", 47, "global", true},
+    contract_entry{"refrain:storage", 1, 1, 0, "0fadd0242848d28f", 7, "global", true},
+    contract_entry{"refrain:transport", 1, 1, 0, "0fadd0242848d28f", 9, "instanced", true},
+    contract_entry{"refrain:world", 1, 5, 0, "0fadd0242848d28f", 56, "per_world", true},
+    contract_entry{"refrain:world.migration", 1, 0, 0, "0fadd0242848d28f", 3, "global", true},
+    contract_entry{"refrain:worldgen", 1, 0, 0, "0fadd0242848d28f", 4, "global", true},
 };
 
-inline constexpr std::string_view schema_hash = "b0d28186dae9947a";
+inline constexpr std::string_view schema_hash = "0fadd0242848d28f";
 
 } // namespace refrain::metadata
 

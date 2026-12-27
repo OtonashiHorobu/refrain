@@ -11,6 +11,8 @@
 #include <refrain/mod/host.hpp>
 #include <refrain/sim/light.hpp>
 #include <refrain/sim/player.hpp>
+#include <refrain/world/create.hpp>
+#include <refrain/world/model.hpp>
 #include <refrain/world/store.hpp>
 
 #include <boost/ut.hpp>
@@ -18,10 +20,13 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <span>
 #include <string>
 #include <system_error>
+#include <tuple>
+#include <vector>
 
 namespace {
 using namespace boost::ut;
@@ -44,6 +49,57 @@ namespace world = refrain::world;
         return std::unexpected{spec.error()};
     }
     return refrain::mod::preview_composition(*spec);
+}
+
+/// Events one test listener captured. Strings are copied because the payload
+/// views are only valid during the callback.
+struct captured_sim_events {
+    std::vector<std::int64_t> ticks{};
+    std::vector<std::tuple<std::uint64_t, std::string, double, double, double>>
+        spawns{};
+    std::vector<std::uint64_t> removals{};
+    std::vector<std::tuple<std::int32_t, std::int32_t, std::int32_t,
+                           std::uint32_t, std::uint32_t>>
+        blocks{};
+};
+
+void capture_sim_event(void *userdata, std::uint64_t event_type, void *payload,
+                       std::uint64_t size) {
+    auto *captured{static_cast<captured_sim_events *>(userdata)};
+    if (captured == nullptr || payload == nullptr) {
+        return;
+    }
+    if (event_type == REFRAIN_SERVICES_SIM_EVENT_TICK_EVENT_TYPE &&
+        size == REFRAIN_SERVICES_SIM_EVENT_TICK_EVENT_SIZE) {
+        const auto *event{
+            static_cast<const refrain_services_sim_tick_event *>(payload)};
+        captured->ticks.push_back(event->tick);
+        return;
+    }
+    if (event_type == REFRAIN_SERVICES_SIM_EVENT_BLOCK_CHANGED_TYPE &&
+        size == REFRAIN_SERVICES_SIM_EVENT_BLOCK_CHANGED_SIZE) {
+        const auto *event{
+            static_cast<const refrain_services_sim_block_changed *>(payload)};
+        captured->blocks.emplace_back(event->x, event->y, event->z,
+                                      event->old_state, event->new_state);
+        return;
+    }
+    if (event_type == REFRAIN_SERVICES_SIM_EVENT_ENTITY_SPAWNED_TYPE &&
+        size == REFRAIN_SERVICES_SIM_EVENT_ENTITY_SPAWNED_SIZE) {
+        const auto *event{
+            static_cast<const refrain_services_sim_entity_spawned *>(payload)};
+        captured->spawns.emplace_back(
+            event->id,
+            std::string{refrain::contracts::as_string_view(event->type)},
+            event->x, event->y, event->z);
+        return;
+    }
+    if (event_type == REFRAIN_SERVICES_SIM_EVENT_ENTITY_REMOVED_TYPE &&
+        size == REFRAIN_SERVICES_SIM_EVENT_ENTITY_REMOVED_SIZE) {
+        const auto *event{
+            static_cast<const refrain_services_sim_entity_removed *>(payload)};
+        captured->removals.push_back(event->id);
+    }
 }
 
 [[maybe_unused]] const suite tests = [] {
@@ -79,12 +135,35 @@ namespace world = refrain::world;
         std::error_code error;
         std::filesystem::create_directories(directory, error);
         {
-            auto created{world::world_store::create(directory.string())};
+            auto created{world::create_world(directory.string(), 42, "world")};
             expect(created.has_value());
             if (!created) {
                 std::filesystem::remove_all(directory, error);
                 return;
             }
+        }
+        {
+            auto store{world::world_store::open(directory.string())};
+            expect(store.has_value());
+            if (!store) {
+                std::filesystem::remove_all(directory, error);
+                return;
+            }
+            world::chunk chunk{};
+            chunk.format_version = world::chunk_format_version;
+            chunk.status = refrain::storage::chunk_status::full;
+            chunk.y_pos = 0;
+            refrain::storage::section_record section{};
+            section.y = 0;
+            section.kind = refrain::storage::section_kind::single_value;
+            section.block_count = 4096;
+            section.palette.push_back(refrain::storage::palette_entry{
+                .key = "minecraft:stone", .count = 4096, .state = 0});
+            section.biome_kind = refrain::storage::section_kind::single_value;
+            section.biome_palette.push_back("minecraft:plains");
+            chunk.sections.push_back(std::move(section));
+            expect(store->write_chunk({0, 0}, chunk).has_value());
+            expect(store->commit().has_value());
         }
         // The runtime opens the level directory through `refrain:storage` and
         // hands the handle to the sim; the sim never opens it itself.
@@ -186,12 +265,35 @@ namespace world = refrain::world;
         std::error_code error;
         std::filesystem::create_directories(directory, error);
         {
-            auto created{world::world_store::create(directory.string())};
+            auto created{world::create_world(directory.string(), 42, "world")};
             expect(created.has_value());
             if (!created) {
                 std::filesystem::remove_all(directory, error);
                 return;
             }
+        }
+        {
+            auto store{world::world_store::open(directory.string())};
+            expect(store.has_value());
+            if (!store) {
+                std::filesystem::remove_all(directory, error);
+                return;
+            }
+            world::chunk chunk{};
+            chunk.format_version = world::chunk_format_version;
+            chunk.status = refrain::storage::chunk_status::full;
+            chunk.y_pos = 0;
+            refrain::storage::section_record section{};
+            section.y = 0;
+            section.kind = refrain::storage::section_kind::single_value;
+            section.block_count = 4096;
+            section.palette.push_back(refrain::storage::palette_entry{
+                .key = "minecraft:stone", .count = 4096, .state = 0});
+            section.biome_kind = refrain::storage::section_kind::single_value;
+            section.biome_palette.push_back("minecraft:plains");
+            chunk.sections.push_back(std::move(section));
+            expect(store->write_chunk({0, 0}, chunk).has_value());
+            expect(store->commit().has_value());
         }
         auto storage_config{storage_service::make_world_open_config()};
         const std::string path{directory.string()};
@@ -294,6 +396,14 @@ namespace world = refrain::world;
             expect(refrain::contracts::as_string_view(second->name) == "Alice");
             expect(second->client_driven != 0);
             expect(second->dead == 0);
+            expect(second->food_level == 20);
+            expect(second->saturation == 5.0F);
+            expect(second->experience_progress == 0.0F);
+            expect(second->experience_level == 0);
+            expect(second->total_experience == 0);
+            expect(second->last_attacker == 0U);
+            expect(second->last_damage == 0U);
+            expect(second->selected_slot == 0U);
         }
         expect(!provider.player_at(*handle, 2U).has_value());
 
@@ -303,6 +413,17 @@ namespace world = refrain::world;
             expect(by_connection->entity_id == *alice);
         }
         expect(!provider.player_by_connection(*handle, 8U).has_value());
+        const auto by_entity{provider.player_by_entity(*handle, *alice)};
+        expect(by_entity.has_value());
+        if (by_entity) {
+            expect(by_entity->connection == 7U);
+            expect(by_entity->entity_id == *alice);
+        }
+        const auto missing_entity{provider.player_by_entity(*handle, 9999U)};
+        expect(!missing_entity.has_value());
+        if (!missing_entity) {
+            expect(missing_entity.error() == sim::sim_error::not_found);
+        }
 
         // An old consumer's 120-byte player projection and 96-byte
         // registration remain safe: appended fields are written only when the
@@ -347,6 +468,23 @@ namespace world = refrain::world;
                static_cast<std::uint32_t>(legacy_info_size - 8U));
         for (auto index{sizeof(std::uint32_t)};
              index < legacy_info_bytes.size(); ++index) {
+            expect(legacy_info_bytes[index] == 0xA5U);
+        }
+        // A 1.2 consumer passes the capacity through the survival fields but
+        // not the newly appended ones; it still receives `client_driven` and
+        // `dead` while the bytes past its capacity stay untouched.
+        constexpr auto legacy_survival_size{
+            offsetof(refrain_services_sim_player_info, food_level)};
+        legacy_info_bytes.fill(0xA5U);
+        legacy_info->struct_size =
+            static_cast<std::uint32_t>(legacy_survival_size);
+        expect(raw_table.player_by_connection(sim_api->self, handle->raw(), 7U,
+                                              legacy_info) ==
+               REFRAIN_STATUS_OK);
+        expect(legacy_info->client_driven != 0);
+        expect(legacy_info->dead == 0);
+        for (auto index{legacy_survival_size}; index < legacy_info_bytes.size();
+             ++index) {
             expect(legacy_info_bytes[index] == 0xA5U);
         }
         legacy_info_bytes.fill(0);
@@ -476,6 +614,167 @@ namespace world = refrain::world;
             expect(respawned->yaw == 90.0F);
             expect(respawned->pitch == 5.0F);
         }
+
+        expect(provider.set_player_food(*handle, 7U, 3).has_value());
+        const auto fed{provider.player_by_connection(*handle, 7U)};
+        expect(fed.has_value());
+        if (fed) {
+            expect(fed->food_level == 3);
+            expect(fed->saturation == 3.0F);
+        }
+        expect(provider.set_player_food(*handle, 7U, 12).has_value());
+        const auto fed_again{provider.player_by_connection(*handle, 7U)};
+        expect(fed_again.has_value());
+        if (fed_again) {
+            expect(fed_again->food_level == 12);
+            expect(fed_again->saturation == 3.0F);
+        }
+        const auto invalid_food{provider.set_player_food(*handle, 7U, 21)};
+        expect(!invalid_food.has_value());
+        if (!invalid_food) {
+            expect(invalid_food.error() == sim::sim_error::invalid_argument);
+        }
+        const auto missing_food{provider.set_player_food(*handle, 8U, 10)};
+        expect(!missing_food.has_value());
+        if (!missing_food) {
+            expect(missing_food.error() == sim::sim_error::not_found);
+        }
+        const auto level{provider.add_player_experience(*handle, 7U, 16)};
+        expect(level.has_value());
+        if (level) {
+            expect(*level == 2);
+        }
+        const auto experienced{provider.player_by_connection(*handle, 7U)};
+        expect(experienced.has_value());
+        if (experienced) {
+            expect(experienced->experience_level == 2);
+            expect(experienced->total_experience == 16);
+            expect(experienced->experience_progress == 0.0F);
+        }
+        const auto missing_experience{
+            provider.add_player_experience(*handle, 8U, 5)};
+        expect(!missing_experience.has_value());
+        if (!missing_experience) {
+            expect(missing_experience.error() == sim::sim_error::not_found);
+        }
+        const auto hurt_attack{
+            provider.damage_player(*handle, 7U, 6U, 1.0F, 99U)};
+        expect(hurt_attack.has_value());
+        if (hurt_attack) {
+            expect(*hurt_attack);
+        }
+        const auto wounded{provider.player_by_connection(*handle, 7U)};
+        expect(wounded.has_value());
+        if (wounded) {
+            expect(wounded->health == 19.0F);
+            expect(wounded->last_damage == 6U);
+            expect(wounded->last_attacker == 99U);
+        }
+
+        captured_sim_events captured{};
+        expect(
+            provider.set_event_listener(*handle, &capture_sim_event, &captured)
+                .has_value());
+        const auto spawned{
+            provider.spawn_entity(*handle, "minecraft:pig", 1.0, 2.0, 3.0)};
+        expect(spawned.has_value());
+        if (spawned) {
+            expect(provider.entity_count(*handle) == 1U);
+            const auto entity{provider.entity_at(*handle, 0U)};
+            expect(entity.has_value());
+            if (entity) {
+                expect(entity->id == *spawned);
+                expect(refrain::contracts::as_string_view(entity->type) ==
+                       "minecraft:pig");
+                expect(entity->x == 1.0);
+                expect(entity->y == 2.0);
+                expect(entity->z == 3.0);
+            }
+            const auto past{provider.entity_at(*handle, 1U)};
+            expect(!past.has_value());
+            if (!past) {
+                expect(past.error() == sim::sim_error::not_found);
+            }
+            expect(provider.remove_entity(*handle, *spawned) == 1U);
+            expect(provider.entity_count(*handle) == 0U);
+            expect(provider.remove_entity(*handle, *spawned) == 0U);
+        }
+        auto change{refrain::core::block_change{}};
+        refrain::contracts::init_struct(change);
+        change.pos.struct_size = REFRAIN_CORE_BLOCK_POS_SIZE;
+        change.pos.x = 0;
+        change.pos.y = 2;
+        change.pos.z = 0;
+        change.old_state = 0;
+        change.new_state = 0;
+        const std::array<refrain::core::block_change, 1> changes{change};
+        const auto applied{provider.set_blocks(*handle, changes)};
+        expect(applied.has_value());
+        if (applied) {
+            expect(*applied == 1U);
+        }
+        const auto edits{provider.take_block_edits(*handle)};
+        expect(edits.has_value());
+        if (edits) {
+            expect(edits->entries.len == 1U);
+            if (edits->entries.len == 1U) {
+                const auto &entry{edits->entries.data[0]};
+                expect(entry.pos.x == 0);
+                expect(entry.pos.y == 2);
+                expect(entry.pos.z == 0);
+                expect(entry.new_state == 0U);
+            }
+        }
+        const auto drained{provider.take_block_edits(*handle)};
+        expect(drained.has_value());
+        if (drained) {
+            expect(drained->entries.len == 0U);
+        }
+        const auto light{provider.take_light_changes(*handle)};
+        expect(light.has_value());
+        const auto light_again{provider.take_light_changes(*handle)};
+        expect(light_again.has_value());
+        if (light_again) {
+            expect(light_again->entries.len == 0U);
+        }
+        expect(provider.tick(*handle).has_value());
+        expect(captured.ticks.size() == 1U);
+        if (!captured.ticks.empty()) {
+            expect(captured.ticks.back() == provider.ticks(*handle));
+        }
+        expect(captured.spawns.size() == 1U);
+        if (!captured.spawns.empty()) {
+            const auto &[id, type, x, y, z] = captured.spawns.front();
+            expect(spawned && id == *spawned);
+            expect(type == "minecraft:pig");
+            expect(x == 1.0);
+            expect(y == 2.0);
+            expect(z == 3.0);
+        }
+        expect(captured.removals.size() == 1U);
+        if (!captured.removals.empty() && spawned) {
+            expect(captured.removals.front() == *spawned);
+        }
+        expect(captured.blocks.size() == 1U);
+        if (!captured.blocks.empty()) {
+            const auto &[x, y, z, old_state, new_state] =
+                captured.blocks.front();
+            expect(x == 0);
+            expect(y == 2);
+            expect(z == 0);
+            expect(new_state == 0U);
+            expect(old_state != new_state);
+        }
+        expect(
+            provider.set_event_listener(*handle, nullptr, nullptr).has_value());
+        const auto cleared{
+            provider.spawn_entity(*handle, "minecraft:cow", 2.0, 3.0, 4.0)};
+        expect(cleared.has_value());
+        if (cleared) {
+            expect(provider.remove_entity(*handle, *cleared) == 1U);
+        }
+        expect(captured.spawns.size() == 1U);
+        expect(captured.removals.size() == 1U);
 
         expect(provider.set_spawn_point(*handle, 1.5, 70.0, 2.5, 0.0F, 0.0F)
                    .has_value());

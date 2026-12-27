@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b0d28186dae9947a
+// Schema hash: 0fadd0242848d28f
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_HPP
@@ -182,6 +182,14 @@ using gameplay_settings = ::refrain_services_world_gameplay_settings;
     ::refrain::contracts::init_struct(value);
     return value;
 }
+/// Clock and weather projection of the overworld level.
+using clock_state = ::refrain_services_world_clock_state;
+/// Zero-initialized `clock_state` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_clock_state() noexcept -> clock_state {
+    clock_state value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
 /// One item rule passed by the runtime so a provider can apply the same stack
 /// limits and durability the first-party item model uses.
 using item_rule = ::refrain_services_world_item_rule;
@@ -309,6 +317,21 @@ static_assert(offsetof(gameplay_settings, game_mode) == 4);
 static_assert(offsetof(gameplay_settings, hardcore) == 8);
 static_assert(offsetof(gameplay_settings, difficulty) == 12);
 static_assert(offsetof(gameplay_settings, difficulty_locked) == 16);
+static_assert(sizeof(clock_state) == 56);
+static_assert(alignof(clock_state) == 8);
+static_assert(offsetof(clock_state, struct_size) == 0);
+static_assert(offsetof(clock_state, game_time) == 8);
+static_assert(offsetof(clock_state, total_ticks) == 16);
+static_assert(offsetof(clock_state, partial_tick) == 24);
+static_assert(offsetof(clock_state, rate) == 28);
+static_assert(offsetof(clock_state, paused) == 32);
+static_assert(offsetof(clock_state, raining) == 33);
+static_assert(offsetof(clock_state, thundering) == 34);
+static_assert(offsetof(clock_state, rain_time) == 36);
+static_assert(offsetof(clock_state, thunder_time) == 40);
+static_assert(offsetof(clock_state, clear_weather_time) == 44);
+static_assert(offsetof(clock_state, rain_level) == 48);
+static_assert(offsetof(clock_state, thunder_level) == 52);
 static_assert(sizeof(item_rule) == 32);
 static_assert(alignof(item_rule) == 8);
 static_assert(offsetof(item_rule, struct_size) == 0);
@@ -341,7 +364,7 @@ static_assert(offsetof(palette_maintenance_report, recovered) == 56);
 
 inline constexpr std::string_view service_id = "refrain:world";
 inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 4;
+inline constexpr std::uint32_t abi_minor = 5;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::server;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::sim;
@@ -798,6 +821,50 @@ class provider final {
             return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
         }
         return (value != 0);
+    }
+
+    /// Read the overworld clock and weather snapshot.
+    [[nodiscard]] auto clock_state() const -> std::expected<::refrain::services::world::clock_state, ::refrain::services::world::world_error> {
+        ::refrain_services_world_clock_state value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->clock_state(self_, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return value;
+    }
+
+    /// Move the daylight clock to `ticks` and reset its fractional carry.
+    [[nodiscard]] auto set_clock_ticks(std::int64_t ticks) const -> std::expected<void, ::refrain::services::world::world_error> {
+        if (const auto code = table_->set_clock_ticks(self_, ticks); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return {};
+    }
+
+    /// Advance the daylight clock by `ticks` and reset its fractional carry.
+    /// The total never drops below zero.
+    [[nodiscard]] auto add_clock_ticks(std::int64_t ticks) const -> std::expected<void, ::refrain::services::world::world_error> {
+        if (const auto code = table_->add_clock_ticks(self_, ticks); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return {};
+    }
+
+    /// Pause or resume the daylight clock.
+    [[nodiscard]] auto set_clock_paused(bool paused) const -> std::expected<void, ::refrain::services::world::world_error> {
+        if (const auto code = table_->set_clock_paused(self_, static_cast<std::uint8_t>(paused)); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return {};
+    }
+
+    /// Set the weather flags and transition timers. A negative duration is
+    /// stored as zero so the state machine resamples that timer.
+    [[nodiscard]] auto set_weather(bool raining, bool thundering, std::int32_t clear_time, std::int32_t rain_duration, std::int32_t thunder_duration) const -> std::expected<void, ::refrain::services::world::world_error> {
+        if (const auto code = table_->set_weather(self_, static_cast<std::uint8_t>(raining), static_cast<std::uint8_t>(thundering), clear_time, rain_duration, thunder_duration); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return {};
     }
 
   private:

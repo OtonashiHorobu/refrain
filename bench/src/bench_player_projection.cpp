@@ -201,6 +201,14 @@ const refrain_services_sim_vtable fake_sim_table{
     .set_item_table = nullptr,
     .set_block_light_table = nullptr,
     .submit_player_move = nullptr,
+    .player_by_entity = nullptr,
+    .set_player_food = nullptr,
+    .add_player_experience = nullptr,
+    .entity_count = nullptr,
+    .entity_at = nullptr,
+    .take_block_edits = nullptr,
+    .take_light_changes = nullptr,
+    .set_event_listener = nullptr,
 };
 
 const refrain_services_world_vtable fake_world_table{
@@ -259,6 +267,11 @@ const refrain_services_world_vtable fake_world_table{
     .store_clock_state = nullptr,
     .set_block_light_table = nullptr,
     .chunk_dirty = nullptr,
+    .clock_state = nullptr,
+    .set_clock_ticks = nullptr,
+    .add_clock_ticks = nullptr,
+    .set_clock_paused = nullptr,
+    .set_weather = nullptr,
 };
 
 const refrain_services_storage_vtable fake_storage_table{

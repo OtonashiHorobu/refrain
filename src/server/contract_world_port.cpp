@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -168,6 +169,14 @@ namespace {
     projected.view_distance = info.view_distance;
     projected.client_driven = info.client_driven != 0;
     projected.dead = info.dead != 0;
+    projected.food_level = info.food_level;
+    projected.saturation = info.saturation;
+    projected.experience_progress = info.experience_progress;
+    projected.experience_level = info.experience_level;
+    projected.total_experience = info.total_experience;
+    projected.last_attacker = info.last_attacker;
+    projected.last_damage = info.last_damage;
+    projected.selected_slot = info.selected_slot;
     return projected;
 }
 
@@ -266,6 +275,8 @@ class contract_world_port final : public world_port {
     explicit contract_world_port(server_service_handles handles)
         : handles_{std::move(handles)} {}
 
+    ~contract_world_port() override { close(); }
+
     auto open(std::string_view path) -> status override {
         if (handles_.world == nullptr || handles_.sim == nullptr ||
             handles_.storage == nullptr) {
@@ -338,6 +349,21 @@ class contract_world_port final : public world_port {
         item_rules_available_ =
             world_provider().table().set_item_table != nullptr ||
             sim_provider().table().set_item_table != nullptr;
+        event_bus_.clear();
+        event_listener_available_ = false;
+        if (sim_provider().table().set_event_listener != nullptr) {
+            auto registered{sim_provider().set_event_listener(
+                sim_world_, &contract_world_port::on_sim_event, this)};
+            if (registered) {
+                event_listener_available_ = true;
+            } else {
+                log_world.debug(
+                    "failed to register the sim event listener: {}",
+                    sim_failure("set_event_listener",
+                                static_cast<std::uint32_t>(registered.error()))
+                        .message);
+            }
+        }
         return status_ok();
     }
 
@@ -346,6 +372,7 @@ class contract_world_port final : public world_port {
             return;
         }
         opened_ = false;
+        detach_event_listener();
         // The providers hold views over the storage handle, so they close
         // before the store they were given does.
         if (world_open_) {
@@ -361,6 +388,18 @@ class contract_world_port final : public world_port {
             storage_world_ = {};
         }
         chunk_cache_.clear();
+    }
+
+    /// Clear the provider's event listener while the sim world is still open;
+    /// the callback borrows this port and must not outlive it.
+    void detach_event_listener() noexcept {
+        if (sim_world_ != services::sim::sim_world{} &&
+            sim_provider().table().set_event_listener != nullptr) {
+            static_cast<void>(sim_provider().set_event_listener(
+                sim_world_, nullptr, nullptr));
+        }
+        event_listener_available_ = false;
+        event_bus_.clear();
     }
 
     auto level() -> result<world::level_projection> override {
@@ -618,7 +657,12 @@ class contract_world_port final : public world_port {
         return nullptr;
     }
 
-    auto events() noexcept -> core::events::bus * override { return nullptr; }
+    auto events() noexcept -> core::events::bus * override {
+        if (!world_open_ || !event_listener_available_) {
+            return nullptr;
+        }
+        return &event_bus_;
+    }
 
     auto items() const noexcept -> const sim::item_table * override {
         if (!world_open_ || !item_rules_available_) {
@@ -828,6 +872,24 @@ class contract_world_port final : public world_port {
         return project_player(*projected);
     }
 
+    auto player_by_entity(sim::entity_id id)
+        -> result<player_projection> override {
+        if (sim_world_ == services::sim::sim_world{}) {
+            return std::unexpected{contract_error("player_by_entity",
+                                                  "the sim world is not open")};
+        }
+        if (sim_provider().table().player_by_entity == nullptr) {
+            return std::unexpected{player_gap("player_by_entity")};
+        }
+        auto projected{sim_provider().player_by_entity(sim_world_, id)};
+        if (!projected) {
+            return std::unexpected{
+                sim_failure("player_by_entity",
+                            static_cast<std::uint32_t>(projected.error()))};
+        }
+        return project_player(*projected);
+    }
+
     auto add_player(sim::player_table::registration record)
         -> result<sim::entity_id> override {
         if (sim_world_ == services::sim::sim_world{}) {
@@ -974,6 +1036,44 @@ class contract_world_port final : public world_port {
                 "jump", static_cast<std::uint32_t>(jumped.error()))};
         }
         return status_ok();
+    }
+
+    auto set_player_food(std::uint64_t connection, std::int32_t food_level)
+        -> status override {
+        if (sim_world_ == services::sim::sim_world{}) {
+            return contract_status("set_player_food",
+                                   "the sim world is not open");
+        }
+        if (sim_provider().table().set_player_food == nullptr) {
+            return std::unexpected{player_gap("set_player_food")};
+        }
+        auto changed{
+            sim_provider().set_player_food(sim_world_, connection, food_level)};
+        if (!changed) {
+            return std::unexpected{
+                sim_failure("set_player_food",
+                            static_cast<std::uint32_t>(changed.error()))};
+        }
+        return status_ok();
+    }
+
+    auto add_player_experience(std::uint64_t connection, std::int32_t points)
+        -> result<std::int32_t> override {
+        if (sim_world_ == services::sim::sim_world{}) {
+            return std::unexpected{contract_error("add_player_experience",
+                                                  "the sim world is not open")};
+        }
+        if (sim_provider().table().add_player_experience == nullptr) {
+            return std::unexpected{player_gap("add_player_experience")};
+        }
+        auto level{sim_provider().add_player_experience(sim_world_, connection,
+                                                        points)};
+        if (!level) {
+            return std::unexpected{
+                sim_failure("add_player_experience",
+                            static_cast<std::uint32_t>(level.error()))};
+        }
+        return *level;
     }
 
     auto set_player_on_ground(std::uint64_t connection, bool value)
@@ -1219,6 +1319,33 @@ class contract_world_port final : public world_port {
         return inventory;
     }
 
+    auto player_inventory_at(std::uint64_t connection, std::size_t index)
+        -> result<sim::item_stack> override {
+        if (sim_world_ == services::sim::sim_world{}) {
+            return std::unexpected{contract_error("player_inventory_at",
+                                                  "the sim world is not open")};
+        }
+        if (sim_provider().table().player_inventory_at == nullptr) {
+            return std::unexpected{player_gap("player_inventory_at")};
+        }
+        if (index > std::numeric_limits<std::uint32_t>::max()) {
+            return std::unexpected{make_error(
+                error_code::invalid_argument,
+                fmt::format("inventory slot {} is outside the slot range",
+                            index))};
+        }
+        auto projected{services::sim::make_inventory_item()};
+        auto read{sim_provider().player_inventory_at(
+            sim_world_, connection, static_cast<std::uint32_t>(index),
+            projected)};
+        if (!read) {
+            return std::unexpected{
+                sim_failure("player_inventory_at",
+                            static_cast<std::uint32_t>(read.error()))};
+        }
+        return decode_inventory_item(projected);
+    }
+
     auto set_player_inventory_slot(std::uint64_t connection, std::size_t index,
                                    const sim::item_stack &stack)
         -> status override {
@@ -1330,6 +1457,51 @@ class contract_world_port final : public world_port {
     auto remove_entity(sim::entity_id id) -> bool override {
         return sim_world_ != services::sim::sim_world{} &&
                sim_provider().remove_entity(sim_world_, id);
+    }
+
+    auto entity_count() -> result<std::uint32_t> override {
+        if (sim_world_ == services::sim::sim_world{}) {
+            return std::unexpected{
+                contract_error("entity_count", "the sim world is not open")};
+        }
+        if (sim_provider().table().entity_count == nullptr) {
+            return std::unexpected{contract_error(
+                "entity_count",
+                "the provider does not implement the entity projection")};
+        }
+        return sim_provider().entity_count(sim_world_);
+    }
+
+    auto entity_at(std::uint32_t index) -> result<entity_projection> override {
+        if (sim_world_ == services::sim::sim_world{}) {
+            return std::unexpected{
+                contract_error("entity_at", "the sim world is not open")};
+        }
+        if (sim_provider().table().entity_at == nullptr) {
+            return std::unexpected{contract_error(
+                "entity_at",
+                "the provider does not implement the entity projection")};
+        }
+        auto projected{sim_provider().entity_at(sim_world_, index)};
+        if (!projected) {
+            return std::unexpected{sim_failure(
+                "entity_at", static_cast<std::uint32_t>(projected.error()))};
+        }
+        if (projected->struct_size != REFRAIN_SERVICES_SIM_ENTITY_INFO_SIZE) {
+            return std::unexpected{make_error(
+                error_code::invalid_argument,
+                fmt::format("refrain:sim entity projection {} has layout "
+                            "size {}, expected {}",
+                            index, projected->struct_size,
+                            REFRAIN_SERVICES_SIM_ENTITY_INFO_SIZE))};
+        }
+        return entity_projection{
+            .id = projected->id,
+            .type = std::string{abi::as_string_view(projected->type)},
+            .x = projected->x,
+            .y = projected->y,
+            .z = projected->z,
+        };
     }
 
     auto block_at(const sim::block_pos &pos) const noexcept
@@ -1975,6 +2147,123 @@ class contract_world_port final : public world_port {
                    : sim_provider().ticks(sim_world_);
     }
 
+    auto read_clock() -> result<clock_projection> override {
+        if (!world_open_) {
+            return std::unexpected{
+                contract_error("read_clock", "the world is not open")};
+        }
+        if (world_provider().table().clock_state == nullptr) {
+            return std::unexpected{contract_error(
+                "read_clock",
+                "the provider does not implement the clock calls")};
+        }
+        auto state{world_provider().clock_state()};
+        if (!state) {
+            return std::unexpected{world_failure(
+                "read_clock", static_cast<std::uint32_t>(state.error()))};
+        }
+        if (state->struct_size != REFRAIN_SERVICES_WORLD_CLOCK_STATE_SIZE) {
+            return std::unexpected{make_error(
+                error_code::invalid_argument,
+                fmt::format("refrain:world clock state has layout size {}, "
+                            "expected {}",
+                            state->struct_size,
+                            REFRAIN_SERVICES_WORLD_CLOCK_STATE_SIZE))};
+        }
+        return clock_projection{
+            .clock =
+                sim::clock_snapshot{
+                    .game_time = state->game_time,
+                    .total_ticks = state->total_ticks,
+                    .partial_tick = state->partial_tick,
+                    .rate = state->rate,
+                    .paused = state->paused != 0,
+                },
+            .weather =
+                sim::weather_snapshot{
+                    .raining = state->raining != 0,
+                    .thundering = state->thundering != 0,
+                    .rain_time = state->rain_time,
+                    .thunder_time = state->thunder_time,
+                    .clear_weather_time = state->clear_weather_time,
+                    .rain_level = state->rain_level,
+                    .thunder_level = state->thunder_level,
+                },
+        };
+    }
+
+    auto set_clock_ticks(std::int64_t ticks) -> status override {
+        if (!world_open_) {
+            return contract_status("set_clock_ticks", "the world is not open");
+        }
+        if (world_provider().table().set_clock_ticks == nullptr) {
+            return contract_status(
+                "set_clock_ticks",
+                "the provider does not implement the clock calls");
+        }
+        auto changed{world_provider().set_clock_ticks(ticks)};
+        if (!changed) {
+            return provider_failure(
+                "set_clock_ticks", static_cast<std::uint32_t>(changed.error()));
+        }
+        return status_ok();
+    }
+
+    auto add_clock_ticks(std::int64_t ticks) -> status override {
+        if (!world_open_) {
+            return contract_status("add_clock_ticks", "the world is not open");
+        }
+        if (world_provider().table().add_clock_ticks == nullptr) {
+            return contract_status(
+                "add_clock_ticks",
+                "the provider does not implement the clock calls");
+        }
+        auto changed{world_provider().add_clock_ticks(ticks)};
+        if (!changed) {
+            return provider_failure(
+                "add_clock_ticks", static_cast<std::uint32_t>(changed.error()));
+        }
+        return status_ok();
+    }
+
+    auto set_clock_paused(bool paused) -> status override {
+        if (!world_open_) {
+            return contract_status("set_clock_paused", "the world is not open");
+        }
+        if (world_provider().table().set_clock_paused == nullptr) {
+            return contract_status(
+                "set_clock_paused",
+                "the provider does not implement the clock calls");
+        }
+        auto changed{world_provider().set_clock_paused(paused)};
+        if (!changed) {
+            return provider_failure(
+                "set_clock_paused",
+                static_cast<std::uint32_t>(changed.error()));
+        }
+        return status_ok();
+    }
+
+    auto set_weather(bool raining, bool thundering, std::int32_t clear_time,
+                     std::int32_t rain_duration, std::int32_t thunder_duration)
+        -> status override {
+        if (!world_open_) {
+            return contract_status("set_weather", "the world is not open");
+        }
+        if (world_provider().table().set_weather == nullptr) {
+            return contract_status(
+                "set_weather",
+                "the provider does not implement the clock calls");
+        }
+        auto changed{world_provider().set_weather(
+            raining, thundering, clear_time, rain_duration, thunder_duration)};
+        if (!changed) {
+            return provider_failure(
+                "set_weather", static_cast<std::uint32_t>(changed.error()));
+        }
+        return status_ok();
+    }
+
     auto state_hash() const -> data::digest32 override {
         if (sim_world_ == services::sim::sim_world{}) {
             return {};
@@ -1985,6 +2274,107 @@ class contract_world_port final : public world_port {
             return {};
         }
         return *parsed;
+    }
+
+    auto take_light_changes()
+        -> std::vector<sim::light_section_change> override {
+        std::vector<sim::light_section_change> out{};
+        if (sim_world_ == services::sim::sim_world{} ||
+            sim_provider().table().take_light_changes == nullptr) {
+            return out;
+        }
+        auto batch{sim_provider().take_light_changes(sim_world_)};
+        if (!batch) {
+            log_world.debug(
+                "failed to drain the light changes: {}",
+                sim_failure("take_light_changes",
+                            static_cast<std::uint32_t>(batch.error()))
+                    .message);
+            return out;
+        }
+        if (batch->struct_size !=
+            REFRAIN_SERVICES_SIM_LIGHT_CHANGE_BATCH_SIZE) {
+            log_world.debug(
+                "refrain:sim light change batch has layout size {}, expected "
+                "{}",
+                batch->struct_size,
+                REFRAIN_SERVICES_SIM_LIGHT_CHANGE_BATCH_SIZE);
+            return out;
+        }
+        if (batch->entries.data == nullptr && batch->entries.len != 0) {
+            log_world.debug(
+                "refrain:sim light change batch carries entries without a "
+                "backing slice");
+            return out;
+        }
+        out.reserve(static_cast<std::size_t>(batch->entries.len));
+        for (std::uint64_t index{0}; index < batch->entries.len; ++index) {
+            const auto &entry{batch->entries.data[index]};
+            if (entry.struct_size !=
+                REFRAIN_SERVICES_SIM_LIGHT_SECTION_CHANGE_SIZE) {
+                log_world.debug(
+                    "refrain:sim light change {} has layout size {}, "
+                    "expected {}",
+                    index, entry.struct_size,
+                    REFRAIN_SERVICES_SIM_LIGHT_SECTION_CHANGE_SIZE);
+                out.clear();
+                return out;
+            }
+            out.push_back(sim::light_section_change{
+                .pos = sim::chunk_pos{entry.pos.x, entry.pos.z},
+                .section_y = entry.section_y,
+            });
+        }
+        return out;
+    }
+
+    auto take_block_edits() -> std::vector<sim::block_change> override {
+        std::vector<sim::block_change> out{};
+        if (sim_world_ == services::sim::sim_world{} ||
+            sim_provider().table().take_block_edits == nullptr) {
+            return out;
+        }
+        auto batch{sim_provider().take_block_edits(sim_world_)};
+        if (!batch) {
+            log_world.debug(
+                "failed to drain the block edits: {}",
+                sim_failure("take_block_edits",
+                            static_cast<std::uint32_t>(batch.error()))
+                    .message);
+            return out;
+        }
+        if (batch->struct_size != REFRAIN_SERVICES_SIM_BLOCK_EDIT_BATCH_SIZE) {
+            log_world.debug(
+                "refrain:sim block edit batch has layout size {}, expected {}",
+                batch->struct_size, REFRAIN_SERVICES_SIM_BLOCK_EDIT_BATCH_SIZE);
+            return out;
+        }
+        if (batch->entries.data == nullptr && batch->entries.len != 0) {
+            log_world.debug(
+                "refrain:sim block edit batch carries entries without a "
+                "backing slice");
+            return out;
+        }
+        out.reserve(static_cast<std::size_t>(batch->entries.len));
+        for (std::uint64_t index{0}; index < batch->entries.len; ++index) {
+            const auto &entry{batch->entries.data[index]};
+            if (entry.struct_size != REFRAIN_CORE_BLOCK_CHANGE_SIZE) {
+                log_world.debug(
+                    "refrain:sim block change {} has layout size {}, expected "
+                    "{}",
+                    index, entry.struct_size, REFRAIN_CORE_BLOCK_CHANGE_SIZE);
+                out.clear();
+                return out;
+            }
+            out.push_back(sim::block_change{
+                .pos = sim::block_pos{entry.pos.x,
+                                      static_cast<std::int16_t>(entry.pos.y),
+                                      entry.pos.z},
+                .old_state = entry.old_state,
+                .new_state = entry.new_state,
+            });
+        }
+        return out;
     }
 
     auto read_gameplay() -> result<world::gameplay_settings> override {
@@ -2209,6 +2599,83 @@ class contract_world_port final : public world_port {
         return config;
     }
 
+    static void on_sim_event(void *userdata, std::uint64_t event_type,
+                             void *payload, std::uint64_t size) noexcept {
+        if (userdata == nullptr) {
+            return;
+        }
+        static_cast<contract_world_port *>(userdata)->receive_event(
+            event_type, payload, size);
+    }
+
+    /// Translate one provider event payload into the generated C++ event and
+    /// publish it on the port-owned bus. Listener exceptions are already
+    /// logged by the bus and must not unwind into the provider's call.
+    void receive_event(std::uint64_t event_type, void *payload,
+                       std::uint64_t size) noexcept {
+        if (payload == nullptr) {
+            return;
+        }
+        const auto publish = [this](const auto &event) noexcept {
+            // cleanup-only: the typed bus already logged the failing listener
+            // and the provider callback must not unwind.
+            try {
+                event_bus_.publish(event);
+            } catch (...) {
+            }
+        };
+        if (event_type == services::sim::tick_event_type) {
+            if (size != REFRAIN_SERVICES_SIM_EVENT_TICK_EVENT_SIZE) {
+                return;
+            }
+            const auto *raw{
+                static_cast<const refrain_services_sim_tick_event *>(payload)};
+            publish(services::sim::tick_event{.tick = raw->tick});
+            return;
+        }
+        if (event_type == services::sim::block_changed_type) {
+            if (size != REFRAIN_SERVICES_SIM_EVENT_BLOCK_CHANGED_SIZE) {
+                return;
+            }
+            const auto *raw{
+                static_cast<const refrain_services_sim_block_changed *>(
+                    payload)};
+            publish(services::sim::block_changed{
+                .x = raw->x,
+                .y = raw->y,
+                .z = raw->z,
+                .old_state = raw->old_state,
+                .new_state = raw->new_state,
+            });
+            return;
+        }
+        if (event_type == services::sim::entity_spawned_type) {
+            if (size != REFRAIN_SERVICES_SIM_EVENT_ENTITY_SPAWNED_SIZE) {
+                return;
+            }
+            const auto *raw{
+                static_cast<const refrain_services_sim_entity_spawned *>(
+                    payload)};
+            publish(services::sim::entity_spawned{
+                .id = raw->id,
+                .type = abi::as_string_view(raw->type),
+                .x = raw->x,
+                .y = raw->y,
+                .z = raw->z,
+            });
+            return;
+        }
+        if (event_type == services::sim::entity_removed_type) {
+            if (size != REFRAIN_SERVICES_SIM_EVENT_ENTITY_REMOVED_SIZE) {
+                return;
+            }
+            const auto *raw{
+                static_cast<const refrain_services_sim_entity_removed *>(
+                    payload)};
+            publish(services::sim::entity_removed{.id = raw->id});
+        }
+    }
+
     server_service_handles handles_{};
     services::sim::sim_world sim_world_{};
     core::storage_world storage_world_{};
@@ -2220,7 +2687,9 @@ class contract_world_port final : public world_port {
     bool zstd_policy_skip_reported_{false};
     bool item_table_skip_reported_{false};
     bool item_rules_available_{false};
+    bool event_listener_available_{false};
     sim::item_table item_table_{};
+    core::events::bus event_bus_{};
     std::map<sim::chunk_pos, sim::chunk> chunk_cache_{};
 };
 

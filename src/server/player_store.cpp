@@ -247,6 +247,15 @@ class port_player_store final : public refrain::session::player_store {
             record.view_distance = projected->view_distance;
             record.client_driven = projected->client_driven;
             record.dead = projected->dead;
+            record.food_level = projected->food_level;
+            record.saturation = projected->saturation;
+            record.experience_progress = projected->experience_progress;
+            record.experience_level = projected->experience_level;
+            record.total_experience = projected->total_experience;
+            record.last_attacker = projected->last_attacker;
+            record.last_damage = static_cast<refrain::sim::damage_source>(
+                projected->last_damage);
+            record.selected_slot = projected->selected_slot;
             index.emplace(record.connection, id);
         }
         records_ = std::move(refreshed);
@@ -323,6 +332,17 @@ class port_player_store final : public refrain::session::player_store {
         record.game_mode = projected.game_mode;
         record.health = projected.health;
         record.view_distance = projected.view_distance;
+        record.client_driven = projected.client_driven;
+        record.dead = projected.dead;
+        record.food_level = projected.food_level;
+        record.saturation = projected.saturation;
+        record.experience_progress = projected.experience_progress;
+        record.experience_level = projected.experience_level;
+        record.total_experience = projected.total_experience;
+        record.last_attacker = projected.last_attacker;
+        record.last_damage =
+            static_cast<refrain::sim::damage_source>(projected.last_damage);
+        record.selected_slot = projected.selected_slot;
         by_connection_[projected.connection] = projected.entity_id;
     }
 

@@ -70,6 +70,9 @@ constexpr abi::status_entry sim_statuses[]{
 /// caller's capacity covers them.
 constexpr std::uint32_t player_info_base_size{static_cast<std::uint32_t>(
     offsetof(refrain_services_sim_player_info, client_driven))};
+constexpr std::uint32_t player_info_survival_base_size{
+    static_cast<std::uint32_t>(
+        offsetof(refrain_services_sim_player_info, food_level))};
 constexpr std::uint32_t player_registration_base_size{
     static_cast<std::uint32_t>(
         offsetof(refrain_services_sim_player_registration, client_driven))};
@@ -105,6 +108,8 @@ struct sim_provider {
     struct opened_world {
         std::shared_ptr<sim::world> world{};
         refrain_services_storage_storage_handle storage{};
+        sim_service::sim_event_listener event_listener{nullptr};
+        void *event_listener_userdata{nullptr};
     };
 
     std::map<std::uint64_t, opened_world> worlds{};
@@ -112,17 +117,26 @@ struct sim_provider {
     std::string hash_hex{};
     std::string inventory_item_name{};
     std::string inventory_custom_name{};
+    std::string entity_type{};
     std::vector<refrain_services_sim_inventory_enchantment>
         inventory_enchantments{};
+    std::vector<refrain_core_block_change> block_edit_cache{};
+    std::vector<refrain_services_sim_light_section_change> light_change_cache{};
     /// Sealed host kernel provider used to publish the C ABI payload. Empty
     /// when the composition registers no kernel service, in which case the
     /// typed in-process bus still carries the events.
     const refrain_host_kernel_vtable *kernel_vtable{nullptr};
     void *kernel_self{nullptr};
 
-    [[nodiscard]] auto find(std::uint64_t handle) noexcept -> sim::world * {
+    [[nodiscard]] auto find_opened(std::uint64_t handle) noexcept
+        -> opened_world * {
         const auto found{worlds.find(handle)};
-        return found == worlds.end() ? nullptr : found->second.world.get();
+        return found == worlds.end() ? nullptr : &found->second;
+    }
+
+    [[nodiscard]] auto find(std::uint64_t handle) noexcept -> sim::world * {
+        auto *entry{find_opened(handle)};
+        return entry == nullptr ? nullptr : entry->world.get();
     }
 
     /// Hand one generated C payload to the C ABI subscribers when the
@@ -140,10 +154,29 @@ struct sim_provider {
                              static_cast<std::uint64_t>(size));
     }
 
+    /// Hand one event payload to the listener installed through
+    /// `set_event_listener`. The callback is consumer code: an exception it
+    /// throws is contained so it never unwinds into simulation state.
+    void notify(const opened_world &entry, std::uint64_t type,
+                const void *payload, std::size_t size) noexcept {
+        if (entry.event_listener == nullptr) {
+            return;
+        }
+        try {
+            entry.event_listener(entry.event_listener_userdata, type,
+                                 const_cast<void *>(payload),
+                                 static_cast<std::uint64_t>(size));
+        } catch (...) {
+            // cleanup-only: a listener exception is contained at the provider
+            // callback boundary so simulation state stays committed.
+        }
+    }
+
     /// One `block_changed` event per applied change, in ascending position
     /// order so a replay subscriber sees the same sequence on every run.
-    void publish_block_batch(sim::world &world,
+    void publish_block_batch(opened_world &entry,
                              const sim::block_batch_event &batch) {
+        auto &world{*entry.world};
         std::vector<sim::block_change> changes{batch.changes.begin(),
                                                batch.changes.end()};
         std::stable_sort(
@@ -174,6 +207,8 @@ struct sim_provider {
             payload.new_state = event.new_state;
             publish_bytes(sim_service::block_changed_type, &payload,
                           sizeof(payload));
+            notify(entry, sim_service::block_changed_type, &payload,
+                   sizeof(payload));
         }
     }
 
@@ -208,11 +243,22 @@ struct sim_provider {
             inserted.first->second.world->events()
                 .subscribe<sim::block_batch_event>(
                     [&provider, handle](const sim::block_batch_event &batch) {
-                        if (auto *opened{provider.find(handle)};
+                        if (auto *opened{provider.find_opened(handle)};
                             opened != nullptr) {
                             provider.publish_block_batch(*opened, batch);
                         }
                     }));
+        static_cast<void>(
+            inserted.first->second.world->events().subscribe<sim::tick_event>(
+                [&provider, handle](const sim::tick_event &event) {
+                    if (auto *opened{provider.find_opened(handle)};
+                        opened != nullptr) {
+                        refrain_services_sim_tick_event payload{};
+                        payload.tick = event.tick;
+                        provider.notify(*opened, sim_service::tick_event_type,
+                                        &payload, sizeof(payload));
+                    }
+                }));
         *out_value = handle;
         return REFRAIN_STATUS_OK;
     }
@@ -364,6 +410,10 @@ struct sim_provider {
         payload.z = z;
         provider->publish_bytes(sim_service::entity_spawned_type, &payload,
                                 sizeof(payload));
+        if (auto *entry{provider->find_opened(handle)}; entry != nullptr) {
+            provider->notify(*entry, sim_service::entity_spawned_type, &payload,
+                             sizeof(payload));
+        }
         *out_value = *id;
         return REFRAIN_STATUS_OK;
     }
@@ -384,7 +434,54 @@ struct sim_provider {
         payload.id = id;
         provider->publish_bytes(sim_service::entity_removed_type, &payload,
                                 sizeof(payload));
+        if (auto *entry{provider->find_opened(handle)}; entry != nullptr) {
+            provider->notify(*entry, sim_service::entity_removed_type, &payload,
+                             sizeof(payload));
+        }
         return 1;
+    }
+
+    static auto entity_count(void *self,
+                             refrain_services_sim_handle_sim_world handle)
+        -> std::uint32_t {
+        auto *provider{static_cast<sim_provider *>(self)};
+        if (provider == nullptr) {
+            return 0;
+        }
+        auto *world{provider->find(handle)};
+        if (world == nullptr) {
+            return 0;
+        }
+        return static_cast<std::uint32_t>(world->entities().size());
+    }
+
+    static auto
+    entity_at(void *self, refrain_services_sim_handle_sim_world handle,
+              std::uint32_t index, refrain_services_sim_entity_info *out)
+        -> refrain_status {
+        if (out == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+        }
+        auto *provider{static_cast<sim_provider *>(self)};
+        if (provider == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
+        }
+        auto *world{provider->find(handle)};
+        if (world == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        auto state{world->entities().at(index)};
+        if (!state) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        provider->entity_type = state->type;
+        out->struct_size = REFRAIN_SERVICES_SIM_ENTITY_INFO_SIZE;
+        out->id = state->id;
+        out->type = abi::to_borrowed(provider->entity_type);
+        out->x = state->x;
+        out->y = state->y;
+        out->z = state->z;
+        return REFRAIN_STATUS_OK;
     }
 
     /// Fill the contract projection from one record the provider owns. The
@@ -408,9 +505,19 @@ struct sim_provider {
         out.game_mode = record.game_mode;
         out.health = record.health;
         out.view_distance = record.view_distance;
-        if (out.struct_size >= REFRAIN_SERVICES_SIM_PLAYER_INFO_SIZE) {
+        if (out.struct_size >= player_info_survival_base_size) {
             out.client_driven = record.client_driven ? 1 : 0;
             out.dead = record.dead ? 1 : 0;
+        }
+        if (out.struct_size >= REFRAIN_SERVICES_SIM_PLAYER_INFO_SIZE) {
+            out.food_level = record.food_level;
+            out.saturation = record.saturation;
+            out.experience_progress = record.experience_progress;
+            out.experience_level = record.experience_level;
+            out.total_experience = record.total_experience;
+            out.last_attacker = record.last_attacker;
+            out.last_damage = static_cast<std::uint32_t>(record.last_damage);
+            out.selected_slot = record.selected_slot;
         }
     }
 
@@ -467,6 +574,30 @@ struct sim_provider {
             return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
         }
         const auto *record{world->players().find_by_connection(connection)};
+        if (record == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        project_player(*record, *out);
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto player_by_entity(void *self,
+                                 refrain_services_sim_handle_sim_world handle,
+                                 std::uint64_t entity_id,
+                                 refrain_services_sim_player_info *out)
+        -> refrain_status {
+        if (out == nullptr || out->struct_size < player_info_base_size) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+        }
+        auto *provider{static_cast<sim_provider *>(self)};
+        if (provider == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
+        }
+        auto *world{provider->find(handle)};
+        if (world == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        const auto *record{world->players().find(entity_id)};
         if (record == nullptr) {
             return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
         }
@@ -621,6 +752,40 @@ struct sim_provider {
             return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
         }
         world->jump(*player);
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto set_player_food(void *self,
+                                refrain_services_sim_handle_sim_world handle,
+                                std::uint64_t connection,
+                                std::int32_t food_level) -> refrain_status {
+        if (food_level < 0 || food_level > 20) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+        }
+        auto *player{find_player(self, handle, connection)};
+        if (player == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        player->food_level = food_level;
+        player->saturation =
+            std::min(player->saturation, static_cast<float>(food_level));
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto
+    add_player_experience(void *self,
+                          refrain_services_sim_handle_sim_world handle,
+                          std::uint64_t connection, std::int32_t points,
+                          std::int32_t *out_value) -> refrain_status {
+        if (out_value == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+        }
+        auto *player{find_player(self, handle, connection)};
+        if (player == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        sim::add_experience(*player, points);
+        *out_value = player->experience_level;
         return REFRAIN_STATUS_OK;
     }
 
@@ -1058,6 +1223,92 @@ struct sim_provider {
         return REFRAIN_STATUS_OK;
     }
 
+    static auto take_block_edits(void *self,
+                                 refrain_services_sim_handle_sim_world handle,
+                                 refrain_services_sim_block_edit_batch *out)
+        -> refrain_status {
+        if (out == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+        }
+        auto *provider{static_cast<sim_provider *>(self)};
+        if (provider == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
+        }
+        auto *world{provider->find(handle)};
+        if (world == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        const auto edits{world->take_block_edits()};
+        provider->block_edit_cache.clear();
+        provider->block_edit_cache.reserve(edits.size());
+        for (const auto &change : edits) {
+            refrain_core_block_change entry{};
+            entry.struct_size = REFRAIN_CORE_BLOCK_CHANGE_SIZE;
+            entry.pos.struct_size = REFRAIN_CORE_BLOCK_POS_SIZE;
+            entry.pos.x = change.pos.x;
+            entry.pos.y = change.pos.y;
+            entry.pos.z = change.pos.z;
+            entry.old_state = change.old_state;
+            entry.new_state = change.new_state;
+            provider->block_edit_cache.push_back(entry);
+        }
+        out->struct_size = REFRAIN_SERVICES_SIM_BLOCK_EDIT_BATCH_SIZE;
+        out->entries.data = provider->block_edit_cache.data();
+        out->entries.len = provider->block_edit_cache.size();
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto take_light_changes(void *self,
+                                   refrain_services_sim_handle_sim_world handle,
+                                   refrain_services_sim_light_change_batch *out)
+        -> refrain_status {
+        if (out == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+        }
+        auto *provider{static_cast<sim_provider *>(self)};
+        if (provider == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
+        }
+        auto *world{provider->find(handle)};
+        if (world == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        const auto changes{world->take_light_changes()};
+        provider->light_change_cache.clear();
+        provider->light_change_cache.reserve(changes.size());
+        for (const auto &change : changes) {
+            refrain_services_sim_light_section_change entry{};
+            entry.struct_size = REFRAIN_SERVICES_SIM_LIGHT_SECTION_CHANGE_SIZE;
+            entry.pos.struct_size = REFRAIN_CORE_CHUNK_POS_SIZE;
+            entry.pos.x = change.pos.x;
+            entry.pos.z = change.pos.z;
+            entry.section_y = change.section_y;
+            provider->light_change_cache.push_back(entry);
+        }
+        out->struct_size = REFRAIN_SERVICES_SIM_LIGHT_CHANGE_BATCH_SIZE;
+        out->entries.data = provider->light_change_cache.data();
+        out->entries.len = provider->light_change_cache.size();
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto
+    set_event_listener(void *self, refrain_services_sim_handle_sim_world handle,
+                       refrain_services_sim_sim_event_listener listener,
+                       void *userdata) -> refrain_status {
+        auto *provider{static_cast<sim_provider *>(self)};
+        if (provider == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
+        }
+        auto *entry{provider->find_opened(handle)};
+        if (entry == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        entry->event_listener = listener;
+        entry->event_listener_userdata =
+            listener == nullptr ? nullptr : userdata;
+        return REFRAIN_STATUS_OK;
+    }
+
     [[nodiscard]] static auto
     find_world(void *self, refrain_services_sim_handle_sim_world handle)
         -> sim::world * {
@@ -1125,6 +1376,14 @@ auto sim_vtable() -> const refrain_services_sim_vtable & {
         .set_item_table = &sim_provider::set_item_table,
         .set_block_light_table = &sim_provider::set_block_light_table,
         .submit_player_move = &sim_provider::submit_player_move,
+        .player_by_entity = &sim_provider::player_by_entity,
+        .set_player_food = &sim_provider::set_player_food,
+        .add_player_experience = &sim_provider::add_player_experience,
+        .entity_count = &sim_provider::entity_count,
+        .entity_at = &sim_provider::entity_at,
+        .take_block_edits = &sim_provider::take_block_edits,
+        .take_light_changes = &sim_provider::take_light_changes,
+        .set_event_listener = &sim_provider::set_event_listener,
     };
     return table;
 }

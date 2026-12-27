@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b0d28186dae9947a
+// Schema hash: 0fadd0242848d28f
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_WORLD_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_WORLD_ABI_H
@@ -34,6 +34,7 @@ typedef struct refrain_services_world_snapshot_capture_batch refrain_services_wo
 typedef struct refrain_services_world_snapshot_encoded refrain_services_world_snapshot_encoded;
 typedef struct refrain_services_world_snapshot_ack refrain_services_world_snapshot_ack;
 typedef struct refrain_services_world_gameplay_settings refrain_services_world_gameplay_settings;
+typedef struct refrain_services_world_clock_state refrain_services_world_clock_state;
 typedef struct refrain_services_world_item_rule refrain_services_world_item_rule;
 typedef struct refrain_services_world_object_store_stats refrain_services_world_object_store_stats;
 typedef struct refrain_services_world_world_compact refrain_services_world_world_compact;
@@ -261,6 +262,26 @@ struct refrain_services_world_gameplay_settings {
 }; // refrain_services_world_gameplay_settings size = 20
 #define REFRAIN_SERVICES_WORLD_GAMEPLAY_SETTINGS_SIZE ((uint32_t)sizeof(refrain_services_world_gameplay_settings))
 
+// Clock and weather projection of the overworld level.
+struct refrain_services_world_clock_state {
+    uint32_t struct_size;
+    uint8_t reserved_0[4];
+    int64_t game_time;
+    int64_t total_ticks;
+    float partial_tick;
+    float rate;
+    uint8_t paused;
+    uint8_t raining;
+    uint8_t thundering;
+    uint8_t reserved_1[1];
+    int32_t rain_time;
+    int32_t thunder_time;
+    int32_t clear_weather_time;
+    float rain_level;
+    float thunder_level;
+}; // refrain_services_world_clock_state size = 56
+#define REFRAIN_SERVICES_WORLD_CLOCK_STATE_SIZE ((uint32_t)sizeof(refrain_services_world_clock_state))
+
 // One item rule passed by the runtime so a provider can apply the same stack
 // limits and durability the first-party item model uses.
 struct refrain_services_world_item_rule {
@@ -311,7 +332,7 @@ struct refrain_services_world_palette_maintenance_report {
 
 #define REFRAIN_SERVICES_WORLD_SERVICE_ID "refrain:world"
 #define REFRAIN_SERVICES_WORLD_ABI_MAJOR 1u
-#define REFRAIN_SERVICES_WORLD_ABI_MINOR 4u
+#define REFRAIN_SERVICES_WORLD_ABI_MINOR 5u
 #define REFRAIN_SERVICES_WORLD_ABI_PATCH 0u
 #define REFRAIN_SERVICES_WORLD_SIDE REFRAIN_SIDE_SERVER
 #define REFRAIN_SERVICES_WORLD_THREAD REFRAIN_THREAD_SIM
@@ -501,6 +522,23 @@ typedef struct refrain_services_world_vtable {
     // True when the loaded or stored column at `pos` has unsaved edits.
     // attributes: #[thread(sim)] #[can_fail]
     refrain_status (*chunk_dirty)(void *self, const refrain_core_chunk_pos *pos, uint8_t *out_value);
+    // Read the overworld clock and weather snapshot.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*clock_state)(void *self, refrain_services_world_clock_state *out_value);
+    // Move the daylight clock to `ticks` and reset its fractional carry.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*set_clock_ticks)(void *self, int64_t ticks);
+    // Advance the daylight clock by `ticks` and reset its fractional carry.
+    // The total never drops below zero.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*add_clock_ticks)(void *self, int64_t ticks);
+    // Pause or resume the daylight clock.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*set_clock_paused)(void *self, uint8_t paused);
+    // Set the weather flags and transition timers. A negative duration is
+    // stored as zero so the state machine resamples that timer.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*set_weather)(void *self, uint8_t raining, uint8_t thundering, int32_t clear_time, int32_t rain_duration, int32_t thunder_duration);
 } refrain_services_world_vtable; // service refrain:world
 
 #define REFRAIN_SERVICES_WORLD_VTABLE_SIZE ((uint32_t)sizeof(refrain_services_world_vtable))

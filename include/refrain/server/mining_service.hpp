@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -134,9 +135,17 @@ class mining_service {
             block_state;
     };
 
-    /// `blocks` and `tools` are the content mining tables, `world` the mutable
-    /// world port and `players` its in-process player table. All four outlive
+    /// `blocks` and `tools` are the content mining tables and `world` is the
+    /// mutable world port; the service reads player state and inventory
+    /// through the port's projection and inventory calls. All three outlive
     /// the service.
+    mining_service(const data::block_mining_table &blocks,
+                   const data::item_tool_table &tools, world_port &world,
+                   outbound out = {});
+
+    /// Compatibility overload for a caller that already holds the world's
+    /// in-process player table. The port remains the player-record authority;
+    /// the table argument is not read.
     mining_service(const data::block_mining_table &blocks,
                    const data::item_tool_table &tools, world_port &world,
                    sim::player_table &players, outbound out = {});
@@ -179,12 +188,12 @@ class mining_service {
     }
 
   private:
-    [[nodiscard]] auto player(std::uint64_t connection) const noexcept
-        -> sim::player_state *;
+    [[nodiscard]] auto player(std::uint64_t connection) const
+        -> std::optional<player_projection>;
     [[nodiscard]] auto mining_table(sim::block_state_id state) const noexcept
         -> const data::block_mining &;
-    [[nodiscard]] auto held_tool(const sim::player_state &player,
-                                 std::uint8_t slot) const noexcept
+    [[nodiscard]] auto held_tool(const player_projection &player,
+                                 std::uint8_t slot) const
         -> const data::tool_mining *;
 
     /// Send the stage animation for one block to every other player in the
@@ -200,20 +209,19 @@ class mining_service {
     /// Break one block: write air through the world port and charge the tool
     /// its durability when the caller asks for it. Returns false when the
     /// world refused the write.
-    auto break_block(sim::player_state &actor, const sim::block_pos &pos,
+    auto break_block(const player_projection &actor, const sim::block_pos &pos,
                      const data::block_mining &block, std::uint8_t tool_slot,
                      bool damage_tool) -> bool;
 
     /// Advance one active or delayed break by one tick. Returns true when the
     /// break ended.
-    auto advance(std::uint64_t connection, sim::player_state &actor,
+    auto advance(std::uint64_t connection, const player_projection &actor,
                  mining_progress &state, const sim::block_pos &pos,
                  std::int64_t start_tick) -> bool;
 
     const data::block_mining_table &blocks_;
     const data::item_tool_table &tools_;
     world_port &world_;
-    sim::player_table &players_;
     outbound out_{};
     /// Active breaks keyed by connection. The map order is the iteration
     /// order, which keeps the packet order deterministic.

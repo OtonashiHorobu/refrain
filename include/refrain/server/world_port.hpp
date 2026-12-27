@@ -13,6 +13,7 @@
 #include <refrain/core/event.hpp>
 #include <refrain/data/checksum.hpp>
 #include <refrain/sim/world.hpp>
+#include <refrain/sim/world_clock.hpp>
 #include <refrain/world/maintenance.hpp>
 #include <refrain/world/model.hpp>
 #include <refrain/world/store.hpp>
@@ -149,6 +150,23 @@ struct player_projection {
     std::int32_t view_distance{10};
     bool client_driven{false};
     bool dead{false};
+    /// Hunger points, 0..20.
+    std::int32_t food_level{20};
+    /// Saturation points, 0..food_level.
+    float saturation{5.0F};
+    /// Progress toward the next experience level, 0..1.
+    float experience_progress{0.0F};
+    /// Experience level.
+    std::int32_t experience_level{0};
+    /// Total experience points accumulated.
+    std::int32_t total_experience{0};
+    /// Connection of the player that dealt the last damaging hit, or zero for
+    /// environmental damage.
+    std::uint64_t last_attacker{0};
+    /// Damage source of the last hit (`sim::damage_source` value).
+    std::uint32_t last_damage{0};
+    /// Selected hotbar slot, 0..8.
+    std::uint8_t selected_slot{0};
 };
 
 /// Outcome of one reported movement through the port. A corrected report
@@ -163,17 +181,36 @@ struct player_move_outcome {
     std::int32_t view_distance{10};
 };
 
+/// Read-only projection of one live runtime entity.
+struct entity_projection {
+    sim::entity_id id{0};
+    std::string type{};
+    double x{0.0};
+    double y{0.0};
+    double z{0.0};
+};
+
+/// Clock and weather projection of the overworld level.
+struct clock_projection {
+    sim::clock_snapshot clock{};
+    sim::weather_snapshot weather{};
+};
+
 /// The world operations the runtime performs while it boots and ticks.
 ///
 /// This is a port, not a copy of `sim::world`: a method exists here because
 /// the runtime, the console, the maintenance service or the chunk pipeline
 /// calls it. Operations the runtime never performs stay on `sim::world`.
 ///
-/// Accessors that expose process-local state (`players`, `registry`, `events`,
-/// `items`, `entities`) return null when the implementation has no in-process
+/// Accessors that expose process-local state (`players`, `registry`, `items`,
+/// `entities`, `clock`) return null when the implementation has no in-process
 /// world to expose; callers treat null as "not available" rather than
-/// dereferencing it. A port that cannot boot the runtime fails in `open()` or
-/// `level()` with a message naming the missing contract surface.
+/// dereferencing it. The tick loop and its commands read the projections and
+/// state calls below instead of these views. `events()` returns the world's
+/// own bus on the direct port and a port-owned bus fed by the provider's
+/// optional event listener on the contract port; it is null when the provider
+/// does not publish events. A port that cannot boot the runtime fails in
+/// `open()` or `level()` with a message naming the missing contract surface.
 class world_port {
   public:
     world_port() = default;
@@ -231,10 +268,10 @@ class world_port {
     [[nodiscard]] virtual auto entities() const noexcept
         -> const std::map<sim::entity_id, sim::entity_state> * = 0;
 
-    /// In-process simulation the runtime may drive directly (player physics,
-    /// survival state and game-mode rules). Null for a port whose provider
-    /// keeps the simulation elsewhere; the runtime then leaves those systems
-    /// to the provider.
+    /// In-process simulation for operations that need the live object, such
+    /// as the generated entity source of the chunk streamer. Null for a port
+    /// whose provider keeps the simulation elsewhere; those optional views
+    /// stay empty.
     [[nodiscard]] virtual auto sim_world() noexcept -> sim::world * {
         return nullptr;
     }
@@ -307,6 +344,12 @@ class world_port {
     [[nodiscard]] virtual auto player(std::uint64_t connection)
         -> result<player_projection> = 0;
 
+    /// One player record by entity id. Used by gameplay rules that hold the
+    /// target entity id from a packet and must validate the victim's pose and
+    /// state.
+    [[nodiscard]] virtual auto player_by_entity(sim::entity_id id)
+        -> result<player_projection> = 0;
+
     /// Register a player and allocate its entity id.
     [[nodiscard]] virtual auto
     add_player(sim::player_table::registration record)
@@ -349,6 +392,17 @@ class world_port {
 
     /// Make the player jump when it stands on the ground.
     [[nodiscard]] virtual auto jump(std::uint64_t connection) -> status = 0;
+
+    /// Set hunger points and clamp saturation to the new level. A level
+    /// outside 0..20 is `invalid_argument`.
+    [[nodiscard]] virtual auto set_player_food(std::uint64_t connection,
+                                               std::int32_t food_level)
+        -> status = 0;
+
+    /// Add experience points and return the resulting experience level.
+    [[nodiscard]] virtual auto add_player_experience(std::uint64_t connection,
+                                                     std::int32_t points)
+        -> result<std::int32_t> = 0;
 
     [[nodiscard]] virtual auto set_player_on_ground(std::uint64_t connection,
                                                     bool value) -> status = 0;
@@ -398,6 +452,11 @@ class world_port {
     /// Full copy of one player's inventory in slot order.
     [[nodiscard]] virtual auto player_inventory(std::uint64_t connection)
         -> result<std::vector<sim::item_stack>> = 0;
+    /// One inventory stack by slot index. A missing player is `not_found`, an
+    /// index past the inventory is `invalid_argument`.
+    [[nodiscard]] virtual auto player_inventory_at(std::uint64_t connection,
+                                                   std::size_t index)
+        -> result<sim::item_stack> = 0;
     [[nodiscard]] virtual auto
     set_player_inventory_slot(std::uint64_t connection, std::size_t index,
                               const sim::item_stack &stack) -> status = 0;
@@ -408,6 +467,12 @@ class world_port {
                                             double y, double z)
         -> result<sim::entity_id> = 0;
     [[nodiscard]] virtual auto remove_entity(sim::entity_id id) -> bool = 0;
+    /// Number of live runtime entities. A port whose provider implements no
+    /// entity projection reports `unsupported` naming the operation.
+    [[nodiscard]] virtual auto entity_count() -> result<std::uint32_t> = 0;
+    /// One live entity by index in ascending entity id order.
+    [[nodiscard]] virtual auto entity_at(std::uint32_t index)
+        -> result<entity_projection> = 0;
 
     // --- blocks ------------------------------------------------------------
 
@@ -502,7 +567,7 @@ class world_port {
     // --- clock, weather and pending updates --------------------------------
 
     /// In-process clock and weather. Null for a port whose provider keeps time
-    /// elsewhere; the runtime then leaves time and weather to the provider.
+    /// elsewhere; callers use `read_clock()` and the mutators below instead.
     [[nodiscard]] virtual auto clock() noexcept -> sim::world_clock * {
         return nullptr;
     }
@@ -510,6 +575,26 @@ class world_port {
         -> const sim::world_clock * {
         return nullptr;
     }
+
+    /// Read the overworld clock and weather snapshot through the provider's
+    /// state call. A port whose provider exposes only an in-process clock
+    /// returns it from `clock()` and serves this call from the same state.
+    [[nodiscard]] virtual auto read_clock() -> result<clock_projection> = 0;
+    /// Move the daylight clock to `ticks` and reset its fractional carry.
+    [[nodiscard]] virtual auto set_clock_ticks(std::int64_t ticks)
+        -> status = 0;
+    /// Advance the daylight clock by `ticks` and reset its fractional carry.
+    /// The total never drops below zero.
+    [[nodiscard]] virtual auto add_clock_ticks(std::int64_t ticks)
+        -> status = 0;
+    /// Pause or resume the daylight clock.
+    [[nodiscard]] virtual auto set_clock_paused(bool paused) -> status = 0;
+    /// Set weather flags and transition timers. A negative duration is stored
+    /// as zero so the state machine resamples that timer.
+    [[nodiscard]] virtual auto
+    set_weather(bool raining, bool thundering, std::int32_t clear_time,
+                std::int32_t rain_duration, std::int32_t thunder_duration)
+        -> status = 0;
 
     /// Light sections whose contents changed since the previous call, in
     /// section order. Empty for a port that cannot expose in-process light.
@@ -600,11 +685,13 @@ select_world_port(const server_service_handles &services) noexcept
 ///    batched, so that is one dispatch per batch, not per block.
 ///  * contract: one ABI call per port operation plus the provider's own
 ///    bookkeeping. Process-local accessors (raw player tables, block
-///    registries, event buses and entity maps) return null on this path; the
-///    item table is cached locally when the provider accepts the item rules.
-///    The contract calls cover the runtime's block, chunk payload, residency,
-///    deferred snapshot, maintenance, gameplay, spawn, light-table, clock and
-///    player operations.
+///    registries, in-process clocks and entity maps) return null on this path;
+///    `events()` is a port-owned bus fed by the provider's optional event
+///    listener. The item table is cached locally when the provider accepts
+///    the item rules. The contract calls cover the runtime's block, chunk
+///    payload, residency, deferred snapshot, maintenance, gameplay, spawn,
+///    light-table, clock, player, entity and incremental block-edit and
+///    light-change operations.
 [[nodiscard]] auto make_world_port(const server_service_handles &services)
     -> std::unique_ptr<world_port>;
 

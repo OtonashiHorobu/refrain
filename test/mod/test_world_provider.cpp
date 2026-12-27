@@ -329,6 +329,44 @@ namespace world = refrain::world;
         }
         expect(provider.store_clock_state().has_value());
 
+        // Clock and weather projection and command mutations.
+        const auto initial_clock{provider.clock_state()};
+        expect(initial_clock.has_value());
+        if (initial_clock) {
+            expect(initial_clock->struct_size ==
+                   REFRAIN_SERVICES_WORLD_CLOCK_STATE_SIZE);
+            expect(initial_clock->game_time == 0);
+            expect(initial_clock->total_ticks == 0);
+            expect(initial_clock->paused == 0);
+            expect(initial_clock->raining == 0);
+            expect(initial_clock->thundering == 0);
+        }
+        expect(provider.set_clock_ticks(500).has_value());
+        expect(provider.add_clock_ticks(25).has_value());
+        expect(provider.set_clock_paused(true).has_value());
+        expect(provider.set_weather(true, true, 0, 400, 200).has_value());
+        const auto changed_clock{provider.clock_state()};
+        expect(changed_clock.has_value());
+        if (changed_clock) {
+            expect(changed_clock->total_ticks == 525);
+            expect(changed_clock->partial_tick == 0.0F);
+            expect(changed_clock->paused != 0);
+            expect(changed_clock->raining != 0);
+            expect(changed_clock->thundering != 0);
+            expect(changed_clock->rain_time == 400);
+            expect(changed_clock->thunder_time == 200);
+            expect(changed_clock->clear_weather_time == 0);
+        }
+        expect(provider.set_weather(false, false, 1200, 0, 0).has_value());
+        const auto cleared_clock{provider.clock_state()};
+        expect(cleared_clock.has_value());
+        if (cleared_clock) {
+            expect(cleared_clock->raining == 0);
+            expect(cleared_clock->thundering == 0);
+            expect(cleared_clock->clear_weather_time == 1200);
+        }
+        expect(provider.store_clock_state().has_value());
+
         // Payload encode/decode: one loaded column's payload can be adopted
         // at another position and the duplicate adoption is refused.
         auto payload{provider.chunk_payload(pos)};

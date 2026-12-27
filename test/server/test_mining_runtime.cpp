@@ -8,7 +8,11 @@
 // broadcast) has to break the block and publish the block update. This is the
 // end-to-end complement to the service and listener tests.
 
+#include <refrain/builtin/image.hpp>
 #include <refrain/core/config.hpp>
+#include <refrain/mod/discovery.hpp>
+#include <refrain/mod/gamepack.hpp>
+#include <refrain/mod/host.hpp>
 #include <refrain/net/bot.hpp>
 #include <refrain/net/primitives.hpp>
 #include <refrain/net/wire.hpp>
@@ -197,139 +201,208 @@ struct direct_handles {
     return updates;
 }
 
+[[nodiscard]] auto contract_handles(const refrain::mod::host &host)
+    -> std::optional<server::server_service_handles> {
+    const auto world{host.services().active_provider("refrain:world")};
+    const auto sim_provider{host.services().active_provider("refrain:sim")};
+    const auto storage{host.services().active_provider("refrain:storage")};
+    if (!world || !sim_provider || !storage || world->instance == nullptr ||
+        sim_provider->instance == nullptr || storage->instance == nullptr) {
+        return std::nullopt;
+    }
+    const auto *world_api{
+        static_cast<const refrain::mod::provider_api *>(world->instance)};
+    const auto *sim_api{static_cast<const refrain::mod::provider_api *>(
+        sim_provider->instance)};
+    const auto *storage_api{
+        static_cast<const refrain::mod::provider_api *>(storage->instance)};
+    if (world_api == nullptr || sim_api == nullptr || storage_api == nullptr) {
+        return std::nullopt;
+    }
+    return server::server_service_handles{
+        .world = static_cast<const refrain_services_world_vtable *>(
+            world_api->vtable),
+        .world_self = world_api->self,
+        .sim =
+            static_cast<const refrain_services_sim_vtable *>(sim_api->vtable),
+        .sim_self = sim_api->self,
+        .storage = static_cast<const refrain_services_storage_vtable *>(
+            storage_api->vtable),
+        .storage_self = storage_api->self,
+        .world_provider = "test.contract.world",
+        .sim_provider = "test.contract.sim",
+        .storage_provider = "test.contract.storage",
+    };
+}
+
 } // namespace
 
 suite<"server/mining-runtime"> mining_runtime_tests = [] {
     boost::ut::tag("slow") /
         "server/a break in the tick loop writes air and publishes the block "
-        "update"_test = [] {
-        test_support::scratch_directory directory{};
-        const auto world_path{directory.path() / "world"};
-        if (!create_flat_world(world_path)) {
-            expect(false) << "failed to create the flat world";
-            return;
-        }
-        {
-            std::ofstream stream{directory.path() / "network.toml",
-                                 std::ios::binary | std::ios::trunc};
-            stream << "bind_host = \"127.0.0.1\"\nport = 0\n"
-                      "online_mode = false\nview_distance = 2\n"
-                      "simulation_distance = 2\n";
-        }
-        auto store{config::store::empty()};
-        expect(static_cast<bool>(store.mount(
-            {.name = "network",
-             .path = (directory.path() / "network.toml").string()})));
-        static_cast<void>(store.load_all());
-        auto network_view{store.module("network")};
-        expect(static_cast<bool>(network_view));
-        if (!network_view) {
-            return;
-        }
-
-        const std::string data_dir{std::string{REFRAIN_SOURCE_DIR} +
-                                   "/content/vanilla/26.3"};
-        direct_handles handles{};
-        auto world{server::make_world_port(handles.handles)};
-        expect(world != nullptr);
-        if (!world) {
-            return;
-        }
-        server::server_run_options options{};
-        options.world_path = world_path.string();
-        options.data_dir = data_dir;
-        options.datapack_root = data_dir + "/data";
-        options.tables_path = data_dir + "/tables.rvtb";
-        options.protocol_registry_path = data_dir + "/protocol_registry.json";
-        options.network = *network_view;
-        options.protocol = refrain::test::make_test_protocol();
-        options.ticks = 80;
-        options.watchdog_timeout_ms = 0;
-        options.autosave_interval_ticks = 0;
-        std::mutex port_mutex{};
-        std::condition_variable port_ready{};
-        std::uint16_t port{0};
-        std::atomic<int> exit_code{-1};
-        std::atomic<std::int64_t> runtime_ticks{-1};
-        options.on_tick = [&runtime_ticks](std::uint64_t tick) {
-            runtime_ticks.store(static_cast<std::int64_t>(tick),
-                                std::memory_order_release);
-        };
-        options.on_listening = [&port_mutex, &port_ready,
-                                &port](std::uint16_t local_port) {
-            {
-                const std::lock_guard lock{port_mutex};
-                port = local_port;
-            }
-            port_ready.notify_all();
-        };
-        std::thread runtime_thread{[&] {
-            exit_code.store(
-                server::run_server(options, handles.handles, *world),
-                std::memory_order_release);
-        }};
-        {
-            std::unique_lock lock{port_mutex};
-            if (!port_ready.wait_for(lock, std::chrono::seconds{20},
-                                     [&port] { return port != 0; })) {
-                std::fprintf(stderr,
-                             "mining-runtime: no port, exit %d ticks %lld\n",
-                             exit_code.load(std::memory_order_acquire),
-                             static_cast<long long>(runtime_ticks.load(
-                                 std::memory_order_acquire)));
-                expect(false) << "the runtime did not bind a port";
-                runtime_thread.join();
+        "update through both ports"_test = [] {
+        const auto run_case = [](bool contract) {
+            test_support::scratch_directory directory{};
+            const auto world_path{directory.path() / "world"};
+            if (!create_flat_world(world_path)) {
+                expect(false) << "failed to create the flat world";
                 return;
             }
-        }
-        const net::bot_options bot{
-            .target = {.host = "127.0.0.1", .port = port},
-            .username = "Miner",
-            .timeout = std::chrono::milliseconds{5000},
-            .wait_chunks = 1,
-            .linger = std::chrono::milliseconds{1500},
-            .play_actions =
-                {
-                    net::bot_options::play_action{
-                        .delay = std::chrono::milliseconds{400},
-                        .body = carried_slot_body(2)},
-                    net::bot_options::play_action{
-                        .delay = std::chrono::milliseconds{100},
-                        .body = player_action_body(0, 0, 63, 0, 1)},
-                },
-            .capture = true,
-        };
-        auto report{net::run_bot(bot)};
-        runtime_thread.join();
-        expect(exit_code.load(std::memory_order_acquire) == 0)
-            << exit_code.load(std::memory_order_acquire);
-        expect(report.has_value());
-        if (!report) {
-            return;
-        }
-        // The break finished on the server's clock: the world is air where the
-        // dirt block was.
-        auto *level{world->sim_world()};
-        expect(level != nullptr);
-        if (level == nullptr) {
-            return;
-        }
-        expect(level->block_at(sim::block_pos{0, 63, 0}) == sim::air_block);
-        // The client received the change and the acknowledgement of the action.
-        const auto updates{block_updates(*report)};
-        bool saw_air{false};
-        for (const auto &update : updates) {
-            if (update.state == 0 && update.pos.x == 0 && update.pos.y == 63 &&
-                update.pos.z == 0) {
-                saw_air = true;
+            {
+                std::ofstream stream{directory.path() / "network.toml",
+                                     std::ios::binary | std::ios::trunc};
+                stream << "bind_host = \"127.0.0.1\"\nport = 0\n"
+                          "online_mode = false\nview_distance = 2\n"
+                          "simulation_distance = 2\n";
             }
-        }
-        expect(saw_air) << updates.size();
-        expect(count_packets(*report, play_cb::block_changed_ack::packet_id) >=
-               1U);
-        // The bare-handed break took the full destroy time: no tool was held
-        // and no item packet was sent.
-        expect(count_packets(*report, play_cb::block_destruction::packet_id) ==
-               0U);
+            auto store{config::store::empty()};
+            expect(static_cast<bool>(store.mount(
+                {.name = "network",
+                 .path = (directory.path() / "network.toml").string()})));
+            static_cast<void>(store.load_all());
+            auto network_view{store.module("network")};
+            expect(static_cast<bool>(network_view));
+            if (!network_view) {
+                return;
+            }
+
+            const std::string data_dir{std::string{REFRAIN_SOURCE_DIR} +
+                                       "/content/vanilla/26.3"};
+            std::unique_ptr<refrain::mod::host> host{};
+            direct_handles direct{};
+            auto handles{server::server_service_handles{}};
+            handles = direct.handles;
+            if (contract) {
+                auto spec{refrain::mod::load_gamepack_spec(
+                    std::string{REFRAIN_SOURCE_DIR} + "/gamepack/gamepack.toml",
+                    "server")};
+                expect(static_cast<bool>(spec));
+                if (!spec) {
+                    return;
+                }
+                auto plan{refrain::mod::preview_composition(*spec)};
+                expect(static_cast<bool>(plan));
+                if (!plan) {
+                    return;
+                }
+                host = std::make_unique<refrain::mod::host>();
+                const std::span<const std::byte> image{
+                    refrain::builtin::image_data(),
+                    refrain::builtin::image_size()};
+                expect(static_cast<bool>(host->load(*plan, image)));
+                const auto selected{contract_handles(*host)};
+                expect(selected.has_value());
+                if (!selected) {
+                    return;
+                }
+                handles = *selected;
+            }
+            auto world{server::make_world_port(handles)};
+            expect(world != nullptr);
+            if (!world) {
+                return;
+            }
+            server::server_run_options options{};
+            options.world_path = world_path.string();
+            options.data_dir = data_dir;
+            options.datapack_root = data_dir + "/data";
+            options.tables_path = data_dir + "/tables.rvtb";
+            options.protocol_registry_path =
+                data_dir + "/protocol_registry.json";
+            options.network = *network_view;
+            options.protocol = refrain::test::make_test_protocol();
+            options.ticks = 80;
+            options.watchdog_timeout_ms = 0;
+            options.autosave_interval_ticks = 0;
+            std::mutex port_mutex{};
+            std::condition_variable port_ready{};
+            std::uint16_t port{0};
+            std::atomic<int> exit_code{-1};
+            std::atomic<std::int64_t> runtime_ticks{-1};
+            options.on_tick = [&runtime_ticks](std::uint64_t tick) {
+                runtime_ticks.store(static_cast<std::int64_t>(tick),
+                                    std::memory_order_release);
+            };
+            options.on_listening = [&port_mutex, &port_ready,
+                                    &port](std::uint16_t local_port) {
+                {
+                    const std::lock_guard lock{port_mutex};
+                    port = local_port;
+                }
+                port_ready.notify_all();
+            };
+            std::thread runtime_thread{[&] {
+                exit_code.store(server::run_server(options, handles, *world),
+                                std::memory_order_release);
+            }};
+            {
+                std::unique_lock lock{port_mutex};
+                if (!port_ready.wait_for(lock, std::chrono::seconds{20},
+                                         [&port] { return port != 0; })) {
+                    std::fprintf(
+                        stderr, "mining-runtime: no port, exit %d ticks %lld\n",
+                        exit_code.load(std::memory_order_acquire),
+                        static_cast<long long>(
+                            runtime_ticks.load(std::memory_order_acquire)));
+                    expect(false) << "the runtime did not bind a port";
+                    runtime_thread.join();
+                    return;
+                }
+            }
+            const net::bot_options bot{
+                .target = {.host = "127.0.0.1", .port = port},
+                .username = "Miner",
+                .timeout = std::chrono::milliseconds{5000},
+                .wait_chunks = 1,
+                .linger = std::chrono::milliseconds{1500},
+                .play_actions =
+                    {
+                        net::bot_options::play_action{
+                            .delay = std::chrono::milliseconds{400},
+                            .body = carried_slot_body(2)},
+                        net::bot_options::play_action{
+                            .delay = std::chrono::milliseconds{100},
+                            .body = player_action_body(0, 0, 63, 0, 1)},
+                    },
+                .capture = true,
+            };
+            auto report{net::run_bot(bot)};
+            runtime_thread.join();
+            expect(exit_code.load(std::memory_order_acquire) == 0)
+                << exit_code.load(std::memory_order_acquire);
+            expect(report.has_value());
+            if (!report) {
+                return;
+            }
+            // The break finished on the server's clock: the world is air where
+            // the dirt block was.
+            expect(world->block_at(sim::block_pos{0, 63, 0}) == sim::air_block);
+            // The client received the change and the acknowledgement of the
+            // action.
+            const auto updates{block_updates(*report)};
+            bool saw_air{false};
+            for (const auto &update : updates) {
+                if (update.state == 0 && update.pos.x == 0 &&
+                    update.pos.y == 63 && update.pos.z == 0) {
+                    saw_air = true;
+                }
+            }
+            expect(saw_air) << updates.size();
+            expect(count_packets(*report,
+                                 play_cb::block_changed_ack::packet_id) >= 1U);
+            // The tick loop also projects the joining player's survival state
+            // and sends the initial health and experience snapshots over the
+            // port.
+            expect(count_packets(*report, play_cb::set_health::packet_id) >=
+                   1U);
+            expect(count_packets(*report, play_cb::set_experience::packet_id) >=
+                   1U);
+            // The bare-handed break took the full destroy time: no tool was
+            // held and no item packet was sent.
+            expect(count_packets(*report,
+                                 play_cb::block_destruction::packet_id) == 0U);
+        };
+        run_case(false);
+        run_case(true);
     };
 };

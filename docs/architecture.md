@@ -277,21 +277,25 @@ registry, lightweight chunk revisions, tickets and residency, deferred
 snapshot capture and writer-side encoding, store and region compaction,
 palette rebuild, gameplay and spawn persistence, clock-state persistence,
 seed and item rules on both the world and simulation providers, serialized
-block-light rules on both providers, movement-report validation, and the connection-addressed
-player, inventory, health, damage and respawn calls. Process-local accessors
-such as raw player tables, block registries, event buses, clocks and entity
-maps remain direct-port only and return null over the contract port; the
-contract port caches the item rules it receives so command item lookups keep
-working.
+block-light rules on both providers, movement-report validation, the
+connection-addressed player, inventory, health, damage, food, experience and
+respawn calls, player lookup by entity id, entity enumeration, clock and
+weather reads and mutations, incremental block-edit and light-section streams,
+and an optional sim event listener. Process-local accessors such as raw player
+tables, block registries, clocks and entity maps remain direct-port only and
+return null over the contract port. `events()` returns the provider's own
+world bus on the direct port and a port-owned bus fed by the sim event
+listener on the contract port; it is null when the listener is unavailable.
+The contract port caches the item rules it receives so command item lookups
+keep working.
 
-Systems that still need those in-process tables remain direct-port only:
-server-authoritative block breaking, survival/death packet sync, attack reach
-validation, teleport-confirmation authoritative state, console food and
-experience commands, entity-listing commands and incremental block/light
-streams. On a contract composition those paths warn explicitly when
-unavailable, while movement validation, edit permission, respawn, teleport
-confirmation and attack callbacks fail closed instead of writing unvalidated
-state.
+Gameplay systems use those operations on both ports: server-authoritative
+block breaking and tool durability, survival/death packet sync and kill
+rewards, attack reach and target validation, teleport-confirmation movement
+state, console food and experience commands, entity listing, world clock and
+weather publishing and commands, and incremental block-edit and light-change
+streams. A provider that omits a required operation fails closed with an error
+naming the operation instead of falling back to in-process state.
 
 Determinism is a contract: the same world and the same command sequence produce
 the same hash at the same tick. Timers are ordered by due tick and insertion
