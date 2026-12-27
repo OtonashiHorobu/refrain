@@ -14,10 +14,11 @@
 # Doxygen reads settings from its configuration file and ignores `TAG=value`
 # arguments, so changing a value means editing this file.
 #
-# Every tag below exists in both Doxygen 1.9.8, the package ubuntu-24.04
-# installs and CI uses, and Doxygen 1.18, current upstream. Both versions are in
-# use, and a tag one of them renamed or dropped makes doxygen print an
-# obsolete-tag notice on standard error on every run. The timestamp tag is
+# Every tag below exists in both Doxygen 1.9.8 and Doxygen 1.18, the versions in
+# use here: 1.9.8 is what the gcc:16 CI container installs from Debian 13, which
+# is also the version ubuntu-24.04 packages, and 1.18 is what this tree was
+# evaluated against locally. A tag one of them renamed or dropped makes doxygen
+# print an obsolete-tag notice on standard error on every run. The timestamp tag is
 # `TIMESTAMP` in both; older releases called it `HTML_TIMESTAMP`.
 
 PROJECT_NAME           = "Refrain"

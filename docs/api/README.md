@@ -18,9 +18,10 @@ resolve to.
 ## Requirements
 
 Doxygen, configured through `docs/api/Doxyfile`. The configuration is verified
-against `1.9.8`, the package Ubuntu 24.04 installs and the version CI uses, and
-against `1.18`, current upstream. It names only options that exist in both, so a
-run on either version prints no obsolete-tag notice.
+against `1.9.8`, the version the `gcc:16` CI container installs from Debian 13 and
+the version Ubuntu 24.04 packages, and against `1.18.0`, the version evaluated
+locally. It names only options that exist in both, so a run on either version
+prints no obsolete-tag notice.
 
 ```bash
 doxygen --version
@@ -57,6 +58,13 @@ twice into temporary directories and compares them:
 scripts/dev/generate-api-docs.sh --out /tmp/refrain-api
 scripts/dev/generate-api-docs.sh --check
 ```
+
+`build/api-docs` belongs to the script and is rewritten on every run. Another
+directory is accepted only when it is new, empty, or carries the
+`.refrain-api-docs` marker an earlier run left; a directory with other content is
+reported and left untouched, and the filesystem root, the working directory, the
+repository and its top-level directories are refused even when they are empty. A
+mistyped `--out` therefore cannot delete a tree the script did not create.
 
 Identical trees from two runs are the reproducibility gate. A difference means
 the output carries machine state, such as a timestamp, a path, or an ordering
