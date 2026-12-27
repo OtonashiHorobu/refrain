@@ -548,8 +548,9 @@ suite<"server/teleport-confirmation"> teleport_confirmation_tests = [] {
                         return;
                     }
                     last_record.insert_or_assign(connection, *projected);
-                    entity_ids[connection].store(projected->entity_id,
-                                                 std::memory_order_release);
+                    entity_ids[connection].store(
+                        static_cast<std::uint32_t>(projected->entity_id),
+                        std::memory_order_release);
                 };
                 // The runtime resolves its data paths from the process working
                 // directory by default; the test names the checkout snapshot so
