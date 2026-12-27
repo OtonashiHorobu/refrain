@@ -250,15 +250,26 @@ uri_authority_char(unsigned char character) noexcept -> bool {
            character == ':' || character == '@';
 }
 
+/// Java's URI parser rejects ISO controls, space separators and the C1
+/// control/space range; everything else in the BMP is allowed as a Unicode
+/// URI character.
+[[nodiscard]] constexpr auto
+java_uri_forbidden(std::uint32_t code_point) noexcept -> bool {
+    return code_point <= 0x20U || code_point == 0x7FU ||
+           (code_point >= 0x80U && code_point <= 0xA0U) ||
+           code_point == 0x1680U ||
+           (code_point >= 0x2000U && code_point <= 0x200AU) ||
+           code_point == 0x2028U || code_point == 0x2029U ||
+           code_point == 0x202FU || code_point == 0x205FU ||
+           code_point == 0x3000U;
+}
+
 template <typename Predicate>
 [[nodiscard]] auto validate_uri_chars(std::string_view text,
                                       Predicate allowed) noexcept -> bool {
     for (std::size_t index{0}; index < text.size();) {
-        const auto character{static_cast<unsigned char>(text[index])};
-        if (character <= 0x20U || character == 0x7FU) {
-            return false;
-        }
-        if (character == '%') {
+        const auto lead{static_cast<unsigned char>(text[index])};
+        if (lead == '%') {
             if (index + 2U >= text.size() || !is_hex_digit(text[index + 1U]) ||
                 !is_hex_digit(text[index + 2U])) {
                 return false;
@@ -266,64 +277,146 @@ template <typename Predicate>
             index += 3U;
             continue;
         }
-        if (character >= 0x80U) {
-            ++index;
-            continue;
+        std::uint32_t code_point{lead};
+        std::size_t length{1U};
+        if (lead >= 0x80U) {
+            if ((lead & 0xE0U) == 0xC0U && index + 1U < text.size()) {
+                code_point =
+                    (static_cast<std::uint32_t>(lead & 0x1FU) << 6U) |
+                    (static_cast<unsigned char>(text[index + 1U]) & 0x3FU);
+                length = 2U;
+            } else if ((lead & 0xF0U) == 0xE0U && index + 2U < text.size()) {
+                code_point =
+                    (static_cast<std::uint32_t>(lead & 0x0FU) << 12U) |
+                    ((static_cast<unsigned char>(text[index + 1U]) & 0x3FU)
+                     << 6U) |
+                    (static_cast<unsigned char>(text[index + 2U]) & 0x3FU);
+                length = 3U;
+            } else {
+                return false;
+            }
         }
-        if (!allowed(character)) {
+        if (java_uri_forbidden(code_point)) {
             return false;
         }
-        ++index;
+        if (code_point < 0x80U &&
+            !allowed(static_cast<unsigned char>(code_point))) {
+            return false;
+        }
+        index += length;
+    }
+    return true;
+}
+
+[[nodiscard]] auto valid_ipv4_tail(std::string_view text) noexcept -> bool {
+    std::size_t start{0};
+    std::size_t parts{0};
+    while (true) {
+        const auto dot{text.find('.', start)};
+        const auto part{text.substr(start, dot == std::string_view::npos
+                                               ? std::string_view::npos
+                                               : dot - start)};
+        if (part.empty()) {
+            return false;
+        }
+        unsigned value{0};
+        for (const char character : part) {
+            if (character < '0' || character > '9') {
+                return false;
+            }
+            value = value * 10U + static_cast<unsigned>(character - '0');
+            if (value > 255U) {
+                return false;
+            }
+        }
+        ++parts;
+        if (dot == std::string_view::npos) {
+            break;
+        }
+        if (parts >= 4U) {
+            return false;
+        }
+        start = dot + 1U;
+    }
+    return parts == 4U;
+}
+
+[[nodiscard]] auto parse_ipv6_side(std::string_view side, bool allow_ipv4_tail,
+                                   std::size_t &groups) noexcept -> bool {
+    if (side.empty()) {
+        return true;
+    }
+    std::size_t start{0};
+    while (true) {
+        const auto colon{side.find(':', start)};
+        const bool last{colon == std::string_view::npos};
+        const auto segment{
+            side.substr(start, last ? std::string_view::npos : colon - start)};
+        if (segment.empty()) {
+            return false;
+        }
+        if (segment.find('.') != std::string_view::npos) {
+            if (!last || !allow_ipv4_tail || !valid_ipv4_tail(segment)) {
+                return false;
+            }
+            groups += 2U;
+        } else {
+            if (segment.size() > 4U) {
+                return false;
+            }
+            for (const char character : segment) {
+                if (!is_hex_digit(character)) {
+                    return false;
+                }
+            }
+            ++groups;
+        }
+        if (last) {
+            break;
+        }
+        start = colon + 1U;
     }
     return true;
 }
 
 [[nodiscard]] auto validate_ipv6_literal(std::string_view inner) noexcept
     -> bool {
-    if (inner.empty() || inner == ":" ||
-        inner.find(':') == std::string_view::npos) {
-        return false;
-    }
-    bool has_hex{false};
-    for (std::size_t index{0}; index < inner.size();) {
-        const auto character{static_cast<unsigned char>(inner[index])};
-        if (character == '%') {
-            // IPv6 zone identifier: percent-escape or literal zone suffix.
-            if (index + 2U >= inner.size() ||
-                !is_hex_digit(inner[index + 1U]) ||
-                !is_hex_digit(inner[index + 2U])) {
+    const auto percent{inner.find('%')};
+    auto address{inner};
+    if (percent != std::string_view::npos) {
+        address = inner.substr(0, percent);
+        const auto zone{inner.substr(percent + 1U)};
+        if (zone.empty()) {
+            return false;
+        }
+        for (const char character : zone) {
+            if (!(ascii_alnum(character) || character == '.' ||
+                  character == '_')) {
                 return false;
             }
-            index += 3U;
-            for (; index < inner.size(); ++index) {
-                const auto zone{static_cast<unsigned char>(inner[index])};
-                if (zone >= 0x80U) {
-                    continue;
-                }
-                if (!uri_unreserved(zone)) {
-                    return false;
-                }
-            }
-            break;
         }
-        if (character <= 0x20U || character == 0x7FU) {
-            return false;
-        }
-        if (character >= 0x80U) {
-            return false;
-        }
-        if (is_hex_digit(static_cast<char>(character))) {
-            has_hex = true;
-            ++index;
-            continue;
-        }
-        if (character == ':' || character == '.') {
-            ++index;
-            continue;
-        }
+    }
+    if (address.empty()) {
         return false;
     }
-    return has_hex;
+    const auto double_colon{address.find("::")};
+    std::size_t groups{0};
+    if (double_colon != std::string_view::npos) {
+        if (address.find("::", double_colon + 2U) != std::string_view::npos) {
+            return false;
+        }
+        const auto left{address.substr(0, double_colon)};
+        const auto right{address.substr(double_colon + 2U)};
+        if (!parse_ipv6_side(left, false, groups) ||
+            !parse_ipv6_side(right, true, groups)) {
+            return false;
+        }
+        return groups < 8U;
+    }
+    if (!parse_ipv6_side(address, true, groups)) {
+        return false;
+    }
+    return groups == 8U;
 }
 
 [[nodiscard]] auto validate_authority(std::string_view authority) noexcept
@@ -404,19 +497,6 @@ template <typename Predicate>
 [[nodiscard]] auto is_valid_untrusted_url(std::string_view url) -> bool {
     if (url.empty()) {
         return false;
-    }
-    for (std::size_t index{0}; index < url.size(); ++index) {
-        const auto character{static_cast<unsigned char>(url[index])};
-        if (character <= 0x20U || character == 0x7FU) {
-            return false;
-        }
-        if (character == '%') {
-            if (index + 2U >= url.size() || !is_hex_digit(url[index + 1U]) ||
-                !is_hex_digit(url[index + 2U])) {
-                return false;
-            }
-            index += 2U;
-        }
     }
     const auto colon{url.find(':')};
     if (colon == std::string_view::npos || colon == 0U ||
@@ -653,7 +733,8 @@ using fields_map = nbt::compound;
     }
     std::array<std::int32_t, 4> channels{};
     for (std::size_t index{0}; index < channels.size(); ++index) {
-        auto component{as_float_number(list->items[index], "shadow_color")};
+        auto component{as_float_number(unwrap_list_element(list->items[index]),
+                                       "shadow_color")};
         if (!component) {
             return std::unexpected{std::move(component.error())};
         }
@@ -702,43 +783,68 @@ using fields_map = nbt::compound;
     return value;
 }
 
-[[nodiscard]] auto parse_java_uuid(std::string_view text)
-    -> std::optional<uuid> {
-    std::array<std::string_view, 5> groups{};
-    std::size_t group{0};
-    std::size_t start{0};
-    for (std::size_t index{0}; index <= text.size(); ++index) {
-        if (index != text.size() && text[index] != '-') {
-            continue;
-        }
-        if (group >= groups.size()) {
-            return std::nullopt;
-        }
-        groups[group] = text.substr(start, index - start);
-        ++group;
-        start = index + 1U;
-    }
-    if (group != groups.size()) {
+[[nodiscard]] auto parse_java_hex_long(std::string_view text)
+    -> std::optional<std::uint64_t> {
+    if (text.empty()) {
         return std::nullopt;
     }
-    std::array<std::uint64_t, 5> values{};
-    for (std::size_t part{0}; part < groups.size(); ++part) {
-        const auto digits{groups[part]};
-        if (digits.empty() || digits.size() > 16U) {
+    bool negative{false};
+    std::size_t index{0};
+    if (text.front() == '+' || text.front() == '-') {
+        negative = text.front() == '-';
+        ++index;
+    }
+    if (index >= text.size()) {
+        return std::nullopt;
+    }
+    constexpr auto max_positive{0x7FFFFFFFFFFFFFFFULL};
+    constexpr auto max_negative{0x8000000000000000ULL};
+    const auto limit{negative ? max_negative : max_positive};
+    std::uint64_t value{0};
+    for (; index < text.size(); ++index) {
+        const char character{text[index]};
+        if (!is_hex_digit(character)) {
             return std::nullopt;
         }
-        std::uint64_t value{0};
-        for (const char character : digits) {
-            if (!is_hex_digit(character)) {
-                return std::nullopt;
-            }
-            const auto nibble{
-                character >= '0' && character <= '9'   ? character - '0'
-                : character >= 'a' && character <= 'f' ? character - 'a' + 10
-                                                       : character - 'A' + 10};
-            value = (value << 4U) | static_cast<std::uint64_t>(nibble);
+        const auto nibble{character >= '0' && character <= '9' ? character - '0'
+                          : character >= 'a' && character <= 'f'
+                              ? character - 'a' + 10
+                              : character - 'A' + 10};
+        const auto digit{static_cast<std::uint64_t>(nibble)};
+        if (value > (limit - digit) / 16U) {
+            return std::nullopt;
         }
-        values[part] = value;
+        value = value * 16U + digit;
+    }
+    return negative ? ~value + 1U : value;
+}
+
+[[nodiscard]] auto parse_java_uuid(std::string_view text)
+    -> std::optional<uuid> {
+    if (text.size() > 36U) {
+        return std::nullopt;
+    }
+    std::array<std::string_view, 5> groups{};
+    std::size_t cursor{0};
+    for (std::size_t part{0}; part < 4U; ++part) {
+        const auto hyphen{text.find('-', cursor)};
+        if (hyphen == std::string_view::npos) {
+            return std::nullopt;
+        }
+        groups[part] = text.substr(cursor, hyphen - cursor);
+        cursor = hyphen + 1U;
+    }
+    if (text.find('-', cursor) != std::string_view::npos) {
+        return std::nullopt;
+    }
+    groups[4] = text.substr(cursor);
+    std::array<std::uint64_t, 5> values{};
+    for (std::size_t part{0}; part < groups.size(); ++part) {
+        auto value{parse_java_hex_long(groups[part])};
+        if (!value) {
+            return std::nullopt;
+        }
+        values[part] = *value;
     }
     const auto high{(values[0] & 0xFFFFFFFFULL) << 32U |
                     (values[1] & 0xFFFFULL) << 16U | (values[2] & 0xFFFFULL)};

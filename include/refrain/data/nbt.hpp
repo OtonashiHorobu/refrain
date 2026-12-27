@@ -43,9 +43,11 @@
 //   (512, matches vanilla), string byte length (65535, the NBT u16 limit),
 //   collection length and total tag count. For network NBT, `max_bytes` caps
 //   the consumed or emitted document bytes rather than the input span length.
-//   Negative lengths, unknown tag ids,
-//   non-empty TAG_End lists, type-mismatched lists and trailing bytes are
-//   rejected with a `refrain::error`; nothing throws and no RTTI is used.
+//   Negative lengths, unknown tag ids, non-empty TAG_End lists, type-mismatched
+//   lists and trailing bytes after a named `read` document are rejected with a
+//   `refrain::error`; `read_network` instead stops after one tag and reports
+//   its consumed byte count for the caller to continue. Nothing throws and no
+//   RTTI is used.
 // * `compression::gzip`/`zlib` use zlib-ng's compat API (ZLIB::ZLIB). The
 //   public header never includes zlib headers. Compressed input must be a
 //   single complete stream (no trailing bytes) and its decompressed size is

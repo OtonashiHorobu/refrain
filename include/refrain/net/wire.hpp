@@ -1233,7 +1233,7 @@ inline auto text_component::translatable_text(
 /// list wrapping) and the typed forms' consistency checks. Malformed,
 /// truncated, wrong-type, unknown-field, ambiguous, conflicting or over-limit
 /// input is rejected with `parse_error`, using the same component, NBT tag
-/// count, byte (at least `max_text_component_bytes`), depth, string and list
+/// count, byte (at most `max_text_component_bytes`), depth, string and list
 /// bounds as encoding. A root tag that is valid NBT but not a string, list or
 /// compound is rejected with `unsupported`; valid protocol forms this codec
 /// does not model (object contents, inline dialogs, item component patches

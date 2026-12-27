@@ -639,6 +639,22 @@ const suite tests = [] {
             expect(*alternate_decoded.style.shadow_color ==
                    static_cast<std::int32_t>(0x7FFF00FFU));
         }
+        // Wrapped float elements inside the shadow colour list are unwrapped
+        // like vanilla ListTag elements.
+        const bytes wrapped_shadow{root_compound({
+            string_field("text", "RGB"),
+            list_field("shadow_color", 10,
+                       {wrap_element(5, float_payload(1.0F)),
+                        wrap_element(5, float_payload(0.0F)),
+                        wrap_element(5, float_payload(1.0F)),
+                        wrap_element(5, float_payload(0.5F))}),
+        })};
+        const auto wrapped_shadow_decoded{decode_ok(wrapped_shadow)};
+        expect(wrapped_shadow_decoded.style.shadow_color.has_value());
+        if (wrapped_shadow_decoded.style.shadow_color) {
+            expect(*wrapped_shadow_decoded.style.shadow_color ==
+                   static_cast<std::int32_t>(0x7FFF00FFU));
+        }
 
         net::text_component bad_rgb{.text = "bad"};
         bad_rgb.style.color =
@@ -1530,6 +1546,49 @@ const suite tests = [] {
                 expect(upper_decoded.style.hover_event->entity_uuid ==
                        *upper_expected);
             }
+
+            const auto decode_uuid = [](std::string_view text,
+                                        net::uuid &out) -> refrain::error_code {
+                const bytes raw{root_compound({
+                    string_field("text", "Hover"),
+                    nested_compound_field(
+                        "hover_event", {string_field("action", "show_entity"),
+                                        string_field("id", "minecraft:player"),
+                                        string_field("uuid", text)}),
+                })};
+                net::text_component component{};
+                const auto status{decode_result(raw, component)};
+                if (!status) {
+                    return status.error().code;
+                }
+                if (!component.style.hover_event) {
+                    return refrain::error_code::parse_error;
+                }
+                out = component.style.hover_event->entity_uuid;
+                return refrain::error_code::success;
+            };
+            for (const std::string_view text :
+                 {"+1-1-1-1-1", "1-1-1-1-+1", "00000000000000001-1-1-1-1",
+                  "1-1-1-1-00000000000000001"}) {
+                net::uuid decoded{};
+                expect(decode_uuid(text, decoded) ==
+                       refrain::error_code::success);
+                const auto canonical{
+                    net::uuid::parse("00000001-0001-0001-0001-000000000001")};
+                expect(canonical.has_value());
+                if (canonical) {
+                    expect(decoded == *canonical);
+                }
+            }
+            for (const std::string_view text :
+                 {"1234567890123456-1234-1234-1234-123456789012",
+                  "123456789012345-1234-1234-1234-123456789012",
+                  "12345678901234567-1-1-1-1", "ffffffffffffffff-1-1-1-1",
+                  "-1-1-1-1-1", "++1-1-1-1-1", "1-1-1-1-+"}) {
+                net::uuid decoded{};
+                expect(decode_uuid(text, decoded) ==
+                       refrain::error_code::parse_error);
+            }
         };
 
     "click urls follow Java untrusted URI syntax"_test = [] {
@@ -1549,18 +1608,43 @@ const suite tests = [] {
              {"https://example.com", "http://[::1]/x",
               "https://example.com/a%20b", "https://example.com/#frag",
               "https://example.com/?q=[x]", "https://example.com/a?b=c",
-              "HTTP://Example.COM/Path",
-              "https://user:pass@example.com:8080/p"}) {
+              "HTTP://Example.COM/Path", "https://user:pass@example.com:8080/p",
+              "http://[::]/x", "http://[::1%eth0]/x", "http://[::1%25eth0]/x",
+              "http://[1:2:3:4:5:6:7:8]/x", "http://[0000::1]/x",
+              "http://[::ffff:1.2.3.4]/x", "http://[1:2:3:4:5:6:1.2.3.4]/x",
+              "http://[::ffff:01.2.3.04]/x", "https://example.com/\xC3\xA9"}) {
             const auto component{click_component(url)};
             expect(encode_code(component) == refrain::error_code::success);
             round_trip(component);
         }
-        for (const std::string_view url :
-             {"https://example.com/[a]", "https://example.com/%ZZ",
-              "https://example.com/#a#b", "https://example.com/%2",
-              "https://[v1.foo]/x", "https://[::1/", "https://example.com/a b",
-              "https://example.com/[", "http:", "ftp://example.com",
-              "https://[::1]:abc/", "https://example.com/a]"}) {
+        for (const std::string_view url : {"https://example.com/[a]",
+                                           "https://example.com/%ZZ",
+                                           "https://example.com/#a#b",
+                                           "https://example.com/%2",
+                                           "https://[v1.foo]/x",
+                                           "https://[::1/",
+                                           "https://example.com/a b",
+                                           "https://example.com/[",
+                                           "http:",
+                                           "ftp://example.com",
+                                           "https://[::1]:abc/",
+                                           "https://example.com/a]",
+                                           "http://[1:2:3:4:5:6:7]/x",
+                                           "http://[1:2:3:4:5:6:7:8:9]/x",
+                                           "http://[::1::2]/x",
+                                           "http://[::ffff:1.2.3]/x",
+                                           "http://[1::2::3]/x",
+                                           "http://[12345::1]/x",
+                                           "http://[00000::1]/x",
+                                           "http://[:]/x",
+                                           "http://[:::]/x",
+                                           "http://[1:2:3:4:5:6:7:8::]/x",
+                                           "http://[::1:2:3:4:5:6:7:8]/x",
+                                           "http://[::12345]/x",
+                                           "http://[1.2.3.4]/x",
+                                           "http://[::ffff:256.2.3.4]/x",
+                                           "http://[::1%]/x",
+                                           "http://[::1%25a-b.c]/x"}) {
             expect(encode_code(click_component(url)) ==
                    refrain::error_code::invalid_argument);
             const bytes raw{root_compound({
@@ -1570,6 +1654,41 @@ const suite tests = [] {
                                        string_field("url", url)}),
             })};
             expect(decode_code(raw) == refrain::error_code::parse_error);
+        }
+
+        const auto utf8 = [](std::uint32_t code_point) {
+            std::string text;
+            if (code_point < 0x800U) {
+                text.push_back(static_cast<char>(0xC0U | (code_point >> 6U)));
+                text.push_back(static_cast<char>(0x80U | (code_point & 0x3FU)));
+            } else {
+                text.push_back(static_cast<char>(0xE0U | (code_point >> 12U)));
+                text.push_back(
+                    static_cast<char>(0x80U | ((code_point >> 6U) & 0x3FU)));
+                text.push_back(static_cast<char>(0x80U | (code_point & 0x3FU)));
+            }
+            return text;
+        };
+        for (const std::uint32_t code_point :
+             {0x80U, 0x9FU, 0xA0U, 0x1680U, 0x2000U, 0x200AU, 0x2028U, 0x2029U,
+              0x202FU, 0x205FU, 0x3000U}) {
+            const auto character{utf8(code_point)};
+            for (const auto &url :
+                 {std::string{"https://example.com/a"} + character + "b",
+                  std::string{"https://example.com/?q"} + character + "r",
+                  std::string{"https://example.com/#f"} + character + "g",
+                  std::string{"https://ex"} + character + "ample.com/",
+                  std::string{"https://u"} + character + "v@example.com/"}) {
+                expect(encode_code(click_component(url)) ==
+                       refrain::error_code::invalid_argument);
+                const bytes raw{root_compound({
+                    string_field("text", "Click"),
+                    nested_compound_field("click_event",
+                                          {string_field("action", "open_url"),
+                                           string_field("url", url)}),
+                })};
+                expect(decode_code(raw) == refrain::error_code::parse_error);
+            }
         }
     };
 
