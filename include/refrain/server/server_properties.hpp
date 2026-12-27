@@ -24,6 +24,8 @@ struct server_properties {
     std::string level_name{"world"};
     std::string motd{"A Refrain Server"};
     std::int32_t max_players{20};
+    /// Both distances must lie in 2..32, the range accepted by the network
+    /// configuration loader.
     std::int32_t view_distance{10};
     std::int32_t simulation_distance{10};
     bool online_mode{true};

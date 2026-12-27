@@ -22,6 +22,11 @@ namespace {
 constexpr std::size_t max_lines = 4096;
 constexpr std::size_t max_key_bytes = 128;
 constexpr std::size_t max_value_bytes = 4096;
+// Distances outside this range are rejected by the network configuration
+// loader, so imported properties must fail at parse time instead of producing
+// a configuration that cannot start the server.
+constexpr std::int32_t min_distance{2};
+constexpr std::int32_t max_distance{32};
 
 /// Java-properties unescape for the characters that appear in real
 /// server.properties files. Unknown escapes are preserved without the
@@ -138,7 +143,9 @@ auto parse_server_properties(std::string_view text,
                                            line_number, value))};
             }
         } else if (key == "view-distance") {
-            if (!parse_int(value, properties.view_distance)) {
+            if (!parse_int(value, properties.view_distance) ||
+                properties.view_distance < min_distance ||
+                properties.view_distance > max_distance) {
                 return std::unexpected{
                     make_error(error_code::parse_error,
                                fmt::format("server.properties line {}: invalid "
@@ -146,7 +153,9 @@ auto parse_server_properties(std::string_view text,
                                            line_number, value))};
             }
         } else if (key == "simulation-distance") {
-            if (!parse_int(value, properties.simulation_distance)) {
+            if (!parse_int(value, properties.simulation_distance) ||
+                properties.simulation_distance < min_distance ||
+                properties.simulation_distance > max_distance) {
                 return std::unexpected{
                     make_error(error_code::parse_error,
                                fmt::format("server.properties line {}: invalid "
