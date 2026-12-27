@@ -155,7 +155,8 @@ struct selector_gamemode_filter {
                            const selector_gamemode_filter &) -> bool = default;
 };
 
-/// One `type=` filter: an entity type id and its inverted form.
+/// One `type=` predicate: an entity type id and its inverted form. Every
+/// accepted entry contributes its own predicate to the resolver.
 struct selector_type_filter {
     std::string id{};
     bool inverted{false};
@@ -206,7 +207,9 @@ struct entity_selector {
     std::optional<double> delta_z{};
     std::vector<selector_name_filter> names{};
     std::vector<selector_gamemode_filter> gamemodes{};
-    std::optional<selector_type_filter> type{};
+    /// `type=` predicates: at most one positive entry, only when no inverted
+    /// entry precedes it; any number of inverted entries are allowed.
+    std::vector<selector_type_filter> types{};
 
     friend auto operator==(const entity_selector &, const entity_selector &)
         -> bool = default;

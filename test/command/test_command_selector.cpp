@@ -247,10 +247,55 @@ const suite selector_parser_tests = [] {
             expect(one->gamemodes.front().mode == command::game_mode::survival);
             expect(!one->gamemodes.front().inverted);
         }
-        expect(one->type.has_value());
-        if (one->type) {
-            expect(one->type->id == "minecraft:player");
-            expect(!one->type->inverted);
+        expect(one->types.size() == 1U);
+        if (one->types.size() == 1U) {
+            expect(one->types.front().id == "minecraft:player");
+            expect(!one->types.front().inverted);
+        }
+    };
+
+    "selector parser retains every inverted type filter in order"_test = [] {
+        const auto parsed{
+            parse_selector("@e[type=!minecraft:player,type=!minecraft:zombie,"
+                           "type=!minecraft:skeleton]")};
+        expect(parsed.has_value());
+        if (!parsed) {
+            return;
+        }
+        expect(parsed->includes_entities);
+        expect(parsed->types.size() == 3U);
+        if (parsed->types.size() != 3U) {
+            return;
+        }
+        expect(parsed->types[0].id == "minecraft:player");
+        expect(parsed->types[0].inverted);
+        expect(parsed->types[1].id == "minecraft:zombie");
+        expect(parsed->types[1].inverted);
+        expect(parsed->types[2].id == "minecraft:skeleton");
+        expect(parsed->types[2].inverted);
+    };
+
+    "selector parser keeps a single positive type filter distinct from the "
+    "inverted form"_test = [] {
+        const auto positive{parse_selector("@e[type=minecraft:player]")};
+        expect(positive.has_value());
+        if (positive) {
+            expect(!positive->includes_entities);
+            expect(positive->types.size() == 1U);
+            if (positive->types.size() == 1U) {
+                expect(positive->types.front().id == "minecraft:player");
+                expect(!positive->types.front().inverted);
+            }
+        }
+        const auto inverted{parse_selector("@e[type=!minecraft:player]")};
+        expect(inverted.has_value());
+        if (inverted) {
+            expect(inverted->includes_entities);
+            expect(inverted->types.size() == 1U);
+            if (inverted->types.size() == 1U) {
+                expect(inverted->types.front().id == "minecraft:player");
+                expect(inverted->types.front().inverted);
+            }
         }
     };
 
@@ -305,6 +350,12 @@ const suite selector_parser_tests = [] {
             {"@p[name=A,name=B]", "isn't applicable here", 10},
             {"@p[type=#minecraft:player]", "not an entity type tag", 8},
             {"@p[type=]", "invalid entity type ''", 8},
+            {"@p[type=minecraft:player,type=minecraft:player]",
+             "isn't applicable here", 25},
+            {"@p[type=minecraft:player,type=!minecraft:player]",
+             "isn't applicable here", 25},
+            {"@p[type=!minecraft:player,type=minecraft:player]",
+             "isn't applicable here", 26},
             {"@s[limit=1]", "isn't applicable here", 3},
             {"@s[sort=nearest]", "isn't applicable here", 3},
             {"ThisNameIsWayTooLong", "expected a player name", 0},
@@ -354,6 +405,10 @@ const suite selector_parser_tests = [] {
         expect(parse_selector("@s", false, true).has_value());
         expect(parse_selector("@e[type=minecraft:player]", false, true)
                    .has_value());
+        expect(
+            !parse_selector("@e[type=!minecraft:player,type=!minecraft:player]",
+                            false, true)
+                 .has_value());
         expect(parse_selector("Alice", false, true).has_value());
     };
 
@@ -496,6 +551,9 @@ const suite selector_resolution_tests = [] {
         expect(resolve("@e[type=minecraft:player]", pool).matches ==
                std::vector<std::size_t>({0U, 1U, 2U}));
         expect(resolve("@e[type=!minecraft:player]", pool).matches.empty());
+        expect(
+            resolve("@e[type=!minecraft:player,type=!minecraft:player]", pool)
+                .matches.empty());
         const auto unsupported{resolve("@e[type=minecraft:zombie]", pool)};
         expect(unsupported.error.has_value());
         if (unsupported.error) {
@@ -504,6 +562,22 @@ const suite selector_resolution_tests = [] {
             expect(unsupported.error->message.find("minecraft:zombie") !=
                    std::string::npos)
                 << unsupported.error->message;
+        }
+        // Every inverted entry is evaluated, so an unmodelled type fails
+        // closed whether it is the first or the last `type=` filter.
+        for (const auto *input :
+             {"@e[type=!minecraft:zombie,type=!minecraft:player]",
+              "@e[type=!minecraft:player,type=!minecraft:zombie]"}) {
+            const auto outcome{resolve(input, pool)};
+            expect(outcome.error.has_value()) << input;
+            if (outcome.error) {
+                expect(outcome.error->failure ==
+                       command::selector_error::kind::unsupported_entity_type)
+                    << input;
+                expect(outcome.error->message.find("minecraft:zombie") !=
+                       std::string::npos)
+                    << input << ": " << outcome.error->message;
+            }
         }
     };
 
