@@ -458,7 +458,7 @@ const suite tests = [] {
         net::text_component storage{};
         storage.nbt = net::nbt_content{
             .path = "value",
-            .storage = *refrain::data::resource_location::parse("minecraft:s")};
+            .storage = *net::text_identifier::parse("minecraft:s")};
         round_trip(storage);
 
         net::text_component both_flags{};
@@ -547,8 +547,7 @@ const suite tests = [] {
                     .action = net::text_hover_action::show_text,
                     .text = net::text_component{.text = "Tip"}},
             .insertion = std::string{"ins"},
-            .font =
-                *refrain::data::resource_location::parse("minecraft:uniform"),
+            .font = *net::text_identifier::parse("minecraft:uniform"),
         };
         const auto decoded{round_trip(value)};
         check_equal(decoded.style.bold == std::optional<bool>{true});
@@ -680,8 +679,7 @@ const suite tests = [] {
             .command = std::string{"/say hi"}}));
         round_trip(click_component(net::text_click_event{
             .action = net::text_click_action::show_dialog,
-            .dialog = *refrain::data::resource_location::parse(
-                "minecraft:confirm")}));
+            .dialog = *net::text_identifier::parse("minecraft:confirm")}));
         round_trip(click_component(net::text_click_event{
             .action = net::text_click_action::change_page, .page = 7U}));
         round_trip(click_component(net::text_click_event{
@@ -689,7 +687,7 @@ const suite tests = [] {
             .value = std::string{"copied"}}));
         round_trip(click_component(net::text_click_event{
             .action = net::text_click_action::custom,
-            .id = *refrain::data::resource_location::parse("mod:action")}));
+            .id = *net::text_identifier::parse("mod:action")}));
 
         expect(encode_code(click_component(net::text_click_event{
                    .action = net::text_click_action::open_url,
@@ -703,8 +701,7 @@ const suite tests = [] {
                    .action = net::text_click_action::change_page,
                    .page = 0U})) == refrain::error_code::invalid_argument);
         expect(encode_code(click_component(net::text_click_event{
-                   .action = net::text_click_action::open_file,
-                   .path = std::string{"/tmp/x"}})) ==
+                   .action = net::text_click_action::open_file})) ==
                refrain::error_code::unsupported);
 
         const bytes open_file{root_compound({
@@ -788,14 +785,12 @@ const suite tests = [] {
             round_trip(show_text_value);
             const auto show_item_default{hover_component(net::text_hover_event{
                 .action = net::text_hover_action::show_item,
-                .id =
-                    *refrain::data::resource_location::parse("minecraft:stone"),
+                .id = *net::text_identifier::parse("minecraft:stone"),
             })};
             round_trip(show_item_default);
             const auto show_item_count{hover_component(net::text_hover_event{
                 .action = net::text_hover_action::show_item,
-                .id = *refrain::data::resource_location::parse(
-                    "minecraft:diamond"),
+                .id = *net::text_identifier::parse("minecraft:diamond"),
                 .count = 42U,
             })};
             round_trip(show_item_count);
@@ -805,8 +800,7 @@ const suite tests = [] {
             if (entity) {
                 const auto value{hover_component(net::text_hover_event{
                     .action = net::text_hover_action::show_entity,
-                    .id = *refrain::data::resource_location::parse(
-                        "minecraft:player"),
+                    .id = *net::text_identifier::parse("minecraft:player"),
                     .entity_uuid = *entity,
                     .name = net::text_component{.text = "Alex"},
                 })};
@@ -821,13 +815,11 @@ const suite tests = [] {
 
             expect(encode_code(hover_component(net::text_hover_event{
                        .action = net::text_hover_action::show_item,
-                       .id = *refrain::data::resource_location::parse(
-                           "minecraft:stone"),
+                       .id = *net::text_identifier::parse("minecraft:stone"),
                        .count = 0U})) == refrain::error_code::invalid_argument);
             expect(encode_code(hover_component(net::text_hover_event{
                        .action = net::text_hover_action::show_item,
-                       .id = *refrain::data::resource_location::parse(
-                           "minecraft:stone"),
+                       .id = *net::text_identifier::parse("minecraft:stone"),
                        .count = 100U})) ==
                    refrain::error_code::invalid_argument);
             expect(encode_code(hover_component(net::text_hover_event{
@@ -837,15 +829,13 @@ const suite tests = [] {
             const bytes default_count{
                 encode_ok(hover_component(net::text_hover_event{
                     .action = net::text_hover_action::show_item,
-                    .id = *refrain::data::resource_location::parse(
-                        "minecraft:stone"),
+                    .id = *net::text_identifier::parse("minecraft:stone"),
                 }))};
             expect(!contains_text(default_count, "count"));
             const bytes explicit_count{
                 encode_ok(hover_component(net::text_hover_event{
                     .action = net::text_hover_action::show_item,
-                    .id = *refrain::data::resource_location::parse(
-                        "minecraft:stone"),
+                    .id = *net::text_identifier::parse("minecraft:stone"),
                     .count = 2U,
                 }))};
             expect(contains_text(explicit_count, "count"));
@@ -1059,8 +1049,6 @@ const suite tests = [] {
                 root_compound({nested_compound_field(
                     "score", {string_field("name", "a")})}),
                 root_compound({string_field("text", "x"),
-                               string_field("text", "duplicate")}),
-                root_compound({string_field("text", "x"),
                                string_field("color", "notacolor")}),
                 root_compound({string_field("text", "x"),
                                string_field("click_event", "no")}),
@@ -1077,9 +1065,22 @@ const suite tests = [] {
                 root_compound({string_field("type", "object")})};
             expect(decode_code(typed_object) ==
                    refrain::error_code::unsupported);
+            const bytes typed_object_fields{root_compound({
+                string_field("type", "object"),
+                string_field("object", "atlas"),
+                string_field("sprite", "minecraft:stone"),
+            })};
+            expect(decode_code(typed_object_fields) ==
+                   refrain::error_code::unsupported);
             const bytes untyped_object{
                 root_compound({string_field("sprite", "minecraft:stone")})};
             expect(decode_code(untyped_object) ==
+                   refrain::error_code::unsupported);
+            const bytes compact_object{root_compound({
+                string_field("sprite", "minecraft:stone"),
+                string_field("atlas", "minecraft:blocks"),
+            })};
+            expect(decode_code(compact_object) ==
                    refrain::error_code::unsupported);
 
             const bytes bad_utf8{root_compound(
@@ -1243,7 +1244,7 @@ const suite tests = [] {
         check_equal(round_trip(outer) == outer);
     };
 
-    "text component rejects over-limit compound fields at the nbt layer"_test =
+    "text component rejects unknown compound fields at the nbt layer"_test =
         [] {
             std::vector<bytes> many;
             many.reserve(80U);
@@ -1253,6 +1254,361 @@ const suite tests = [] {
             const auto raw{root_compound(many)};
             expect(decode_code(raw) == refrain::error_code::parse_error);
         };
+
+    "decode enforces the byte budget and leaves target untouched"_test = [] {
+        const std::string big(60000U, 'b');
+        std::vector<bytes> elements;
+        elements.reserve(20U);
+        for (std::size_t index{0}; index < 20U; ++index) {
+            elements.push_back(compound_payload({string_field("text", big)}));
+        }
+        const bytes raw{root_compound(
+            {string_field("text", "root"), list_field("extra", 10, elements)})};
+        expect(raw.size() > net::max_text_component_bytes);
+        net::text_component target{.text = "sentinel"};
+        net::reader input{raw};
+        const auto status{net::decode_text_component(input, target)};
+        expect(!status);
+        if (!status) {
+            expect(status.error().code == refrain::error_code::parse_error);
+        }
+        expect(target.text == "sentinel");
+        expect(input.position() == 0U);
+    };
+
+    "text component round trips at the component and nbt tag bounds"_test = [] {
+        net::text_component bounded{.text = "root"};
+        bounded.extra.resize(net::max_text_component_list_size,
+                             net::text_component{.text = "child"});
+        for (std::size_t index{0}; index + 1U < bounded.extra.size(); ++index) {
+            bounded.extra[index].extra.resize(
+                3U, net::text_component{.text = "leaf"});
+        }
+        bounded.extra.back().extra.resize(2U,
+                                          net::text_component{.text = "leaf"});
+        const auto bounded_decoded{round_trip(bounded)};
+        expect(bounded_decoded.extra.size() ==
+               net::max_text_component_list_size);
+
+        net::text_component many_tags{};
+        many_tags.text = "root";
+        many_tags.extra.reserve(70U);
+        for (std::size_t index{0}; index < 70U; ++index) {
+            many_tags.extra.push_back(net::text_component::translatable_text(
+                "k", std::nullopt,
+                std::vector<net::text_argument>(
+                    net::max_text_component_list_size,
+                    net::text_argument{std::string{}})));
+        }
+        const auto tags_decoded{round_trip(many_tags)};
+        expect(tags_decoded.extra.size() == 70U);
+
+        net::text_component too_many_tags{};
+        too_many_tags.text = "root";
+        too_many_tags.extra.reserve(130U);
+        for (std::size_t index{0}; index < 130U; ++index) {
+            too_many_tags.extra.push_back(
+                net::text_component::translatable_text(
+                    "k", std::nullopt,
+                    std::vector<net::text_argument>(
+                        net::max_text_component_list_size,
+                        net::text_argument{std::string{}})));
+        }
+        expect(encode_code(too_many_tags) ==
+               refrain::error_code::invalid_argument);
+
+        // Raw NBT with 130 groups of 1024 empty compounds exceeds the
+        // shared NBT tag budget: tags = 1 + 1 + 130 + 130 + 130*1024.
+        std::vector<bytes> empty_compounds(1024U, bytes{std::byte{0}});
+        const auto group{
+            compound_payload({list_field("extra", 10, empty_compounds)})};
+        std::vector<bytes> groups(130U, group);
+        const bytes over_tags{root_compound({list_field("extra", 10, groups)})};
+        expect(decode_code(over_tags) == refrain::error_code::parse_error);
+
+        // Raw wire tree with 4097 component nodes exceeds the component
+        // node budget (root + 1024 children + 3072 grandchildren).
+        std::vector<bytes> grandchildren;
+        grandchildren.reserve(3U);
+        for (std::size_t index{0}; index < 3U; ++index) {
+            grandchildren.push_back(string_payload("g"));
+        }
+        const auto child{
+            compound_payload({string_field("text", "c"),
+                              list_field("extra", 8, grandchildren)})};
+        std::vector<bytes> children(1024U, child);
+        const bytes over_nodes{root_compound(
+            {string_field("text", "root"), list_field("extra", 10, children)})};
+        expect(decode_code(over_nodes) == refrain::error_code::parse_error);
+    };
+
+    "text component rejects malformed nbt lengths arrays and depth"_test = [] {
+        const auto bad_list_negative{bytes{std::byte{9}, std::byte{8},
+                                           std::byte{0xFF}, std::byte{0xFF},
+                                           std::byte{0xFF}, std::byte{0xFF}}};
+        const auto bad_byte_array{bytes{std::byte{7}, std::byte{0xFF},
+                                        std::byte{0xFF}, std::byte{0xFF},
+                                        std::byte{0xFF}}};
+        const auto bad_int_array{bytes{std::byte{11}, std::byte{0xFF},
+                                       std::byte{0xFF}, std::byte{0xFF},
+                                       std::byte{0xFF}}};
+        const auto bad_long_array{bytes{std::byte{12}, std::byte{0xFF},
+                                        std::byte{0xFF}, std::byte{0xFF},
+                                        std::byte{0xFF}}};
+        expect(decode_code(bad_list_negative) ==
+               refrain::error_code::parse_error);
+        expect(decode_code(bad_byte_array) == refrain::error_code::parse_error);
+        expect(decode_code(bad_int_array) == refrain::error_code::parse_error);
+        expect(decode_code(bad_long_array) == refrain::error_code::parse_error);
+
+        bytes oversized_int_array{std::byte{11}};
+        append_i32(oversized_int_array, 1025);
+        bytes oversized_byte_array{std::byte{7}};
+        append_i32(oversized_byte_array, 1025);
+        bytes oversized_long_array{std::byte{12}};
+        append_i32(oversized_long_array, 1025);
+        expect(decode_code(oversized_int_array) ==
+               refrain::error_code::parse_error);
+        expect(decode_code(oversized_byte_array) ==
+               refrain::error_code::parse_error);
+        expect(decode_code(oversized_long_array) ==
+               refrain::error_code::parse_error);
+
+        bytes truncated_list{std::byte{9}, std::byte{8}};
+        append_i32(truncated_list, 2);
+        const auto one_string{string_payload("a")};
+        truncated_list.insert(truncated_list.end(), one_string.begin(),
+                              one_string.end());
+        bytes truncated_byte_array{std::byte{7}};
+        append_i32(truncated_byte_array, 4);
+        truncated_byte_array.push_back(std::byte{1});
+        truncated_byte_array.push_back(std::byte{2});
+        bytes truncated_int_array{std::byte{11}};
+        append_i32(truncated_int_array, 2);
+        append_i32(truncated_int_array, 7);
+        bytes truncated_long_array{std::byte{12}};
+        append_i32(truncated_long_array, 2);
+        append_i64(truncated_long_array, 7);
+        expect(decode_code(truncated_list) == refrain::error_code::parse_error);
+        expect(decode_code(truncated_byte_array) ==
+               refrain::error_code::parse_error);
+        expect(decode_code(truncated_int_array) ==
+               refrain::error_code::parse_error);
+        expect(decode_code(truncated_long_array) ==
+               refrain::error_code::parse_error);
+
+        // A component tree deeper than the shared NBT depth bound
+        // (2 * max_text_component_depth + 2) is rejected by the parser.
+        expect(decode_code(
+                   nested_components(net::max_text_component_depth * 2U)) ==
+               refrain::error_code::parse_error);
+
+        net::text_component target{.text = "sentinel"};
+        const bytes empty{std::byte{10}, std::byte{0}, std::byte{0}};
+        net::reader input{empty};
+        const auto status{net::decode_text_component(input, target)};
+        expect(!status);
+        expect(target.text == "sentinel");
+        expect(input.position() == 0U);
+    };
+
+    "identifier fields follow vanilla identifier rules"_test = [] {
+        const std::array<std::pair<std::string_view, std::string_view>, 10>
+            valid{{
+                {":path", "minecraft:path"},
+                {"minecraft:", "minecraft:"},
+                {"foo//bar", "minecraft:foo//bar"},
+                {"foo/..", "minecraft:foo/.."},
+                {"/foo", "minecraft:/foo"},
+                {"foo/", "minecraft:foo/"},
+                {"", "minecraft:"},
+                {":", "minecraft:"},
+                {"foo", "minecraft:foo"},
+                {"foo:bar", "foo:bar"},
+            }};
+        for (const auto &[input, canonical] : valid) {
+            const auto parsed{net::text_identifier::parse(input)};
+            expect(parsed.has_value());
+            if (parsed) {
+                expect(parsed->to_string() == canonical);
+                net::text_component value{.text = "x"};
+                value.style.font = *parsed;
+                const auto decoded{round_trip(value)};
+                expect(decoded.style.font.has_value());
+                if (decoded.style.font) {
+                    expect(decoded.style.font->to_string() == canonical);
+                }
+            }
+        }
+        for (const std::string_view input :
+             {"..:x", "a:b:c", "A:p", "foo:Bar", "foo:ba$r", "foo bar"}) {
+            expect(!net::text_identifier::parse(input).has_value());
+        }
+        const bytes raw_font{root_compound({
+            string_field("text", "x"),
+            string_field("font", ":path"),
+        })};
+        const auto font_decoded{decode_ok(raw_font)};
+        expect(font_decoded.style.font.has_value());
+        if (font_decoded.style.font) {
+            expect(font_decoded.style.font->to_string() == "minecraft:path");
+        }
+        net::text_component invalid{.text = "x"};
+        invalid.style.font =
+            net::text_identifier{.namespace_part = "..", .path_part = "x"};
+        expect(encode_code(invalid) == refrain::error_code::invalid_argument);
+        invalid.style.font =
+            net::text_identifier{.namespace_part = "", .path_part = "x"};
+        expect(encode_code(invalid) == refrain::error_code::invalid_argument);
+    };
+
+    "numeric nbt tags and lenient uuid strings decode in text fields"_test =
+        [] {
+            const bytes numeric_page{root_compound({
+                string_field("text", "Click"),
+                nested_compound_field("click_event",
+                                      {string_field("action", "change_page"),
+                                       double_field("page", 3.0)}),
+            })};
+            const auto page_decoded{decode_ok(numeric_page)};
+            expect(page_decoded.style.click_event.has_value());
+            if (page_decoded.style.click_event) {
+                expect(page_decoded.style.click_event->page == 3U);
+            }
+
+            const bytes numeric_count{root_compound({
+                string_field("text", "Hover"),
+                nested_compound_field("hover_event",
+                                      {string_field("action", "show_item"),
+                                       string_field("id", "minecraft:stone"),
+                                       double_field("count", 4.0)}),
+            })};
+            const auto count_decoded{decode_ok(numeric_count)};
+            expect(count_decoded.style.hover_event.has_value());
+            if (count_decoded.style.hover_event) {
+                expect(count_decoded.style.hover_event->count == 4U);
+            }
+
+            const bytes numeric_shadow{root_compound({
+                string_field("text", "x"),
+                double_field("shadow_color", 7.0),
+            })};
+            const auto shadow_decoded{decode_ok(numeric_shadow)};
+            expect(shadow_decoded.style.shadow_color ==
+                   std::optional<std::int32_t>{7});
+
+            const bytes irregular_uuid{root_compound({
+                string_field("text", "Hover"),
+                nested_compound_field("hover_event",
+                                      {string_field("action", "show_entity"),
+                                       string_field("id", "minecraft:player"),
+                                       string_field("uuid", "1-1-1-1-1")}),
+            })};
+            const auto uuid_decoded{decode_ok(irregular_uuid)};
+            expect(uuid_decoded.style.hover_event.has_value());
+            const auto expected{
+                net::uuid::parse("00000001-0001-0001-0001-000000000001")};
+            expect(expected.has_value());
+            if (uuid_decoded.style.hover_event && expected) {
+                expect(uuid_decoded.style.hover_event->entity_uuid ==
+                       *expected);
+            }
+            const bytes uppercase_uuid{root_compound({
+                string_field("text", "Hover"),
+                nested_compound_field(
+                    "hover_event",
+                    {string_field("action", "show_entity"),
+                     string_field("id", "minecraft:player"),
+                     string_field("uuid",
+                                  "12345678-9ABC-DEF0-1234-56789ABCDEF0")}),
+            })};
+            const auto upper_decoded{decode_ok(uppercase_uuid)};
+            const auto upper_expected{
+                net::uuid::parse("12345678-9abc-def0-1234-56789abcdef0")};
+            expect(upper_expected.has_value());
+            if (upper_decoded.style.hover_event && upper_expected) {
+                expect(upper_decoded.style.hover_event->entity_uuid ==
+                       *upper_expected);
+            }
+        };
+
+    "click urls follow Java untrusted URI syntax"_test = [] {
+        const auto click_component = [](std::string_view url) {
+            return net::text_component{
+                .text = "Click",
+                .style =
+                    net::text_style{
+                        .click_event =
+                            net::text_click_event{
+                                .action = net::text_click_action::open_url,
+                                .url = std::string{url},
+                            }},
+            };
+        };
+        for (const std::string_view url :
+             {"https://example.com", "http://[::1]/x",
+              "https://example.com/a%20b", "https://example.com/#frag",
+              "https://example.com/?q=[x]", "https://example.com/a?b=c",
+              "HTTP://Example.COM/Path",
+              "https://user:pass@example.com:8080/p"}) {
+            const auto component{click_component(url)};
+            expect(encode_code(component) == refrain::error_code::success);
+            round_trip(component);
+        }
+        for (const std::string_view url :
+             {"https://example.com/[a]", "https://example.com/%ZZ",
+              "https://example.com/#a#b", "https://example.com/%2",
+              "https://[v1.foo]/x", "https://[::1/", "https://example.com/a b",
+              "https://example.com/[", "http:", "ftp://example.com",
+              "https://[::1]:abc/", "https://example.com/a]"}) {
+            expect(encode_code(click_component(url)) ==
+                   refrain::error_code::invalid_argument);
+            const bytes raw{root_compound({
+                string_field("text", "Click"),
+                nested_compound_field("click_event",
+                                      {string_field("action", "open_url"),
+                                       string_field("url", url)}),
+            })};
+            expect(decode_code(raw) == refrain::error_code::parse_error);
+        }
+    };
+
+    "irrelevant click and hover fields are rejected on encode"_test = [] {
+        expect(encode_code(net::text_component{
+                   .text = "Click",
+                   .style = net::text_style{
+                       .click_event = net::text_click_event{
+                           .action = net::text_click_action::open_url,
+                           .url = std::string{"https://example.com"},
+                           .command = std::string{"/help"},
+                       }}}) == refrain::error_code::invalid_argument);
+        expect(encode_code(net::text_component{
+                   .text = "Hover",
+                   .style = net::text_style{
+                       .hover_event = net::text_hover_event{
+                           .action = net::text_hover_action::show_text,
+                           .text = net::text_component{.text = "tip"},
+                           .count = 2U,
+                       }}}) == refrain::error_code::invalid_argument);
+        expect(
+            encode_code(net::text_component{
+                .text = "Hover",
+                .style = net::text_style{
+                    .hover_event = net::text_hover_event{
+                        .action = net::text_hover_action::show_item,
+                        .text = net::text_component{.text = "tip"},
+                        .id = *net::text_identifier::parse("minecraft:stone"),
+                    }}}) == refrain::error_code::invalid_argument);
+    };
+
+    "legacy root list component depth matches compound depth"_test = [] {
+        const auto compound{
+            decode_ok(nested_components(net::max_text_component_depth))};
+        const auto nested{nested_components(net::max_text_component_depth)};
+        const bytes payload{nested.begin() + 1, nested.end()};
+        const auto from_list{decode_ok(root_list(10, {payload}))};
+        check_equal(from_list == compound);
+    };
 };
 
 } // namespace
