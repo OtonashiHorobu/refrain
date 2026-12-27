@@ -240,6 +240,91 @@ void write_text_file(const std::filesystem::path &path, std::string_view text) {
         expect(!refrain::server::parse_server_properties("online-mode=maybe"));
         expect(!refrain::server::parse_server_properties("=value"));
     };
+
+    "server-properties/rejects out-of-range view and simulation distances"_test =
+        [] {
+            for (const auto *text :
+                 {"view-distance=1\n", "view-distance=0\n",
+                  "view-distance=-1\n", "view-distance=33\n",
+                  "view-distance=100\n", "simulation-distance=1\n",
+                  "simulation-distance=0\n", "simulation-distance=-1\n",
+                  "simulation-distance=33\n", "simulation-distance=64\n"}) {
+                const auto properties{
+                    refrain::server::parse_server_properties(text)};
+                expect(!properties) << text;
+                if (!properties) {
+                    expect(properties.error().code ==
+                           refrain::error_code::parse_error)
+                        << text;
+                }
+            }
+        };
+
+    "server-properties/accepts boundary view and simulation distances"_test =
+        [] {
+            const auto low{refrain::server::parse_server_properties(
+                "view-distance=2\nsimulation-distance=2\n")};
+            expect(low.has_value());
+            if (low) {
+                expect(low->view_distance == 2);
+                expect(low->simulation_distance == 2);
+            }
+            const auto high{refrain::server::parse_server_properties(
+                "view-distance=32\nsimulation-distance=32\n")};
+            expect(high.has_value());
+            if (high) {
+                expect(high->view_distance == 32);
+                expect(high->simulation_distance == 32);
+            }
+        };
+
+    "server-properties/import and apply reject out-of-range distances"_test =
+        [] {
+            const auto dir{make_temp_dir()};
+            auto report{refrain::server::import_server_properties(
+                "view-distance=33\n", dir.string(),
+                refrain::server::server_properties_import_mode::merge, false)};
+            expect(!report);
+            if (!report) {
+                expect(report.error().code == refrain::error_code::parse_error);
+            }
+            expect(!refrain::core::io::exists((dir / "network.toml").string()));
+
+            auto store{refrain::core::config::store::empty()};
+            expect(static_cast<bool>(store.mount(
+                {.name = "network", .path = (dir / "network.toml").string()})));
+            expect(static_cast<bool>(store.load_all()));
+            auto applied{refrain::server::apply_server_properties(
+                "simulation-distance=1\n", store,
+                refrain::core::config::layer::fallback, false)};
+            expect(!applied);
+            if (!applied) {
+                expect(applied.error().code ==
+                       refrain::error_code::parse_error);
+            }
+            std::error_code error;
+            std::filesystem::remove_all(dir, error);
+        };
+
+    "server-properties/import writes boundary distances"_test = [] {
+        const auto dir{make_temp_dir()};
+        auto report{refrain::server::import_server_properties(
+            "view-distance=2\nsimulation-distance=32\n", dir.string(),
+            refrain::server::server_properties_import_mode::merge, false)};
+        expect(static_cast<bool>(report));
+        if (report) {
+            expect(report->applied == 2);
+        }
+        const auto network{refrain::core::config::document::parse_file(
+            (dir / "network.toml").string())};
+        expect(static_cast<bool>(network));
+        if (network) {
+            expect(network->get_int64("view_distance", 0) == 2);
+            expect(network->get_int64("simulation_distance", 0) == 32);
+        }
+        std::error_code error;
+        std::filesystem::remove_all(dir, error);
+    };
 };
 
 } // namespace
