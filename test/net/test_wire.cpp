@@ -46,8 +46,18 @@ const suite tests = [] {
         expect(in.empty());
     };
 
-    "text component rejects a compound tag"_test = [] {
+    "text component rejects an empty compound tag"_test = [] {
         const std::array bytes{std::byte{10}, std::byte{0}, std::byte{0}};
+        net::reader in{bytes};
+        net::text_component decoded{};
+        const auto status{net::decode_text_component(in, decoded)};
+        expect(!status);
+        expect(status.error().code == refrain::error_code::parse_error);
+    };
+
+    "text component rejects a non-component root tag"_test = [] {
+        const std::array bytes{std::byte{3}, std::byte{0}, std::byte{0},
+                               std::byte{0}, std::byte{1}};
         net::reader in{bytes};
         net::text_component decoded{};
         const auto status{net::decode_text_component(in, decoded)};
