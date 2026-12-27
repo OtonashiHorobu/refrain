@@ -89,17 +89,17 @@ void console_service::start_stdin(std::shared_ptr<std::atomic<bool>> stop) {
                     const auto read{refrain::platform::read_console_stdin(
                         std::span<char>{chunk.data(), chunk.size()},
                         stdin_poll_interval)};
-                    using status = refrain::platform::console_read_status;
-                    if (read.status == status::data) {
+                    using read_status = refrain::platform::console_read_status;
+                    if (read.status == read_status::data) {
                         pending.append(chunk.data(), read.bytes);
                         queue_lines(pending, false);
                         continue;
                     }
-                    if (read.status == status::end) {
+                    if (read.status == read_status::end) {
                         queue_lines(pending, true);
                         break;
                     }
-                    if (read.status == status::error) {
+                    if (read.status == read_status::error) {
                         break;
                     }
                 }
