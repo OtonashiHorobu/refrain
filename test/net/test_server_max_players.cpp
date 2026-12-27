@@ -760,9 +760,62 @@ suite<"net/max-players"> server_max_players_tests = [] {
                 expect(test.codec->transition_after_close() == 0);
                 expect(!test.codec->live(leaving));
                 expect(test.codec->released(leaving) == 1);
+                // A close that lands after admission but before the login
+                // burst finishes skips the ready signal; one that lands after
+                // ready still pairs the admitted join with its leave.
                 expect(test.events.empty() ||
                        test.events ==
+                           std::vector<std::string>{"join", "leave"} ||
+                       test.events ==
                            std::vector<std::string>{"join", "ready", "leave"});
+            }
+        };
+
+    boost::ut::tag("slow") /
+        "net/server releases a replaced connection once when an abrupt drop races with relogin"_test =
+        [] {
+            for (std::uint64_t round{0}; round < 8; ++round) {
+                constexpr std::uint64_t old_connection{320};
+                constexpr std::uint64_t relogin{321};
+                fixture test{2};
+                expect(static_cast<bool>(test.running));
+                if (!test.running) {
+                    return;
+                }
+                test.open(old_connection);
+                test.join_play(old_connection, "SamePlayer");
+                test.running->tick();
+                expect(test.events ==
+                       std::vector<std::string>{"join", "ready"});
+
+                test.open(relogin);
+                test.handshake(relogin);
+                // Match the existing play connection's profile so duplicate
+                // detachment considers it the same identity.
+                test.enqueue_hello(relogin, "SamePlayer", old_connection);
+
+                std::barrier start{2};
+                test.codec->on_hello = [&](std::uint64_t connection) {
+                    if (connection == relogin) {
+                        start.arrive_and_wait();
+                    }
+                };
+                std::thread relogin_thread{
+                    [&] { test.wire->handler.on_data(relogin, {}); }};
+                std::thread drop_thread{[&] {
+                    start.arrive_and_wait();
+                    test.drop(old_connection);
+                }};
+                relogin_thread.join();
+                drop_thread.join();
+                test.codec->on_hello = nullptr;
+                test.running->tick();
+
+                expect(!test.codec->live(old_connection));
+                expect(test.codec->released(old_connection) == 1);
+                expect(test.leave_names ==
+                       std::vector<std::string>{"SamePlayer"});
+                expect(test.codec->live(relogin));
             }
         };
 };

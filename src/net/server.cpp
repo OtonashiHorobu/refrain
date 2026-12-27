@@ -1665,16 +1665,22 @@ auto server::impl::detach_duplicate_sessions(std::uint64_t id, uuid profile,
             if (!retired.claimed) {
                 continue;
             }
-            static_cast<void>(detach_connection(duplicate));
+            // Only the call that removes the entry owns its release; an
+            // abrupt close racing between retirement and detachment may have
+            // already detached and released it.
+            const auto detached{detach_connection(duplicate)};
+            if (!detached) {
+                continue;
+            }
             try {
                 pending.push_back(pending_duplicate_close{
-                    .id = duplicate, .live = live, .state = retired.state});
+                    .id = duplicate, .live = detached, .state = retired.state});
             } catch (...) {
                 // cleanup-only: retire the current and previously detached
                 // connections before propagating the bookkeeping failure.
                 finish_duplicate_sessions(std::move(pending), name);
                 try {
-                    release_connection(duplicate, live);
+                    release_connection(duplicate, detached);
                 } catch (...) {
                     // cleanup-only: still close the transport below.
                 }
@@ -2692,8 +2698,16 @@ void server::impl::send_play_login(std::uint64_t id) {
     send_entity_state();
     send_tab_list(id);
     // The join was queued when the connection entered play. Queue the ready
-    // signal here, after the login burst, for delivery by the same tick.
-    enqueue_lifecycle(lifecycle_kind::ready, id, profile, name, {});
+    // signal after the login burst only if the connection is still in play;
+    // a close during the burst must not publish ready after its leave.
+    if (const auto live{find_connection(id)}) {
+        const std::lock_guard lock{live->mutex};
+        const auto &data{live->data};
+        if (!live->closed.load(std::memory_order_relaxed) &&
+            data.state == connection_state::play && !data.leave_reported) {
+            enqueue_lifecycle(lifecycle_kind::ready, id, profile, name, {});
+        }
+    }
 }
 
 void server::impl::send_commands(std::uint64_t id) {
