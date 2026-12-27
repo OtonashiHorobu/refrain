@@ -98,16 +98,23 @@ class context {
 
     /// Send one feedback line through the source sink and record it in the
     /// execution result (within the feedback bounds).
-    void reply(std::string_view message);
+    ///
+    /// The string form wraps the text as a message with no key, which is
+    /// correct for text that is already final: a value another layer produced,
+    /// or a line a mod composed. A player-facing message an executor owns uses
+    /// the message form so a client can localize it.
+    void reply(std::string_view text);
+    void reply(message feedback);
 
     /// Mark the execution as failed, remember the message and send it through
     /// the source sink.
-    void fail(std::string_view message);
+    void fail(std::string_view text);
+    void fail(message feedback);
 
     [[nodiscard]] auto failed() const noexcept -> bool;
-    [[nodiscard]] auto failure() const noexcept -> std::string_view;
-    [[nodiscard]] auto feedback() const noexcept
-        -> std::span<const std::string>;
+    /// The failure message; empty when the execution did not fail.
+    [[nodiscard]] auto failure() const noexcept -> const message &;
+    [[nodiscard]] auto feedback() const noexcept -> std::span<const message>;
 
   private:
     friend class dispatcher;
@@ -117,8 +124,8 @@ class context {
     refrain::command::source *source_;
     std::string_view input_;
     std::vector<argument_entry> arguments_{};
-    std::vector<std::string> feedback_{};
-    std::string failure_{};
+    std::vector<message> feedback_{};
+    message failure_{};
     std::size_t feedback_bytes_{0};
     bool failed_{false};
 };

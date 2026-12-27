@@ -119,12 +119,37 @@ struct player_pose {
     float pitch{0.0F};
 };
 
+/// One coordinate as one dynamic argument, in the `x, y, z` order the vanilla
+/// coordinate template uses. The numbers are the values the command resolved,
+/// so a client localizes the sentence around them without touching them.
+template <typename T>
+[[nodiscard]] auto coordinate_text(T x, T y, T z) -> std::string {
+    return fmt::format("{}, {}, {}", x, y, z);
+}
+
 /// Return one failed command: report the message to the source and hand it to
 /// the dispatcher as the error value, so the bridge forwards it unchanged.
 [[nodiscard]] auto fail(command::context &context, error_code code,
                         std::string message) -> refrain::result<int> {
+    // The player-facing reply is a message with no key, so the text arrives
+    // verbatim; the returned error carries the same English text for the log
+    // and for an API caller, which never sees a translation key.
     context.fail(message);
     return std::unexpected{make_error(code, message)};
+}
+
+/// Report a keyed failure to the player and return the English text as the
+/// dispatcher error value, so server logs and API errors stay English while the
+/// reply a player reads is translatable.
+[[nodiscard]] auto fail(command::context &context, error_code code,
+                        const net::known_message &text,
+                        std::vector<command::message_argument> arguments)
+    -> refrain::result<int> {
+    const auto message{command_message(text, std::move(arguments))};
+    context.fail(message);
+    return std::unexpected{
+        make_error(code, refrain::net::render_english(net_message(message))
+                             .value_or(message.fallback))};
 }
 
 [[nodiscard]] auto chunk_coordinate(std::int32_t block) noexcept
@@ -655,7 +680,8 @@ teleport_to(const std::shared_ptr<command_environment> &environment,
             std::optional<player_pose> destination_pose)
     -> refrain::result<int> {
     if (environment->world == nullptr) {
-        return fail(context, error_code::not_found, "No world is open");
+        return fail(context, error_code::not_found,
+                    net::messages::command_no_world, {});
     }
     if (auto problem{teleport_position_error(destination)};
         problem.has_value()) {
@@ -694,13 +720,17 @@ teleport_to(const std::shared_ptr<command_environment> &environment,
         }
         names.push_back(target.name);
     }
+    // The coordinate is one dynamic argument: a client renders the sentence
+    // around it, and the number form stays exactly as the server computed it.
+    const auto where{
+        coordinate_text(destination.x, destination.y, destination.z)};
     if (names.size() == 1) {
-        context.reply(fmt::format("Teleported {} to {}, {}, {}", names.front(),
-                                  destination.x, destination.y, destination.z));
+        context.reply(command_message(net::messages::teleport_success,
+                                      {names.front(), where}));
     } else {
-        context.reply(fmt::format("Teleported {} players to {}, {}, {}",
-                                  names.size(), destination.x, destination.y,
-                                  destination.z));
+        context.reply(command_message(
+            net::messages::teleport_success_multiple,
+            {static_cast<std::int64_t>(names.size()), std::move(where)}));
     }
     return static_cast<int>(names.size());
 }
@@ -720,7 +750,7 @@ void register_teleport(
         const auto *argument{context.vec3("location")};
         if (argument == nullptr) {
             return fail(context, error_code::invalid_argument,
-                        "The teleport position is missing");
+                        net::messages::teleport_position_missing, {});
         }
         auto position{resolve_vec3_argument(environment, context, *argument)};
         if (!position) {
@@ -751,7 +781,7 @@ void register_teleport(
             const auto *argument{context.selector("targets")};
             if (argument == nullptr) {
                 return fail(context, error_code::invalid_argument,
-                            "The teleport target is missing");
+                            net::messages::teleport_target_missing, {});
             }
             auto self{resolve_source_player(environment, context)};
             if (!self) {
@@ -781,7 +811,7 @@ void register_teleport(
             const auto *argument{context.selector("targets")};
             if (argument == nullptr) {
                 return fail(context, error_code::invalid_argument,
-                            "The teleport target is missing");
+                            net::messages::teleport_target_missing, {});
             }
             auto selected{resolve_selector_targets(
                 environment, context, *argument, selector_cardinality::any)};
@@ -792,7 +822,7 @@ void register_teleport(
             const auto *location_argument{context.vec3("location")};
             if (location_argument == nullptr) {
                 return fail(context, error_code::invalid_argument,
-                            "The teleport position is missing");
+                            net::messages::teleport_position_missing, {});
             }
             auto position{resolve_vec3_argument(environment, context,
                                                 *location_argument)};
@@ -812,7 +842,7 @@ void register_teleport(
             const auto *destination_argument{context.selector("destination")};
             if (argument == nullptr || destination_argument == nullptr) {
                 return fail(context, error_code::invalid_argument,
-                            "The teleport target is missing");
+                            net::messages::teleport_target_missing, {});
             }
             auto selected{resolve_selector_targets(
                 environment, context, *argument, selector_cardinality::any)};
@@ -858,12 +888,13 @@ void register_setblock(
                       setblock_mode mode) -> refrain::result<int> {
         auto *level{environment->world};
         if (level == nullptr) {
-            return fail(context, error_code::not_found, "No world is open");
+            return fail(context, error_code::not_found,
+                        net::messages::command_no_world, {});
         }
         const auto *position{context.position("pos")};
         if (position == nullptr) {
             return fail(context, error_code::invalid_argument,
-                        "The block position is missing");
+                        net::messages::block_position_missing, {});
         }
         auto coordinates{
             resolve_block_argument(environment, context, "pos", *position)};
@@ -886,19 +917,18 @@ void register_setblock(
         if (mode == setblock_mode::keep && previous != sim::air_block) {
             return fail(
                 context, error_code::invalid_argument,
-                fmt::format("Could not place {} at {}, {}, {} because the "
-                            "position is not empty",
-                            state->first, block.x, block.y, block.z));
+                net::messages::place_not_empty,
+                {state->first, coordinate_text(block.x, block.y, block.z)});
         }
         if (auto written{level->set_block(target, state->second)}; !written) {
             return fail(context, written.error().code,
-                        fmt::format("Could not place the block at {}, {}, {}: "
-                                    "{}",
-                                    block.x, block.y, block.z,
-                                    written.error().message));
+                        net::messages::block_change_failed,
+                        {coordinate_text(block.x, block.y, block.z),
+                         std::string{written.error().message}});
         }
-        context.reply(fmt::format("Placed {} at {}, {}, {}", state->first,
-                                  block.x, block.y, block.z));
+        context.reply(command_message(
+            net::messages::place_success,
+            {state->first, coordinate_text(block.x, block.y, block.z)}));
         return 1;
     };
 
@@ -933,13 +963,14 @@ void register_fill(command::dispatcher &dispatcher,
                       fill_mode mode) -> refrain::result<int> {
         auto *level{environment->world};
         if (level == nullptr) {
-            return fail(context, error_code::not_found, "No world is open");
+            return fail(context, error_code::not_found,
+                        net::messages::command_no_world, {});
         }
         const auto *from{context.position("from")};
         const auto *to{context.position("to")};
         if (from == nullptr || to == nullptr) {
             return fail(context, error_code::invalid_argument,
-                        "The fill area is incomplete");
+                        net::messages::fill_area_incomplete, {});
         }
         auto first{resolve_block_argument(environment, context, "from", *from)};
         if (!first) {
@@ -998,16 +1029,17 @@ void register_fill(command::dispatcher &dispatcher,
         }
         if (changes.empty()) {
             return fail(context, error_code::invalid_argument,
-                        "No blocks were filled");
+                        net::messages::fill_failed, {});
         }
         auto applied{level->set_blocks(changes)};
         if (!applied) {
-            return fail(context, applied.error().code,
-                        fmt::format("Could not fill the area: {}",
-                                    applied.error().message));
+            return fail(
+                context, applied.error().code,
+                net::messages::command_action_failed,
+                {"fill the area", std::string{applied.error().message}});
         }
-        context.reply(fmt::format("Filled {} blocks",
-                                  static_cast<std::int64_t>(*applied)));
+        context.reply(command_message(net::messages::fill_success,
+                                      {static_cast<std::int64_t>(*applied)}));
         return static_cast<int>(*applied);
     };
 
@@ -1046,14 +1078,15 @@ void register_clone(command::dispatcher &dispatcher,
                                      clone_mode mode) -> refrain::result<int> {
         auto *level{environment->world};
         if (level == nullptr) {
-            return fail(context, error_code::not_found, "No world is open");
+            return fail(context, error_code::not_found,
+                        net::messages::command_no_world, {});
         }
         const auto *begin{context.position("from")};
         const auto *end{context.position("to")};
         const auto *destination{context.position("destination")};
         if (begin == nullptr || end == nullptr || destination == nullptr) {
             return fail(context, error_code::invalid_argument,
-                        "The clone area is incomplete");
+                        net::messages::clone_area_incomplete, {});
         }
         auto first{
             resolve_block_argument(environment, context, "from", *begin)};
@@ -1140,16 +1173,17 @@ void register_clone(command::dispatcher &dispatcher,
         }
         if (changes.empty()) {
             return fail(context, error_code::invalid_argument,
-                        "No blocks were cloned");
+                        net::messages::clone_failed, {});
         }
         auto applied{level->set_blocks(changes)};
         if (!applied) {
-            return fail(context, applied.error().code,
-                        fmt::format("Could not clone the area: {}",
-                                    applied.error().message));
+            return fail(
+                context, applied.error().code,
+                net::messages::command_action_failed,
+                {"clone the area", std::string{applied.error().message}});
         }
-        context.reply(fmt::format("Cloned {} blocks",
-                                  static_cast<std::int64_t>(*applied)));
+        context.reply(command_message(net::messages::clone_success,
+                                      {static_cast<std::int64_t>(*applied)}));
         return static_cast<int>(*applied);
     };
 
@@ -1186,12 +1220,13 @@ void register_give(command::dispatcher &dispatcher,
         [environment](command::context &context) -> refrain::result<int> {
         auto *level{environment->world};
         if (level == nullptr) {
-            return fail(context, error_code::not_found, "No world is open");
+            return fail(context, error_code::not_found,
+                        net::messages::command_no_world, {});
         }
         const auto *argument{context.selector("targets")};
         if (argument == nullptr) {
             return fail(context, error_code::invalid_argument,
-                        "The give target is missing");
+                        net::messages::give_target_missing, {});
         }
         auto selected{resolve_selector_targets(environment, context, *argument,
                                                selector_cardinality::any)};
@@ -1202,7 +1237,7 @@ void register_give(command::dispatcher &dispatcher,
         const auto *item{context.location("item")};
         if (item == nullptr) {
             return fail(context, error_code::invalid_argument,
-                        "The item id is missing");
+                        net::messages::item_id_missing, {});
         }
         const auto item_name{item->to_string()};
         const auto *items{level->items()};
@@ -1213,7 +1248,7 @@ void register_give(command::dispatcher &dispatcher,
         const auto *definition{items->find(item_name)};
         if (definition == nullptr) {
             return fail(context, error_code::not_found,
-                        fmt::format("Unknown item '{}'", item_name));
+                        net::messages::item_unknown, {item_name});
         }
         const auto count{context.has("count") ? context.integer("count") : 1};
         const auto stack_limit{
@@ -1221,7 +1256,7 @@ void register_give(command::dispatcher &dispatcher,
         const auto maximum{stack_limit * give_stack_limit};
         if (count < 1 || count > maximum) {
             return fail(context, error_code::invalid_argument,
-                        fmt::format("Cannot give more than {} items", maximum));
+                        net::messages::give_too_many, {maximum});
         }
         for (const auto &player : *selected) {
             auto added{level->add_item(player.connection, item_name,
@@ -1235,11 +1270,14 @@ void register_give(command::dispatcher &dispatcher,
             }
         }
         if (selected->size() == 1U) {
-            context.reply(fmt::format("Gave {} {} to {}", count, item_name,
-                                      selected->front().name));
+            context.reply(
+                command_message(net::messages::give_success,
+                                {count, item_name, selected->front().name}));
         } else {
-            context.reply(fmt::format("Gave {} {} to {} players", count,
-                                      item_name, selected->size()));
+            context.reply(
+                command_message(net::messages::give_success_multiple,
+                                {count, item_name,
+                                 static_cast<std::int64_t>(selected->size())}));
         }
         return static_cast<int>(count);
     };
@@ -1268,50 +1306,58 @@ void register_chat_commands(
     const std::shared_ptr<command_environment> &environment) {
     auto me{dispatcher.literal("me").require_node("refrain.command.me")};
     auto action{dispatcher.argument("action", command::greedy_arg())};
-    action.executes([environment](
-                        command::context &context) -> refrain::result<int> {
-        const auto text{context.string("action")};
-        const auto line{fmt::format("* {} {}", context.source().name(), text)};
-        if (environment->listener != nullptr) {
-            environment->listener->broadcast_system_chat(line);
-        } else {
-            context.reply(line);
-        }
-        return 1;
-    });
+    action.executes(
+        [environment](command::context &context) -> refrain::result<int> {
+            const auto text{context.string("action")};
+            const auto line{command_message(
+                net::messages::chat_emote,
+                {std::string{context.source().name()}, std::string{text}})};
+            if (environment->listener != nullptr) {
+                environment->listener->broadcast_system_chat(net_message(line));
+            } else {
+                context.reply(line);
+            }
+            return 1;
+        });
     me.then(action);
 
     auto msg{dispatcher.literal("msg").require_node("refrain.command.msg")};
     auto targets{dispatcher.argument(
         "targets", command::entity_selector_arg(false, true))};
     auto message{dispatcher.argument("message", command::greedy_arg())};
-    message.executes(
-        [environment](command::context &context) -> refrain::result<int> {
-            const auto *argument{context.selector("targets")};
-            if (argument == nullptr) {
-                return fail(context, error_code::invalid_argument,
-                            "The message target is missing");
+    message.executes([environment](
+                         command::context &context) -> refrain::result<int> {
+        const auto *argument{context.selector("targets")};
+        if (argument == nullptr) {
+            return fail(context, error_code::invalid_argument,
+                        net::messages::message_target_missing, {});
+        }
+        auto selected{resolve_selector_targets(environment, context, *argument,
+                                               selector_cardinality::any)};
+        if (!selected) {
+            return fail(context, error_code::not_found,
+                        std::move(selected.error()));
+        }
+        const auto text{context.string("message")};
+        const auto sender{context.source().name()};
+        for (const auto &player : *selected) {
+            // The recipient sees the vanilla incoming form and the sender
+            // sees the outgoing form; the message text is an argument in
+            // both, so the words a player typed are never rewritten.
+            if (environment->listener != nullptr &&
+                player.connection != sim::synthetic_connection) {
+                const auto incoming{
+                    command_message(net::messages::message_incoming,
+                                    {std::string{sender}, std::string{text}})};
+                environment->listener->send_system_chat(player.connection,
+                                                        net_message(incoming));
             }
-            auto selected{resolve_selector_targets(
-                environment, context, *argument, selector_cardinality::any)};
-            if (!selected) {
-                return fail(context, error_code::not_found,
-                            std::move(selected.error()));
-            }
-            const auto text{context.string("message")};
-            const auto sender{context.source().name()};
-            for (const auto &player : *selected) {
-                if (environment->listener != nullptr &&
-                    player.connection != sim::synthetic_connection) {
-                    environment->listener->send_system_chat(
-                        player.connection,
-                        fmt::format("{} whispers to you: {}", sender, text));
-                }
-                context.reply(
-                    fmt::format("You whisper to {}: {}", player.name, text));
-            }
-            return static_cast<int>(selected->size());
-        });
+            context.reply(
+                command_message(net::messages::message_outgoing,
+                                {std::string{player.name}, std::string{text}}));
+        }
+        return static_cast<int>(selected->size());
+    });
     targets.then(message);
     msg.then(targets);
     // The reference registers both aliases as redirects of `/msg`.
@@ -1329,14 +1375,15 @@ void register_save_all(
     const auto save =
         [environment](command::context &context) -> refrain::result<int> {
         if (environment->world == nullptr) {
-            return fail(context, error_code::not_found, "No world is open");
+            return fail(context, error_code::not_found,
+                        net::messages::command_no_world, {});
         }
         if (auto flushed{environment->world->flush()}; !flushed) {
             return fail(context, flushed.error().code,
-                        fmt::format("Could not save the world: {}",
-                                    flushed.error().message));
+                        net::messages::save_failed,
+                        {std::string{flushed.error().message}});
         }
-        context.reply("Saved the world");
+        context.reply(command_message(net::messages::save_success));
         return 1;
     };
     auto node{

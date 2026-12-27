@@ -26,6 +26,7 @@
 namespace {
 
 using boost::ut::expect;
+using boost::ut::operators::operator/;
 using boost::ut::suite;
 using namespace boost::ut::literals;
 
@@ -43,7 +44,8 @@ namespace net = refrain::net;
 }
 
 suite bot_tests = [] {
-    "net/bot joins an offline server and receives a chunk"_test = [] {
+    boost::ut::tag("slow") /
+        "net/bot joins an offline server and receives a chunk"_test = [] {
         const auto dir{make_temp_dir()};
         {
             std::ofstream stream{dir / "network.toml",
@@ -100,19 +102,25 @@ suite bot_tests = [] {
             if (input == "help") {
                 return {.handled = true,
                         .success = true,
-                        .message = "Commands: /help, /list, /say <message>"};
+                        .message =
+                            net::static_message(net::messages::command_help)};
             }
             if (input.starts_with("say ")) {
-                std::string message{"["};
-                message += identity.name;
-                message += "] ";
-                message += input.substr(4);
-                server_ptr->broadcast_system_chat(message);
+                // The announcement is a keyed message with the sender and the
+                // text as arguments, exactly as the server builds it.
+                const auto announcement{
+                    net::make_message(net::messages::chat_announcement,
+                                      {std::string{identity.name},
+                                       std::string{input.substr(4)}})};
+                if (announcement) {
+                    server_ptr->broadcast_system_chat(*announcement);
+                }
                 return {.handled = true, .success = true};
             }
+            const auto unknown{net::literal_message("Unknown command")};
             return {.handled = true,
                     .success = false,
-                    .message = "Unknown command"};
+                    .message = unknown ? *unknown : net::player_message{}};
         };
         auto server{net::server::start(std::move(inputs), *view)};
         server_ptr = server ? server->get() : nullptr;

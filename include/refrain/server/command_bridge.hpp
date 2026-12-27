@@ -32,6 +32,30 @@ namespace refrain::server {
 /// per-player state (game mode, world, profile uuid) a permission query needs.
 [[nodiscard]] auto player_identity_key(const net::uuid &id) -> std::uint64_t;
 
+/// Convert one command feedback message into the translatable component form
+/// the network layer sends. The command layer keeps its message type free of
+/// any protocol representation, so this bridge is the single place that knows
+/// both a command message and a wire component.
+///
+/// A message with no key carries text that is already final (the message of an
+/// error from another layer, or a line a mod composed) and becomes a literal
+/// message, so a client never tries to resolve pass-through text as a
+/// translation. A message whose arguments do not fit the component limits is
+/// sent as its rendered English text rather than dropped, because losing the
+/// feedback would be worse than sending it untranslated.
+[[nodiscard]] auto net_message(const refrain::command::message &text)
+    -> net::player_message;
+
+/// Build one feedback message from a reviewed message entry, so a command sends
+/// a key, its English template and the dynamic values instead of a
+/// pre-formatted sentence. A command that reports a failure also returns the
+/// English text as its error value, which keeps server logs and API errors in
+/// English while the player-facing reply stays translatable.
+[[nodiscard]] auto
+command_message(const net::known_message &text,
+                std::vector<refrain::command::message_argument> arguments = {})
+    -> refrain::command::message;
+
 /// Shared state between the runtime and the network command bridge. The
 /// listener pointer is installed after the network server has started.
 struct command_environment {

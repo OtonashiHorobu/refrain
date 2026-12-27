@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <refrain/command/message.hpp>
+
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -77,7 +79,12 @@ class source {
     }
 
     /// Deliver one feedback line. Implementations must not throw.
-    virtual void reply(std::string_view message) = 0;
+    ///
+    /// The argument is a message rather than a formatted sentence: a sink that
+    /// reaches a player converts it to its transport representation, and a
+    /// console sink prints the English text. A message with an empty key
+    /// carries text that is already final.
+    virtual void reply(const message &feedback) = 0;
 
     /// Names offered for player-name completion. The default is empty; a
     /// server source returns its live player list. The command module never
@@ -92,7 +99,7 @@ class source {
     }
 };
 
-using reply_sink = std::function<void(std::string_view)>;
+using reply_sink = std::function<void(const message &)>;
 
 /// Supplies the current player names for completion; called once per
 /// suggestion request.
@@ -108,7 +115,7 @@ class console_source final : public source {
 
     [[nodiscard]] auto identity() const noexcept -> source_identity override;
     [[nodiscard]] auto permission() const noexcept -> permission_level override;
-    void reply(std::string_view message) override;
+    void reply(const message &feedback) override;
     [[nodiscard]] auto online_players() const
         -> std::vector<std::string> override;
 
@@ -129,7 +136,7 @@ class player_source final : public source {
 
     [[nodiscard]] auto identity() const noexcept -> source_identity override;
     [[nodiscard]] auto permission() const noexcept -> permission_level override;
-    void reply(std::string_view message) override;
+    void reply(const message &feedback) override;
     [[nodiscard]] auto online_players() const
         -> std::vector<std::string> override;
 

@@ -373,14 +373,18 @@ constexpr std::uint8_t flag_redirect = 8U;
             "@a[limit=2]"};
         const auto feedback = bridge.execute(identity, line);
         expect(feedback.handled);
-        expect(feedback.success) << feedback.message;
+        expect(feedback.success) << feedback.message.fallback;
 
         const auto invalid =
             bridge.execute(identity, "example true 7 not-a-long");
         expect(invalid.handled);
         expect(!invalid.success);
-        expect(invalid.message.find("not a valid") != std::string::npos)
-            << invalid.message;
+        // A parse failure carries the parser's own text as final content, so
+        // the player sees where the line stopped parsing.
+        expect(invalid.message.key.text().empty()) << invalid.message.fallback;
+        expect(invalid.message.fallback.find("not a valid") !=
+               std::string::npos)
+            << invalid.message.fallback;
     };
 
     "bridge tree cache separates sources by permission"_test = [] {

@@ -8,6 +8,7 @@
 #include <refrain/core/config.hpp>
 #include <refrain/core/error.hpp>
 #include <refrain/net/crypto.hpp>
+#include <refrain/net/message.hpp>
 #include <refrain/net/protocol_codec.hpp>
 #include <refrain/net/status.hpp>
 #include <refrain/net/transport.hpp>
@@ -219,7 +220,12 @@ using join_state_provider = std::function<join_state(const player_identity &)>;
 struct command_feedback {
     bool handled{false};
     bool success{true};
-    std::string message{};
+    /// The message the command produced, as a key, an English fallback and the
+    /// dynamic values. A default-constructed message means the command produced
+    /// no feedback. The extension hook observes the rendered English text,
+    /// because that contract carries a string; a hook that replaces it supplies
+    /// final text, which the bridge wraps as a literal message.
+    player_message message{};
 };
 
 /// One completion entry. Views must stay valid until the response is encoded;
@@ -527,10 +533,15 @@ class server {
     void set_difficulty(std::uint32_t difficulty, bool locked = false);
     void set_hardcore(bool hardcore);
 
-    /// Send one system chat line to a connection.
-    void send_system_chat(std::uint64_t connection, std::string_view text);
-    /// Send one system chat line to every play connection.
-    void broadcast_system_chat(std::string_view text);
+    /// Send one system chat message to a connection. The message carries a
+    /// translation key and its dynamic arguments, so a client shows it in the
+    /// recipient's language; text a player wrote stays an unmodified argument.
+    /// An empty message sends nothing.
+    void send_system_chat(std::uint64_t connection,
+                          const player_message &message);
+    /// Send one system chat message to every play connection, in ascending
+    /// connection id order.
+    void broadcast_system_chat(const player_message &message);
 
     struct player_name {
         std::uint64_t connection{0};
@@ -562,7 +573,7 @@ class server {
     /// Send one `player_combat_kill` packet: the death screen and its message.
     void send_player_combat_kill(std::uint64_t connection,
                                  std::int32_t entity_id,
-                                 std::string_view message);
+                                 const player_message &message);
 
     /// Send one entity event (hurt, death, permission level) for an entity.
     void send_entity_event(std::uint64_t connection, std::int32_t entity_id,

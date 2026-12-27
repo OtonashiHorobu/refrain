@@ -65,10 +65,12 @@ struct execution {
     int value{0};
     std::size_t consumed_start{0};
     std::size_t consumed_end{0};
-    /// Non-empty when the executor marked the command as failed.
-    std::string failure{};
-    /// Feedback lines emitted through `context::reply()` (bounded).
-    std::vector<std::string> feedback{};
+    /// The message the executor marked the command as failed with; empty when
+    /// it did not fail.
+    message failure{};
+    /// Messages emitted through `context::reply()` (bounded in count and
+    /// bytes).
+    std::vector<message> feedback{};
 
     [[nodiscard]] auto consumed_size() const noexcept -> std::size_t {
         return consumed_end - consumed_start;

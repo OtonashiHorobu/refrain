@@ -230,7 +230,8 @@ void permission_path(benchmark::State &state, bool with_listener) {
     environment->modes[7U] = refrain::net::game_mode::creative;
     server::bind_permissions(environment, provider_vtable, nullptr);
     refrain::command::player_source source{
-        "Alice", 42U, refrain::command::level::admin, [](std::string_view) {},
+        "Alice", 42U, refrain::command::level::admin,
+        [](const refrain::command::message &) {},
         [] -> std::vector<std::string> { return {"Alice"}; }};
     ev::subscription_id subscription{0};
     if (with_listener) {

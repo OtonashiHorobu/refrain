@@ -218,7 +218,11 @@ struct fixture {
         replies.clear();
         command::player_source source{
             std::string{name}, key, ladder,
-            [this](std::string_view message) { replies.emplace_back(message); },
+            [this](const command::message &message) {
+                replies.emplace_back(
+                    net::render_english(server::net_message(message))
+                        .value_or(message.fallback));
+            },
             [] -> std::vector<std::string> { return {"Alice", "Bob"}; }};
         return environment->dispatcher.execute(input, source);
     }
@@ -467,7 +471,7 @@ const suite command_world_block_tests = [] {
         if (replaced) {
             expect(replaced->value == 9);
         }
-        expect(world.replies_contain("Filled 9 blocks"))
+        expect(world.replies_contain("Successfully filled 9 block(s)"))
             << world.replies.front();
         for (std::int32_t x{0}; x <= 2; ++x) {
             for (std::int32_t z{0}; z <= 2; ++z) {
@@ -852,10 +856,12 @@ const suite command_world_player_tests = [] {
             return;
         }
         world.replies.clear();
-        command::console_source console{command::level::owner,
-                                        [&world](std::string_view message) {
-                                            world.replies.emplace_back(message);
-                                        }};
+        command::console_source console{
+            command::level::owner, [&world](const command::message &message) {
+                world.replies.emplace_back(
+                    net::render_english(server::net_message(message))
+                        .value_or(message.fallback));
+            }};
         const auto moved{
             world.environment->dispatcher.execute("tp 1 2 3", console)};
         expect(!moved);
@@ -918,7 +924,7 @@ const suite command_world_player_tests = [] {
 
             expect(static_cast<bool>(
                 world.execute("save-all", command::level::owner)));
-            expect(world.replies_contain("Saved the world"))
+            expect(world.replies_contain("Saved the game"))
                 << world.replies.front();
             expect(world.port->store_valid());
 
@@ -984,7 +990,7 @@ const suite command_selector_tests = [] {
         expect(static_cast<bool>(everyone))
             << (everyone ? "" : everyone.error().message);
         expect(alice->x == 5.5 && bob->x == 5.5);
-        expect(world.replies_contain("Teleported 2 players to 5.5, 64, 5.5"))
+        expect(world.replies_contain("Teleported 2 entities to 5.5, 64, 5.5"))
             << world.replies.front();
 
         // `@s` names the source only.
@@ -1173,8 +1179,10 @@ const suite command_selector_tests = [] {
         auto console_replies{std::vector<std::string>{}};
         command::console_source console{
             command::level::owner,
-            [&console_replies](std::string_view message) {
-                console_replies.emplace_back(message);
+            [&console_replies](const command::message &message) {
+                console_replies.emplace_back(
+                    net::render_english(server::net_message(message))
+                        .value_or(message.fallback));
             }};
         const auto no_position{
             world.environment->dispatcher.execute("tp @p 1 64 1", console)};
@@ -1350,16 +1358,26 @@ const suite command_world_permission_tests = [] {
             const auto granted{world.bridge.execute(
                 alice, "setblock 4 0 4 minecraft:gold_block")};
             expect(granted.handled);
-            expect(granted.success) << granted.message;
+            expect(granted.success) << granted.message.fallback;
             expect(world.block_key_at(4, 0, 4) == "minecraft:gold_block");
 
             const auto denied{world.bridge.execute(
                 bob, "setblock 4 0 5 minecraft:gold_block")};
             expect(denied.handled);
             expect(!denied.success);
-            expect(denied.message.find("refrain.command.setblock") !=
-                   std::string::npos)
-                << denied.message;
+            // The denial is a keyed message whose arguments name the command
+            // and the permission node, so the node is data, not template text.
+            expect(denied.message.key.text() ==
+                   "refrain.command.permission_denied")
+                << denied.message.fallback;
+            expect(denied.message.arguments.size() == 2U)
+                << denied.message.fallback;
+            if (denied.message.arguments.size() == 2U) {
+                expect(
+                    std::get<std::string>(denied.message.arguments[1].value) ==
+                    "refrain.command.setblock")
+                    << denied.message.fallback;
+            }
             expect(world.block_key_at(4, 0, 5) == "minecraft:stone");
 
             // Completion below a hidden root offers nothing for the guest.
@@ -1411,9 +1429,10 @@ const suite command_world_tree_tests = [] {
         const auto missing{world.bridge.execute(alice, "fill 0 0 0")};
         expect(missing.handled);
         expect(!missing.success);
-        expect(missing.message.find("expected argument") != std::string::npos)
-            << missing.message;
-        expect(missing.message.find("position") != std::string::npos)
-            << missing.message;
+        expect(missing.message.fallback.find("expected argument") !=
+               std::string::npos)
+            << missing.message.fallback;
+        expect(missing.message.fallback.find("position") != std::string::npos)
+            << missing.message.fallback;
     };
 };

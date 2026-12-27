@@ -809,8 +809,16 @@ suite<"net/hardening"> server_hardening_tests = [] {
             net::reader in{disconnect->second};
             play_cb::disconnect payload{};
             expect(static_cast<bool>(play_cb::decode_disconnect(in, payload)));
-            expect(payload.payload.text ==
-                   "You logged in from another location");
+            // The reason is a translatable component: the key a client resolves
+            // plus the English fallback beside it.
+            expect(payload.payload.translatable &&
+                   payload.payload.translatable->key ==
+                       "multiplayer.disconnect.duplicate_login")
+                << payload.payload.text;
+            if (payload.payload.translatable) {
+                expect(payload.payload.translatable->fallback ==
+                       "You logged in from another location");
+            }
         }
 
         // A different name is a different identity and both sessions stay.

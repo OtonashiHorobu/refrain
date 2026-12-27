@@ -32,7 +32,101 @@ auto player_identity_key(const net::uuid &id) -> std::uint64_t {
     return core::hash::fnv1a_64(std::as_bytes(std::span{id.bytes}));
 }
 
+auto command_message(const net::known_message &text,
+                     std::vector<command::message_argument> arguments)
+    -> command::message {
+    return command::message{std::string{text.key}, std::string{text.fallback},
+                            std::move(arguments)};
+}
+
+auto net_message(const command::message &text) -> net::player_message {
+    if (text.empty()) {
+        // No feedback at all. Turning it into a message with content would make
+        // the network layer send a packet the command never asked for.
+        return net::player_message{};
+    }
+    std::vector<net::message_argument> arguments{};
+    arguments.reserve(text.arguments.size());
+    for (const auto &argument : text.arguments) {
+        std::visit(
+            [&](const auto &alternative) {
+                using stored = std::remove_cvref_t<decltype(alternative)>;
+                if constexpr (std::is_same_v<stored, std::string>) {
+                    // Player-authored or data-driven text is carried unchanged,
+                    // only stripped of what a component string cannot hold.
+                    arguments.push_back(net::message_argument{
+                        net::sanitize_component_text(alternative)});
+                } else {
+                    arguments.push_back(net::message_argument{alternative});
+                }
+            },
+            argument.value);
+    }
+    if (text.key.empty()) {
+        // Pass-through text with no key: a client must show it verbatim, so any
+        // arguments are substituted here rather than dropped on the floor.
+        // Clamping keeps an over-long downstream message readable and
+        // shortened, which beats replacing it with a generic sentence that says
+        // nothing about what failed.
+        const auto rendered{
+            text.arguments.empty()
+                ? std::string{text.fallback}
+                : net::format_english(text.fallback, arguments)};
+        auto literal{net::literal_message(net::clamp_component_text(rendered))};
+        return literal ? *literal : net::player_message{};
+    }
+    // Passed as an lvalue on purpose: `make` takes its arguments by value, so a
+    // rejection leaves the local vector intact for the rendering below.
+    auto message{net::player_message::make(text.key, text.fallback, arguments)};
+    if (message) {
+        return *message;
+    }
+    // The message does not fit the component limits. Send its rendered English
+    // instead of losing the feedback: the player still reads what happened,
+    // only untranslated.
+    const auto rendered{net::format_english(text.fallback, arguments)};
+    auto fallback{net::literal_message(net::clamp_component_text(rendered))};
+    return fallback ? *fallback : net::player_message{};
+}
+
 namespace {
+
+/// The input token an argument was parsed from, so a message can name the value
+/// the player typed rather than the value the parser produced.
+[[nodiscard]] auto raw_token(const command::context &context,
+                             std::string_view name) -> std::string {
+    const auto *entry{context.find(name)};
+    if (entry == nullptr || entry->end > context.input().size()) {
+        return {};
+    }
+    return std::string{
+        context.input().substr(entry->start, entry->end - entry->start)};
+}
+
+/// The weather word a `/weather` line named, so the reply echoes the state the
+/// player asked for rather than the two flags it resolved to.
+[[nodiscard]] auto weather_name(bool raining, bool thundering)
+    -> std::string_view {
+    if (thundering) {
+        return "thunder";
+    }
+    return raining ? "rain" : "clear";
+}
+
+/// The vanilla difficulty word for a level, so the message argument matches the
+/// name a client shows for that difficulty.
+[[nodiscard]] auto difficulty_name(std::int32_t level) -> std::string_view {
+    switch (level) {
+    case 0:
+        return "peaceful";
+    case 1:
+        return "easy";
+    case 3:
+        return "hard";
+    default:
+        return "normal";
+    }
+}
 
 [[nodiscard]] auto identity_key(const net::player_identity &identity)
     -> std::uint64_t {
@@ -81,9 +175,9 @@ namespace {
                                             : env->permission};
     return command::player_source{
         std::string{identity.name}, key, ladder,
-        [env, connection = identity.connection](std::string_view message) {
+        [env, connection = identity.connection](const command::message &text) {
             if (env->listener != nullptr) {
-                env->listener->send_system_chat(connection, message);
+                env->listener->send_system_chat(connection, net_message(text));
             }
         },
         std::move(online)};
@@ -119,7 +213,8 @@ execute_mods_command(const std::shared_ptr<command_environment> &environment,
                      command::context &context, std::vector<std::string> tokens)
     -> refrain::result<int> {
     if (environment->mods == nullptr) {
-        context.fail("Mod management is unavailable");
+        context.fail(command_message(net::messages::command_service_unavailable,
+                                     {"Mod management"}));
         return std::unexpected{refrain::make_error(
             refrain::error_code::unsupported, "mod management is unavailable")};
     }
@@ -644,7 +739,7 @@ void register_runtime_commands(
 
     auto help{dispatcher.literal("help").require_node("refrain.command.help")};
     help.executes([](command::context &context) -> refrain::result<int> {
-        context.reply("Commands: /help, /list, /say <message>");
+        context.reply(command_message(net::messages::command_help));
         return 1;
     });
 
@@ -657,14 +752,18 @@ void register_runtime_commands(
                 names.push_back(player.name);
             }
         }
-        std::string reply{"Players (" + std::to_string(names.size()) + "): "};
+        std::string roster{};
         for (std::size_t index{0}; index < names.size(); ++index) {
             if (index != 0) {
-                reply += ", ";
+                roster += ", ";
             }
-            reply += names[index];
+            roster += names[index];
         }
-        context.reply(reply);
+        // The count and the roster are arguments: a client localizes the
+        // sentence around them, and the names stay as the players wrote them.
+        context.reply(command_message(
+            net::messages::command_list,
+            {static_cast<std::int64_t>(names.size()), std::move(roster)}));
         return static_cast<int>(names.size());
     });
 
@@ -675,11 +774,13 @@ void register_runtime_commands(
         [environment](command::context &context) -> refrain::result<int> {
             const auto text{context.string("message")};
             if (environment->listener != nullptr) {
-                std::string broadcast{"["};
-                broadcast += context.source().name();
-                broadcast += "] ";
-                broadcast += text;
-                environment->listener->broadcast_system_chat(broadcast);
+                const auto announcement{net::make_message(
+                    net::messages::chat_announcement,
+                    {net::sanitize_component_text(context.source().name()),
+                     net::sanitize_component_text(text)})};
+                if (announcement) {
+                    environment->listener->broadcast_system_chat(*announcement);
+                }
             }
             return 1;
         });
@@ -693,14 +794,16 @@ void register_runtime_commands(
         [environment](command::context &context) -> refrain::result<int> {
             const auto mode{context.gamemode("mode")};
             if (!mode.has_value()) {
-                context.fail("Unknown game mode");
+                context.fail(command_message(net::messages::gamemode_invalid,
+                                             {raw_token(context, "mode")}));
                 return std::unexpected{make_error(error_code::invalid_argument,
                                                   "unknown game mode")};
             }
             const auto connection{
                 environment->connection_for(context.source().identity().key)};
             if (!connection) {
-                context.fail("Player is not in play");
+                context.fail(
+                    command_message(net::messages::command_player_not_in_play));
                 return std::unexpected{
                     make_error(error_code::not_found, "player not found")};
             }
@@ -713,8 +816,9 @@ void register_runtime_commands(
                         *connection, static_cast<std::uint32_t>(
                                          static_cast<std::uint8_t>(*mode)))};
                     !changed) {
-                    context.fail(fmt::format("Cannot set game mode: {}",
-                                             changed.error().message));
+                    context.fail(command_message(
+                        net::messages::gamemode_failed,
+                        {std::string{changed.error().message}}));
                     return std::unexpected{changed.error()};
                 }
             }
@@ -727,7 +831,8 @@ void register_runtime_commands(
                                                             to_net_mode(*mode));
             }
             context.reply(
-                fmt::format("Set game mode to {}", command::to_string(*mode)));
+                command_message(net::messages::gamemode_success_self,
+                                {std::string{command::to_string(*mode)}}));
             return 1;
         });
     gamemode.then(mode_argument);
@@ -740,33 +845,38 @@ void register_runtime_commands(
         [environment](command::context &context) -> refrain::result<int> {
             const auto mode{context.gamemode("mode")};
             if (!mode.has_value()) {
-                context.fail("Unknown game mode");
+                context.fail(command_message(net::messages::gamemode_invalid,
+                                             {raw_token(context, "mode")}));
                 return std::unexpected{make_error(error_code::invalid_argument,
                                                   "unknown game mode")};
             }
             if (environment->world == nullptr) {
-                context.fail("No world is open");
+                context.fail(command_message(net::messages::command_no_world));
                 return std::unexpected{
                     make_error(error_code::not_found, "no world")};
             }
             auto settings{environment->world->read_gameplay()};
             if (!settings) {
-                context.fail("Cannot read world gameplay settings");
+                context.fail(command_message(
+                    net::messages::command_settings_unreadable));
                 return std::unexpected{std::move(settings.error())};
             }
             settings->game_mode =
                 static_cast<std::int32_t>(static_cast<std::uint8_t>(*mode));
             if (auto written{environment->world->write_gameplay(*settings)};
                 !written) {
-                context.fail("Cannot persist the default game mode");
+                context.fail(
+                    command_message(net::messages::command_settings_unwritable,
+                                    {"default game mode"}));
                 return std::unexpected{std::move(written.error())};
             }
             {
                 const std::lock_guard lock{environment->mode_mutex};
                 environment->default_mode = to_net_mode(*mode);
             }
-            context.reply(fmt::format("Default game mode set to {}",
-                                      command::to_string(*mode)));
+            context.reply(
+                command_message(net::messages::default_gamemode_success,
+                                {std::string{command::to_string(*mode)}}));
             return 1;
         });
     default_gamemode.then(default_argument);
@@ -776,34 +886,36 @@ void register_runtime_commands(
                                       command::level::gamemode)};
     auto difficulty_argument{
         dispatcher.argument("level", command::integer_arg(0, 3))};
-    difficulty_argument.executes(
-        [environment](command::context &context) -> refrain::result<int> {
-            if (environment->world == nullptr) {
-                context.fail("No world is open");
-                return std::unexpected{
-                    make_error(error_code::not_found, "no world")};
-            }
-            auto settings{environment->world->read_gameplay()};
-            if (!settings) {
-                context.fail("Cannot read world gameplay settings");
-                return std::unexpected{std::move(settings.error())};
-            }
-            settings->difficulty =
-                static_cast<std::int32_t>(context.integer("level"));
-            if (auto written{environment->world->write_gameplay(*settings)};
-                !written) {
-                context.fail("Cannot persist the difficulty");
-                return std::unexpected{std::move(written.error())};
-            }
-            if (environment->listener != nullptr) {
-                environment->listener->set_difficulty(
-                    static_cast<std::uint32_t>(settings->difficulty),
-                    settings->difficulty_locked);
-            }
-            context.reply(std::string{"Difficulty set to "} +
-                          std::to_string(settings->difficulty));
-            return 1;
-        });
+    difficulty_argument.executes([environment](command::context &context)
+                                     -> refrain::result<int> {
+        if (environment->world == nullptr) {
+            context.fail(command_message(net::messages::command_no_world));
+            return std::unexpected{
+                make_error(error_code::not_found, "no world")};
+        }
+        auto settings{environment->world->read_gameplay()};
+        if (!settings) {
+            context.fail(
+                command_message(net::messages::command_settings_unreadable));
+            return std::unexpected{std::move(settings.error())};
+        }
+        settings->difficulty =
+            static_cast<std::int32_t>(context.integer("level"));
+        if (auto written{environment->world->write_gameplay(*settings)};
+            !written) {
+            context.fail(command_message(
+                net::messages::command_settings_unwritable, {"difficulty"}));
+            return std::unexpected{std::move(written.error())};
+        }
+        if (environment->listener != nullptr) {
+            environment->listener->set_difficulty(
+                static_cast<std::uint32_t>(settings->difficulty),
+                settings->difficulty_locked);
+        }
+        context.reply(command_message(net::messages::difficulty_success,
+                                      {difficulty_name(settings->difficulty)}));
+        return 1;
+    });
     difficulty.then(difficulty_argument);
 
     auto hardcore{
@@ -813,26 +925,29 @@ void register_runtime_commands(
     hardcore_argument.executes(
         [environment](command::context &context) -> refrain::result<int> {
             if (environment->world == nullptr) {
-                context.fail("No world is open");
+                context.fail(command_message(net::messages::command_no_world));
                 return std::unexpected{
                     make_error(error_code::not_found, "no world")};
             }
             auto settings{environment->world->read_gameplay()};
             if (!settings) {
-                context.fail("Cannot read world gameplay settings");
+                context.fail(command_message(
+                    net::messages::command_settings_unreadable));
                 return std::unexpected{std::move(settings.error())};
             }
             settings->hardcore = context.boolean("enabled");
             if (auto written{environment->world->write_gameplay(*settings)};
                 !written) {
-                context.fail("Cannot persist hardcore");
+                context.fail(command_message(
+                    net::messages::command_settings_unwritable, {"hardcore"}));
                 return std::unexpected{std::move(written.error())};
             }
             if (environment->listener != nullptr) {
                 environment->listener->set_hardcore(settings->hardcore);
             }
-            context.reply(settings->hardcore ? "Hardcore enabled"
-                                             : "Hardcore disabled");
+            context.reply(command_message(
+                settings->hardcore ? net::messages::hardcore_enabled
+                                   : net::messages::hardcore_disabled));
             return 1;
         });
     hardcore.then(hardcore_argument);
@@ -867,13 +982,14 @@ void register_runtime_commands(
             command::context &context,
             std::string_view operation) -> std::optional<clock_projection> {
         if (environment->world == nullptr) {
-            context.fail("No world is open");
+            context.fail(command_message(net::messages::command_no_world));
             return std::nullopt;
         }
         auto state{environment->world->read_clock()};
         if (!state) {
-            context.fail(fmt::format("Could not {} the world clock: {}",
-                                     operation, state.error().message));
+            context.fail(command_message(
+                net::messages::command_action_failed,
+                {std::string{operation}, std::string{state.error().message}}));
             return std::nullopt;
         }
         return *state;
@@ -888,10 +1004,10 @@ void register_runtime_commands(
                 return std::unexpected{make_error(
                     error_code::not_found, "world clock is unavailable")};
             }
-            context.reply("The game time is " +
-                          std::to_string(state->clock.game_time) +
-                          " and the overworld clock is at " +
-                          std::to_string(state->clock.total_ticks) + " ticks");
+            context.reply(command_message(
+                net::messages::clock_query,
+                {static_cast<std::int64_t>(state->clock.game_time),
+                 static_cast<std::int64_t>(state->clock.total_ticks)}));
             return static_cast<int>(state->clock.total_ticks % 2147483647LL);
         }));
     auto time_set{dispatcher.literal("set")};
@@ -904,21 +1020,22 @@ void register_runtime_commands(
         [environment,
          publish_clock](command::context &context) -> refrain::result<int> {
             if (environment->world == nullptr) {
-                context.fail("No world is open");
+                context.fail(command_message(net::messages::command_no_world));
                 return std::unexpected{
                     make_error(error_code::not_found, "world is unavailable")};
             }
             const auto ticks{context.integer("time")};
             if (auto changed{environment->world->set_clock_ticks(ticks)};
                 !changed) {
-                context.fail(fmt::format("Could not set the world clock: {}",
-                                         changed.error().message));
+                context.fail(command_message(
+                    net::messages::command_action_failed,
+                    {"set", std::string{changed.error().message}}));
                 return std::unexpected{make_error(
                     error_code::not_found, "world clock is unavailable")};
             }
             publish_clock();
-            context.reply(
-                fmt::format("Set the overworld clock to {} ticks", ticks));
+            context.reply(command_message(net::messages::clock_set,
+                                          {static_cast<std::int64_t>(ticks)}));
             return static_cast<int>(ticks % 2147483647LL);
         });
     time_set.then(time_set_argument);
@@ -929,16 +1046,16 @@ void register_runtime_commands(
         [environment, publish_clock,
          read_clock](command::context &context) -> refrain::result<int> {
             if (environment->world == nullptr) {
-                context.fail("No world is open");
+                context.fail(command_message(net::messages::command_no_world));
                 return std::unexpected{
                     make_error(error_code::not_found, "world is unavailable")};
             }
             if (auto changed{environment->world->add_clock_ticks(
                     context.integer("time"))};
                 !changed) {
-                context.fail(fmt::format("Could not advance the world clock: "
-                                         "{}",
-                                         changed.error().message));
+                context.fail(command_message(
+                    net::messages::command_action_failed,
+                    {"advance", std::string{changed.error().message}}));
                 return std::unexpected{make_error(
                     error_code::not_found, "world clock is unavailable")};
             }
@@ -948,8 +1065,9 @@ void register_runtime_commands(
                 return std::unexpected{make_error(
                     error_code::not_found, "world clock is unavailable")};
             }
-            context.reply("The overworld clock is now at " +
-                          std::to_string(state->clock.total_ticks) + " ticks");
+            context.reply(command_message(
+                net::messages::clock_set,
+                {static_cast<std::int64_t>(state->clock.total_ticks)}));
             return static_cast<int>(state->clock.total_ticks % 2147483647LL);
         });
     time_add.then(time_add_argument);
@@ -959,38 +1077,40 @@ void register_runtime_commands(
         [environment,
          publish_clock](command::context &context) -> refrain::result<int> {
             if (environment->world == nullptr) {
-                context.fail("No world is open");
+                context.fail(command_message(net::messages::command_no_world));
                 return std::unexpected{
                     make_error(error_code::not_found, "world is unavailable")};
             }
             if (auto changed{environment->world->set_clock_paused(true)};
                 !changed) {
-                context.fail(fmt::format("Could not pause the world clock: {}",
-                                         changed.error().message));
+                context.fail(command_message(
+                    net::messages::command_action_failed,
+                    {"pause", std::string{changed.error().message}}));
                 return std::unexpected{make_error(
                     error_code::not_found, "world clock is unavailable")};
             }
             publish_clock();
-            context.reply("Paused the overworld clock");
+            context.reply(command_message(net::messages::clock_paused));
             return 1;
         }));
     time.then(dispatcher.literal("resume").executes(
         [environment,
          publish_clock](command::context &context) -> refrain::result<int> {
             if (environment->world == nullptr) {
-                context.fail("No world is open");
+                context.fail(command_message(net::messages::command_no_world));
                 return std::unexpected{
                     make_error(error_code::not_found, "world is unavailable")};
             }
             if (auto changed{environment->world->set_clock_paused(false)};
                 !changed) {
-                context.fail(fmt::format("Could not resume the world clock: {}",
-                                         changed.error().message));
+                context.fail(command_message(
+                    net::messages::command_action_failed,
+                    {"resume", std::string{changed.error().message}}));
                 return std::unexpected{make_error(
                     error_code::not_found, "world clock is unavailable")};
             }
             publish_clock();
-            context.reply("Resumed the overworld clock");
+            context.reply(command_message(net::messages::clock_resumed));
             return 1;
         }));
 
@@ -1001,7 +1121,7 @@ void register_runtime_commands(
         [environment](command::context &context, bool raining,
                       bool thundering) -> refrain::result<int> {
         if (environment->world == nullptr) {
-            context.fail("No world is open");
+            context.fail(command_message(net::messages::command_no_world));
             return std::unexpected{
                 make_error(error_code::not_found, "world is unavailable")};
         }
@@ -1022,8 +1142,9 @@ void register_runtime_commands(
                 environment->world->set_weather(false, false, duration, 0, 0);
         }
         if (!changed) {
-            context.fail(fmt::format("Could not set the weather: {}",
-                                     changed.error().message));
+            context.fail(command_message(
+                net::messages::command_action_failed,
+                {"set the weather", std::string{changed.error().message}}));
             return std::unexpected{
                 make_error(error_code::not_found, "weather is unavailable")};
         }
@@ -1038,9 +1159,8 @@ void register_runtime_commands(
                     8, state->weather.thunder_level);
             }
         }
-        context.reply(raining ? (thundering ? "Set the weather to thunder"
-                                            : "Set the weather to rain")
-                              : "Set the weather to clear");
+        context.reply(command_message(net::messages::weather_set,
+                                      {weather_name(raining, thundering)}));
         return 1;
     };
     for (const auto &[name, raining, thundering] :
@@ -1157,20 +1277,30 @@ auto make_command_bridge(std::shared_ptr<command_environment> environment)
                              command::permission_decision::not_handled &&
                          !source.has_permission(permission.fallback))};
                     if (denied) {
+                        const auto denial{net::make_message(
+                            net::messages::command_permission_denied,
+                            {std::string{command_name},
+                             std::string{permission.node}})};
                         return net::command_feedback{
                             .handled = true,
                             .success = false,
-                            .message = fmt::format(
-                                "You do not have permission to run /{} "
-                                "(requires the '{}' permission)",
-                                command_name, permission.node),
+                            .message =
+                                denial
+                                    ? *denial
+                                    : net::static_message(
+                                          net::messages::command_unavailable),
                         };
                     }
                 }
+                // A parse failure carries the parser's own text, which is a
+                // value from another layer rather than a message this server
+                // defines, so it travels as final text: the player sees where
+                // the line stopped parsing and the reason is not invented here.
                 return net::command_feedback{
                     .handled = true,
                     .success = false,
-                    .message = result.error().message,
+                    .message = net_message(
+                        command::message::literal(result.error().message)),
                 };
             }
             return net::command_feedback{
@@ -1183,13 +1313,21 @@ auto make_command_bridge(std::shared_ptr<command_environment> environment)
         event.connection = identity.connection;
         event.command = input;
         net::command_feedback feedback{};
+        // The interception hook carries a plain string, so the hook sees the
+        // rendered English of the message. A hook that leaves it untouched
+        // keeps the structured message on the wire; a hook that rewrites it
+        // supplies text of its own, which becomes a literal message because it
+        // is not a key this server defined.
+        std::string rendered{};
         const auto terminal = [&]() -> refrain::status {
             feedback = run(event.command);
             event.handled =
                 feedback.handled ? std::uint8_t{1} : std::uint8_t{0};
             event.success =
                 feedback.success ? std::uint8_t{1} : std::uint8_t{0};
-            event.message = feedback.message;
+            rendered = net::render_english(feedback.message)
+                           .value_or(feedback.message.fallback);
+            event.message = rendered;
             return refrain::status_ok();
         };
         auto dispatched{refrain::services::hooks::event_dispatch::around(
@@ -1198,13 +1336,25 @@ auto make_command_bridge(std::shared_ptr<command_environment> environment)
             return net::command_feedback{
                 .handled = true,
                 .success = false,
-                .message = dispatched.error().message,
+                .message = net_message(
+                    command::message::literal(dispatched.error().message)),
             };
         }
         feedback.handled = event.handled != 0;
         feedback.success = event.success != 0;
-        std::string message{event.message};
-        feedback.message = std::move(message);
+        if (event.message.empty()) {
+            // A listener cleared the feedback: send nothing rather than an
+            // empty message a client would show as a blank line.
+            feedback.message = net::player_message{};
+        } else if (std::string_view{event.message} != rendered) {
+            // A listener replaced it with text of its own, which is final
+            // content rather than a key this server defined. Clamping keeps a
+            // replacement the component codec cannot carry deliverable, so a
+            // listener cannot make the command answer with nothing.
+            auto replaced{
+                net::literal_message(net::clamp_component_text(event.message))};
+            feedback.message = replaced ? *replaced : net::player_message{};
+        }
         return feedback;
     };
     bridge.suggest = [environment](const net::player_identity &identity,

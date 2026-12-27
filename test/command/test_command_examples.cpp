@@ -27,8 +27,10 @@ class example_source final : public refrain::command::source {
         -> refrain::command::permission_level override {
         return refrain::command::level::owner;
     }
-    void reply(std::string_view message) override {
-        replies.emplace_back(message);
+    void reply(const refrain::command::message &feedback) override {
+        // A recording sink shows the English text; a transport would instead
+        // read the key and arguments the message carries.
+        replies.emplace_back(feedback.fallback);
     }
 
     std::vector<std::string> replies{};

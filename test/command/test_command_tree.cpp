@@ -38,7 +38,7 @@ class tree_source final : public refrain::command::source {
         -> refrain::command::permission_level override {
         return level_;
     }
-    void reply(std::string_view) override {}
+    void reply(const refrain::command::message &) override {}
 
   private:
     refrain::command::permission_level level_;

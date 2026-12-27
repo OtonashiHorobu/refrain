@@ -38,7 +38,7 @@ class selector_source final : public command::source {
         -> command::permission_level override {
         return command::level::owner;
     }
-    void reply(std::string_view) override {}
+    void reply(const refrain::command::message &) override {}
     [[nodiscard]] auto online_players() const
         -> std::vector<std::string> override {
         return {"Alice", "Bob"};

@@ -118,26 +118,37 @@ auto context::selector(std::string_view name) const noexcept
     return get<entity_selector>(name);
 }
 
-void context::reply(std::string_view message) {
+void context::reply(std::string_view text) { reply(message::literal(text)); }
+
+void context::reply(message feedback) {
+    const auto size{message_size(feedback)};
     if (feedback_.size() < max_feedback_messages &&
-        message.size() <= max_feedback_bytes - feedback_bytes_) {
-        feedback_.emplace_back(message);
-        feedback_bytes_ += message.size();
+        size <= max_feedback_bytes - feedback_bytes_) {
+        feedback_bytes_ += size;
+        feedback_.push_back(std::move(feedback));
+        source_->reply(feedback_.back());
+        return;
     }
-    source_->reply(message);
+    // Recording stopped, but the source still has to see the line.
+    source_->reply(feedback);
 }
 
-void context::fail(std::string_view message) {
+void context::fail(std::string_view text) { fail(message::literal(text)); }
+
+void context::fail(message feedback) {
     failed_ = true;
-    failure_.assign(message.substr(0, max_failure_bytes));
-    source_->reply(message);
+    if (feedback.fallback.size() > max_failure_bytes) {
+        feedback.fallback.resize(max_failure_bytes);
+    }
+    failure_ = std::move(feedback);
+    source_->reply(failure_);
 }
 
 auto context::failed() const noexcept -> bool { return failed_; }
 
-auto context::failure() const noexcept -> std::string_view { return failure_; }
+auto context::failure() const noexcept -> const message & { return failure_; }
 
-auto context::feedback() const noexcept -> std::span<const std::string> {
+auto context::feedback() const noexcept -> std::span<const message> {
     return feedback_;
 }
 

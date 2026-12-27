@@ -4187,8 +4187,12 @@ const refrain_services_storage_vtable recording_storage_vtable{
         std::vector<std::string> replies{};
         command::player_source source{
             "@console", 0, command::level::owner,
-            [&replies](std::string_view message) {
-                replies.emplace_back(message);
+            [&replies](const command::message &message) {
+                // Record what a player would read: the English rendering with
+                // the arguments substituted, not the raw template.
+                replies.emplace_back(
+                    refrain::net::render_english(server::net_message(message))
+                        .value_or(message.fallback));
             },
             [] -> std::vector<std::string> { return {}; }};
         const auto run = [&](std::string_view line) {
@@ -5453,8 +5457,10 @@ const refrain_services_storage_vtable recording_storage_vtable{
             "Alice",
             11,
             command::level::admin,
-            [&replies](std::string_view message) {
-                replies.emplace_back(message);
+            [&replies](const command::message &message) {
+                replies.emplace_back(
+                    refrain::net::render_english(server::net_message(message))
+                        .value_or(message.fallback));
             },
             []() { return std::vector<std::string>{"Alice"}; },
         };
@@ -5535,7 +5541,7 @@ const refrain_services_storage_vtable recording_storage_vtable{
             "Bob",
             21,
             command::level::admin,
-            [](std::string_view) {},
+            [](const command::message &) {},
             []() { return std::vector<std::string>{"Bob"}; },
         };
         const auto given{environment2->dispatcher.execute(

@@ -109,26 +109,27 @@ using app::report_error;
 namespace {
 constexpr std::uint64_t max_console_file_bytes = 1ULL * 1024ULL * 1024ULL;
 
-/// Human-readable death message. The wording follows the vanilla death keys
-/// closely enough for the system chat and the death screen; a translation
-/// layer owns localisation later.
+/// The death message a player reads, as a message key with the English template
+/// and the names as arguments. Each case uses the vanilla death key for that
+/// cause, so a client renders the sentence its own language table holds; the
+/// victim and killer names stay dynamic arguments because they are player data.
 [[nodiscard]] auto death_message(const std::vector<player_projection> &players,
                                  const player_projection &record)
-    -> std::string {
+    -> refrain::result<net::player_message> {
     const auto name{record.name.empty() ? std::string{"A player"}
                                         : record.name};
     using source = refrain::sim::damage_source;
     switch (static_cast<source>(record.last_damage)) {
     case source::fall:
-        return name + " fell from a high place";
+        return net::make_message(net::messages::death_fall, {name});
     case source::drown:
-        return name + " drowned";
+        return net::make_message(net::messages::death_drown, {name});
     case source::starve:
-        return name + " starved to death";
+        return net::make_message(net::messages::death_starve, {name});
     case source::out_of_world:
-        return name + " fell out of the world";
+        return net::make_message(net::messages::death_out_of_world, {name});
     case source::in_wall:
-        return name + " suffocated in a wall";
+        return net::make_message(net::messages::death_in_wall, {name});
     case source::player_attack: {
         const player_projection *killer{nullptr};
         if (record.last_attacker != 0) {
@@ -139,16 +140,23 @@ constexpr std::uint64_t max_console_file_bytes = 1ULL * 1024ULL * 1024ULL;
                 }
             }
         }
-        return killer == nullptr || killer->name.empty()
-                   ? name + " was slain"
-                   : name + " was slain by " + killer->name;
+        if (killer == nullptr || killer->name.empty()) {
+            return net::make_message(net::messages::death_generic,
+                                     {std::move(name)});
+        }
+        return net::make_message(net::messages::death_slayer,
+                                 {std::move(name), killer->name});
     }
     case source::mob_attack:
-        return name + " was slain by a mob";
+        // The attacking mob's own name is not part of the projection the
+        // runtime sees here, so the vanilla mob-death key carries the victim
+        // and a generic killer description.
+        return net::make_message(net::messages::death_mob,
+                                 {std::move(name), std::string{"a mob"}});
     case source::generic:
         break;
     }
-    return name + " died";
+    return net::make_message(net::messages::death_generic, {std::move(name)});
 }
 
 /// Chunk coordinate of a player position for the chunk tracker.
@@ -2394,10 +2402,21 @@ void sync_survival_state(
             }
             const auto message{death_message(players, record)};
             if (rt.active_listener != nullptr) {
+                // A validated player name always fits a component argument, so
+                // a failure here means the projection carried something the
+                // login path never accepts; report the death without a name
+                // rather than dropping the notice.
+                const auto notice{message
+                                      ? *message
+                                      : net::static_message(
+                                            net::messages::death_unattributed)};
+                // The same message goes to the death screen of the victim and
+                // to every other player's chat, so one build serves both and a
+                // recipient sees it in its own language.
                 rt.active_listener->send_player_combat_kill(
                     record.connection,
-                    static_cast<std::int32_t>(record.entity_id), message);
-                rt.active_listener->broadcast_system_chat(message);
+                    static_cast<std::int32_t>(record.entity_id), notice);
+                rt.active_listener->broadcast_system_chat(notice);
                 for (const auto &other : players) {
                     if (other.connection !=
                             refrain::sim::synthetic_connection &&
