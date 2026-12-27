@@ -648,6 +648,15 @@ SHA-1. Protocol-mandated uses stay confined to `refrain::net`: SHA-1 computes
 the Minecraft online-mode login hash, and MD5 derives the offline player UUID.
 OpenSSL EVP known-answer tests pin the compatibility digests.
 
+Password, token and secret storage must derive keys with Argon2id rather than
+any fast hash. A concrete storage feature selects libsodium's
+`crypto_pwhash_argon2id` or an OpenSSL 3.6 Argon2 provider and specifies an
+explicit salt, parameter policy, encoded hash format and verification API;
+Argon2id is never implemented in this repository. Future features that store
+secrets must document migration and parameter upgrades. FNV-1a, MD5, SHA-1,
+SHA-256 compatibility helpers and other fast hashes are never acceptable for
+secret derivation.
+
 ## Error handling
 
 Functions return `refrain::result<T>` or `refrain::status`. Errors carry a code,
