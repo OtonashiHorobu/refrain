@@ -1,0 +1,180 @@
+# Doxyfile for the Refrain public C++ API reference.
+#
+# SPDX-License-Identifier: MIT
+#
+# SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
+#
+# The supported entry point is scripts/dev/generate-api-docs.sh, which passes an
+# absolute output directory, warning log, tag file and strip root through a
+# temporary overlay so the run works from any directory. A bare
+# `doxygen docs/api/Doxyfile` from the repository root also works and writes to
+# the relative paths set here, except that the warning log then names files by
+# their absolute path instead of their repository path.
+#
+# Doxygen reads settings from its configuration file and ignores `TAG=value`
+# arguments, so changing a value means editing this file.
+#
+# Every tag below exists in both Doxygen 1.9.8, the package ubuntu-24.04
+# installs and CI uses, and Doxygen 1.18, current upstream. Both versions are in
+# use, and a tag one of them renamed or dropped makes doxygen print an
+# obsolete-tag notice on standard error on every run. The timestamp tag is
+# `TIMESTAMP` in both; older releases called it `HTML_TIMESTAMP`.
+
+PROJECT_NAME           = "Refrain"
+PROJECT_BRIEF          = "Public C++ API reference for the Refrain server and the Montage composition runtime"
+PROJECT_NUMBER         =
+
+# --- inputs ----------------------------------------------------------------
+
+# Paths are relative to the working directory of the run, which the generator
+# anchors at the repository root. The landing page is listed and selected as the
+# main page; the reference itself covers the public headers. Implementations,
+# tests, generated contract code and game-derived tables are not part of it, and
+# the other guides stay prose owned by docs/README.md.
+INPUT                  = docs/api/README.md \
+                         include
+FILE_PATTERNS          = *.hpp *.h
+RECURSIVE              = YES
+EXAMPLE_PATTERNS       =
+EXAMPLE_RECURSIVE      = NO
+USE_MDFILE_AS_MAINPAGE = docs/api/README.md
+
+# The three C headers under include/refrain are ABI surfaces shared with native
+# mods: contracts/abi.h, mod/entry.h and platform/export.h. Doxygen reads `.h` as
+# C++ by default while OPTIMIZE_OUTPUT_FOR_C is NO, which is the reading this
+# reference wants. The mapping states it explicitly, so a change of that default
+# in a future version cannot silently drop the declarations a mod author needs.
+EXTENSION_MAPPING      = .h=C++
+
+# --- published surface -----------------------------------------------------
+
+# The reference documents the public headers as they are written: prose in `///`
+# blocks, with no per-member completeness requirement. EXTRACT_ALL keeps a
+# declaration that carries no comment in the listing instead of letting it vanish
+# from a header a mod author still has to read.
+EXTRACT_ALL            = YES
+EXTRACT_STATIC         = NO
+EXTRACT_PRIVATE        = NO
+INTERNAL_DOCS          = NO
+
+# Implementation helpers published inside the headers are not API. They exist so
+# a macro can reach a value or a recursive template can resolve a step, and they
+# change without notice, so listing them would present an implementation detail
+# as a contract.
+EXCLUDE_SYMBOLS        = detail detail_* *_detail
+
+# --- determinism -----------------------------------------------------------
+
+# Generated HTML is an artifact and never a committed file. Two runs over one
+# tree must produce byte-identical output, so a difference means the generator or
+# the input changed rather than the machine: no timestamps, no time-derived
+# ordering, no filesystem-dependent order.
+TIMESTAMP              = NO
+SORT_MEMBER_DOCS       = YES
+SORT_BRIEF_DOCS        = NO
+SORT_GROUP_NAMES       = NO
+SORT_BY_SCOPE_NAME     = NO
+DISTRIBUTE_GROUP_DOC   = NO
+CREATE_SUBDIRS         = NO
+
+# --- warning policy --------------------------------------------------------
+
+# Warnings are collected in a file, counted and published beside the artifact
+# instead of being printed line by line through the build log. Comment markup an
+# older or newer doxygen reads differently is a defect to fix in the header
+# comment, so it is reported. WARN_AS_ERROR stays off: a parser change in an
+# upstream release must not turn the reference job into a repository-wide
+# failure, and the CI job records the count instead.
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = NO
+WARN_IF_DOC_ERROR      = YES
+WARN_IF_INCOMPLETE_DOC = YES
+WARN_IF_UNDOC_ENUM_VAL = NO
+WARN_NO_PARAMDOC       = NO
+WARN_AS_ERROR          = NO
+WARN_FORMAT            = "$file:$line: $text"
+WARN_LOGFILE           = build/api-docs/warnings.log
+
+# Progress chatter stays out of the build log; the generator reports the outcome.
+QUIET                  = YES
+
+# --- output ----------------------------------------------------------------
+
+OUTPUT_DIRECTORY       = build/api-docs
+HTML_OUTPUT            = html
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+GENERATE_RTF           = NO
+GENERATE_MAN           = NO
+GENERATE_XML           = NO
+GENERATE_DOCSET        = NO
+GENERATE_HTMLHELP      = NO
+GENERATE_CHI           = NO
+GENERATE_QHP           = NO
+BINARY_TOC             = NO
+TOC_EXPAND             = NO
+
+# The tag file lets another documentation tool resolve Refrain symbols and is
+# small enough to publish beside the HTML.
+GENERATE_TAGFILE       = build/api-docs/refrain.tag
+
+# --- HTML presentation -----------------------------------------------------
+
+# Source browsing is left out deliberately: it re-emits every header, which adds
+# 276 pages and about a third to the artifact, duplicating content the repository
+# already serves. VERBATIM_HEADERS also covers the header bodies doxygen embeds on
+# the file pages while SOURCE_BROWSER is off.
+SOURCE_BROWSER         = NO
+INLINE_SOURCES         = NO
+VERBATIM_HEADERS       = NO
+STRIP_CODE_COMMENTS    = YES
+
+GENERATE_TREEVIEW      = YES
+DISABLE_INDEX          = NO
+FULL_SIDEBAR           = NO
+SEARCHENGINE           = YES
+SERVER_BASED_SEARCH    = NO
+EXTERNAL_SEARCH        = NO
+ALPHABETICAL_INDEX     = YES
+HTML_DYNAMIC_SECTIONS  = NO
+HTML_FILE_EXTENSION    = .html
+
+# --- relationships ---------------------------------------------------------
+
+# Off by default. Without graphviz doxygen emits one warning per graph, and graph
+# images are not byte-stable across graphviz releases, which would break the
+# reproducibility rule above. The text listings carry the same containment
+# information.
+HAVE_DOT               = NO
+CALL_GRAPH             = NO
+CALLER_GRAPH           = NO
+GRAPHICAL_HIERARCHY    = NO
+DIRECTORY_GRAPH        = NO
+INTERACTIVE_SVG        = NO
+DOT_IMAGE_FORMAT       = png
+
+# --- path hygiene ----------------------------------------------------------
+
+# STRIP_FROM_PATH is the repository root, so a page names
+# `include/refrain/core/result.hpp` rather than an absolute checkout path that
+# would carry the build machine into a published artifact. The generator passes
+# its own absolute root; a bare run resolves `.` to the directory doxygen started
+# in, which must be the repository root.
+FULL_PATH_NAMES        = YES
+STRIP_FROM_PATH        = .
+STRIP_FROM_INC_PATH    =
+
+# --- preprocessor ----------------------------------------------------------
+
+# Doxygen's own handling of `#define` and `#if` is what makes the declarations
+# visible: every export and ABI macro in these headers is defined inside the
+# header that uses it. No values are predefined here. A `PREDEFINED` list naming
+# `REFRAIN_EXPORT`, `REFRAIN_PLATFORM_EXPORT`, `REFRAIN_MOD_EXTERN_C` and
+# `REFRAIN_WITH_CURL` was measured against the tree and produced byte-identical
+# output, so it is left out instead of kept as decoration.
+#
+# Note that doxygen does not define `__cplusplus`, so the `extern "C"` guards in
+# the C headers are evaluated as C. That changes only which branch of
+# `REFRAIN_MOD_EXTERN_C` its own page prints; the declaration set is unchanged,
+# verified by comparing a run with `PREDEFINED = "__cplusplus=1"` against this one.
+ENABLE_PREPROCESSING   = YES

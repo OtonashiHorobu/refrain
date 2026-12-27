@@ -33,6 +33,10 @@ built yet.
   stack, storage, the simulation contract, threading and error handling.
 - [Schema compiler](schema.md) — RSC and RIDL syntax, extensions, the generated
   C ABI and C++ wrappers, generation and versioning.
+- [Public C++ API reference](https://github.com/OtonashiHorobu/refrain/blob/main/docs/api/README.md)
+  — the Doxygen-generated listing of `include/refrain` and `include/montage`: how
+  to generate it locally, what it covers and how its comment warnings are
+  handled. The generated HTML is a CI artifact and is not committed.
 
 ## Project documents
 
