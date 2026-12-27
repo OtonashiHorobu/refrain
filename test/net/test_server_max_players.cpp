@@ -25,6 +25,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -64,11 +65,17 @@ class scripted_codec final : public net::protocol_codec {
         live_.insert(connection);
     }
     void close_connection(std::uint64_t connection) override {
-        const std::lock_guard lock{mutex_};
-        ++released_[connection];
-        live_.erase(connection);
-        queues_.erase(connection);
-        current_.erase(connection);
+        {
+            const std::lock_guard lock{mutex_};
+            ++released_[connection];
+            live_.erase(connection);
+            queues_.erase(connection);
+            current_.erase(connection);
+            closed_.insert(connection);
+        }
+        if (on_close_connection) {
+            on_close_connection(connection);
+        }
     }
     [[nodiscard]] auto set_compression(std::uint64_t, std::int32_t)
         -> refrain::status override {
@@ -132,6 +139,12 @@ class scripted_codec final : public net::protocol_codec {
     void notify_state(std::uint64_t, net::connection_state) override {}
     [[nodiscard]] auto transition(std::uint64_t, net::protocol_event event)
         -> net::connection_state override {
+        if (event == net::protocol_event::configuration_acknowledged) {
+            const std::lock_guard lock{mutex_};
+            if (closed_.contains(configuration_connection_)) {
+                ++transition_after_close_;
+            }
+        }
         switch (event) {
         case net::protocol_event::status_request:
             return net::connection_state::status;
@@ -155,6 +168,16 @@ class scripted_codec final : public net::protocol_codec {
     /// acts on it, outside the codec lock so I/O threads can rendezvous there.
     std::function<void(std::uint64_t)> on_hello{};
     std::function<void(std::uint64_t)> on_finish_configuration{};
+    /// Called after the codec session is released, while the server's
+    /// connection teardown is still in progress.
+    std::function<void(std::uint64_t)> on_close_connection{};
+
+    void configuration_connection(std::uint64_t connection) {
+        configuration_connection_ = connection;
+    }
+    [[nodiscard]] auto transition_after_close() const -> int {
+        return transition_after_close_;
+    }
 
     [[nodiscard]] auto live(std::uint64_t connection) -> bool {
         const std::lock_guard lock{mutex_};
@@ -178,6 +201,9 @@ class scripted_codec final : public net::protocol_codec {
     std::unordered_map<std::uint64_t, std::vector<std::byte>> current_{};
     std::unordered_map<std::uint64_t, std::vector<packet>> sent_{};
     std::set<std::uint64_t> live_{};
+    std::set<std::uint64_t> closed_{};
+    std::uint64_t configuration_connection_{0};
+    int transition_after_close_{0};
 };
 
 struct transport_record {
@@ -268,6 +294,8 @@ struct fixture {
     std::unique_ptr<net::server> running{};
     std::filesystem::path dir{};
     std::vector<std::string> events{};
+    std::vector<std::string> join_names{};
+    std::vector<std::string> leave_names{};
     std::string error{};
 
     explicit fixture(int max_players = 1) {
@@ -297,14 +325,16 @@ struct fixture {
         }
         net::server_inputs inputs{};
         inputs.protocol = codec;
-        inputs.player_join = [this](const net::player_identity &) {
+        inputs.player_join = [this](const net::player_identity &identity) {
             events.push_back("join");
+            join_names.emplace_back(identity.name);
         };
         inputs.play_ready = [this](const net::player_identity &) {
             events.push_back("ready");
         };
-        inputs.player_leave = [this](const net::player_identity &) {
+        inputs.player_leave = [this](const net::player_identity &identity) {
             events.push_back("leave");
+            leave_names.emplace_back(identity.name);
         };
         const auto wire_copy{wire};
         inputs.make_transport = [wire_copy](net::transport_handler handler,
@@ -352,17 +382,19 @@ struct fixture {
              encode_payload(intention, handshake_sb::encode_intention));
     }
 
-    void enqueue_hello(std::uint64_t connection, std::string_view name) {
+    void enqueue_hello(std::uint64_t connection, std::string_view name,
+                       std::uint64_t profile = 0) {
         login_sb::hello hello{};
         hello.name = std::string{name};
         hello.profile_high = 0;
-        hello.profile_low = 0;
+        hello.profile_low = profile == 0 ? connection : profile;
         codec->enqueue(connection, login_sb::hello::packet_id,
                        encode_payload(hello, login_sb::encode_hello));
     }
 
-    void hello(std::uint64_t connection, std::string_view name) {
-        enqueue_hello(connection, name);
+    void hello(std::uint64_t connection, std::string_view name,
+               std::uint64_t profile = 0) {
+        enqueue_hello(connection, name, profile);
         wire->handler.on_data(connection, {});
     }
 
@@ -380,9 +412,10 @@ struct fixture {
         wire->handler.on_data(connection, {});
     }
 
-    void join_play(std::uint64_t connection, std::string_view name) {
+    void join_play(std::uint64_t connection, std::string_view name,
+                   std::uint64_t profile = 0) {
         handshake(connection);
-        hello(connection, name);
+        hello(connection, name, profile);
         acknowledge_login(connection);
         finish_configuration(connection);
     }
@@ -482,7 +515,9 @@ suite<"net/max-players"> server_max_players_tests = [] {
 
         constexpr std::uint64_t second{21};
         test.open(second);
-        test.join_play(second, "NextPlayer");
+        // Reconnecting with the same identity must still deliver the old
+        // player's leave before the new player's join.
+        test.join_play(second, "LeavingPlayer");
         expect(test.codec->live(second));
         expect(test.codec->sent(second).empty() ||
                !has_server_full(test.codec->sent(second),
@@ -629,6 +664,105 @@ suite<"net/max-players"> server_max_players_tests = [] {
                 test.running->tick();
                 expect(test.events.size() ==
                        2U * static_cast<std::size_t>(max_players));
+            }
+        };
+
+    "net/server queues a leave before a replacement join during a slow teardown"_test =
+        [] {
+            fixture test{2};
+            expect(static_cast<bool>(test.running));
+            if (!test.running) {
+                return;
+            }
+            constexpr std::uint64_t leaving{300};
+            constexpr std::uint64_t replacement{301};
+            test.open(leaving);
+            test.join_play(leaving, "SamePlayer");
+            test.running->tick();
+            expect(test.events == std::vector<std::string>{"join", "ready"});
+
+            // The replacement authenticates while the old slot is still
+            // occupied, then waits in configuration.
+            test.open(replacement);
+            test.handshake(replacement);
+            test.hello(replacement, "Replacement");
+            test.acknowledge_login(replacement);
+            test.enqueue_finish_configuration(replacement);
+
+            std::promise<void> teardown_entered{};
+            std::promise<void> release_teardown{};
+            auto entered{teardown_entered.get_future()};
+            auto release{release_teardown.get_future().share()};
+            test.codec->on_close_connection = [&](std::uint64_t connection) {
+                if (connection != leaving) {
+                    return;
+                }
+                teardown_entered.set_value();
+                release.wait();
+            };
+
+            // An abrupt drop pauses inside codec teardown while the
+            // configuration finish runs on another thread. The leave must be
+            // queued before `closed` frees the slot, so the replacement join
+            // cannot overtake it.
+            std::thread drop_thread{[&] { test.drop(leaving); }};
+            entered.wait();
+            test.wire->handler.on_data(replacement, {});
+            expect(test.codec->live(replacement));
+            expect(std::ranges::any_of(
+                test.codec->sent(replacement), [](const auto &packet) {
+                    return packet.first == play_cb::login::packet_id;
+                }));
+            release_teardown.set_value();
+            drop_thread.join();
+            test.running->tick();
+            expect(test.events == std::vector<std::string>{"join", "ready",
+                                                           "leave", "join",
+                                                           "ready"});
+            expect(test.leave_names == std::vector<std::string>{"SamePlayer"});
+            expect(test.join_names ==
+                   std::vector<std::string>{"SamePlayer", "Replacement"});
+        };
+
+    boost::ut::tag("slow") /
+        "net/server does not transition a configuration whose transport closed during teardown"_test =
+        [] {
+            // Race configuration finish against an abrupt close: whichever
+            // wins, the codec must never be transitioned after teardown has
+            // released its session, and any admitted join must be paired with
+            // its leave.
+            for (std::uint64_t round{0}; round < 12; ++round) {
+                constexpr std::uint64_t leaving{310};
+                fixture test{1};
+                expect(static_cast<bool>(test.running));
+                if (!test.running) {
+                    return;
+                }
+                test.open(leaving);
+                test.handshake(leaving);
+                test.hello(leaving, "CloseInConfiguration");
+                test.acknowledge_login(leaving);
+                test.enqueue_finish_configuration(leaving);
+                test.codec->configuration_connection(leaving);
+
+                std::barrier start{2};
+                std::thread finish_thread{[&] {
+                    start.arrive_and_wait();
+                    test.wire->handler.on_data(leaving, {});
+                }};
+                std::thread drop_thread{[&] {
+                    start.arrive_and_wait();
+                    test.drop(leaving);
+                }};
+                finish_thread.join();
+                drop_thread.join();
+                test.running->tick();
+                expect(test.codec->transition_after_close() == 0);
+                expect(!test.codec->live(leaving));
+                expect(test.codec->released(leaving) == 1);
+                expect(test.events.empty() ||
+                       test.events ==
+                           std::vector<std::string>{"join", "ready", "leave"});
             }
         };
 };
