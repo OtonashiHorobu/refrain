@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -253,8 +254,9 @@ class entity_broadcaster {
     };
     std::vector<pending_leave> pending_leaves_{};
     /// Entity ids a tick's leaves remove from each viewer, one packet each.
-    std::unordered_map<std::uint64_t, std::vector<std::uint32_t>>
-        pending_removals_{};
+    /// Ordered by viewer connection so removal sends never depend on hash
+    /// order.
+    std::map<std::uint64_t, std::vector<std::uint32_t>> pending_removals_{};
     /// Player-list bodies waiting for fan-out budget, oldest first.
     std::deque<pending_info> pending_info_sends_{};
     /// Bytes still queued in `pending_info_sends_`.
