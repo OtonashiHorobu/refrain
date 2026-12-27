@@ -318,12 +318,12 @@ struct server::impl {
     /// Stop the connection's task group and release its protocol session.
     void release_connection(std::uint64_t id,
                             const std::shared_ptr<connection> &live);
-    /// Copy every table entry. The shard locks are released before the caller
-    /// inspects a connection, and a caller that keeps a `shared_ptr` stays
-    /// valid after the connection leaves the table.
+    /// Copy every table entry in ascending id order. The shard locks are
+    /// released before sorting or inspecting a connection, and a caller that
+    /// keeps a `shared_ptr` stays valid after the connection leaves the table.
     [[nodiscard]] auto connection_snapshot() const
         -> std::vector<live_connection>;
-    /// Ids of connections in play, in table order.
+    /// Ids of connections in play, in ascending id order.
     [[nodiscard]] auto playing_connections() const
         -> std::vector<std::uint64_t>;
     [[nodiscard]] auto playing_count() const -> std::int32_t;
@@ -710,6 +710,10 @@ auto server::impl::connection_snapshot() const -> std::vector<live_connection> {
             snapshot.push_back(live_connection{.id = id, .handle = live});
         }
     }
+    // Shard and unordered_map order depend on the hash distribution, so
+    // sorting after all shard locks are released keeps packet emission and
+    // state sweeps independent of insertion and bucket order.
+    std::ranges::sort(snapshot, {}, &live_connection::id);
     return snapshot;
 }
 
