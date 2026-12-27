@@ -104,7 +104,7 @@ option           := key '=' value
 | `dx=<v>`, `dy=<v>`, `dz=<v>` | box filter relative to the origin | once each; see below |
 | `name=<name>`, `name=!<name>` | player name filter, exact | one positive entry; any number of inverted ones |
 | `gamemode=<mode>`, `gamemode=!<mode>` | game mode filter | names only, case-insensitive; one positive entry |
-| `type=<id>`, `type=!<id>` | entity type filter | only `minecraft:player` is modelled; another id fails closed |
+| `type=<id>`, `type=!<id>` | entity type filter | only `minecraft:player` is modelled; another id fails closed; one positive entry alone or any number of inverted entries, never combined |
 
 An origin is only resolved when a filter or an ordering needs one: `sort=nearest`,
 `sort=furthest`, `distance=` and the box filter. `x`/`y`/`z` supply the
@@ -467,4 +467,3 @@ manages the installed mod packages (gated by the `refrain.mods.admin` permission
 node), `/permissions` administers the built-in permission policy (gated by
 `refrain.permissions.admin`) and `/hardcore` toggles the hardcore flag of the
 open world.
-

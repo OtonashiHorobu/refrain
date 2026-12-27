@@ -45,7 +45,8 @@ class play_gateway {
         }
     }
 
-    /// Connections currently in play (closed connections excluded).
+    /// Connections currently in play (closed connections excluded), in
+    /// ascending connection id order.
     [[nodiscard]] virtual auto active_connections() const
         -> std::vector<std::uint64_t> = 0;
 

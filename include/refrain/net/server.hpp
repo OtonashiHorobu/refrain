@@ -486,7 +486,8 @@ class server {
                           std::span<const std::vector<std::byte>> packets,
                           bool update_center);
 
-    /// Connections currently in play (closed connections excluded).
+    /// Connections currently in play (closed connections excluded), in
+    /// ascending connection id order.
     [[nodiscard]] auto active_connections() const -> std::vector<std::uint64_t>;
 
     /// Bytes still queued for one connection. Optional updates skip a client
@@ -536,7 +537,7 @@ class server {
         std::string name{};
     };
 
-    /// Snapshot of players currently in play.
+    /// Snapshot of players currently in play, in ascending connection id order.
     [[nodiscard]] auto player_names() const -> std::vector<player_name>;
 
     /// Push a gameplay-owned game mode change. The network layer updates its
