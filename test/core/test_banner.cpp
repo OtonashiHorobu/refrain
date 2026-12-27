@@ -130,8 +130,9 @@ using namespace boost::ut;
 
     "repaired re glyph completes the lower-right stroke"_test = [] {
         namespace banner = refrain::core::banner;
-        const auto utf8_lines{
-            split_lines(banner::render({.terminal_width = 100, .utf8 = true}))};
+        const auto utf8_rendered{
+            banner::render({.terminal_width = 100, .utf8 = true})};
+        const auto utf8_lines{split_lines(utf8_rendered)};
         expect(utf8_lines.size() == 9U);
         if (utf8_lines.size() == 9U) {
             // The `re` glyph starts at display column 25, byte offset 37.
@@ -141,8 +142,9 @@ using namespace boost::ut;
             expect(banner::line_columns(utf8_lines[5].substr(37U, 19U)) == 9U);
         }
 
-        const auto ascii_lines{split_lines(
-            banner::render({.terminal_width = 100, .utf8 = false}))};
+        const auto ascii_rendered{
+            banner::render({.terminal_width = 100, .utf8 = false})};
+        const auto ascii_lines{split_lines(ascii_rendered)};
         expect(ascii_lines.size() == 9U);
         if (ascii_lines.size() == 9U) {
             expect(ascii_lines[5].substr(16U, 6U) == "###   ");

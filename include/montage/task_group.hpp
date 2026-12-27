@@ -25,7 +25,7 @@ namespace detail {
 struct task_group_state;
 struct task_record;
 struct task_finish_access;
-class task_operation_state;
+struct task_operation_state;
 } // namespace detail
 
 /// Default grace window for draining a task group before it is retired.
