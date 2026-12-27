@@ -311,6 +311,15 @@ void execute_console_permissions_command(
     record.view_distance = projected.view_distance;
     record.client_driven = projected.client_driven;
     record.dead = projected.dead;
+    record.food_level = projected.food_level;
+    record.saturation = projected.saturation;
+    record.experience_progress = projected.experience_progress;
+    record.experience_level = projected.experience_level;
+    record.total_experience = projected.total_experience;
+    record.last_attacker = projected.last_attacker;
+    record.last_damage =
+        static_cast<refrain::sim::damage_source>(projected.last_damage);
+    record.selected_slot = projected.selected_slot;
     return record;
 }
 
@@ -482,18 +491,19 @@ void console_commands::execute(std::string_view line,
         return;
     }
     if (line == "time" || line.starts_with("time ")) {
-        auto *clock{world.clock()};
-        if (clock == nullptr) {
-            log_server.warn("the active world provider keeps no clock");
-            return;
-        }
         const auto tokens{split_console_line(line)};
         const auto publish = [&] {
             if (dependencies_.listener == nullptr) {
                 return;
             }
-            const auto snapshot{clock->snapshot()};
-            const auto weather{clock->weather()};
+            auto state{world.read_clock()};
+            if (!state) {
+                log_server.warn("failed to read the world clock: {}",
+                                state.error().message);
+                return;
+            }
+            const auto &snapshot{state->clock};
+            const auto &weather{state->weather};
             dependencies_.listener->set_world_state(net::world_state_snapshot{
                 .game_time = snapshot.game_time,
                 .clock_total_ticks = snapshot.total_ticks,
@@ -523,7 +533,13 @@ void console_commands::execute(std::string_view line,
         };
         if (tokens.size() == 1 ||
             (tokens.size() == 2 && tokens[1] == "query")) {
-            const auto snapshot{clock->snapshot()};
+            auto state{world.read_clock()};
+            if (!state) {
+                log_server.warn("failed to read the world clock: {}",
+                                state.error().message);
+                return;
+            }
+            const auto &snapshot{state->clock};
             log_server.info(
                 "game time is {} ticks and the overworld clock is at {} ticks, "
                 "{}",
@@ -540,7 +556,12 @@ void console_commands::execute(std::string_view line,
                                 "night or midnight");
                 return;
             }
-            clock->set_total_ticks(ticks);
+            auto changed{world.set_clock_ticks(ticks)};
+            if (!changed) {
+                log_server.warn("failed to set the overworld clock: {}",
+                                changed.error().message);
+                return;
+            }
             publish();
             log_server.info("set the overworld clock to {} ticks", ticks);
             return;
@@ -551,19 +572,34 @@ void console_commands::execute(std::string_view line,
                 log_server.warn("time add expects a tick count");
                 return;
             }
-            clock->add_total_ticks(ticks);
+            auto changed{world.add_clock_ticks(ticks)};
+            if (!changed) {
+                log_server.warn("failed to add to the overworld clock: {}",
+                                changed.error().message);
+                return;
+            }
             publish();
             log_server.info("added {} ticks to the overworld clock", ticks);
             return;
         }
         if (tokens.size() == 2 && tokens[1] == "pause") {
-            clock->set_paused(true);
+            auto changed{world.set_clock_paused(true)};
+            if (!changed) {
+                log_server.warn("failed to pause the overworld clock: {}",
+                                changed.error().message);
+                return;
+            }
             publish();
             log_server.info("paused the overworld clock");
             return;
         }
         if (tokens.size() == 2 && tokens[1] == "resume") {
-            clock->set_paused(false);
+            auto changed{world.set_clock_paused(false)};
+            if (!changed) {
+                log_server.warn("failed to resume the overworld clock: {}",
+                                changed.error().message);
+                return;
+            }
             publish();
             log_server.info("resumed the overworld clock");
             return;
@@ -573,14 +609,15 @@ void console_commands::execute(std::string_view line,
         return;
     }
     if (line == "weather" || line.starts_with("weather ")) {
-        auto *clock{world.clock()};
-        if (clock == nullptr) {
-            log_server.warn("the active world provider keeps no weather");
-            return;
-        }
         const auto tokens{split_console_line(line)};
         if (tokens.size() < 2) {
-            const auto weather{clock->weather()};
+            auto state{world.read_clock()};
+            if (!state) {
+                log_server.warn("failed to read the weather: {}",
+                                state.error().message);
+                return;
+            }
+            const auto &weather{state->weather};
             log_server.info("weather is {}, rain level {:.2f}, thunder level "
                             "{:.2f}",
                             weather.raining
@@ -596,33 +633,47 @@ void console_commands::execute(std::string_view line,
             return;
         }
         duration = std::max<std::int32_t>(duration, 1);
+        refrain::status changed{};
         if (tokens[1] == "clear") {
-            clock->set_weather(false, false, duration, 0, 0);
+            changed = world.set_weather(false, false, duration, 0, 0);
         } else if (tokens[1] == "rain") {
-            clock->set_weather(true, false, 0, duration, 0);
+            changed = world.set_weather(true, false, 0, duration, 0);
         } else if (tokens[1] == "thunder") {
-            clock->set_weather(true, true, 0, duration, duration);
+            changed = world.set_weather(true, true, 0, duration, duration);
         } else {
             log_server.warn("weather expects clear, rain or thunder");
             return;
         }
+        if (!changed) {
+            log_server.warn("failed to set the weather: {}",
+                            changed.error().message);
+            return;
+        }
         if (dependencies_.listener != nullptr) {
-            const auto weather{clock->weather()};
-            dependencies_.listener->set_world_state(net::world_state_snapshot{
-                .game_time = clock->snapshot().game_time,
-                .clock_total_ticks = clock->snapshot().total_ticks,
-                .clock_partial_tick = clock->snapshot().partial_tick,
-                .clock_rate =
-                    clock->snapshot().paused ? 0.0F : clock->snapshot().rate,
-                .raining = weather.raining,
-                .rain_level = weather.rain_level,
-                .thunder_level = weather.thunder_level,
-            });
-            dependencies_.listener->broadcast_game_event(
-                weather.raining ? 1 : 2, 0.0F);
-            dependencies_.listener->broadcast_game_event(7, weather.rain_level);
-            dependencies_.listener->broadcast_game_event(8,
-                                                         weather.thunder_level);
+            auto state{world.read_clock()};
+            if (!state) {
+                log_server.warn("failed to read the weather: {}",
+                                state.error().message);
+            } else {
+                const auto &snapshot{state->clock};
+                const auto &weather{state->weather};
+                dependencies_.listener->set_world_state(
+                    net::world_state_snapshot{
+                        .game_time = snapshot.game_time,
+                        .clock_total_ticks = snapshot.total_ticks,
+                        .clock_partial_tick = snapshot.partial_tick,
+                        .clock_rate = snapshot.paused ? 0.0F : snapshot.rate,
+                        .raining = weather.raining,
+                        .rain_level = weather.rain_level,
+                        .thunder_level = weather.thunder_level,
+                    });
+                dependencies_.listener->broadcast_game_event(
+                    weather.raining ? 1 : 2, 0.0F);
+                dependencies_.listener->broadcast_game_event(
+                    7, weather.rain_level);
+                dependencies_.listener->broadcast_game_event(
+                    8, weather.thunder_level);
+            }
         }
         log_server.info("set the weather to {}", tokens[1]);
         return;
@@ -663,19 +714,25 @@ void console_commands::execute(std::string_view line,
         return;
     }
     if (line == "entities") {
-        const auto *entities{world.entities()};
-        if (entities == nullptr) {
-            log_server.warn("the active world provider exposes no in-process "
-                            "entity table");
+        auto count{world.entity_count()};
+        if (!count) {
+            log_server.warn("failed to list entities: {}",
+                            count.error().message);
             return;
         }
-        if (entities->empty()) {
+        if (*count == 0) {
             log_server.info("no entities are loaded");
         } else {
-            for (const auto &[id, value] : *entities) {
+            for (std::uint32_t index{0}; index < *count; ++index) {
+                auto entity{world.entity_at(index)};
+                if (!entity) {
+                    log_server.warn("failed to read entity {}: {}", index,
+                                    entity.error().message);
+                    return;
+                }
                 log_server.info(
-                    "entity #{} is {} at x={:.1f} y={:.1f} z={:.1f}", id,
-                    value.type, value.x, value.y, value.z);
+                    "entity #{} is {} at x={:.1f} y={:.1f} z={:.1f}",
+                    entity->id, entity->type, entity->x, entity->y, entity->z);
             }
         }
         return;
@@ -709,18 +766,6 @@ void console_commands::execute(std::string_view line,
                                                   : "in the air");
         return;
     }
-    const auto selected_record =
-        [&world](std::string_view name) -> refrain::sim::player_state * {
-        const auto selected{select_player(world, std::string{name})};
-        if (!selected) {
-            return nullptr;
-        }
-        auto *sim_level{world.sim_world()};
-        if (sim_level == nullptr) {
-            return nullptr;
-        }
-        return sim_level->players().find_by_connection(selected->connection);
-    };
     if ((tokens.size() == 2 || tokens.size() == 3) && tokens[0] == "gamemode") {
         const auto named{tokens.size() == 3};
         static constexpr std::array<std::string_view, 4> names{
@@ -797,20 +842,18 @@ void console_commands::execute(std::string_view line,
             log_server.warn("food expects a level between 0 and 20");
             return;
         }
-        if (world.sim_world() == nullptr) {
-            log_server.warn("the active world provider keeps no in-process "
-                            "player state");
-            return;
-        }
-        auto *record{selected_record(named ? tokens[1] : "")};
-        if (record == nullptr) {
+        const auto selected{select_player(world, named ? tokens[1] : "")};
+        if (!selected) {
             log_server.warn("no player is connected");
             return;
         }
-        record->food_level = level;
-        record->saturation =
-            std::min(record->saturation, static_cast<float>(level));
-        log_server.info("{} now has {} food", record->name, level);
+        auto changed{world.set_player_food(selected->connection, level)};
+        if (!changed) {
+            log_server.warn("failed to set the food of {}: {}", selected->name,
+                            changed.error().message);
+            return;
+        }
+        log_server.info("{} now has {} food", selected->name, level);
         return;
     }
     if ((tokens.size() == 2 || tokens.size() == 3) && tokens[0] == "damage") {
@@ -844,20 +887,19 @@ void console_commands::execute(std::string_view line,
             log_server.warn("xp expects a positive amount");
             return;
         }
-        if (world.sim_world() == nullptr) {
-            log_server.warn("the active world provider keeps no in-process "
-                            "player state");
-            return;
-        }
-        auto *record{selected_record(named ? tokens[1] : "")};
-        auto *sim_level{world.sim_world()};
-        if (record == nullptr || sim_level == nullptr) {
+        const auto selected{select_player(world, named ? tokens[1] : "")};
+        if (!selected) {
             log_server.warn("no player is connected");
             return;
         }
-        refrain::sim::add_experience(*record, points);
+        auto level{world.add_player_experience(selected->connection, points)};
+        if (!level) {
+            log_server.warn("failed to grant experience to {}: {}",
+                            selected->name, level.error().message);
+            return;
+        }
         log_server.info("{} gained {} experience and is at level {}",
-                        record->name, points, record->experience_level);
+                        selected->name, points, *level);
         return;
     }
     if ((tokens.size() == 3 || tokens.size() == 4) && tokens[0] == "give") {

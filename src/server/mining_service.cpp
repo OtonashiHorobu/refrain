@@ -105,14 +105,24 @@ namespace refrain::server {
 
 mining_service::mining_service(const data::block_mining_table &blocks,
                                const data::item_tool_table &tools,
+                               world_port &world, outbound out)
+    : blocks_{blocks}, tools_{tools}, world_{world}, out_{std::move(out)} {}
+
+mining_service::mining_service(const data::block_mining_table &blocks,
+                               const data::item_tool_table &tools,
                                world_port &world, sim::player_table &players,
                                outbound out)
-    : blocks_{blocks}, tools_{tools}, world_{world}, players_{players},
-      out_{std::move(out)} {}
+    : mining_service{blocks, tools, world, std::move(out)} {
+    static_cast<void>(players);
+}
 
-auto mining_service::player(std::uint64_t connection) const noexcept
-    -> sim::player_state * {
-    return players_.find_by_connection(connection);
+auto mining_service::player(std::uint64_t connection) const
+    -> std::optional<player_projection> {
+    auto projected{world_.player(connection)};
+    if (!projected) {
+        return std::nullopt;
+    }
+    return std::move(*projected);
 }
 
 auto mining_service::mining_table(sim::block_state_id state) const noexcept
@@ -125,17 +135,14 @@ auto mining_service::mining_table(sim::block_state_id state) const noexcept
     return found == nullptr ? data::block_mining_table::missing() : *found;
 }
 
-auto mining_service::held_tool(const sim::player_state &player,
-                               std::uint8_t slot) const noexcept
+auto mining_service::held_tool(const player_projection &player,
+                               std::uint8_t slot) const
     -> const data::tool_mining * {
-    if (slot >= player.inventory.size()) {
+    auto stack{world_.player_inventory_at(player.connection, slot)};
+    if (!stack || sim::stack_empty(*stack)) {
         return nullptr;
     }
-    const auto &stack{player.inventory[slot]};
-    if (sim::stack_empty(stack)) {
-        return nullptr;
-    }
-    return tools_.find(stack.item);
+    return tools_.find(stack->item);
 }
 
 void mining_service::send_stage(sim::entity_id miner, std::string_view world,
@@ -146,20 +153,29 @@ void mining_service::send_stage(sim::entity_id miner, std::string_view world,
     const auto entity_id{static_cast<std::int32_t>(miner)};
     // The reference broadcasts the animation to every other player in the same
     // level within 32 blocks; the player that mines renders its own prediction.
-    players_.for_each([&](const sim::player_state &observer) {
-        if (observer.id == miner ||
+    auto count{world_.player_count()};
+    if (!count) {
+        return;
+    }
+    for (std::uint32_t index{0}; index < *count; ++index) {
+        auto projected{world_.player_at(index)};
+        if (!projected) {
+            continue;
+        }
+        const auto &observer{*projected};
+        if (observer.entity_id == miner ||
             observer.connection == sim::synthetic_connection ||
             observer.world != world) {
-            return;
+            continue;
         }
         const auto dx{static_cast<double>(pos.x) - observer.x};
         const auto dy{static_cast<double>(pos.y) - observer.y};
         const auto dz{static_cast<double>(pos.z) - observer.z};
         if (dx * dx + dy * dy + dz * dz >= 1024.0) {
-            return;
+            continue;
         }
         out_.destroy_stage(observer.connection, entity_id, pos, stage);
-    });
+    }
 }
 
 void mining_service::clear_stage(const mining_progress &state,
@@ -176,7 +192,7 @@ void mining_service::send_block_state(std::uint64_t connection,
     out_.block_state(connection, pos, state);
 }
 
-auto mining_service::break_block(sim::player_state &actor,
+auto mining_service::break_block(const player_projection &actor,
                                  const sim::block_pos &pos,
                                  const data::block_mining &block,
                                  std::uint8_t tool_slot, bool damage_tool)
@@ -200,8 +216,7 @@ auto mining_service::break_block(sim::player_state &actor,
     // path are not implemented.
     // The reference charges the tool for every block whose destroy time is not
     // zero; an instant block costs no durability and creative breaks are free.
-    if (damage_tool && block.hardness != 0.0F &&
-        tool_slot < actor.inventory.size()) {
+    if (damage_tool && block.hardness != 0.0F) {
         if (const auto *tool{held_tool(actor, tool_slot)};
             tool != nullptr && tool->damage_per_block > 0) {
             static_cast<void>(world_.damage_item(actor.connection, tool_slot,
@@ -211,7 +226,8 @@ auto mining_service::break_block(sim::player_state &actor,
     return true;
 }
 
-auto mining_service::advance(std::uint64_t connection, sim::player_state &actor,
+auto mining_service::advance(std::uint64_t connection,
+                             const player_projection &actor,
                              mining_progress &state, const sim::block_pos &pos,
                              std::int64_t start_tick) -> bool {
     const auto state_id{world_.block_at(pos)};
@@ -248,8 +264,8 @@ void mining_service::tick() {
     for (auto iterator{states_.begin()}; iterator != states_.end();) {
         auto &state{iterator->second};
         const auto active_pos{state.delayed ? state.delayed_pos : state.pos};
-        auto *actor{player(iterator->first)};
-        if (actor == nullptr || actor->dead) {
+        auto actor{player(iterator->first)};
+        if (!actor || actor->dead) {
             // The connection left or the player died: the player record is
             // gone, so only the observers still see the animation.
             clear_stage(state, active_pos);
@@ -276,8 +292,8 @@ void mining_service::tick() {
 
 void mining_service::start(std::uint64_t connection,
                            const sim::block_pos &pos) {
-    auto *actor{player(connection)};
-    if (actor == nullptr || actor->dead) {
+    auto actor{player(connection)};
+    if (!actor || actor->dead) {
         return;
     }
     // TODO: the reference also refuses a break under spawn protection, outside
@@ -364,15 +380,15 @@ void mining_service::start(std::uint64_t connection,
     created.start_tick = ticks_;
     created.game_mode = actor->game_mode;
     created.tool_slot = actor->selected_slot;
-    created.entity = actor->id;
+    created.entity = actor->entity_id;
     created.world = actor->world;
     created.last_stage = mining::stage_of(first);
     send_stage(created.entity, created.world, pos, created.last_stage);
 }
 
 void mining_service::stop(std::uint64_t connection, const sim::block_pos &pos) {
-    auto *actor{player(connection)};
-    if (actor == nullptr || actor->dead) {
+    auto actor{player(connection)};
+    if (!actor || actor->dead) {
         return;
     }
     const auto found{states_.find(connection)};
@@ -414,7 +430,6 @@ void mining_service::stop(std::uint64_t connection, const sim::block_pos &pos) {
 
 void mining_service::abort(std::uint64_t connection,
                            const sim::block_pos &pos) {
-    auto *actor{player(connection)};
     const auto found{states_.find(connection)};
     if (found != states_.end()) {
         const auto &state{found->second};
@@ -426,8 +441,8 @@ void mining_service::abort(std::uint64_t connection,
         states_.erase(found);
         return;
     }
-    if (actor != nullptr) {
-        send_stage(actor->id, actor->world, pos, -1);
+    if (auto actor{player(connection)}; actor) {
+        send_stage(actor->entity_id, actor->world, pos, -1);
     }
 }
 

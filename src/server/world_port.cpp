@@ -10,6 +10,7 @@
 
 #include <fmt/format.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -152,6 +153,14 @@ namespace {
         .view_distance = record.view_distance,
         .client_driven = record.client_driven,
         .dead = record.dead,
+        .food_level = record.food_level,
+        .saturation = record.saturation,
+        .experience_progress = record.experience_progress,
+        .experience_level = record.experience_level,
+        .total_experience = record.total_experience,
+        .last_attacker = record.last_attacker,
+        .last_damage = static_cast<std::uint32_t>(record.last_damage),
+        .selected_slot = record.selected_slot,
     };
 }
 
@@ -325,6 +334,21 @@ class direct_world_port final : public world_port {
         return project_player(*record);
     }
 
+    auto player_by_entity(sim::entity_id id)
+        -> result<player_projection> override {
+        if (world_ == nullptr) {
+            return std::unexpected{make_error(error_code::not_initialized,
+                                              "the direct world is not open")};
+        }
+        const auto *record{world().players().find(id)};
+        if (record == nullptr) {
+            return std::unexpected{
+                make_error(error_code::not_found,
+                           fmt::format("entity {} owns no player", id))};
+        }
+        return project_player(*record);
+    }
+
     auto set_player_transform(std::uint64_t connection, double x, double y,
                               double z, float yaw, float pitch)
         -> status override {
@@ -420,6 +444,35 @@ class direct_world_port final : public world_port {
         }
         world().jump(*record);
         return status_ok();
+    }
+
+    auto set_player_food(std::uint64_t connection, std::int32_t food_level)
+        -> status override {
+        if (food_level < 0 || food_level > 20) {
+            return std::unexpected{make_error(
+                error_code::invalid_argument,
+                fmt::format("food level {} is outside 0..20", food_level))};
+        }
+        auto *record{player_record(connection)};
+        if (record == nullptr) {
+            return player_missing(connection);
+        }
+        record->food_level = food_level;
+        record->saturation =
+            std::min(record->saturation, static_cast<float>(food_level));
+        return status_ok();
+    }
+
+    auto add_player_experience(std::uint64_t connection, std::int32_t points)
+        -> result<std::int32_t> override {
+        auto *record{player_record(connection)};
+        if (record == nullptr) {
+            return std::unexpected{make_error(
+                error_code::not_found,
+                fmt::format("connection {} owns no player", connection))};
+        }
+        sim::add_experience(*record, points);
+        return record->experience_level;
     }
 
     auto set_player_on_ground(std::uint64_t connection, bool value)
@@ -573,6 +626,24 @@ class direct_world_port final : public world_port {
         return record->inventory;
     }
 
+    auto player_inventory_at(std::uint64_t connection, std::size_t index)
+        -> result<sim::item_stack> override {
+        auto *record{player_record(connection)};
+        if (record == nullptr) {
+            return std::unexpected{make_error(
+                error_code::not_found,
+                fmt::format("connection {} owns no player", connection))};
+        }
+        if (index >= record->inventory.size()) {
+            return std::unexpected{make_error(
+                error_code::invalid_argument,
+                fmt::format("inventory slot {} is outside the {} slots of "
+                            "connection {}",
+                            index, record->inventory.size(), connection))};
+        }
+        return record->inventory[index];
+    }
+
     auto set_player_inventory_slot(std::uint64_t connection, std::size_t index,
                                    const sim::item_stack &stack)
         -> status override {
@@ -593,11 +664,54 @@ class direct_world_port final : public world_port {
 
     auto spawn_entity(std::string_view type, double x, double y, double z)
         -> result<sim::entity_id> override {
-        return world().spawn_entity(type, x, y, z);
+        auto spawned{world().spawn_entity(type, x, y, z)};
+        if (!spawned) {
+            return std::unexpected{std::move(spawned.error())};
+        }
+        publish_event(services::sim::entity_spawned{
+            .id = *spawned,
+            .type = type,
+            .x = x,
+            .y = y,
+            .z = z,
+        });
+        return *spawned;
     }
 
     auto remove_entity(sim::entity_id id) -> bool override {
-        return world().remove_entity(id);
+        if (!world().remove_entity(id)) {
+            return false;
+        }
+        publish_event(services::sim::entity_removed{.id = id});
+        return true;
+    }
+
+    auto entity_count() -> result<std::uint32_t> override {
+        if (world_ == nullptr) {
+            return std::unexpected{make_error(error_code::not_initialized,
+                                              "the direct world is not open")};
+        }
+        return static_cast<std::uint32_t>(world().entities().size());
+    }
+
+    auto entity_at(std::uint32_t index) -> result<entity_projection> override {
+        if (world_ == nullptr) {
+            return std::unexpected{make_error(error_code::not_initialized,
+                                              "the direct world is not open")};
+        }
+        auto state{world().entities().at(index)};
+        if (!state) {
+            return std::unexpected{
+                make_error(error_code::not_found,
+                           fmt::format("no entity is at index {}", index))};
+        }
+        return entity_projection{
+            .id = state->id,
+            .type = std::move(state->type),
+            .x = state->x,
+            .y = state->y,
+            .z = state->z,
+        };
     }
 
     auto block_at(const sim::block_pos &pos) const noexcept
@@ -612,34 +726,91 @@ class direct_world_port final : public world_port {
 
     auto set_blocks(std::span<const sim::block_change> changes)
         -> result<std::size_t> override {
+        std::vector<sim::block_change> published{};
+        auto subscription{world().events().subscribe<sim::block_batch_event>(
+            [&published](const sim::block_batch_event &batch) {
+                published.assign(batch.changes.begin(), batch.changes.end());
+            })};
         auto applied{world().set_blocks(changes)};
+        world().events().unsubscribe(subscription);
         if (!applied) {
             return std::unexpected{std::move(applied.error())};
         }
-        // The runtime publishes one typed event per applied change so an
-        // in-process subscriber observes the same state the world committed.
-        // `set_blocks` reports only the count, so use the batch the caller
-        // supplied: it carries the previous state it read right before.
-        if (auto *bus = events(); bus != nullptr && *applied > 0) {
-            for (const auto &change : changes) {
-                if (change.old_state == change.new_state) {
-                    continue;
+        // Publish one typed event per applied change in ascending position
+        // order, matching the sequence the sim provider emits over the
+        // contract, so a subscriber observes the same stream on both paths.
+        std::stable_sort(
+            published.begin(), published.end(),
+            [](const sim::block_change &left, const sim::block_change &right) {
+                if (left.pos.x != right.pos.x) {
+                    return left.pos.x < right.pos.x;
                 }
-                try {
-                    bus->publish(services::sim::block_changed{
-                        .x = static_cast<std::int32_t>(change.pos.x),
-                        .y = static_cast<std::int32_t>(change.pos.y),
-                        .z = static_cast<std::int32_t>(change.pos.z),
-                        .old_state = change.old_state,
-                        .new_state = change.new_state,
-                    });
-                } catch (...) {
-                    // cleanup-only: the event bus already logged the failing
-                    // listener; applied changes must not be rolled back.
+                if (left.pos.y != right.pos.y) {
+                    return left.pos.y < right.pos.y;
                 }
-            }
+                return left.pos.z < right.pos.z;
+            });
+        for (const auto &change : published) {
+            publish_event(services::sim::block_changed{
+                .x = static_cast<std::int32_t>(change.pos.x),
+                .y = static_cast<std::int32_t>(change.pos.y),
+                .z = static_cast<std::int32_t>(change.pos.z),
+                .old_state = change.old_state,
+                .new_state = change.new_state,
+            });
         }
         return *applied;
+    }
+
+    auto read_clock() -> result<clock_projection> override {
+        if (world_ == nullptr) {
+            return std::unexpected{make_error(error_code::not_initialized,
+                                              "the direct world is not open")};
+        }
+        const auto &clock{world().clock()};
+        return clock_projection{
+            .clock = clock.snapshot(),
+            .weather = clock.weather(),
+        };
+    }
+
+    auto set_clock_ticks(std::int64_t ticks) -> status override {
+        if (world_ == nullptr) {
+            return std::unexpected{make_error(error_code::not_initialized,
+                                              "the direct world is not open")};
+        }
+        world().clock().set_total_ticks(ticks);
+        return status_ok();
+    }
+
+    auto add_clock_ticks(std::int64_t ticks) -> status override {
+        if (world_ == nullptr) {
+            return std::unexpected{make_error(error_code::not_initialized,
+                                              "the direct world is not open")};
+        }
+        world().clock().add_total_ticks(ticks);
+        return status_ok();
+    }
+
+    auto set_clock_paused(bool paused) -> status override {
+        if (world_ == nullptr) {
+            return std::unexpected{make_error(error_code::not_initialized,
+                                              "the direct world is not open")};
+        }
+        world().clock().set_paused(paused);
+        return status_ok();
+    }
+
+    auto set_weather(bool raining, bool thundering, std::int32_t clear_time,
+                     std::int32_t rain_duration, std::int32_t thunder_duration)
+        -> status override {
+        if (world_ == nullptr) {
+            return std::unexpected{make_error(error_code::not_initialized,
+                                              "the direct world is not open")};
+        }
+        world().clock().set_weather(raining, thundering, clear_time,
+                                    rain_duration, thunder_duration);
+        return status_ok();
     }
 
     auto block_key(sim::block_state_id id) const -> std::string_view override {
@@ -669,10 +840,10 @@ class direct_world_port final : public world_port {
     }
 
     auto clock() noexcept -> sim::world_clock * override {
-        return &world().clock();
+        return world_ == nullptr ? nullptr : &world().clock();
     }
     auto clock() const noexcept -> const sim::world_clock * override {
-        return &world().clock();
+        return world_ == nullptr ? nullptr : &world().clock();
     }
     auto take_light_changes()
         -> std::vector<sim::light_section_change> override {
@@ -810,6 +981,22 @@ class direct_world_port final : public world_port {
         return std::unexpected{make_error(
             error_code::not_found,
             fmt::format("connection {} owns no player", connection))};
+    }
+
+    /// Publish one typed contract event on the world bus, containing a
+    /// listener exception the same way the world's own tick and block batch
+    /// dispatch do: the bus already logged the failing listener and an applied
+    /// change must not be rolled back by it.
+    template <typename Event> void publish_event(const Event &event) noexcept {
+        if (world_ == nullptr) {
+            return;
+        }
+        // cleanup-only: the typed bus already logged the failing listener and
+        // an applied change must not be rolled back.
+        try {
+            world().events().publish(event);
+        } catch (...) {
+        }
     }
 
     std::optional<sim::world> owned_{};

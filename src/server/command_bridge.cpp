@@ -845,12 +845,12 @@ void register_runtime_commands(
         if (environment->listener == nullptr || environment->world == nullptr) {
             return;
         }
-        const auto *clock{environment->world->clock()};
-        if (clock == nullptr) {
+        auto state{environment->world->read_clock()};
+        if (!state) {
             return;
         }
-        const auto snapshot{clock->snapshot()};
-        const auto weather{clock->weather()};
+        const auto &snapshot{state->clock};
+        const auto &weather{state->weather};
         environment->listener->set_world_state(net::world_state_snapshot{
             .game_time = snapshot.game_time,
             .clock_total_ticks = snapshot.total_ticks,
@@ -862,33 +862,37 @@ void register_runtime_commands(
         });
         environment->listener->broadcast_world_time();
     };
-    const auto world_clock_of =
-        [environment](command::context &context) -> sim::world_clock * {
+    const auto read_clock =
+        [environment](
+            command::context &context,
+            std::string_view operation) -> std::optional<clock_projection> {
         if (environment->world == nullptr) {
             context.fail("No world is open");
-            return nullptr;
+            return std::nullopt;
         }
-        auto *clock{environment->world->clock()};
-        if (clock == nullptr) {
-            context.fail("The world provider keeps no clock");
+        auto state{environment->world->read_clock()};
+        if (!state) {
+            context.fail(fmt::format("Could not {} the world clock: {}",
+                                     operation, state.error().message));
+            return std::nullopt;
         }
-        return clock;
+        return *state;
     };
 
     auto time{dispatcher.literal("time").require_node(
         "refrain.command.time", command::level::gamemode)};
     time.then(dispatcher.literal("query").executes(
-        [world_clock_of](command::context &context) -> refrain::result<int> {
-            auto *clock{world_clock_of(context)};
-            if (clock == nullptr) {
-                return std::unexpected{
-                    make_error(error_code::not_found, "no world clock")};
+        [read_clock](command::context &context) -> refrain::result<int> {
+            const auto state{read_clock(context, "read")};
+            if (!state) {
+                return std::unexpected{make_error(
+                    error_code::not_found, "world clock is unavailable")};
             }
             context.reply("The game time is " +
-                          std::to_string(clock->game_time()) +
+                          std::to_string(state->clock.game_time) +
                           " and the overworld clock is at " +
-                          std::to_string(clock->total_ticks()) + " ticks");
-            return static_cast<int>(clock->total_ticks() % 2147483647LL);
+                          std::to_string(state->clock.total_ticks) + " ticks");
+            return static_cast<int>(state->clock.total_ticks % 2147483647LL);
         }));
     auto time_set{dispatcher.literal("set")};
     // The clock's day markers are named arguments of the same parser that
@@ -897,15 +901,21 @@ void register_runtime_commands(
     auto time_set_argument{dispatcher.argument(
         "time", command::time_arg(0, command::world_time_markers()))};
     time_set_argument.executes(
-        [world_clock_of,
+        [environment,
          publish_clock](command::context &context) -> refrain::result<int> {
-            auto *clock{world_clock_of(context)};
-            if (clock == nullptr) {
+            if (environment->world == nullptr) {
+                context.fail("No world is open");
                 return std::unexpected{
-                    make_error(error_code::not_found, "no world clock")};
+                    make_error(error_code::not_found, "world is unavailable")};
             }
             const auto ticks{context.integer("time")};
-            clock->set_total_ticks(ticks);
+            if (auto changed{environment->world->set_clock_ticks(ticks)};
+                !changed) {
+                context.fail(fmt::format("Could not set the world clock: {}",
+                                         changed.error().message));
+                return std::unexpected{make_error(
+                    error_code::not_found, "world clock is unavailable")};
+            }
             publish_clock();
             context.reply(
                 fmt::format("Set the overworld clock to {} ticks", ticks));
@@ -916,44 +926,69 @@ void register_runtime_commands(
     auto time_add_argument{dispatcher.argument(
         "time", command::time_arg(std::numeric_limits<std::int32_t>::min()))};
     time_add_argument.executes(
-        [world_clock_of,
-         publish_clock](command::context &context) -> refrain::result<int> {
-            auto *clock{world_clock_of(context)};
-            if (clock == nullptr) {
+        [environment, publish_clock,
+         read_clock](command::context &context) -> refrain::result<int> {
+            if (environment->world == nullptr) {
+                context.fail("No world is open");
                 return std::unexpected{
-                    make_error(error_code::not_found, "no world clock")};
+                    make_error(error_code::not_found, "world is unavailable")};
             }
-            clock->add_total_ticks(context.integer("time"));
+            if (auto changed{environment->world->add_clock_ticks(
+                    context.integer("time"))};
+                !changed) {
+                context.fail(fmt::format("Could not advance the world clock: "
+                                         "{}",
+                                         changed.error().message));
+                return std::unexpected{make_error(
+                    error_code::not_found, "world clock is unavailable")};
+            }
             publish_clock();
+            const auto state{read_clock(context, "read")};
+            if (!state) {
+                return std::unexpected{make_error(
+                    error_code::not_found, "world clock is unavailable")};
+            }
             context.reply("The overworld clock is now at " +
-                          std::to_string(clock->total_ticks()) + " ticks");
-            return static_cast<int>(clock->total_ticks() % 2147483647LL);
+                          std::to_string(state->clock.total_ticks) + " ticks");
+            return static_cast<int>(state->clock.total_ticks % 2147483647LL);
         });
     time_add.then(time_add_argument);
     time.then(time_set);
     time.then(time_add);
     time.then(dispatcher.literal("pause").executes(
-        [world_clock_of,
+        [environment,
          publish_clock](command::context &context) -> refrain::result<int> {
-            auto *clock{world_clock_of(context)};
-            if (clock == nullptr) {
+            if (environment->world == nullptr) {
+                context.fail("No world is open");
                 return std::unexpected{
-                    make_error(error_code::not_found, "no world clock")};
+                    make_error(error_code::not_found, "world is unavailable")};
             }
-            clock->set_paused(true);
+            if (auto changed{environment->world->set_clock_paused(true)};
+                !changed) {
+                context.fail(fmt::format("Could not pause the world clock: {}",
+                                         changed.error().message));
+                return std::unexpected{make_error(
+                    error_code::not_found, "world clock is unavailable")};
+            }
             publish_clock();
             context.reply("Paused the overworld clock");
             return 1;
         }));
     time.then(dispatcher.literal("resume").executes(
-        [world_clock_of,
+        [environment,
          publish_clock](command::context &context) -> refrain::result<int> {
-            auto *clock{world_clock_of(context)};
-            if (clock == nullptr) {
+            if (environment->world == nullptr) {
+                context.fail("No world is open");
                 return std::unexpected{
-                    make_error(error_code::not_found, "no world clock")};
+                    make_error(error_code::not_found, "world is unavailable")};
             }
-            clock->set_paused(false);
+            if (auto changed{environment->world->set_clock_paused(false)};
+                !changed) {
+                context.fail(fmt::format("Could not resume the world clock: {}",
+                                         changed.error().message));
+                return std::unexpected{make_error(
+                    error_code::not_found, "world clock is unavailable")};
+            }
             publish_clock();
             context.reply("Resumed the overworld clock");
             return 1;
@@ -963,31 +998,45 @@ void register_runtime_commands(
     auto weather{dispatcher.literal("weather").require_node(
         "refrain.command.weather", command::level::gamemode)};
     const auto set_weather =
-        [environment, world_clock_of](command::context &context, bool raining,
-                                      bool thundering) -> refrain::result<int> {
-        auto *clock{world_clock_of(context)};
-        if (clock == nullptr) {
+        [environment](command::context &context, bool raining,
+                      bool thundering) -> refrain::result<int> {
+        if (environment->world == nullptr) {
+            context.fail("No world is open");
             return std::unexpected{
-                make_error(error_code::not_found, "no weather")};
+                make_error(error_code::not_found, "world is unavailable")};
         }
         std::int32_t duration{6000};
         if (context.has("duration")) {
             duration = static_cast<std::int32_t>(context.integer("duration"));
         }
         duration = std::max<std::int32_t>(duration, 1);
+        refrain::status changed{};
         if (raining && thundering) {
-            clock->set_weather(true, true, 0, duration, duration);
+            changed = environment->world->set_weather(true, true, 0, duration,
+                                                      duration);
         } else if (raining) {
-            clock->set_weather(true, false, 0, duration, 0);
+            changed =
+                environment->world->set_weather(true, false, 0, duration, 0);
         } else {
-            clock->set_weather(false, false, duration, 0, 0);
+            changed =
+                environment->world->set_weather(false, false, duration, 0, 0);
+        }
+        if (!changed) {
+            context.fail(fmt::format("Could not set the weather: {}",
+                                     changed.error().message));
+            return std::unexpected{
+                make_error(error_code::not_found, "weather is unavailable")};
         }
         if (environment->listener != nullptr) {
-            const auto snapshot{clock->weather()};
-            environment->listener->broadcast_game_event(raining ? 1 : 2, 0.0F);
-            environment->listener->broadcast_game_event(7, snapshot.rain_level);
-            environment->listener->broadcast_game_event(8,
-                                                        snapshot.thunder_level);
+            auto state{environment->world->read_clock()};
+            if (state) {
+                environment->listener->broadcast_game_event(raining ? 1 : 2,
+                                                            0.0F);
+                environment->listener->broadcast_game_event(
+                    7, state->weather.rain_level);
+                environment->listener->broadcast_game_event(
+                    8, state->weather.thunder_level);
+            }
         }
         context.reply(raining ? (thundering ? "Set the weather to thunder"
                                             : "Set the weather to rain")

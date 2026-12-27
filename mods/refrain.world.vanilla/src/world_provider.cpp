@@ -580,6 +580,76 @@ struct world_provider {
         return REFRAIN_STATUS_OK;
     }
 
+    static auto clock_state(void *self, refrain_services_world_clock_state *out)
+        -> refrain_status {
+        auto *provider{static_cast<world_provider *>(self)};
+        if (provider == nullptr || out == nullptr ||
+            provider->world == nullptr) {
+            return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+        }
+        const auto &clock{provider->world->clock()};
+        const auto snapshot{clock.snapshot()};
+        const auto weather{clock.weather()};
+        out->struct_size = REFRAIN_SERVICES_WORLD_CLOCK_STATE_SIZE;
+        out->game_time = snapshot.game_time;
+        out->total_ticks = snapshot.total_ticks;
+        out->partial_tick = snapshot.partial_tick;
+        out->rate = snapshot.rate;
+        out->paused = snapshot.paused ? 1 : 0;
+        out->raining = weather.raining ? 1 : 0;
+        out->thundering = weather.thundering ? 1 : 0;
+        out->rain_time = weather.rain_time;
+        out->thunder_time = weather.thunder_time;
+        out->clear_weather_time = weather.clear_weather_time;
+        out->rain_level = weather.rain_level;
+        out->thunder_level = weather.thunder_level;
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto set_clock_ticks(void *self, std::int64_t ticks)
+        -> refrain_status {
+        auto *provider{static_cast<world_provider *>(self)};
+        if (provider == nullptr || provider->world == nullptr) {
+            return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+        }
+        provider->world->clock().set_total_ticks(ticks);
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto add_clock_ticks(void *self, std::int64_t ticks)
+        -> refrain_status {
+        auto *provider{static_cast<world_provider *>(self)};
+        if (provider == nullptr || provider->world == nullptr) {
+            return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+        }
+        provider->world->clock().add_total_ticks(ticks);
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto set_clock_paused(void *self, std::uint8_t paused)
+        -> refrain_status {
+        auto *provider{static_cast<world_provider *>(self)};
+        if (provider == nullptr || provider->world == nullptr) {
+            return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+        }
+        provider->world->clock().set_paused(paused != 0);
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto set_weather(void *self, std::uint8_t raining,
+                            std::uint8_t thundering, std::int32_t clear_time,
+                            std::int32_t rain_duration,
+                            std::int32_t thunder_duration) -> refrain_status {
+        auto *provider{static_cast<world_provider *>(self)};
+        if (provider == nullptr || provider->world == nullptr) {
+            return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+        }
+        provider->world->clock().set_weather(raining != 0, thundering != 0,
+                                             clear_time, rain_duration,
+                                             thunder_duration);
+        return REFRAIN_STATUS_OK;
+    }
+
     static auto block_key(void *self, std::uint32_t state) -> refrain_str {
         auto *provider{static_cast<world_provider *>(self)};
         if (provider == nullptr || provider->world == nullptr) {
@@ -1098,6 +1168,11 @@ auto world_vtable() -> const refrain_services_world_vtable & {
         .store_clock_state = &world_provider::store_clock_state,
         .set_block_light_table = &world_provider::set_block_light_table,
         .chunk_dirty = &world_provider::chunk_dirty,
+        .clock_state = &world_provider::clock_state,
+        .set_clock_ticks = &world_provider::set_clock_ticks,
+        .add_clock_ticks = &world_provider::add_clock_ticks,
+        .set_clock_paused = &world_provider::set_clock_paused,
+        .set_weather = &world_provider::set_weather,
     };
     return table;
 }

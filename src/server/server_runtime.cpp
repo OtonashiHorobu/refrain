@@ -112,13 +112,13 @@ constexpr std::uint64_t max_console_file_bytes = 1ULL * 1024ULL * 1024ULL;
 /// Human-readable death message. The wording follows the vanilla death keys
 /// closely enough for the system chat and the death screen; a translation
 /// layer owns localisation later.
-[[nodiscard]] auto death_message(const refrain::sim::world &level,
-                                 const refrain::sim::player_state &record)
+[[nodiscard]] auto death_message(const std::vector<player_projection> &players,
+                                 const player_projection &record)
     -> std::string {
     const auto name{record.name.empty() ? std::string{"A player"}
                                         : record.name};
     using source = refrain::sim::damage_source;
-    switch (record.last_damage) {
+    switch (static_cast<source>(record.last_damage)) {
     case source::fall:
         return name + " fell from a high place";
     case source::drown:
@@ -130,10 +130,15 @@ constexpr std::uint64_t max_console_file_bytes = 1ULL * 1024ULL * 1024ULL;
     case source::in_wall:
         return name + " suffocated in a wall";
     case source::player_attack: {
-        const auto *killer{
-            record.last_attacker == 0
-                ? nullptr
-                : level.players().find_by_connection(record.last_attacker)};
+        const player_projection *killer{nullptr};
+        if (record.last_attacker != 0) {
+            for (const auto &other : players) {
+                if (other.connection == record.last_attacker) {
+                    killer = &other;
+                    break;
+                }
+            }
+        }
         return killer == nullptr || killer->name.empty()
                    ? name + " was slain"
                    : name + " was slain by " + killer->name;
@@ -316,10 +321,6 @@ struct runtime_context {
     std::int64_t ticks_run{};
     bool player_projection_failed{};
     bool provider_validation_failed{};
-    bool survival_projection_unavailable{false};
-    bool clock_projection_unavailable{false};
-    bool teleport_validation_unavailable{false};
-    bool attack_validation_unavailable{false};
     // Declared last so a destruction path that skipped the explicit shutdown
     // still stops the network listener and drains its lifecycle events before
     // the composition scope that owns the session observers goes away.
@@ -1256,49 +1257,42 @@ void configure_mining_service(
     // animations to the observers and the block-update corrections back to the
     // client whose prediction the server rejected.
     if (rt.block_mining && rt.item_tools) {
-        if (auto *sim_players{world.players()}; sim_players != nullptr) {
-            rt.mining = std::make_unique<refrain::server::mining_service>(
-                *rt.block_mining, *rt.item_tools, world, *sim_players,
-                refrain::server::mining_service::outbound{
-                    .destroy_stage =
-                        [&rt](std::uint64_t connection, std::int32_t entity_id,
-                              const refrain::sim::block_pos &pos,
-                              std::int32_t stage) {
-                            if (rt.active_listener != nullptr) {
-                                rt.active_listener->send_block_destroy_stage(
-                                    connection, entity_id, pos.x,
-                                    static_cast<std::int32_t>(pos.y), pos.z,
-                                    stage);
-                            }
-                        },
-                    .block_state =
-                        [&rt, &world](std::uint64_t connection,
-                                      const refrain::sim::block_pos &pos,
-                                      refrain::sim::block_state_id state) {
-                            if (rt.active_listener == nullptr || !rt.tables ||
-                                !rt.registries) {
-                                return;
-                            }
-                            auto body{refrain::server::encode_block_update(
-                                rt.packet_source, refrain::sim::block_change{
-                                                      .pos = pos,
-                                                      .old_state = state,
-                                                      .new_state = state})};
-                            if (!body) {
-                                log_net.warn(
-                                    "failed to encode the block update for "
-                                    "connection {}: {}",
-                                    connection, body.error().message);
-                                return;
-                            }
-                            rt.active_listener->send_raw(connection, *body);
-                        },
-                });
-        } else {
-            log_server.warn(
-                "survival mining is unavailable: the world provider exposes "
-                "no in-process player table");
-        }
+        rt.mining = std::make_unique<refrain::server::mining_service>(
+            *rt.block_mining, *rt.item_tools, world,
+            refrain::server::mining_service::outbound{
+                .destroy_stage =
+                    [&rt](std::uint64_t connection, std::int32_t entity_id,
+                          const refrain::sim::block_pos &pos,
+                          std::int32_t stage) {
+                        if (rt.active_listener != nullptr) {
+                            rt.active_listener->send_block_destroy_stage(
+                                connection, entity_id, pos.x,
+                                static_cast<std::int32_t>(pos.y), pos.z, stage);
+                        }
+                    },
+                .block_state =
+                    [&rt, &world](std::uint64_t connection,
+                                  const refrain::sim::block_pos &pos,
+                                  refrain::sim::block_state_id state) {
+                        if (rt.active_listener == nullptr || !rt.tables ||
+                            !rt.registries) {
+                            return;
+                        }
+                        auto body{refrain::server::encode_block_update(
+                            rt.packet_source,
+                            refrain::sim::block_change{.pos = pos,
+                                                       .old_state = state,
+                                                       .new_state = state})};
+                        if (!body) {
+                            log_net.warn(
+                                "failed to encode the block update for "
+                                "connection {}: {}",
+                                connection, body.error().message);
+                            return;
+                        }
+                        rt.active_listener->send_raw(connection, *body);
+                    },
+            });
     }
 }
 
@@ -1581,115 +1575,115 @@ void install_teleport_confirm_callback(
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) {
-    rt.network_inputs.teleport_confirm =
-        [&rt, &world](const refrain::net::teleport_confirm_event &event) {
-            const auto update_view = [&rt](std::uint64_t connection,
-                                           const sim::player_state &record) {
-                static_cast<void>(rt.views.update(
-                    connection, view_chunk(record.x), view_chunk(record.z),
-                    std::min(record.view_distance, rt.view_distance)));
-            };
-            // The server pose is the snap anchor and a chunk coordinate
-            // below, so a non-finite component or a position outside the
-            // addressable world has no valid conversion. The reported
-            // rotation is adopted by both policies, so it must be finite as
-            // well; the reported position is validated as movement in the
-            // default vanilla mode instead of being checked here.
-            if (!finite_position(event.x, event.y, event.z, event.yaw,
-                                 event.pitch) ||
-                !addressable_position(event.x, event.y, event.z)) {
-                log_net.warn(
-                    "refused the teleport confirmation of connection {} "
-                    "because the server position is not finite or outside the "
-                    "world",
-                    event.connection);
-                return;
-            }
-            if (!std::isfinite(event.reported_yaw) ||
-                !std::isfinite(event.reported_pitch)) {
-                log_net.warn(
-                    "refused the teleport confirmation of connection {} "
-                    "because the reported rotation is not finite",
-                    event.connection);
-                return;
-            }
-            if (rt.mining) {
-                rt.mining->reset(event.connection);
-            }
-            const auto hardened{
-                event.mode ==
-                refrain::net::teleport_confirmation_mode::hardened};
-            if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
-                if (auto *record{sim_level->players().find_by_connection(
-                        event.connection)};
-                    record != nullptr) {
-                    record->x = event.x;
-                    record->y = event.y;
-                    record->z = event.z;
-                    record->yaw = event.yaw;
-                    record->pitch = event.pitch;
-                    record->vx = 0.0;
-                    record->vy = 0.0;
-                    record->vz = 0.0;
-                    record->on_ground = false;
-                    record->has_move_request = false;
-                    record->fall_distance = 0.0;
-                    record->ground_y = event.y;
-                    if (hardened) {
-                        // Keep the server-sent position and the client's view
-                        // angle; the reported position never reaches the
-                        // authoritative record.
-                        record->yaw = event.reported_yaw;
-                        record->pitch = event.reported_pitch;
-                        update_view(event.connection, *record);
-                        return;
-                    }
-                    // Vanilla mode: the acknowledgement ends the handshake
-                    // at the server-sent position and then reports a movement
-                    // from that position. The shared movement validator
-                    // accepts a reachable delta or rejects it with a fresh
-                    // corrective teleport.
-                    const auto verdict{sim_level->submit_player_move(
-                        *record, sim::player_move_request{
-                                     .x = event.reported_x,
-                                     .y = event.reported_y,
-                                     .z = event.reported_z,
-                                     .yaw = event.reported_yaw,
-                                     .pitch = event.reported_pitch,
-                                     .on_ground = false,
-                                 })};
-                    if (verdict == sim::player_move_verdict::corrected) {
-                        const auto target_yaw{
-                            sim::wrap_degrees(event.reported_yaw)};
-                        const auto target_pitch{
-                            sim::wrap_degrees(event.reported_pitch)};
-                        log_net.debug(
-                            "rejected the teleport confirmation position of "
-                            "connection {} at ({:.3f}, {:.3f}, {:.3f}) and "
-                            "sent the position ({:.3f}, {:.3f}, {:.3f}) back",
-                            event.connection, event.reported_x,
-                            event.reported_y, event.reported_z, record->x,
-                            record->y, record->z);
-                        record->yaw = target_yaw;
-                        record->pitch = target_pitch;
-                        if (rt.active_listener != nullptr) {
-                            rt.active_listener->teleport_player(
-                                event.connection, record->x, record->y,
-                                record->z, target_yaw, target_pitch);
-                        }
-                    }
-                    update_view(event.connection, *record);
-                }
-                return;
-            }
-            if (!rt.teleport_validation_unavailable) {
-                log_net.warn(
-                    "teleport confirmation validation is unavailable because "
-                    "the active world provider exposes no in-process player "
-                    "state");
-                rt.teleport_validation_unavailable = true;
-            }
+    rt.network_inputs
+        .teleport_confirm = [&rt,
+                             &world](const refrain::net::teleport_confirm_event
+                                         &event) {
+        const auto update_view = [&rt](std::uint64_t connection, double x,
+                                       double z, std::int32_t view_distance) {
+            static_cast<void>(
+                rt.views.update(connection, view_chunk(x), view_chunk(z),
+                                std::min(view_distance, rt.view_distance)));
         };
+        // The server pose is the snap anchor and a chunk coordinate
+        // below, so a non-finite component or a position outside the
+        // addressable world has no valid conversion. The reported
+        // rotation is adopted by both policies, so it must be finite as
+        // well; the reported position is validated as movement in the
+        // default vanilla mode instead of being checked here.
+        if (!finite_position(event.x, event.y, event.z, event.yaw,
+                             event.pitch) ||
+            !addressable_position(event.x, event.y, event.z)) {
+            log_net.warn(
+                "refused the teleport confirmation of connection {} "
+                "because the server position is not finite or outside the "
+                "world",
+                event.connection);
+            return;
+        }
+        if (!std::isfinite(event.reported_yaw) ||
+            !std::isfinite(event.reported_pitch)) {
+            log_net.warn("refused the teleport confirmation of connection {} "
+                         "because the reported rotation is not finite",
+                         event.connection);
+            return;
+        }
+        if (rt.mining) {
+            rt.mining->reset(event.connection);
+        }
+        const auto hardened{event.mode ==
+                            refrain::net::teleport_confirmation_mode::hardened};
+        if (auto reset{world.set_player_position(event.connection, event.x,
+                                                 event.y, event.z)};
+            !reset) {
+            log_net.warn(
+                "failed to reset the teleport position of connection {}: "
+                "{}",
+                event.connection, reset.error().message);
+            return;
+        }
+        // Keep the server-sent position and, in hardened mode, the
+        // client's view angle; the reported position never reaches the
+        // authoritative record there.
+        const auto yaw{hardened ? event.reported_yaw : event.yaw};
+        const auto pitch{hardened ? event.reported_pitch : event.pitch};
+        if (auto turned{world.set_player_transform(
+                event.connection, event.x, event.y, event.z, yaw, pitch)};
+            !turned) {
+            log_net.warn("failed to set the teleport pose of connection {}: {}",
+                         event.connection, turned.error().message);
+            return;
+        }
+        if (hardened) {
+            if (auto projected{world.player(event.connection)}; projected) {
+                update_view(event.connection, projected->x, projected->z,
+                            projected->view_distance);
+            } else {
+                log_net.warn("failed to read the teleport pose of "
+                             "connection {}: {}",
+                             event.connection, projected.error().message);
+            }
+            return;
+        }
+        // Vanilla mode: the acknowledgement ends the handshake at the
+        // server-sent position and then reports a movement from that
+        // position. The shared movement validator accepts a reachable
+        // delta or rejects it with a fresh corrective teleport.
+        auto verdict{world.submit_player_move(
+            event.connection, event.reported_x, event.reported_y,
+            event.reported_z, event.reported_yaw, event.reported_pitch, false)};
+        if (!verdict) {
+            log_net.warn("failed to validate the teleport confirmation of "
+                         "connection {}: {}",
+                         event.connection, verdict.error().message);
+            return;
+        }
+        if (verdict->corrected) {
+            const auto target_yaw{sim::wrap_degrees(event.reported_yaw)};
+            const auto target_pitch{sim::wrap_degrees(event.reported_pitch)};
+            log_net.debug("rejected the teleport confirmation position of "
+                          "connection {} at ({:.3f}, {:.3f}, {:.3f}) and "
+                          "sent the position ({:.3f}, {:.3f}, {:.3f}) back",
+                          event.connection, event.reported_x, event.reported_y,
+                          event.reported_z, verdict->x, verdict->y, verdict->z);
+            if (auto turned{world.set_player_transform(
+                    event.connection, verdict->x, verdict->y, verdict->z,
+                    target_yaw, target_pitch)};
+                !turned) {
+                log_net.warn("failed to apply the corrected teleport pose of "
+                             "connection {}: {}",
+                             event.connection, turned.error().message);
+                return;
+            }
+            if (rt.active_listener != nullptr) {
+                rt.active_listener->teleport_player(
+                    event.connection, verdict->x, verdict->y, verdict->z,
+                    target_yaw, target_pitch);
+            }
+        }
+        update_view(event.connection, verdict->x, verdict->z,
+                    verdict->view_distance);
+    };
 }
 
 void install_view_and_combat_callbacks(
@@ -1731,46 +1725,37 @@ void install_view_and_combat_callbacks(
                                     view_chunk(player->z), clamped_distance));
             }
         };
-    rt.network_inputs.attack =
-        [&rt, &world](const refrain::net::attack_event &event) {
-            if (rt.active_listener == nullptr) {
-                return;
-            }
-            auto *sim_level{world.sim_world()};
-            if (sim_level == nullptr) {
-                if (!rt.attack_validation_unavailable) {
-                    log_net.warn(
-                        "attack validation is unavailable because the active "
-                        "world provider exposes no in-process player state");
-                    rt.attack_validation_unavailable = true;
-                }
-                return;
-            }
-            const auto *attacker{
-                sim_level->players().find_by_connection(event.connection)};
-            const auto *target{sim_level->players().find(
-                static_cast<sim::entity_id>(event.target_entity))};
-            if (attacker == nullptr || target == nullptr ||
-                target->id == attacker->id || target->dead ||
-                attacker->game_mode == sim::game_mode_spectator) {
-                return;
-            }
-            // Vanilla's player attack reach is three blocks from the eye.
-            const auto dx{target->x - attacker->x};
-            const auto dy{target->y + 0.9 - (attacker->y + 1.62)};
-            const auto dz{target->z - attacker->z};
-            if (dx * dx + dy * dy + dz * dz > 9.0) {
-                return;
-            }
-            montage::dispatch_payload payload{
-                .number = static_cast<std::int64_t>(event.connection),
-                .context = &event,
-            };
-            (void)(*rt.composed)
-                .root()
-                .dispatch(server_wiring_events::broadcast_attack,
-                          montage::dispatch_mode::emit, payload);
+    rt.network_inputs.attack = [&rt, &world](
+                                   const refrain::net::attack_event &event) {
+        if (rt.active_listener == nullptr) {
+            return;
+        }
+        auto attacker{world.player(event.connection)};
+        if (!attacker) {
+            return;
+        }
+        auto target{world.player_by_entity(
+            static_cast<sim::entity_id>(event.target_entity))};
+        if (!target || target->entity_id == attacker->entity_id ||
+            target->dead || attacker->game_mode == sim::game_mode_spectator) {
+            return;
+        }
+        // Vanilla's player attack reach is three blocks from the eye.
+        const auto dx{target->x - attacker->x};
+        const auto dy{target->y + 0.9 - (attacker->y + 1.62)};
+        const auto dz{target->z - attacker->z};
+        if (dx * dx + dy * dy + dz * dz > 9.0) {
+            return;
+        }
+        montage::dispatch_payload payload{
+            .number = static_cast<std::int64_t>(event.connection),
+            .context = &event,
         };
+        (void)(*rt.composed)
+            .root()
+            .dispatch(server_wiring_events::broadcast_attack,
+                      montage::dispatch_mode::emit, payload);
+    };
     rt.network_inputs.animation = [&rt](std::uint64_t connection,
                                         std::int8_t action) {
         if (rt.active_listener != nullptr) {
@@ -2027,18 +2012,14 @@ void define_world_state_publisher(
         if (!rt.listener) {
             return;
         }
-        const auto *clock{world.clock()};
-        if (clock == nullptr) {
-            if (!rt.clock_projection_unavailable) {
-                log_world.warn(
-                    "world time and weather updates are unavailable: the "
-                    "active world provider exposes no in-process clock");
-                rt.clock_projection_unavailable = true;
-            }
+        auto state{world.read_clock()};
+        if (!state) {
+            log_world.debug("failed to read the world clock and weather: {}",
+                            state.error().message);
             return;
         }
-        const auto snapshot{clock->snapshot()};
-        const auto weather{clock->weather()};
+        const auto &snapshot{state->clock};
+        const auto &weather{state->weather};
         rt.listener->set_world_state(net::world_state_snapshot{
             .game_time = snapshot.game_time,
             .clock_total_ticks = snapshot.total_ticks,
@@ -2359,81 +2340,103 @@ void sync_survival_state(
     // Survival packets follow the simulation tick: death, health, hunger
     // and experience are simulation state and the client only sees them
     // through these updates.
-    if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
-        sim_level->players().for_each(
-            [&sim_level, &rt](refrain::sim::player_state &record) {
-                if (record.connection == refrain::sim::synthetic_connection) {
-                    return;
+    auto count{world.player_count()};
+    if (!count) {
+        log_server.debug("failed to read the player projection for survival "
+                         "updates: {}",
+                         count.error().message);
+        return;
+    }
+    std::vector<player_projection> players{};
+    players.reserve(*count);
+    for (std::uint32_t index{0}; index < *count; ++index) {
+        auto projected{world.player_at(index)};
+        if (!projected) {
+            log_server.debug("failed to read player record {} for survival "
+                             "updates: {}",
+                             index, projected.error().message);
+            return;
+        }
+        players.push_back(std::move(*projected));
+    }
+    for (const auto &record : players) {
+        if (record.connection == refrain::sim::synthetic_connection) {
+            continue;
+        }
+        auto &sent{rt.survival_sent[record.connection]};
+        if (record.dead) {
+            if (sent.death_sent) {
+                continue;
+            }
+            sent.death_sent = true;
+            // Kill experience goes to the player that dealt the final hit,
+            // capped like the vanilla player reward.
+            if (record.last_attacker != 0 &&
+                record.last_attacker != record.connection) {
+                const player_projection *killer{nullptr};
+                for (const auto &other : players) {
+                    if (other.connection == record.last_attacker) {
+                        killer = &other;
+                        break;
+                    }
                 }
-                auto &sent{rt.survival_sent[record.connection]};
-                if (record.dead) {
-                    if (sent.death_sent) {
-                        return;
+                if (killer != nullptr && !killer->dead) {
+                    if (auto granted{world.add_player_experience(
+                            record.last_attacker,
+                            std::min(sent.level * 7, 100))};
+                        !granted) {
+                        log_server.debug(
+                            "failed to grant kill experience to connection {}: "
+                            "{}",
+                            record.last_attacker, granted.error().message);
                     }
-                    sent.death_sent = true;
-                    // Kill experience goes to the player that dealt the
-                    // final hit, capped like the vanilla player reward.
-                    if (record.last_attacker != 0 &&
-                        record.last_attacker != record.connection) {
-                        auto *killer{sim_level->players().find_by_connection(
-                            record.last_attacker)};
-                        if (killer != nullptr && !killer->dead) {
-                            refrain::sim::add_experience(
-                                *killer, std::min(sent.level * 7, 100));
-                        }
-                    }
-                    const auto message{death_message(*sim_level, record)};
-                    if (rt.active_listener != nullptr) {
-                        rt.active_listener->send_player_combat_kill(
-                            record.connection,
-                            static_cast<std::int32_t>(record.id), message);
-                        rt.active_listener->broadcast_system_chat(message);
-                        for (const auto &[other_id, other] :
-                             sim_level->players().records()) {
-                            if (other.connection !=
-                                    refrain::sim::synthetic_connection &&
-                                other.connection != record.connection) {
-                                rt.active_listener->send_entity_event(
-                                    other.connection,
-                                    static_cast<std::int32_t>(record.id),
-                                    3); // death animation
-                            }
-                        }
-                    }
-                    return;
                 }
-                const auto respawned{sent.death_sent};
-                sent.death_sent = false;
-                if (respawned || record.health != sent.health ||
-                    record.food_level != sent.food ||
-                    record.saturation != sent.saturation) {
-                    if (rt.active_listener != nullptr) {
-                        rt.active_listener->send_player_health(
-                            record.connection, record.health, record.food_level,
-                            record.saturation);
+            }
+            const auto message{death_message(players, record)};
+            if (rt.active_listener != nullptr) {
+                rt.active_listener->send_player_combat_kill(
+                    record.connection,
+                    static_cast<std::int32_t>(record.entity_id), message);
+                rt.active_listener->broadcast_system_chat(message);
+                for (const auto &other : players) {
+                    if (other.connection !=
+                            refrain::sim::synthetic_connection &&
+                        other.connection != record.connection) {
+                        rt.active_listener->send_entity_event(
+                            other.connection,
+                            static_cast<std::int32_t>(record.entity_id),
+                            3); // death animation
                     }
-                    sent.health = record.health;
-                    sent.food = record.food_level;
-                    sent.saturation = record.saturation;
                 }
-                if (respawned || record.experience_level != sent.level ||
-                    record.total_experience != sent.total ||
-                    record.experience_progress != sent.progress) {
-                    if (rt.active_listener != nullptr) {
-                        rt.active_listener->send_player_experience(
-                            record.connection, record.experience_progress,
-                            record.experience_level, record.total_experience);
-                    }
-                    sent.progress = record.experience_progress;
-                    sent.level = record.experience_level;
-                    sent.total = record.total_experience;
-                }
-            });
-    } else if (!rt.survival_projection_unavailable) {
-        log_server.warn(
-            "survival state updates are unavailable: the active world "
-            "provider exposes no in-process player table");
-        rt.survival_projection_unavailable = true;
+            }
+            continue;
+        }
+        const auto respawned{sent.death_sent};
+        sent.death_sent = false;
+        if (respawned || record.health != sent.health ||
+            record.food_level != sent.food ||
+            record.saturation != sent.saturation) {
+            if (rt.active_listener != nullptr) {
+                rt.active_listener->send_player_health(
+                    record.connection, record.health, record.food_level,
+                    record.saturation);
+            }
+            sent.health = record.health;
+            sent.food = record.food_level;
+            sent.saturation = record.saturation;
+        }
+        if (respawned || record.experience_level != sent.level ||
+            record.total_experience != sent.total ||
+            record.experience_progress != sent.progress) {
+            if (rt.active_listener != nullptr) {
+                rt.active_listener->send_player_experience(
+                    record.connection, record.experience_progress,
+                    record.experience_level, record.total_experience);
+            }
+            sent.progress = record.experience_progress;
+            sent.level = record.experience_level;
+            sent.total = record.total_experience;
+        }
     }
 }
 

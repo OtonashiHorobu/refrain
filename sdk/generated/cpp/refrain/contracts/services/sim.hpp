@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b0d28186dae9947a
+// Schema hash: f9e198da15acc7bc
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_SIM_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_SIM_HPP
@@ -53,6 +53,11 @@ struct sim_world_tag;
 } // namespace detail
 
 using sim_world = ::refrain::contracts::handle<detail::sim_world_tag>;
+
+/// Notification callback for the events one sim world publishes. `payload`
+/// points at the generated C ABI struct for `event_type` and is borrowed for
+/// the duration of the callback. A null listener clears the previous one.
+using sim_event_listener = void (*)(void * userdata, std::uint64_t event_type, void * payload, std::uint64_t size);
 
 /// Published once per tick, after the player/RNG step.
 struct tick_event {
@@ -174,6 +179,40 @@ using player_move_result = ::refrain_services_sim_player_move_result;
     ::refrain::contracts::init_struct(value);
     return value;
 }
+/// Read-only projection of one runtime entity.
+using entity_info = ::refrain_services_sim_entity_info;
+/// Zero-initialized `entity_info` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_entity_info() noexcept -> entity_info {
+    entity_info value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// One light section changed since the previous drain.
+using light_section_change = ::refrain_services_sim_light_section_change;
+/// Zero-initialized `light_section_change` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_light_section_change() noexcept -> light_section_change {
+    light_section_change value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// Borrowed batch of block mutations drained since the previous call, in
+/// application order.
+using block_edit_batch = ::refrain_services_sim_block_edit_batch;
+/// Zero-initialized `block_edit_batch` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_block_edit_batch() noexcept -> block_edit_batch {
+    block_edit_batch value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// Borrowed batch of changed light sections, in ascending column position and
+/// section order.
+using light_change_batch = ::refrain_services_sim_light_change_batch;
+/// Zero-initialized `light_change_batch` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_light_change_batch() noexcept -> light_change_batch {
+    light_change_batch value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
 /// One enchantment entry in an inventory stack projection.
 using inventory_enchantment = ::refrain_services_sim_inventory_enchantment;
 /// Zero-initialized `inventory_enchantment` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
@@ -197,7 +236,7 @@ static_assert(alignof(sim_config) == 8);
 static_assert(offsetof(sim_config, struct_size) == 0);
 static_assert(offsetof(sim_config, storage) == 8);
 static_assert(offsetof(sim_config, seed) == 64);
-static_assert(sizeof(player_info) == 128);
+static_assert(sizeof(player_info) == 160);
 static_assert(alignof(player_info) == 8);
 static_assert(offsetof(player_info, struct_size) == 0);
 static_assert(offsetof(player_info, connection) == 8);
@@ -216,6 +255,14 @@ static_assert(offsetof(player_info, health) == 112);
 static_assert(offsetof(player_info, view_distance) == 116);
 static_assert(offsetof(player_info, client_driven) == 120);
 static_assert(offsetof(player_info, dead) == 121);
+static_assert(offsetof(player_info, food_level) == 124);
+static_assert(offsetof(player_info, saturation) == 128);
+static_assert(offsetof(player_info, experience_progress) == 132);
+static_assert(offsetof(player_info, experience_level) == 136);
+static_assert(offsetof(player_info, total_experience) == 140);
+static_assert(offsetof(player_info, last_attacker) == 144);
+static_assert(offsetof(player_info, last_damage) == 152);
+static_assert(offsetof(player_info, selected_slot) == 156);
 static_assert(sizeof(player_registration) == 104);
 static_assert(alignof(player_registration) == 8);
 static_assert(offsetof(player_registration, struct_size) == 0);
@@ -245,6 +292,27 @@ static_assert(offsetof(player_move_result, z) == 24);
 static_assert(offsetof(player_move_result, yaw) == 32);
 static_assert(offsetof(player_move_result, pitch) == 36);
 static_assert(offsetof(player_move_result, view_distance) == 40);
+static_assert(sizeof(entity_info) == 56);
+static_assert(alignof(entity_info) == 8);
+static_assert(offsetof(entity_info, struct_size) == 0);
+static_assert(offsetof(entity_info, id) == 8);
+static_assert(offsetof(entity_info, type) == 16);
+static_assert(offsetof(entity_info, x) == 32);
+static_assert(offsetof(entity_info, y) == 40);
+static_assert(offsetof(entity_info, z) == 48);
+static_assert(sizeof(light_section_change) == 20);
+static_assert(alignof(light_section_change) == 4);
+static_assert(offsetof(light_section_change, struct_size) == 0);
+static_assert(offsetof(light_section_change, pos) == 4);
+static_assert(offsetof(light_section_change, section_y) == 16);
+static_assert(sizeof(block_edit_batch) == 24);
+static_assert(alignof(block_edit_batch) == 8);
+static_assert(offsetof(block_edit_batch, struct_size) == 0);
+static_assert(offsetof(block_edit_batch, entries) == 8);
+static_assert(sizeof(light_change_batch) == 24);
+static_assert(alignof(light_change_batch) == 8);
+static_assert(offsetof(light_change_batch, struct_size) == 0);
+static_assert(offsetof(light_change_batch, entries) == 8);
 static_assert(sizeof(inventory_enchantment) == 32);
 static_assert(alignof(inventory_enchantment) == 8);
 static_assert(offsetof(inventory_enchantment, struct_size) == 0);
@@ -261,7 +329,7 @@ static_assert(offsetof(inventory_item, enchantments) == 48);
 
 inline constexpr std::string_view service_id = "refrain:sim";
 inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 2;
+inline constexpr std::uint32_t abi_minor = 3;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::server;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::sim;
@@ -624,6 +692,82 @@ class provider final {
             return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
         }
         return value;
+    }
+
+    /// One player record by entity id.
+    [[nodiscard]] auto player_by_entity(::refrain::services::sim::sim_world world, std::uint64_t entity_id) const -> std::expected<::refrain::services::sim::player_info, ::refrain::services::sim::sim_error> {
+        ::refrain_services_sim_player_info value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->player_by_entity(self_, world.raw(), entity_id, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+        }
+        return value;
+    }
+
+    /// Set hunger points and clamp saturation to the new level. Fails with
+    /// `invalid_argument` outside 0..20 and `not_found` when the connection
+    /// owns no player.
+    [[nodiscard]] auto set_player_food(::refrain::services::sim::sim_world world, std::uint64_t connection, std::int32_t food_level) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+        if (const auto code = table_->set_player_food(self_, world.raw(), connection, food_level); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+        }
+        return {};
+    }
+
+    /// Add experience points and return the resulting experience level.
+    [[nodiscard]] auto add_player_experience(::refrain::services::sim::sim_world world, std::uint64_t connection, std::int32_t points) const -> std::expected<std::int32_t, ::refrain::services::sim::sim_error> {
+        ::int32_t value{};
+        if (const auto code = table_->add_player_experience(self_, world.raw(), connection, points, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+        }
+        return static_cast<std::int32_t>(value);
+    }
+
+    /// Number of live runtime entities.
+    [[nodiscard]] auto entity_count(::refrain::services::sim::sim_world world) const -> std::uint32_t {
+        return static_cast<std::uint32_t>(table_->entity_count(self_, world.raw()));
+    }
+
+    /// One live entity by index in ascending entity id order. The type string
+    /// is borrowed for the duration of the call.
+    [[nodiscard]] auto entity_at(::refrain::services::sim::sim_world world, std::uint32_t index) const -> std::expected<::refrain::services::sim::entity_info, ::refrain::services::sim::sim_error> {
+        ::refrain_services_sim_entity_info value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->entity_at(self_, world.raw(), index, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+        }
+        return value;
+    }
+
+    /// Block mutations applied since the previous call, in application order.
+    [[nodiscard]] auto take_block_edits(::refrain::services::sim::sim_world world) const -> std::expected<::refrain::services::sim::block_edit_batch, ::refrain::services::sim::sim_error> {
+        ::refrain_services_sim_block_edit_batch value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->take_block_edits(self_, world.raw(), &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+        }
+        return value;
+    }
+
+    /// Light sections changed since the previous call, in ascending column
+    /// position and section order.
+    [[nodiscard]] auto take_light_changes(::refrain::services::sim::sim_world world) const -> std::expected<::refrain::services::sim::light_change_batch, ::refrain::services::sim::sim_error> {
+        ::refrain_services_sim_light_change_batch value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->take_light_changes(self_, world.raw(), &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+        }
+        return value;
+    }
+
+    /// Optional. Install the listener receiving the events this world
+    /// publishes: tick, block change, entity spawn and entity removal. A null
+    /// listener clears the previous one.
+    [[nodiscard]] auto set_event_listener(::refrain::services::sim::sim_world world, ::refrain::services::sim::sim_event_listener listener, void * userdata) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+        if (const auto code = table_->set_event_listener(self_, world.raw(), static_cast<refrain_services_sim_sim_event_listener>(listener), userdata); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+        }
+        return {};
     }
 
   private:

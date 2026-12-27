@@ -12,7 +12,11 @@
 // coordinates pass the vanilla boundary check and are corrected by movement
 // validation (hardened rejects non-finite values at the boundary).
 
+#include <refrain/builtin/image.hpp>
 #include <refrain/core/config.hpp>
+#include <refrain/mod/discovery.hpp>
+#include <refrain/mod/gamepack.hpp>
+#include <refrain/mod/host.hpp>
 #include <refrain/net/protocol_codec.hpp>
 #include <refrain/net/server.hpp>
 #include <refrain/net/transport.hpp>
@@ -57,6 +61,7 @@ namespace {
 using boost::ut::expect;
 using boost::ut::suite;
 using namespace boost::ut::literals;
+using boost::ut::operators::operator/;
 
 namespace config = refrain::core::config;
 namespace net = refrain::net;
@@ -128,7 +133,13 @@ struct scratch_directory {
     if (!store) {
         return false;
     }
-    return static_cast<bool>(store->write_chunk({0, 0}, flat_chunk())) &&
+    auto gameplay{store->read_gameplay()};
+    if (!gameplay) {
+        return false;
+    }
+    gameplay->game_mode = 0;
+    return static_cast<bool>(store->write_gameplay(*gameplay)) &&
+           static_cast<bool>(store->write_chunk({0, 0}, flat_chunk())) &&
            static_cast<bool>(store->commit());
 }
 
@@ -151,6 +162,40 @@ struct direct_handles {
         .storage_provider = "refrain.storage.rwf",
     };
 };
+
+[[nodiscard]] auto contract_handles(const refrain::mod::host &host)
+    -> std::optional<server::server_service_handles> {
+    const auto world{host.services().active_provider("refrain:world")};
+    const auto sim_provider{host.services().active_provider("refrain:sim")};
+    const auto storage{host.services().active_provider("refrain:storage")};
+    if (!world || !sim_provider || !storage || world->instance == nullptr ||
+        sim_provider->instance == nullptr || storage->instance == nullptr) {
+        return std::nullopt;
+    }
+    const auto *world_api{
+        static_cast<const refrain::mod::provider_api *>(world->instance)};
+    const auto *sim_api{static_cast<const refrain::mod::provider_api *>(
+        sim_provider->instance)};
+    const auto *storage_api{
+        static_cast<const refrain::mod::provider_api *>(storage->instance)};
+    if (world_api == nullptr || sim_api == nullptr || storage_api == nullptr) {
+        return std::nullopt;
+    }
+    return server::server_service_handles{
+        .world = static_cast<const refrain_services_world_vtable *>(
+            world_api->vtable),
+        .world_self = world_api->self,
+        .sim =
+            static_cast<const refrain_services_sim_vtable *>(sim_api->vtable),
+        .sim_self = sim_api->self,
+        .storage = static_cast<const refrain_services_storage_vtable *>(
+            storage_api->vtable),
+        .storage_self = storage_api->self,
+        .world_provider = "test.contract.world",
+        .sim_provider = "test.contract.sim",
+        .storage_provider = "test.contract.storage",
+    };
+}
 
 /// Test double for the protocol provider: the test queues the packets a client
 /// would send and records the packets the server sends, without framing or
@@ -411,9 +456,11 @@ void confirm_teleport(const client_wire &wire, std::uint64_t connection,
 } // namespace
 
 suite<"server/teleport-confirmation"> teleport_confirmation_tests = [] {
-    "server/teleport confirmation follows vanilla validation by default and hardened mode ignores the reported position"_test =
+    boost::ut::tag("slow") /
+        "server/teleport confirmation follows vanilla validation by default and hardened mode ignores the reported position"_test =
         [] {
-            const auto run_case = [](std::string_view policy, bool hardened) {
+            const auto run_case = [](std::string_view policy, bool hardened,
+                                     bool contract) {
                 const scratch_directory scratch{};
                 constexpr std::uint64_t non_finite{1};
                 constexpr std::uint64_t infinite{2};
@@ -447,8 +494,37 @@ suite<"server/teleport-confirmation"> teleport_confirmation_tests = [] {
                 if (!view) {
                     return;
                 }
-                direct_handles handles{};
-                auto port{server::make_world_port(handles.handles)};
+                std::unique_ptr<refrain::mod::host> host{};
+                direct_handles direct{};
+                auto handles{server::server_service_handles{}};
+                handles = direct.handles;
+                if (contract) {
+                    auto spec{refrain::mod::load_gamepack_spec(
+                        std::string{REFRAIN_SOURCE_DIR} +
+                            "/gamepack/gamepack.toml",
+                        "server")};
+                    expect(static_cast<bool>(spec));
+                    if (!spec) {
+                        return;
+                    }
+                    auto plan{refrain::mod::preview_composition(*spec)};
+                    expect(static_cast<bool>(plan));
+                    if (!plan) {
+                        return;
+                    }
+                    host = std::make_unique<refrain::mod::host>();
+                    const std::span<const std::byte> image{
+                        refrain::builtin::image_data(),
+                        refrain::builtin::image_size()};
+                    expect(static_cast<bool>(host->load(*plan, image)));
+                    const auto selected{contract_handles(*host)};
+                    expect(selected.has_value());
+                    if (!selected) {
+                        return;
+                    }
+                    handles = *selected;
+                }
+                auto port{server::make_world_port(handles)};
                 expect(port != nullptr);
                 if (port == nullptr) {
                     return;
@@ -461,19 +537,19 @@ suite<"server/teleport-confirmation"> teleport_confirmation_tests = [] {
                 // The runtime writes the authoritative record on its tick
                 // thread; the test only reads the last copy after the run
                 // returned.
-                std::map<std::uint64_t, sim::player_state> last_record{};
+                std::map<std::uint64_t, server::player_projection>
+                    last_record{};
                 std::map<std::uint64_t, std::size_t> positions_before{};
-                const auto capture = [&port,
-                                      &last_record](std::uint64_t connection) {
-                    auto *level{port->sim_world()};
-                    if (level == nullptr) {
+                std::array<std::atomic<std::uint32_t>, 7> entity_ids{};
+                const auto capture = [&port, &last_record,
+                                      &entity_ids](std::uint64_t connection) {
+                    auto projected{port->player(connection)};
+                    if (!projected) {
                         return;
                     }
-                    const auto *record{
-                        level->players().find_by_connection(connection)};
-                    if (record != nullptr) {
-                        last_record.insert_or_assign(connection, *record);
-                    }
+                    last_record.insert_or_assign(connection, *projected);
+                    entity_ids[connection].store(projected->entity_id,
+                                                 std::memory_order_release);
                 };
                 // The runtime resolves its data paths from the process working
                 // directory by default; the test names the checkout snapshot so
@@ -512,8 +588,7 @@ suite<"server/teleport-confirmation"> teleport_confirmation_tests = [] {
                 };
                 int exit_code{1};
                 std::thread runtime{[&] {
-                    exit_code =
-                        server::run_server(options, handles.handles, *port);
+                    exit_code = server::run_server(options, handles, *port);
                     finished.store(true, std::memory_order_release);
                 }};
                 const auto deadline{std::chrono::steady_clock::now() +
@@ -585,11 +660,48 @@ suite<"server/teleport-confirmation"> teleport_confirmation_tests = [] {
                     // An id the server never issued.
                     confirm_teleport(wire, wrong_id, issued(wrong_id) + 1U, 0.5,
                                      64.0, 0.5, 90.0F, 0.0F);
+                    const auto wait_entity_id =
+                        [&entity_ids](std::uint64_t connection) {
+                            const auto wait_deadline{
+                                std::chrono::steady_clock::now() +
+                                std::chrono::seconds{5}};
+                            while (std::chrono::steady_clock::now() <
+                                   wait_deadline) {
+                                const auto id{entity_ids[connection].load(
+                                    std::memory_order_acquire)};
+                                if (id != 0U) {
+                                    return id;
+                                }
+                                std::this_thread::sleep_for(
+                                    std::chrono::milliseconds{2});
+                            }
+                            return std::uint32_t{0};
+                        };
+                    const auto valid_entity{wait_entity_id(valid)};
+                    const auto target_entity{wait_entity_id(forged_position)};
+                    expect(valid_entity != 0U);
+                    expect(target_entity != 0U);
+                    expect(!finished.load(std::memory_order_acquire));
+                    const auto send_attack = [&wire,
+                                              valid](std::uint32_t target) {
+                        play_sb::attack attack{};
+                        attack.entity_id = static_cast<std::int32_t>(target);
+                        feed(wire, valid, play_sb::attack::packet_id,
+                             encode_payload(attack, play_sb::encode_attack));
+                    };
+                    if (valid_entity != 0U && target_entity != 0U) {
+                        // Self-attacks and attacks on unknown entities change
+                        // nothing; a nearby player target takes exactly one
+                        // bare-handed point of damage.
+                        send_attack(valid_entity);
+                        send_attack(9999U);
+                        send_attack(target_entity);
+                    }
                 }
                 runtime.join();
                 expect(exit_code == 0) << exit_code;
-                const auto captured =
-                    [&](std::uint64_t connection) -> const sim::player_state * {
+                const auto captured = [&](std::uint64_t connection)
+                    -> const server::player_projection * {
                     const auto found{last_record.find(connection)};
                     expect(found != last_record.end())
                         << "connection " << connection;
@@ -677,9 +789,20 @@ suite<"server/teleport-confirmation"> teleport_confirmation_tests = [] {
                     expect(record->yaw == 0.0F) << record->yaw;
                     expect(record->pitch == 0.0F) << record->pitch;
                 }
+                if (const auto *record{captured(forged_position)};
+                    record != nullptr) {
+                    expect(record->health < 20.0F) << record->health;
+                    expect(record->health >= 19.0F) << record->health;
+                    expect(record->last_attacker == valid);
+                    expect(record->last_damage ==
+                           static_cast<std::uint32_t>(
+                               sim::damage_source::player_attack));
+                }
             };
-            run_case("vanilla", false);
-            run_case("hardened", true);
+            run_case("vanilla", false, false);
+            run_case("hardened", true, false);
+            run_case("vanilla", false, true);
+            run_case("hardened", true, true);
         };
 
     "sim/wrap_degrees uses the reference half-turn boundary"_test = [] {

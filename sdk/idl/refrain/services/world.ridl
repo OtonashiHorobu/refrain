@@ -172,6 +172,22 @@ struct gameplay_settings {
     bool difficulty_locked;
 }
 
+/// Clock and weather projection of the overworld level.
+struct clock_state {
+    i64 game_time;
+    i64 total_ticks;
+    f32 partial_tick;
+    f32 rate;
+    bool paused;
+    bool raining;
+    bool thundering;
+    i32 rain_time;
+    i32 thunder_time;
+    i32 clear_weather_time;
+    f32 rain_level;
+    f32 thunder_level;
+}
+
 /// One item rule passed by the runtime so a provider can apply the same stack
 /// limits and durability the first-party item model uses.
 struct item_rule {
@@ -205,7 +221,7 @@ struct palette_maintenance_report {
     bool recovered;
 }
 
-service world : 1.4.0 {
+service world : 1.5.0 {
     side = server;
     thread = sim;
     scope = per_world;
@@ -454,4 +470,27 @@ service world : 1.4.0 {
     /// True when the loaded or stored column at `pos` has unsaved edits.
     #[thread(sim)] #[can_fail]
     fn chunk_dirty(in chunk_pos pos) -> result<bool, world_error>;
+
+    /// Read the overworld clock and weather snapshot.
+    #[thread(sim)] #[can_fail]
+    fn clock_state() -> result<clock_state, world_error>;
+
+    /// Move the daylight clock to `ticks`, keeping the fractional part.
+    #[thread(sim)] #[can_fail]
+    fn set_clock_ticks(i64 ticks) -> result<void, world_error>;
+
+    /// Advance the daylight clock by `ticks`, keeping the fractional part.
+    #[thread(sim)] #[can_fail]
+    fn add_clock_ticks(i64 ticks) -> result<void, world_error>;
+
+    /// Pause or resume the daylight clock.
+    #[thread(sim)] #[can_fail]
+    fn set_clock_paused(bool paused) -> result<void, world_error>;
+
+    /// Set the weather flags and transition timers. A negative duration leaves
+    /// that timer at zero so the state machine resamples it.
+    #[thread(sim)] #[can_fail]
+    fn set_weather(bool raining, bool thundering, i32 clear_time,
+                   i32 rain_duration, i32 thunder_duration)
+        -> result<void, world_error>;
 }

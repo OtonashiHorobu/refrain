@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b0d28186dae9947a
+// Schema hash: f9e198da15acc7bc
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_SIM_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_SIM_ABI_H
@@ -25,6 +25,10 @@ typedef struct refrain_services_sim_player_info refrain_services_sim_player_info
 typedef struct refrain_services_sim_player_registration refrain_services_sim_player_registration;
 typedef struct refrain_services_sim_item_rule refrain_services_sim_item_rule;
 typedef struct refrain_services_sim_player_move_result refrain_services_sim_player_move_result;
+typedef struct refrain_services_sim_entity_info refrain_services_sim_entity_info;
+typedef struct refrain_services_sim_light_section_change refrain_services_sim_light_section_change;
+typedef struct refrain_services_sim_block_edit_batch refrain_services_sim_block_edit_batch;
+typedef struct refrain_services_sim_light_change_batch refrain_services_sim_light_change_batch;
 typedef struct refrain_services_sim_inventory_enchantment refrain_services_sim_inventory_enchantment;
 typedef struct refrain_services_sim_inventory_item refrain_services_sim_inventory_item;
 
@@ -46,6 +50,11 @@ typedef uint8_t refrain_services_sim_damage_result; // enum 'damage_result'
 
 typedef uint64_t refrain_services_sim_handle_sim_world;
 #define REFRAIN_SERVICES_SIM_HANDLE_SIM_WORLD_INVALID ((refrain_services_sim_handle_sim_world)(REFRAIN_HANDLE_INVALID))
+
+// Notification callback for the events one sim world publishes. `payload`
+// points at the generated C ABI struct for `event_type` and is borrowed for
+// the duration of the callback. A null listener clears the previous one.
+typedef void (*refrain_services_sim_sim_event_listener)(void * userdata, uint64_t event_type, void * payload, uint64_t size);
 
 // Published once per tick, after the player/RNG step.
 typedef struct refrain_services_sim_tick_event {
@@ -104,6 +113,11 @@ typedef struct refrain_services_sim_slice_item_rule {
     uint64_t len;
 } refrain_services_sim_slice_item_rule; // slice<item_rule>
 
+typedef struct refrain_services_sim_slice_light_section_change {
+    const refrain_services_sim_light_section_change *data;
+    uint64_t len;
+} refrain_services_sim_slice_light_section_change; // slice<light_section_change>
+
 typedef struct refrain_services_sim_slice_inventory_enchantment {
     const refrain_services_sim_inventory_enchantment *data;
     uint64_t len;
@@ -159,8 +173,27 @@ struct refrain_services_sim_player_info {
     uint8_t client_driven;
     // True while the player is dead and awaiting a respawn.
     uint8_t dead;
-    uint8_t reserved_2[6];
-}; // refrain_services_sim_player_info size = 128
+    uint8_t reserved_2[2];
+    // Hunger points, 0..20.
+    int32_t food_level;
+    // Saturation points, 0..food_level.
+    float saturation;
+    // Progress toward the next experience level, 0..1.
+    float experience_progress;
+    // Experience level.
+    int32_t experience_level;
+    // Total experience points accumulated.
+    int32_t total_experience;
+    // Connection of the player that dealt the last damaging hit, or zero for
+    // environmental damage.
+    uint64_t last_attacker;
+    // Damage source of the last hit: 0 generic, 1 fall, 2 drown, 3 starve,
+    // 4 out of world, 5 in wall, 6 player attack, 7 mob attack.
+    uint32_t last_damage;
+    // Selected hotbar slot, 0..8.
+    uint8_t selected_slot;
+    uint8_t reserved_3[3];
+}; // refrain_services_sim_player_info size = 160
 #define REFRAIN_SERVICES_SIM_PLAYER_INFO_SIZE ((uint32_t)sizeof(refrain_services_sim_player_info))
 
 // Everything needed to register one player. The provider allocates the
@@ -222,6 +255,47 @@ struct refrain_services_sim_player_move_result {
 }; // refrain_services_sim_player_move_result size = 48
 #define REFRAIN_SERVICES_SIM_PLAYER_MOVE_RESULT_SIZE ((uint32_t)sizeof(refrain_services_sim_player_move_result))
 
+// Read-only projection of one runtime entity.
+struct refrain_services_sim_entity_info {
+    uint32_t struct_size;
+    uint8_t reserved_0[4];
+    // Process-local entity id.
+    uint64_t id;
+    // Namespaced entity type key, for example `minecraft:pig`.
+    refrain_str type;
+    double x;
+    double y;
+    double z;
+}; // refrain_services_sim_entity_info size = 56
+#define REFRAIN_SERVICES_SIM_ENTITY_INFO_SIZE ((uint32_t)sizeof(refrain_services_sim_entity_info))
+
+// One light section changed since the previous drain.
+struct refrain_services_sim_light_section_change {
+    uint32_t struct_size;
+    refrain_core_chunk_pos pos;
+    int8_t section_y;
+    uint8_t reserved_0[3];
+}; // refrain_services_sim_light_section_change size = 20
+#define REFRAIN_SERVICES_SIM_LIGHT_SECTION_CHANGE_SIZE ((uint32_t)sizeof(refrain_services_sim_light_section_change))
+
+// Borrowed batch of block mutations drained since the previous call, in
+// application order.
+struct refrain_services_sim_block_edit_batch {
+    uint32_t struct_size;
+    uint8_t reserved_0[4];
+    refrain_core_slice_block_change entries;
+}; // refrain_services_sim_block_edit_batch size = 24
+#define REFRAIN_SERVICES_SIM_BLOCK_EDIT_BATCH_SIZE ((uint32_t)sizeof(refrain_services_sim_block_edit_batch))
+
+// Borrowed batch of changed light sections, in ascending column position and
+// section order.
+struct refrain_services_sim_light_change_batch {
+    uint32_t struct_size;
+    uint8_t reserved_0[4];
+    refrain_services_sim_slice_light_section_change entries;
+}; // refrain_services_sim_light_change_batch size = 24
+#define REFRAIN_SERVICES_SIM_LIGHT_CHANGE_BATCH_SIZE ((uint32_t)sizeof(refrain_services_sim_light_change_batch))
+
 // One enchantment entry in an inventory stack projection.
 struct refrain_services_sim_inventory_enchantment {
     uint32_t struct_size;
@@ -247,7 +321,7 @@ struct refrain_services_sim_inventory_item {
 
 #define REFRAIN_SERVICES_SIM_SERVICE_ID "refrain:sim"
 #define REFRAIN_SERVICES_SIM_ABI_MAJOR 1u
-#define REFRAIN_SERVICES_SIM_ABI_MINOR 2u
+#define REFRAIN_SERVICES_SIM_ABI_MINOR 3u
 #define REFRAIN_SERVICES_SIM_ABI_PATCH 0u
 #define REFRAIN_SERVICES_SIM_SIDE REFRAIN_SIDE_SERVER
 #define REFRAIN_SERVICES_SIM_THREAD REFRAIN_THREAD_SIM
@@ -403,6 +477,36 @@ typedef struct refrain_services_sim_vtable {
     // Validate one reported movement and return the authoritative pose.
     // attributes: #[thread(sim)] #[can_fail]
     refrain_status (*submit_player_move)(void *self, refrain_services_sim_handle_sim_world world, uint64_t connection, double x, double y, double z, float yaw, float pitch, uint8_t on_ground, refrain_services_sim_player_move_result *out_value);
+    // One player record by entity id.
+    // attributes: #[thread(sim)] #[can_fail] #[hot_path]
+    refrain_status (*player_by_entity)(void *self, refrain_services_sim_handle_sim_world world, uint64_t entity_id, refrain_services_sim_player_info *out_value);
+    // Set hunger points and clamp saturation to the new level. Fails with
+    // `invalid_argument` outside 0..20 and `not_found` when the connection
+    // owns no player.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*set_player_food)(void *self, refrain_services_sim_handle_sim_world world, uint64_t connection, int32_t food_level);
+    // Add experience points and return the resulting experience level.
+    // attributes: #[thread(sim)] #[can_fail] #[hot_path]
+    refrain_status (*add_player_experience)(void *self, refrain_services_sim_handle_sim_world world, uint64_t connection, int32_t points, int32_t *out_value);
+    // Number of live runtime entities.
+    // attributes: #[thread(sim)]
+    uint32_t (*entity_count)(void *self, refrain_services_sim_handle_sim_world world);
+    // One live entity by index in ascending entity id order. The type string
+    // is borrowed for the duration of the call.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*entity_at)(void *self, refrain_services_sim_handle_sim_world world, uint32_t index, refrain_services_sim_entity_info *out_value);
+    // Block mutations applied since the previous call, in application order.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*take_block_edits)(void *self, refrain_services_sim_handle_sim_world world, refrain_services_sim_block_edit_batch *out_value);
+    // Light sections changed since the previous call, in ascending column
+    // position and section order.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*take_light_changes)(void *self, refrain_services_sim_handle_sim_world world, refrain_services_sim_light_change_batch *out_value);
+    // Optional. Install the listener receiving the events this world
+    // publishes: tick, block change, entity spawn and entity removal. A null
+    // listener clears the previous one.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*set_event_listener)(void *self, refrain_services_sim_handle_sim_world world, refrain_services_sim_sim_event_listener listener, void * userdata);
 } refrain_services_sim_vtable; // service refrain:sim
 
 #define REFRAIN_SERVICES_SIM_VTABLE_SIZE ((uint32_t)sizeof(refrain_services_sim_vtable))

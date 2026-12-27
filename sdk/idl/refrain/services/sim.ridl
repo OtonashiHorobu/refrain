@@ -113,6 +113,24 @@ struct player_info {
     bool client_driven;
     /// True while the player is dead and awaiting a respawn.
     bool dead;
+    /// Hunger points, 0..20.
+    i32 food_level;
+    /// Saturation points, 0..food_level.
+    f32 saturation;
+    /// Progress toward the next experience level, 0..1.
+    f32 experience_progress;
+    /// Experience level.
+    i32 experience_level;
+    /// Total experience points accumulated.
+    i32 total_experience;
+    /// Connection of the player that dealt the last damaging hit, or zero for
+    /// environmental damage.
+    u64 last_attacker;
+    /// Damage source of the last hit: 0 generic, 1 fall, 2 drown, 3 starve,
+    /// 4 out of world, 5 in wall, 6 player attack, 7 mob attack.
+    u32 last_damage;
+    /// Selected hotbar slot, 0..8.
+    u8 selected_slot;
 }
 
 /// Everything needed to register one player. The provider allocates the
@@ -162,6 +180,41 @@ struct player_move_result {
     i32 view_distance;
 }
 
+/// Read-only projection of one runtime entity.
+struct entity_info {
+    /// Process-local entity id.
+    u64 id;
+    /// Namespaced entity type key, for example `minecraft:pig`.
+    string type;
+    f64 x;
+    f64 y;
+    f64 z;
+}
+
+/// One light section changed since the previous drain.
+struct light_section_change {
+    chunk_pos pos;
+    i8 section_y;
+}
+
+/// Borrowed batch of block mutations drained since the previous call, in
+/// application order.
+struct block_edit_batch {
+    slice<block_change> entries;
+}
+
+/// Borrowed batch of changed light sections, in ascending column position and
+/// section order.
+struct light_change_batch {
+    slice<light_section_change> entries;
+}
+
+/// Notification callback for the events one sim world publishes. `payload`
+/// points at the generated C ABI struct for `event_type` and is borrowed for
+/// the duration of the callback. A null listener clears the previous one.
+callback sim_event_listener = fn(opaque_ptr userdata, u64 event_type,
+                                 opaque_ptr payload, u64 size) -> void;
+
 /// Outcome of one use of an inventory stack.
 enum damage_result : u8 {
     unchanged = 0,
@@ -185,7 +238,7 @@ struct inventory_item {
     slice<inventory_enchantment> enchantments;
 }
 
-service sim : 1.2.0 {
+service sim : 1.3.0 {
     side = server;
     thread = sim;
     provides = [ "refrain:sim" ];
@@ -403,4 +456,49 @@ service sim : 1.2.0 {
     fn submit_player_move(sim_world world, u64 connection, f64 x, f64 y,
                           f64 z, f32 yaw, f32 pitch, bool on_ground)
         -> result<player_move_result, sim_error>;
+
+    /// One player record by entity id.
+    #[thread(sim)] #[can_fail] #[hot_path]
+    fn player_by_entity(sim_world world, u64 entity_id)
+        -> result<player_info, sim_error>;
+
+    /// Set hunger points and clamp saturation to the new level. Fails with
+    /// `invalid_argument` outside 0..20 and `not_found` when the connection
+    /// owns no player.
+    #[thread(sim)] #[can_fail]
+    fn set_player_food(sim_world world, u64 connection, i32 food_level)
+        -> result<void, sim_error>;
+
+    /// Add experience points and return the resulting experience level.
+    #[thread(sim)] #[can_fail] #[hot_path]
+    fn add_player_experience(sim_world world, u64 connection, i32 points)
+        -> result<i32, sim_error>;
+
+    /// Number of live runtime entities.
+    #[thread(sim)]
+    fn entity_count(sim_world world) -> u32;
+
+    /// One live entity by index in ascending entity id order. The type string
+    /// is borrowed for the duration of the call.
+    #[thread(sim)] #[can_fail]
+    fn entity_at(sim_world world, u32 index)
+        -> result<entity_info, sim_error>;
+
+    /// Block mutations applied since the previous call, in application order.
+    #[thread(sim)] #[can_fail]
+    fn take_block_edits(sim_world world)
+        -> result<block_edit_batch, sim_error>;
+
+    /// Light sections changed since the previous call, in ascending column
+    /// position and section order.
+    #[thread(sim)] #[can_fail]
+    fn take_light_changes(sim_world world)
+        -> result<light_change_batch, sim_error>;
+
+    /// Optional. Install the listener receiving the events this world
+    /// publishes: tick, block change, entity spawn and entity removal. A null
+    /// listener clears the previous one.
+    #[thread(sim)] #[can_fail]
+    fn set_event_listener(sim_world world, sim_event_listener listener,
+                          opaque_ptr userdata) -> result<void, sim_error>;
 }

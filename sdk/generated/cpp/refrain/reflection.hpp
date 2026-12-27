@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b0d28186dae9947a
+// Schema hash: f9e198da15acc7bc
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_REFLECTION_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_REFLECTION_HPP
@@ -3156,7 +3156,15 @@ template <> struct custom_traits<::refrain::services::sim::player_info> {
         refrain::reflect::custom_field{"health", &::refrain::services::sim::player_info::health},
         refrain::reflect::custom_field{"view_distance", &::refrain::services::sim::player_info::view_distance},
         refrain::reflect::custom_field{"client_driven", &::refrain::services::sim::player_info::client_driven},
-        refrain::reflect::custom_field{"dead", &::refrain::services::sim::player_info::dead});
+        refrain::reflect::custom_field{"dead", &::refrain::services::sim::player_info::dead},
+        refrain::reflect::custom_field{"food_level", &::refrain::services::sim::player_info::food_level},
+        refrain::reflect::custom_field{"saturation", &::refrain::services::sim::player_info::saturation},
+        refrain::reflect::custom_field{"experience_progress", &::refrain::services::sim::player_info::experience_progress},
+        refrain::reflect::custom_field{"experience_level", &::refrain::services::sim::player_info::experience_level},
+        refrain::reflect::custom_field{"total_experience", &::refrain::services::sim::player_info::total_experience},
+        refrain::reflect::custom_field{"last_attacker", &::refrain::services::sim::player_info::last_attacker},
+        refrain::reflect::custom_field{"last_damage", &::refrain::services::sim::player_info::last_damage},
+        refrain::reflect::custom_field{"selected_slot", &::refrain::services::sim::player_info::selected_slot});
 };
 
 /// Generated RIDL struct 'refrain::services::sim::player_registration'.
@@ -3195,6 +3203,39 @@ template <> struct custom_traits<::refrain::services::sim::player_move_result> {
         refrain::reflect::custom_field{"yaw", &::refrain::services::sim::player_move_result::yaw},
         refrain::reflect::custom_field{"pitch", &::refrain::services::sim::player_move_result::pitch},
         refrain::reflect::custom_field{"view_distance", &::refrain::services::sim::player_move_result::view_distance});
+};
+
+/// Generated RIDL struct 'refrain::services::sim::entity_info'.
+template <> struct custom_traits<::refrain::services::sim::entity_info> {
+    static constexpr std::string_view type_name = "refrain::services::sim::entity_info";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"id", &::refrain::services::sim::entity_info::id},
+        refrain::reflect::custom_field{"type", &::refrain::services::sim::entity_info::type},
+        refrain::reflect::custom_field{"x", &::refrain::services::sim::entity_info::x},
+        refrain::reflect::custom_field{"y", &::refrain::services::sim::entity_info::y},
+        refrain::reflect::custom_field{"z", &::refrain::services::sim::entity_info::z});
+};
+
+/// Generated RIDL struct 'refrain::services::sim::light_section_change'.
+template <> struct custom_traits<::refrain::services::sim::light_section_change> {
+    static constexpr std::string_view type_name = "refrain::services::sim::light_section_change";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"pos", &::refrain::services::sim::light_section_change::pos},
+        refrain::reflect::custom_field{"section_y", &::refrain::services::sim::light_section_change::section_y});
+};
+
+/// Generated RIDL struct 'refrain::services::sim::block_edit_batch'.
+template <> struct custom_traits<::refrain::services::sim::block_edit_batch> {
+    static constexpr std::string_view type_name = "refrain::services::sim::block_edit_batch";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"entries", &::refrain::services::sim::block_edit_batch::entries});
+};
+
+/// Generated RIDL struct 'refrain::services::sim::light_change_batch'.
+template <> struct custom_traits<::refrain::services::sim::light_change_batch> {
+    static constexpr std::string_view type_name = "refrain::services::sim::light_change_batch";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"entries", &::refrain::services::sim::light_change_batch::entries});
 };
 
 /// Generated RIDL struct 'refrain::services::sim::inventory_enchantment'.
@@ -3419,6 +3460,24 @@ template <> struct custom_traits<::refrain::services::world::gameplay_settings> 
         refrain::reflect::custom_field{"hardcore", &::refrain::services::world::gameplay_settings::hardcore},
         refrain::reflect::custom_field{"difficulty", &::refrain::services::world::gameplay_settings::difficulty},
         refrain::reflect::custom_field{"difficulty_locked", &::refrain::services::world::gameplay_settings::difficulty_locked});
+};
+
+/// Generated RIDL struct 'refrain::services::world::clock_state'.
+template <> struct custom_traits<::refrain::services::world::clock_state> {
+    static constexpr std::string_view type_name = "refrain::services::world::clock_state";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"game_time", &::refrain::services::world::clock_state::game_time},
+        refrain::reflect::custom_field{"total_ticks", &::refrain::services::world::clock_state::total_ticks},
+        refrain::reflect::custom_field{"partial_tick", &::refrain::services::world::clock_state::partial_tick},
+        refrain::reflect::custom_field{"rate", &::refrain::services::world::clock_state::rate},
+        refrain::reflect::custom_field{"paused", &::refrain::services::world::clock_state::paused},
+        refrain::reflect::custom_field{"raining", &::refrain::services::world::clock_state::raining},
+        refrain::reflect::custom_field{"thundering", &::refrain::services::world::clock_state::thundering},
+        refrain::reflect::custom_field{"rain_time", &::refrain::services::world::clock_state::rain_time},
+        refrain::reflect::custom_field{"thunder_time", &::refrain::services::world::clock_state::thunder_time},
+        refrain::reflect::custom_field{"clear_weather_time", &::refrain::services::world::clock_state::clear_weather_time},
+        refrain::reflect::custom_field{"rain_level", &::refrain::services::world::clock_state::rain_level},
+        refrain::reflect::custom_field{"thunder_level", &::refrain::services::world::clock_state::thunder_level});
 };
 
 /// Generated RIDL struct 'refrain::services::world::item_rule'.

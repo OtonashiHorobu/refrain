@@ -105,13 +105,10 @@ struct block_region {
     }
 };
 
-/// One resolved player a command may target. `record` is null when the active
-/// world port keeps no in-process player table (the contract path), in which
-/// case only the network connection is known.
+/// One resolved player a command may target.
 struct resolved_player {
     std::string name{};
     std::uint64_t connection{sim::synthetic_connection};
-    sim::player_state *record{nullptr};
 };
 
 struct player_pose {
@@ -159,24 +156,13 @@ resolve_source_player(const std::shared_ptr<command_environment> &environment,
         return std::unexpected{
             "Only a player can run this command without a target"};
     }
-    resolved_player target{std::string{context.source().name()}, *connection,
-                           nullptr};
-    if (environment->world != nullptr) {
-        if (auto *players = environment->world->players(); players != nullptr) {
-            target.record = players->find_by_connection(*connection);
-        }
-    }
-    return target;
+    return resolved_player{std::string{context.source().name()}, *connection};
 }
 
 [[nodiscard]] auto
 pose_of(const std::shared_ptr<command_environment> &environment,
         const resolved_player &player)
     -> std::expected<player_pose, std::string> {
-    if (player.record != nullptr) {
-        return player_pose{player.record->x, player.record->y, player.record->z,
-                           player.record->yaw, player.record->pitch};
-    }
     if (environment->world != nullptr) {
         auto projection{environment->world->player(player.connection)};
         if (projection) {
@@ -241,11 +227,9 @@ struct selector_pool {
 /// Build the candidates a selector may match, in ascending entity id order.
 ///
 /// The world provider is the authority: its player projection carries position
-/// and game mode for every player, and the in-process table additionally owns
-/// the record `/give` writes to. A provider without a player projection (the
-/// contract path of a composition that keeps no players in this process) falls
-/// back to the network listener, which knows the players in play but not their
-/// positions; a selector that needs a position then fails with a message
+/// and game mode for every player. A provider without a player projection
+/// falls back to the network listener, which knows the players in play but not
+/// their positions; a selector that needs a position then fails with a message
 /// instead of guessing one.
 [[nodiscard]] auto
 collect_selector_pool(const std::shared_ptr<command_environment> &environment)
@@ -263,7 +247,6 @@ collect_selector_pool(const std::shared_ptr<command_environment> &environment)
         } else {
             pool.candidates.reserve(*count);
             pool.targets.reserve(*count);
-            auto *records{environment->world->players()};
             for (std::uint32_t index{0}; index < *count; ++index) {
                 auto projected{environment->world->player_at(index)};
                 if (!projected) {
@@ -281,12 +264,7 @@ collect_selector_pool(const std::shared_ptr<command_environment> &environment)
                 candidate.z = projected->z;
                 candidate.mode = typed_gamemode(projected->game_mode);
                 pool.candidates.push_back(std::move(candidate));
-                resolved_player target{projected->name, projected->connection,
-                                       nullptr};
-                if (records != nullptr) {
-                    target.record =
-                        records->find_by_connection(projected->connection);
-                }
+                resolved_player target{projected->name, projected->connection};
                 pool.targets.push_back(std::move(target));
             }
             return pool;
@@ -311,8 +289,7 @@ collect_selector_pool(const std::shared_ptr<command_environment> &environment)
             typed_gamemode(static_cast<std::uint32_t>(static_cast<std::uint8_t>(
                 environment->mode_of(player.connection))));
         pool.candidates.push_back(std::move(candidate));
-        pool.targets.push_back(
-            resolved_player{player.name, player.connection, nullptr});
+        pool.targets.push_back(resolved_player{player.name, player.connection});
     }
     return pool;
 }
@@ -336,13 +313,7 @@ source_position_of(const std::shared_ptr<command_environment> &environment,
     if (!connection.has_value()) {
         return std::nullopt;
     }
-    resolved_player self{std::string{context.source().name()}, *connection,
-                         nullptr};
-    if (environment->world != nullptr) {
-        if (auto *players = environment->world->players(); players != nullptr) {
-            self.record = players->find_by_connection(*connection);
-        }
-    }
+    resolved_player self{std::string{context.source().name()}, *connection};
     auto pose{pose_of(environment, self)};
     if (!pose) {
         return std::nullopt;
