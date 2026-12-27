@@ -15,6 +15,12 @@
 // * Root: a NBT file is `<tag id><root name><compound payload>`. `read`
 //   requires the root tag to be TAG_Compound and discards the root name;
 //   `write` always writes a TAG_Compound root and takes the name explicitly.
+//   Network NBT (`read_network`/`write_network`) uses Java's
+//   `NbtIo.writeAnyTag` layout instead: `<tag id><payload>` with no root name
+//   and any non-end root tag type; `read_network` consumes the first complete
+//   tag and reports its byte length so packet readers can continue. List
+//   elements are kept in raw wire form, including the compound wrapper with
+//   an empty key that Java uses for heterogeneous network lists.
 // * Compounds are stored as `std::map<std::string, value, std::less<>>`, so
 //   encoding is sorted by key and deterministic. A compound decoded from a
 //   foreign file therefore round-trips **sorted**, not in the original order
@@ -35,9 +41,13 @@
 // * Untrusted input is bounded by `limits` (defaults in the header): maximum
 //   decompressed/raw byte count (zip-bomb and OOM guard, 64 MiB), nesting depth
 //   (512, matches vanilla), string byte length (65535, the NBT u16 limit),
-//   collection length and total tag count. Negative lengths, unknown tag ids,
-//   non-empty TAG_End lists, type-mismatched lists and trailing bytes are
-//   rejected with a `refrain::error`; nothing throws and no RTTI is used.
+//   collection length and total tag count. For network NBT, `max_bytes` caps
+//   the consumed or emitted document bytes rather than the input span length.
+//   Negative lengths, unknown tag ids, non-empty TAG_End lists, type-mismatched
+//   lists and trailing bytes after a named `read` document are rejected with a
+//   `refrain::error`; `read_network` instead stops after one tag and reports
+//   its consumed byte count for the caller to continue. Nothing throws and no
+//   RTTI is used.
 // * `compression::gzip`/`zlib` use zlib-ng's compat API (ZLIB::ZLIB). The
 //   public header never includes zlib headers. Compressed input must be a
 //   single complete stream (no trailing bytes) and its decompressed size is
@@ -322,6 +332,32 @@ class value {
 [[nodiscard]] auto write(const value &root, std::string_view root_name,
                          compression mode = compression::none,
                          const limits &bounds = limits{})
+    -> result<std::vector<std::byte>>;
+
+/// One unnamed network-NBT tag decoded from a larger packet buffer.
+struct network_document {
+    value root{};
+    std::size_t bytes_consumed{0};
+
+    friend auto operator==(const network_document &, const network_document &)
+        -> bool = default;
+};
+
+/// Decode one unnamed network-NBT tag (`NbtIo.writeAnyTag` layout: tag id
+/// followed by the payload, no root name). Any non-end root tag type is
+/// accepted and trailing input after the tag is left untouched. `bounds`
+/// applies to the consumed bytes and tag tree exactly as it does for `read`.
+[[nodiscard]] auto read_network(std::span<const std::byte> data,
+                                const limits &bounds = limits{})
+    -> result<network_document>;
+
+/// Encode one unnamed network-NBT tag (`NbtIo.writeAnyTag` layout: tag id
+/// followed by the payload, no root name). Any non-end root value is
+/// accepted; compound keys are sorted, list element types are validated and
+/// `bounds` caps the emitted bytes, depth, strings, collections and tags.
+/// Failures are `invalid_argument` errors.
+[[nodiscard]] auto write_network(const value &root,
+                                 const limits &bounds = limits{})
     -> result<std::vector<std::byte>>;
 
 /// `core::io::read_file` + `read`.

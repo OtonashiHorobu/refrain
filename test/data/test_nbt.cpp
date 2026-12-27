@@ -1028,6 +1028,154 @@ const suite nbt_tests = [] {
 
     // --- file conveniences ------------------------------------------------
 
+    "nbt/network read/write uses the unnamed any-root layout"_test = [] {
+        const auto encoded{nbt::write_network(nbt::make_string("abc"))};
+        expect(encoded.has_value());
+        if (encoded) {
+            expect(to_hex(*encoded) == "080003616263");
+            std::vector<std::byte> with_trailing{*encoded};
+            with_trailing.push_back(std::byte{0xFF});
+            with_trailing.push_back(std::byte{0x00});
+            const auto decoded{nbt::read_network(with_trailing, limits{})};
+            expect(decoded.has_value());
+            if (decoded) {
+                expect(decoded->bytes_consumed == encoded->size());
+                expect(decoded->root == nbt::make_string("abc"));
+            }
+        }
+
+        const auto root_int{nbt::write_network(nbt::make_int(7))};
+        expect(root_int.has_value());
+        if (root_int) {
+            expect(to_hex(*root_int) == "0300000007");
+            const auto decoded{nbt::read_network(*root_int)};
+            expect(decoded.has_value());
+            if (decoded) {
+                expect(decoded->root == nbt::make_int(7));
+            }
+        }
+
+        auto compound{nbt::make_compound()};
+        static_cast<void>(compound.set("a", nbt::make_int(1)));
+        const auto compound_bytes{nbt::write_network(compound)};
+        expect(compound_bytes.has_value());
+        if (compound_bytes) {
+            const auto decoded{nbt::read_network(*compound_bytes)};
+            expect(decoded.has_value());
+            if (decoded) {
+                expect(decoded->bytes_consumed == compound_bytes->size());
+                expect(decoded->root == compound);
+            }
+        }
+
+        // Mixed-list wrappers are preserved as raw compound entries on read
+        // and re-emitted unchanged.
+        const auto wrapped{bytes_from_hex("090a0000000108000000016100")};
+        const auto wrapped_doc{nbt::read_network(wrapped)};
+        expect(wrapped_doc.has_value());
+        if (wrapped_doc) {
+            const auto *list{wrapped_doc->root.as_list()};
+            expect(list != nullptr);
+            if (list != nullptr && list->items.size() == 1U) {
+                expect(list->element_type == tag_type::compound);
+                const auto *wrapper{list->items.front().as_compound()};
+                expect(wrapper != nullptr && wrapper->contains(""));
+                if (wrapper != nullptr && wrapper->contains("")) {
+                    expect(wrapper->at("").as_string() ==
+                           std::optional<std::string_view>{"a"});
+                }
+            }
+            const auto reencoded{nbt::write_network(wrapped_doc->root)};
+            expect(reencoded.has_value());
+            if (reencoded) {
+                expect(*reencoded == wrapped);
+            }
+        }
+    };
+
+    "nbt/network limits bound consumed bytes output and tags"_test = [] {
+        auto too_small{limits{}};
+        too_small.max_bytes = 5;
+        const auto string_bytes{bytes_from_hex("080003616263")};
+        const auto rejected{nbt::read_network(string_bytes, too_small)};
+        expect(!rejected.has_value());
+        if (!rejected) {
+            expect(rejected.error().code == refrain::error_code::parse_error);
+        }
+        auto exact{limits{}};
+        exact.max_bytes = 6;
+        std::vector<std::byte> padded{string_bytes};
+        padded.resize(64U, std::byte{0});
+        const auto accepted{nbt::read_network(padded, exact)};
+        expect(accepted.has_value());
+        if (accepted) {
+            expect(accepted->bytes_consumed == 6U);
+        }
+
+        const auto write_tight{
+            nbt::write_network(nbt::make_string("abc"), too_small)};
+        expect(!write_tight.has_value());
+        if (!write_tight) {
+            expect(write_tight.error().code ==
+                   refrain::error_code::invalid_argument);
+        }
+
+        auto tight_tags{limits{}};
+        tight_tags.max_tags = 2;
+        auto compound{nbt::make_compound()};
+        static_cast<void>(compound.set("a", nbt::make_int(1)));
+        static_cast<void>(compound.set("b", nbt::make_int(2)));
+        expect(!nbt::write_network(compound, tight_tags).has_value());
+        const auto compound_bytes{nbt::write_network(compound)};
+        expect(compound_bytes.has_value());
+        if (compound_bytes) {
+            const auto decoded{nbt::read_network(*compound_bytes, tight_tags)};
+            expect(!decoded.has_value());
+            if (!decoded) {
+                expect(decoded.error().code ==
+                       refrain::error_code::parse_error);
+            }
+        }
+
+        auto tight_collection{limits{}};
+        tight_collection.max_collection_items = 2;
+        const auto three{bytes_from_hex("09080000000300000000000000")};
+        const auto collection_error{nbt::read_network(three, tight_collection)};
+        expect(!collection_error.has_value());
+        if (!collection_error) {
+            expect(collection_error.error().code ==
+                   refrain::error_code::parse_error);
+        }
+        const auto list{nbt::make_list(
+            tag_type::string, {nbt::make_string("a"), nbt::make_string("b"),
+                               nbt::make_string("c")})};
+        expect(!nbt::write_network(list, tight_collection).has_value());
+
+        auto tight_depth{limits{}};
+        tight_depth.max_depth = 1;
+        auto inner{nbt::make_compound()};
+        static_cast<void>(inner.set("x", nbt::make_int(1)));
+        auto outer{nbt::make_compound()};
+        static_cast<void>(outer.set("c", std::move(inner)));
+        expect(!nbt::write_network(outer, tight_depth).has_value());
+        const auto outer_bytes{nbt::write_network(outer)};
+        expect(outer_bytes.has_value());
+        if (outer_bytes) {
+            expect(!nbt::read_network(*outer_bytes, tight_depth).has_value());
+        }
+
+        const auto end_tag{nbt::read_network(bytes_from_hex("00"))};
+        expect(!end_tag.has_value());
+        if (!end_tag) {
+            expect(end_tag.error().code == refrain::error_code::parse_error);
+        }
+        const auto mismatched_list{
+            nbt::make_list(tag_type::string, {nbt::make_int(1)})};
+        expect(!nbt::write_network(mismatched_list).has_value());
+    };
+
+    // --- file conveniences ------------------------------------------------
+
     "nbt/file read/write roundtrip (gzip)"_test = [] {
         temp_file file;
         const auto structure{make_structure()};

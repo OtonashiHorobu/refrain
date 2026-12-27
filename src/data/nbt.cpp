@@ -294,6 +294,10 @@ class byte_reader {
         return data_.size() - position_;
     }
 
+    [[nodiscard]] auto consumed() const noexcept -> std::size_t {
+        return position_;
+    }
+
     [[nodiscard]] auto u8() -> result<std::uint8_t> {
         const auto chunk{take(1)};
         if (!chunk) {
@@ -390,6 +394,14 @@ class byte_reader {
   private:
     [[nodiscard]] auto take(std::size_t count)
         -> result<std::span<const std::byte>> {
+        if (position_ > bounds_.max_bytes ||
+            count > bounds_.max_bytes - position_) {
+            return std::unexpected{fail(
+                error_code::parse_error,
+                std::format("nbt: input exceeds the configured limit of {} "
+                            "bytes",
+                            bounds_.max_bytes))};
+        }
         if (count > remaining()) {
             return std::unexpected{fail(
                 error_code::parse_error,
@@ -449,6 +461,32 @@ class parser {
                             reader_.remaining()))};
         }
         return root;
+    }
+
+    /// Parse one unnamed network-NBT tag (`NbtIo.writeAnyTag` layout) and
+    /// report how many bytes it consumed. Trailing bytes are left for the
+    /// caller.
+    [[nodiscard]] auto parse_network_root()
+        -> result<std::pair<value, std::size_t>> {
+        const auto root_tag{reader_.u8()};
+        if (!root_tag) {
+            return std::unexpected{root_tag.error()};
+        }
+        if (!valid_tag_id(*root_tag)) {
+            return std::unexpected{fail(
+                error_code::parse_error,
+                std::format("nbt: unknown network root tag id {}", *root_tag))};
+        }
+        if (*root_tag == tag_id(tag_type::end)) {
+            return std::unexpected{
+                fail(error_code::parse_error,
+                     "nbt: TAG_End is not a valid network NBT tag")};
+        }
+        auto root{parse_payload(static_cast<tag_type>(*root_tag), 1)};
+        if (!root) {
+            return std::unexpected{root.error()};
+        }
+        return std::pair{std::move(*root), reader_.consumed()};
     }
 
   private:
@@ -747,7 +785,16 @@ class parser {
 
 class byte_writer {
   public:
-    void u8(std::uint8_t item) { out_.push_back(static_cast<std::byte>(item)); }
+    explicit byte_writer(
+        std::size_t max_bytes = std::numeric_limits<std::size_t>::max())
+        : max_bytes_{max_bytes} {}
+
+    void u8(std::uint8_t item) {
+        if (!can_append(1U)) {
+            return;
+        }
+        out_.push_back(static_cast<std::byte>(item));
+    }
 
     void u16(std::uint16_t item) { append_be(item); }
 
@@ -756,34 +803,61 @@ class byte_writer {
     void u64(std::uint64_t item) { append_be(item); }
 
     void bytes(std::span<const std::byte> data) {
+        if (!can_append(data.size())) {
+            return;
+        }
         out_.insert(out_.end(), data.begin(), data.end());
     }
 
     void bytes(std::span<const std::uint8_t> data) {
+        if (!can_append(data.size())) {
+            return;
+        }
         for (const auto item : data) {
-            u8(item);
+            out_.push_back(static_cast<std::byte>(item));
         }
     }
 
     void string_bytes(std::string_view text) {
+        if (!can_append(text.size())) {
+            return;
+        }
         for (const auto character : text) {
             out_.push_back(
                 static_cast<std::byte>(static_cast<std::uint8_t>(character)));
         }
     }
 
+    [[nodiscard]] auto overflow() const noexcept -> bool { return overflow_; }
+
     [[nodiscard]] auto take() noexcept -> std::vector<std::byte> {
         return std::move(out_);
     }
 
   private:
+    [[nodiscard]] auto can_append(std::size_t count) noexcept -> bool {
+        if (overflow_) {
+            return false;
+        }
+        if (out_.size() > max_bytes_ || count > max_bytes_ - out_.size()) {
+            overflow_ = true;
+            return false;
+        }
+        return true;
+    }
+
     template <core::byte_order::fixed_width_integer T> void append_be(T item) {
+        if (!can_append(sizeof(T))) {
+            return;
+        }
         std::array<std::byte, sizeof(T)> raw{};
         core::byte_order::store_be(raw, 0, item);
         out_.insert(out_.end(), raw.begin(), raw.end());
     }
 
     std::vector<std::byte> out_;
+    std::size_t max_bytes_{std::numeric_limits<std::size_t>::max()};
+    bool overflow_{false};
 };
 
 /// u16-length-prefixed modified UTF-8 string (names and TAG_String payloads).
@@ -984,6 +1058,25 @@ class byte_writer {
     if (auto written{write_payload(writer, root, 1, bounds, tag_count)};
         !written) {
         return std::unexpected{written.error()};
+    }
+    return writer.take();
+}
+
+[[nodiscard]] auto serialize_network(const value &root, const limits &bounds)
+    -> result<std::vector<std::byte>> {
+    byte_writer writer{bounds.max_bytes};
+    std::size_t tag_count{0};
+    writer.u8(tag_id(root.type()));
+    if (auto written{write_payload(writer, root, 1, bounds, tag_count)};
+        !written) {
+        return std::unexpected{written.error()};
+    }
+    if (writer.overflow()) {
+        return std::unexpected{fail(
+            error_code::invalid_argument,
+            std::format("nbt: network document exceeds the configured limit "
+                        "of {} bytes",
+                        bounds.max_bytes))};
     }
     return writer.take();
 }
@@ -1426,6 +1519,22 @@ auto write(const value &root, std::string_view root_name, compression mode,
         return raw;
     }
     return compress(*raw, mode);
+}
+
+auto read_network(std::span<const std::byte> data, const limits &bounds)
+    -> result<network_document> {
+    parser source_parser{data, bounds};
+    auto parsed{source_parser.parse_network_root()};
+    if (!parsed) {
+        return std::unexpected{parsed.error()};
+    }
+    return network_document{.root = std::move(parsed->first),
+                            .bytes_consumed = parsed->second};
+}
+
+auto write_network(const value &root, const limits &bounds)
+    -> result<std::vector<std::byte>> {
+    return serialize_network(root, bounds);
 }
 
 auto read_file(std::string_view path, compression mode, const limits &bounds)

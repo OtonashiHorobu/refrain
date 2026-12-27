@@ -13,20 +13,301 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
 namespace refrain::net {
 
-/// A text component in its network-NBT form. The current codec supports the
-/// string form, which covers chat, titles, tab list headers and disconnect
-/// messages; compound components need the full NBT tree and are rejected.
+/// Named colors in the vanilla chat palette. The enumerator order follows the
+/// palette wire names.
+enum class named_text_color : std::uint8_t {
+    black,
+    dark_blue,
+    dark_green,
+    dark_aqua,
+    dark_red,
+    dark_purple,
+    gold,
+    gray,
+    dark_gray,
+    blue,
+    green,
+    aqua,
+    red,
+    light_purple,
+    yellow,
+    white,
+};
+
+/// A component color: either a palette name or a 24-bit RGB value. Named
+/// colors encode as their name; RGB values encode as uppercase `#RRGGBB`.
+struct text_color {
+    std::variant<named_text_color, std::uint32_t> value{
+        named_text_color::white};
+
+    friend auto operator==(const text_color &, const text_color &)
+        -> bool = default;
+};
+
+struct text_component;
+
+/// A resource location in the vanilla `Identifier` wire form. Parsing follows
+/// `Identifier.parse`: a missing or empty namespace defaults to `minecraft`, a
+/// path may be empty or contain `/`, `.` and `..` segments and repeated
+/// slashes, and both parts use vanilla's ASCII character sets with a non-empty
+/// namespace other than `..`. The canonical `namespace:path` form is written.
+struct text_identifier {
+    std::string namespace_part{};
+    std::string path_part{};
+
+    [[nodiscard]] auto to_string() const -> std::string {
+        return namespace_part + ":" + path_part;
+    }
+
+    /// Parse a vanilla identifier string; invalid syntax is an
+    /// `invalid_argument` error.
+    [[nodiscard]] static auto parse(std::string_view text)
+        -> result<text_identifier>;
+
+    friend auto operator==(const text_identifier &, const text_identifier &)
+        -> bool = default;
+};
+
+/// Shared immutable nested component with deep value equality. Nested
+/// components are shared so decoded trees copy cheaply while remaining
+/// immutable; an empty reference means "absent".
+class text_component_ref {
+  public:
+    text_component_ref() = default;
+    text_component_ref(const text_component &component);
+    text_component_ref(text_component &&component);
+
+    [[nodiscard]] auto has_value() const noexcept -> bool {
+        return value_ != nullptr;
+    }
+    [[nodiscard]] explicit operator bool() const noexcept {
+        return has_value();
+    }
+    [[nodiscard]] auto operator*() const noexcept -> const text_component & {
+        return *value_;
+    }
+    [[nodiscard]] auto operator->() const noexcept -> const text_component * {
+        return value_.get();
+    }
+
+    friend auto operator==(const text_component_ref &,
+                           const text_component_ref &) -> bool;
+
+  private:
+    std::shared_ptr<const text_component> value_{};
+};
+
+/// One `with` argument of a translatable component: a primitive string,
+/// boolean, integer (byte/short/int/long), float or double, or a nested
+/// component. Booleans encode as an NBT byte (`1`/`0`); decoding an NBT byte
+/// yields the `std::int8_t` alternative, matching the NBT value model. A
+/// nested literal component collapses to the string tag and decodes back as
+/// the primitive string alternative.
+struct text_argument {
+    using value_type =
+        std::variant<std::string, bool, std::int8_t, std::int16_t, std::int32_t,
+                     std::int64_t, float, double, text_component_ref>;
+
+    value_type value{};
+
+    text_argument() = default;
+    text_argument(std::string text) : value{std::move(text)} {}
+    text_argument(const char *text) : value{std::string{text}} {}
+    text_argument(bool flag) : value{flag} {}
+    text_argument(std::int8_t number) : value{number} {}
+    text_argument(std::int16_t number) : value{number} {}
+    text_argument(std::int32_t number) : value{number} {}
+    text_argument(std::int64_t number) : value{number} {}
+    text_argument(float number) : value{number} {}
+    text_argument(double number) : value{number} {}
+    text_argument(text_component_ref component) : value{std::move(component)} {}
+    text_argument(const text_component &component);
+    text_argument(text_component &&component);
+
+    friend auto operator==(const text_argument &, const text_argument &)
+        -> bool = default;
+};
+
+enum class text_click_action : std::uint8_t {
+    open_url,
+    open_file,
+    run_command,
+    suggest_command,
+    show_dialog,
+    change_page,
+    copy_to_clipboard,
+    custom,
+};
+
+/// A click event. `action` selects which field is meaningful: `url` for
+/// `open_url` (an `http` or `https` URI), `command` for
+/// `run_command`/`suggest_command`, `dialog` for
+/// `show_dialog`, `page` for `change_page`, `value` for `copy_to_clipboard`,
+/// and `id` for `custom`. `open_file` is rejected because the protocol does
+/// not allow servers to send it; inline dialogs and custom NBT payloads are
+/// not modelled and are rejected on decode. Fields belonging to another
+/// action must stay at their defaults; encoding rejects non-default values.
+struct text_click_event {
+    text_click_action action{text_click_action::open_url};
+    std::string url{};
+    std::string command{};
+    std::string value{};
+    text_identifier id{};
+    text_identifier dialog{};
+    std::uint32_t page{0};
+
+    friend auto operator==(const text_click_event &, const text_click_event &)
+        -> bool = default;
+};
+
+enum class text_hover_action : std::uint8_t {
+    show_text,
+    show_item,
+    show_entity,
+};
+
+/// A hover event. `show_text` carries `text`; `show_item` carries `id` and a
+/// `count` in 1..99 (empty item component patches only); `show_entity`
+/// carries `id`, `entity_uuid` and an optional `name` component. Fields
+/// belonging to another action must stay at their defaults; encoding rejects
+/// non-default values.
+struct text_hover_event {
+    text_hover_action action{text_hover_action::show_text};
+    text_component_ref text{};
+    text_identifier id{};
+    std::uint32_t count{1};
+    uuid entity_uuid{};
+    std::optional<text_component_ref> name{};
+
+    friend auto operator==(const text_hover_event &, const text_hover_event &)
+        -> bool = default;
+};
+
+/// Component style fields in their network-NBT form. Absent optionals are
+/// omitted on encode; a present `false` boolean is encoded explicitly.
+struct text_style {
+    std::optional<text_color> color{};
+    std::optional<std::int32_t> shadow_color{};
+    std::optional<bool> bold{};
+    std::optional<bool> italic{};
+    std::optional<bool> underlined{};
+    std::optional<bool> strikethrough{};
+    std::optional<bool> obfuscated{};
+    std::optional<text_click_event> click_event{};
+    std::optional<text_hover_event> hover_event{};
+    std::optional<std::string> insertion{};
+    std::optional<text_identifier> font{};
+
+    friend auto operator==(const text_style &, const text_style &)
+        -> bool = default;
+};
+
+/// Translatable component content. `key` is the `translate` field; `fallback`
+/// is the fixed template sent for clients missing the key; `with` carries
+/// ordered arguments.
+struct translatable_content {
+    std::string key{};
+    std::optional<std::string> fallback{};
+    std::vector<text_argument> with{};
+
+    friend auto operator==(const translatable_content &,
+                           const translatable_content &) -> bool = default;
+};
+
+/// Score component content: a score holder name (or selector source) and an
+/// objective name. The name and objective strings are carried without
+/// server-side syntax validation; callers must supply valid command/NBT
+/// syntax for vanilla clients to resolve them.
+struct score_content {
+    std::string name{};
+    std::string objective{};
+
+    friend auto operator==(const score_content &, const score_content &)
+        -> bool = default;
+};
+
+/// Selector component content with an optional separator component. The
+/// selector string is carried without server-side syntax validation; callers
+/// must supply a valid entity selector for vanilla clients to resolve it.
+struct selector_content {
+    std::string selector{};
+    std::optional<text_component_ref> separator{};
+
+    friend auto operator==(const selector_content &, const selector_content &)
+        -> bool = default;
+};
+
+/// NBT component content. Exactly one data source (`entity`, `block`,
+/// `storage`) is set; `interpret` and `plain` cannot both be true. The NBT
+/// path, entity selector and block coordinate strings are carried without
+/// server-side syntax validation; callers must supply valid command/NBT
+/// syntax for vanilla clients to resolve them.
+struct nbt_content {
+    std::string path{};
+    bool interpret{false};
+    bool plain{false};
+    std::optional<std::string> entity{};
+    std::optional<std::string> block{};
+    std::optional<text_identifier> storage{};
+    std::optional<text_component_ref> separator{};
+
+    friend auto operator==(const nbt_content &, const nbt_content &)
+        -> bool = default;
+};
+
+/// A text component in its network-NBT form. A plain string component is
+/// built with `text` (or `{}` for the empty literal) and keeps the original
+/// single-string encoding. At most one content variant may be selected:
+/// non-empty `text`, `translatable`, `keybind`, `score`, `selector` or `nbt`;
+/// an empty `text` with no other variant is the empty literal. `style` and
+/// `extra` may accompany any content. Components collapse to a network
+/// string only when they are an unstyled literal without siblings.
 struct text_component {
     std::string text{};
+    std::optional<translatable_content> translatable{};
+    std::optional<std::string> keybind{};
+    std::optional<score_content> score{};
+    std::optional<selector_content> selector{};
+    std::optional<nbt_content> nbt{};
+    text_style style{};
+    std::vector<text_component> extra{};
 
     friend auto operator==(const text_component &, const text_component &)
         -> bool = default;
+
+    /// Build a plain literal component.
+    [[nodiscard]] static auto literal(std::string text) -> text_component;
+    /// Build a translatable component with an optional fallback and arguments.
+    [[nodiscard]] static auto
+    translatable_text(std::string key, std::optional<std::string> fallback,
+                      std::vector<text_argument> with = {}) -> text_component;
 };
+
+inline text_component_ref::text_component_ref(const text_component &component)
+    : value_{std::make_shared<const text_component>(component)} {}
+
+inline text_component_ref::text_component_ref(text_component &&component)
+    : value_{std::make_shared<const text_component>(std::move(component))} {}
+
+inline auto operator==(const text_component_ref &lhs,
+                       const text_component_ref &rhs) -> bool {
+    if (!lhs.has_value() || !rhs.has_value()) {
+        return lhs.has_value() == rhs.has_value();
+    }
+    return *lhs == *rhs;
+}
+
+inline text_argument::text_argument(const text_component &component)
+    : value{text_component_ref{component}} {}
+
+inline text_argument::text_argument(text_component &&component)
+    : value{text_component_ref{std::move(component)}} {}
 
 /// A network-NBT tag in encoded form. An empty payload is the end tag, which
 /// the optional compound codec uses for absence.
@@ -896,14 +1177,68 @@ struct entity_metadata {
 [[nodiscard]] auto decode_entity_metadata(reader &in, entity_metadata &value)
     -> status;
 
-/// Writes a network-NBT string tag. The text must be valid UTF-8 without NUL
-/// and within the Basic Multilingual Plane, because Java's modified UTF-8
-/// encodes supplementary code points as surrogate pairs.
+/// Maximum component nesting depth; the root component is depth 1.
+inline constexpr std::uint32_t max_text_component_depth = 64U;
+
+/// Maximum element count of one `with` or `extra` list.
+inline constexpr std::size_t max_text_component_list_size = 1024U;
+
+/// Maximum number of components in one encoded or decoded tree.
+inline constexpr std::size_t max_text_component_nodes = 4096U;
+
+/// Maximum encoded byte length of one network-NBT text component tag.
+inline constexpr std::size_t max_text_component_bytes = 1U << 20U;
+
+/// Maximum NBT tag count (including scalar argument tags) in one encoded or
+/// decoded text component document.
+inline constexpr std::size_t max_text_component_nbt_tags = 131'072U;
+
+inline auto text_component::literal(std::string text) -> text_component {
+    return text_component{.text = std::move(text)};
+}
+
+inline auto text_component::translatable_text(
+    std::string key, std::optional<std::string> fallback,
+    std::vector<text_argument> with) -> text_component {
+    return text_component{
+        .translatable =
+            translatable_content{
+                .key = std::move(key),
+                .fallback = std::move(fallback),
+                .with = std::move(with),
+            },
+    };
+}
+
+/// Writes one network-NBT text component tag: a string for an unstyled
+/// literal without siblings, otherwise a compound carrying the content,
+/// style fields and `extra` list. Every string field must be valid BMP UTF-8
+/// without NUL and fit the NBT u16 length (the existing string rules).
+/// Encoding is canonical and deterministic (sorted compound fields, absent
+/// default fields omitted) and rejects invalid field combinations, nesting
+/// beyond `max_text_component_depth`, more than `max_text_component_nodes`
+/// components, lists larger than `max_text_component_list_size`, more than
+/// `max_text_component_nbt_tags` NBT tags, or output larger than
+/// `max_text_component_bytes`. The network-NBT representation is additionally
+/// bounded by a nesting depth of `2 * max_text_component_depth + 2`, a
+/// 65535-byte string limit, and collection lengths of at most
+/// `max_text_component_list_size` elements. On failure the writer is not
+/// modified.
 [[nodiscard]] auto encode_text_component(writer &out,
                                          const text_component &value) -> status;
 
-/// Reads a network-NBT string tag into `value`, or returns
-/// `error_code::unsupported` for any other tag type.
+/// Reads one network-NBT text component tag into `value`, supporting the
+/// string, legacy component-list and compound forms with the 26.3 field names
+/// (including the compact and `type`/`source` discriminated forms and mixed
+/// list wrapping) and the typed forms' consistency checks. Malformed,
+/// truncated, wrong-type, unknown-field, ambiguous, conflicting or over-limit
+/// input is rejected with `parse_error`, using the same component, NBT tag
+/// count, byte (at most `max_text_component_bytes`), depth, string and list
+/// bounds as encoding. A root tag that is valid NBT but not a string, list or
+/// compound is rejected with `unsupported`; valid protocol forms this codec
+/// does not model (object contents, inline dialogs, item component patches
+/// and custom click payloads) are also rejected with `unsupported`. On
+/// failure `value` and the reader position are left unchanged.
 [[nodiscard]] auto decode_text_component(reader &in, text_component &value)
     -> status;
 

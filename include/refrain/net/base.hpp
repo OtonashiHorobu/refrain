@@ -91,6 +91,11 @@ class reader {
     [[nodiscard]] auto empty() const noexcept -> bool {
         return remaining() == 0;
     }
+    /// Borrowed view of all unconsumed bytes; invalidated by further reads.
+    [[nodiscard]] auto remaining_bytes() const noexcept
+        -> std::span<const std::byte> {
+        return data_.subspan(position_);
+    }
 
     [[nodiscard]] auto read_u8() -> result<std::uint8_t>;
     [[nodiscard]] auto read_u16() -> result<std::uint16_t>;
