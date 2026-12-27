@@ -477,6 +477,77 @@ suite<"server/entity-broadcaster"> entity_broadcaster_tests = [] {
                    player_info_remove::packet_id);
     };
 
+    "entity removals reach viewers in ascending connection order"_test = [] {
+        sim::player_table table{};
+        session::play_session players{table};
+        // Insert viewers in descending order so hash order differs from
+        // ascending connection order.
+        const std::vector<std::uint64_t> viewers{9, 5, 2, 1};
+        for (const auto connection : viewers) {
+            join(players, connection, 0.0, 0.0);
+        }
+        // Each leaving player is inside every viewer's range but outside the
+        // range of the other leaving players, so only the four viewers receive
+        // removal packets.
+        const std::vector<std::pair<std::uint64_t, double>> leaving{
+            {10, -150.0}, {11, 150.0}, {12, 0.0}};
+        for (const auto &[connection, x] : leaving) {
+            join(players, connection, x, x == 0.0 ? 150.0 : 0.0);
+        }
+        support::fake_play_gateway gateway{};
+        entity_broadcaster broadcaster{gateway, 16};
+
+        broadcaster.tick(players);
+        gateway.sent.clear();
+
+        // Leave in descending entity-id order so each viewer's removal body
+        // needs sorting before encoding.
+        std::vector<std::uint32_t> removed_ids{};
+        for (auto position{leaving.size()}; position > 0; --position) {
+            const auto connection{leaving[position - 1].first};
+            const auto *record{players.player_of(connection)};
+            expect(record != nullptr);
+            if (record == nullptr) {
+                continue;
+            }
+            removed_ids.push_back(
+                static_cast<std::uint32_t>(record->entity_id));
+            const auto value{*record};
+            static_cast<void>(players.remove_player(connection));
+            broadcaster.left(value);
+        }
+        std::sort(removed_ids.begin(), removed_ids.end());
+
+        broadcaster.flush_lifecycle(players);
+
+        std::vector<std::uint64_t> removal_viewers{};
+        std::size_t removals{0};
+        for (; removals < gateway.sent.size(); ++removals) {
+            const auto &sent{gateway.sent[removals]};
+            if (packet_id(sent.body) !=
+                play_clientbound::remove_entities::packet_id) {
+                break;
+            }
+            removal_viewers.push_back(sent.connection);
+            net::reader in{sent.body};
+            static_cast<void>(in.read_varint());
+            play_clientbound::remove_entities value{};
+            expect(play_clientbound::decode_remove_entities(in, value)
+                       .has_value());
+            expect(value.entity_ids == removed_ids);
+        }
+
+        const std::vector<std::uint64_t> ascending{1, 2, 5, 9};
+        expect(removals == ascending.size());
+        expect(removal_viewers == ascending);
+        expect(gateway.sent.size() == 2U * ascending.size());
+        for (std::size_t position{removals}; position < gateway.sent.size();
+             ++position) {
+            expect(packet_id(gateway.sent[position].body) ==
+                   play_clientbound::player_info_remove::packet_id);
+        }
+    };
+
     "an attack sends health, hurt and one animation to the target"_test = [] {
         sim::player_table table{};
         session::play_session players{table};
