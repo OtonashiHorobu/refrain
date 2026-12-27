@@ -870,6 +870,12 @@ provider key (`session_status`, `session_tab`, `session_lifecycle`). The runtime
 calls every active instance and uses the first handled view for status/tab.
 Lifecycle providers are notification-only.
 
+A `refrain:session.status` provider cannot advertise secure-chat enforcement:
+the network layer forces `enforces_secure_chat` false in every status response.
+Refrain accepts chat packets without validating signatures and delivers player
+messages only as unsigned `system_chat`. Custom chat output follows the same
+policy through `system_chat` rather than `player_chat`.
+
 [`demo/refrain.session.dynamic`](../demo/refrain.session.dynamic) is an
 unbundled example. It is intentionally outside `mods/` and is not selected by
 the default gamepack; copy it into an instance mods root and bind it explicitly

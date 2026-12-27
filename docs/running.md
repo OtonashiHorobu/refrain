@@ -199,6 +199,7 @@ or TOML file:
 | MOTD | `A Refrain Server` | `status.motd` in `network.toml` |
 | Game mode, difficulty | the values stored in the world | in-game commands |
 | Compression threshold | 256 | `compression_threshold` in `network.toml` |
+| Chat policy | unsigned system chat | `enforce_secure_profile` in `network.toml` (`false` by default) |
 | Teleport confirmation | vanilla | `teleport_confirmation` in `network.toml` (`vanilla` or `hardened`) |
 | Log file | `./logs/refrain.log` (rotating, 16 MiB, 4 files) | none; the file sink is always attached |
 | Startup banner | `auto` (interactive terminal only) | `banner` in `refrain.toml`, `--banner` |
@@ -393,6 +394,7 @@ compression_threshold = 256
 online_mode = true
 view_distance = 10          # 2..32; also sent to the client as chunk radius
 simulation_distance = 10    # 2..32
+enforce_secure_profile = false # compatibility key; true is warned and ignored
 transport_instance = "asio_tcp"   # provider instance name
 protocol_instance = "java_777"    # provider instance name
 rate_limit = 500        # packets/second per play connection; 0 disables
@@ -488,6 +490,32 @@ stream values, so these two decide when the stream yields first, not when a
 client is dropped. The values shown are the
 defaults, a value below one is raised to one, and the effective values are
 logged at startup.
+
+### Chat and reporting policy
+
+Refrain applies a server-side no-chat-reports policy by default. Player chat
+packets, including unsigned `chat` messages and legacy command packets, are
+accepted without signature validation and broadcast only as unsigned
+`system_chat` messages. Refrain never emits `player_chat`, never advertises an
+`INITIALIZE_CHAT` chat session, and never requires profile public keys for
+offline-mode or online-mode joins. The status response and play login both
+advertise `enforcesSecureChat=false`, so clients can identify the server as not
+enforcing secure chat.
+
+This is the server-side equivalent of No Chat Reports and SystemChat. A
+client-side No Chat Reports mod is optional: the server alone prevents
+reportable signed player chat from being produced. Screenshots, server logs and
+out-of-band reports are not prevented, and unmodified clients may show an
+insecure-chat notice.
+
+`enforce_secure_profile = false` is the default in `network.toml` and in parsed
+Java `server.properties`. An explicit `enforce_secure_profile = true`, including
+an imported vanilla `server.properties` where `enforce-secure-profile=true` is
+the default, is accepted so import does not fail. Startup logs a warning
+because Refrain does not validate chat signatures, and the setting is ignored
+for status and login advertisement: `enforcesSecureChat` stays false and player
+chat stays unsigned `system_chat`. Dynamic status providers cannot set
+`enforces_secure_chat` true for the same reason.
 
 `storage.toml` holds the zstd policy and maintenance cadence:
 

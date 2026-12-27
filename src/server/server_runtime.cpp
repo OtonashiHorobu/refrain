@@ -1370,7 +1370,7 @@ void configure_network_base(
     rt.network_inputs.fallback_online_mode =
         options.network.get_bool("online_mode", true);
     rt.network_inputs.fallback_secure_chat =
-        options.network.get_bool("enforce_secure_profile", true);
+        options.network.get_bool("enforce_secure_profile", false);
     rt.network_inputs.fallback_motd =
         options.network.get_string("status.motd", "A Refrain Server");
     rt.network_inputs.make_transport = options.make_transport;
@@ -1392,8 +1392,10 @@ void configure_network_base(
             network_view.get_string("status.motd", "A Refrain Server");
         info.max_players = static_cast<std::int32_t>(
             network_view.get_int64("status.max_players", 20));
-        info.enforces_secure_chat =
-            network_view.get_bool("enforce_secure_profile", true);
+        // Refrain delivers player chat as unsigned system_chat and never
+        // validates chat signatures, so advertising secure-chat enforcement
+        // would be untrue even when the compatibility setting is true.
+        info.enforces_secure_chat = false;
         return info;
     };
     if (options.tab) {

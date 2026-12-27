@@ -31,6 +31,8 @@ struct status_info {
     std::int32_t online_players{0};
     std::vector<status_sample> sample{};
     std::string favicon{};
+    /// Always false in responses Refrain produces: player chat is delivered as
+    /// unsigned system_chat and no chat signatures are validated.
     bool enforces_secure_chat{false};
     bool replies_to_status{true};
 };
