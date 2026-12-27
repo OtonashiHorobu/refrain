@@ -59,16 +59,21 @@ const std::string golden_root{
 /// depend on the checkout location (`format_mod_lock()` prints host-local
 /// manifest paths; the identity/hash lines are path-free).
 [[nodiscard]] auto normalize_paths(std::string text) -> std::string {
-    const std::string root{source_root};
-    for (auto position = text.find(root); position != std::string::npos;
-         position = text.find(root, position)) {
-        text.replace(position, root.size(), "<root>");
-        position += std::string_view{"<root>"}.size();
+    std::string root{source_root};
+    for (auto &character : root) {
+        if (character == '\\') {
+            character = '/';
+        }
     }
     for (auto &character : text) {
         if (character == '\\') {
             character = '/';
         }
+    }
+    for (auto position = text.find(root); position != std::string::npos;
+         position = text.find(root, position)) {
+        text.replace(position, root.size(), "<root>");
+        position += std::string_view{"<root>"}.size();
     }
     return text;
 }
