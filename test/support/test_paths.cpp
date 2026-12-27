@@ -114,8 +114,8 @@ using namespace boost::ut::literals;
 
 auto is_source_root(const std::filesystem::path &candidate) -> bool {
     return is_dir(candidate) && is_file(candidate / "CMakeLists.txt") &&
-           is_file(candidate / "test/support/test_paths.hpp") &&
-           is_dir(candidate / "content/vanilla");
+           is_file(candidate / "test" / "support" / "test_paths.hpp") &&
+           is_dir(candidate / "content" / "vanilla");
 }
 
 auto find_source_root(const std::filesystem::path &start) -> std::string {
@@ -146,11 +146,13 @@ auto derive_build_root(const std::filesystem::path &executable,
         }
     }
     if (!cwd.empty()) {
-        for (const auto *relative : {"build/Release", "build"}) {
-            const auto candidate = cwd / relative;
-            if (is_dir(candidate / "bin")) {
-                return to_utf8(candidate);
-            }
+        const auto release{cwd / "build" / "Release"};
+        if (is_dir(release / "bin")) {
+            return to_utf8(release);
+        }
+        const auto plain{cwd / "build"};
+        if (is_dir(plain / "bin")) {
+            return to_utf8(plain);
         }
     }
     return {};
@@ -240,15 +242,17 @@ namespace {
 
 [[nodiscard]] auto make_source_tree(const std::filesystem::path &root) -> bool {
     std::error_code ec{};
-    return std::filesystem::create_directories(root / "test/support", ec) &&
+    return std::filesystem::create_directories(root / "test" / "support", ec) &&
            !ec &&
-           std::filesystem::create_directories(root / "content/vanilla", ec) &&
+           std::filesystem::create_directories(root / "content" / "vanilla",
+                                               ec) &&
            !ec &&
            refrain::core::io::write_text(to_utf8(root / "CMakeLists.txt"),
                                          "project")
                .has_value() &&
            refrain::core::io::write_text(
-               to_utf8(root / "test/support/test_paths.hpp"), "// marker")
+               to_utf8(root / "test" / "support" / "test_paths.hpp"),
+               "// marker")
                .has_value();
 }
 
@@ -282,7 +286,7 @@ suite<"support/test-paths"> test_paths_suite = [] {
             expect(to_utf8(checkout).find("caf\xC3\xA9") != std::string::npos);
 
             const auto binary_dir =
-                checkout / "build/Release/bin/refrain-tests-mod";
+                checkout / "build" / "Release" / "bin" / "refrain-tests-mod";
             std::error_code ec{};
             expect(std::filesystem::create_directories(binary_dir, ec) && !ec);
             expect(find_source_root(binary_dir) == to_utf8(checkout));
@@ -291,13 +295,13 @@ suite<"support/test-paths"> test_paths_suite = [] {
     "build root derives from the executable or the working directory"_test =
         [] {
             const refrain::test_support::scratch_directory scratch;
-            const auto build = scratch.path() / "build/Release";
+            const auto build = scratch.path() / "build" / "Release";
             std::error_code ec{};
             expect(std::filesystem::create_directories(build / "bin", ec) &&
                    !ec);
             expect(std::filesystem::create_directories(build / "lib", ec) &&
                    !ec);
-            expect(derive_build_root(build / "bin/refrain-tests",
+            expect(derive_build_root(build / "bin" / "refrain-tests",
                                      scratch.path()) == to_utf8(build));
             expect(derive_build_root({}, scratch.path()) == to_utf8(build));
             expect(derive_build_root({}, {}).empty());
@@ -308,21 +312,21 @@ suite<"support/test-paths"> test_paths_suite = [] {
             expect(dynamic_module_path({}).empty());
             expect(external_module_path({}).empty());
             const refrain::test_support::scratch_directory scratch;
-            const auto build = scratch.path() / "build/Release";
+            const auto build = scratch.path() / "build" / "Release";
             std::error_code ec{};
-            expect(std::filesystem::create_directories(build / "bin/modules",
-                                                       ec) &&
+            expect(std::filesystem::create_directories(
+                       build / "bin" / "modules", ec) &&
                    !ec);
             expect(std::filesystem::create_directories(build / "lib", ec) &&
                    !ec);
             const auto dynamic =
-                build / "bin/modules/refrain-test-dynamic-mod.so";
+                build / "bin" / "modules" / "refrain-test-dynamic-mod.so";
             const auto dynamic_sidecar =
-                build / "bin/modules/refrain-test-dynamic-mod.pdb";
+                build / "bin" / "modules" / "refrain-test-dynamic-mod.pdb";
             const auto external =
-                build / "lib/librefrain-test-external-mod.dylib";
+                build / "lib" / "librefrain-test-external-mod.dylib";
             const auto external_sidecar =
-                build / "lib/librefrain-test-external-mod.ilk";
+                build / "lib" / "librefrain-test-external-mod.ilk";
             for (const auto &file :
                  {dynamic, dynamic_sidecar, external, external_sidecar}) {
                 expect(refrain::core::io::write_text(to_utf8(file), "module")
@@ -333,19 +337,19 @@ suite<"support/test-paths"> test_paths_suite = [] {
 
             const auto sidecar_only = scratch.path() / "sidecar-only";
             expect(std::filesystem::create_directories(
-                       sidecar_only / "bin/modules", ec) &&
+                       sidecar_only / "bin" / "modules", ec) &&
                    !ec);
             expect(
                 std::filesystem::create_directories(sidecar_only / "lib", ec) &&
                 !ec);
             expect(refrain::core::io::write_text(
-                       to_utf8(sidecar_only /
-                               "bin/modules/refrain-test-dynamic-mod.pdb"),
+                       to_utf8(sidecar_only / "bin" / "modules" /
+                               "refrain-test-dynamic-mod.pdb"),
                        "sidecar")
                        .has_value());
             expect(refrain::core::io::write_text(
-                       to_utf8(sidecar_only /
-                               "lib/librefrain-test-external-mod.ilk"),
+                       to_utf8(sidecar_only / "lib" /
+                               "librefrain-test-external-mod.ilk"),
                        "sidecar")
                        .has_value());
             expect(dynamic_module_path(to_utf8(sidecar_only)).empty());
@@ -357,23 +361,24 @@ suite<"support/test-paths"> test_paths_suite = [] {
             const refrain::test_support::scratch_directory scratch;
             const auto checkout = scratch.path() / "checkout";
             expect(make_source_tree(checkout));
-            const auto build = checkout / "build/Release";
+            const auto build = checkout / "build" / "Release";
             std::error_code ec{};
-            expect(std::filesystem::create_directories(build / "bin/modules",
-                                                       ec) &&
+            expect(std::filesystem::create_directories(
+                       build / "bin" / "modules", ec) &&
                    !ec);
             expect(std::filesystem::create_directories(build / "lib", ec) &&
                    !ec);
             const auto dynamic =
-                build / "bin/modules/refrain-test-dynamic-mod.so";
-            const auto external = build / "lib/librefrain-test-external-mod.so";
+                build / "bin" / "modules" / "refrain-test-dynamic-mod.so";
+            const auto external =
+                build / "lib" / "librefrain-test-external-mod.so";
             expect(refrain::core::io::write_text(to_utf8(dynamic), "module")
                        .has_value());
             expect(refrain::core::io::write_text(to_utf8(external), "module")
                        .has_value());
 
             const auto missing = to_utf8(scratch.path() / "missing");
-            const auto executable = build / "bin/refrain-tests-mod";
+            const auto executable = build / "bin" / "refrain-tests-mod";
             expect(resolve_source_root(to_utf8(checkout), {}, {}) ==
                    to_utf8(checkout));
             expect(resolve_source_root(missing, executable, {}) ==

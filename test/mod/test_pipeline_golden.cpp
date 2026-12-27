@@ -65,6 +65,11 @@ const std::string golden_root{
         text.replace(position, root.size(), "<root>");
         position += std::string_view{"<root>"}.size();
     }
+    for (auto &character : text) {
+        if (character == '\\') {
+            character = '/';
+        }
+    }
     return text;
 }
 
