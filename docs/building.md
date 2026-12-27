@@ -478,3 +478,6 @@ run `scripts/bootstrap.sh --profile-only` to regenerate it.
 - [Running a server](running.md) for the command lines of the built binaries.
 - [Testing](testing.md) for the test layout, the local CI script and the soak
   and load tools that use a build directory.
+- [Public C++ API reference](https://github.com/OtonashiHorobu/refrain/blob/main/docs/api/README.md)
+  for the Doxygen-generated header listing, which writes to `build/api-docs` and
+  needs no configured build tree.

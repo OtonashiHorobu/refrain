@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: MIT
+#
+# SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
+#
+# Refrain CI. ASCII-only YAML: CI logs and errors stay in English for tool
+# compatibility.
+#
+# Design constraints:
+#   * the reference job needs no compiler and no Conan cache: it installs doxygen
+#     and reads the tracked headers plus the landing page, so dependency
+#     resolution cannot affect it and it stays fast on pull requests;
+#   * doxygen comes from the distribution package inside the gcc:16 container the
+#     rest of the pipeline uses, so no unpinned third-party action is involved;
+#   * the generated HTML is an artifact and never a committed file; nothing here
+#     publishes a site;
+#   * comment warnings are reported, not fatal: a stricter parser in a newer
+#     doxygen release must not break the pipeline for the whole repository.
+
+name: api-docs
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: api-docs-${{ github.ref }}
+  cancel-in-progress: true
+
+# Container jobs default to `sh`; the steps use bash-only syntax.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  reference:
+    name: Doxygen reference
+    runs-on: ubuntu-24.04
+    container:
+      image: gcc:16
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Mark the workspace as safe for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Install doxygen
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends doxygen git
+          doxygen --version
+
+      # The generator report is kept outside build/api-docs because the generator
+      # removes that directory before writing it, and a file created inside it
+      # first would disappear.
+      - name: Generate the reference
+        run: |
+          set -euo pipefail
+          scripts/dev/generate-api-docs.sh | tee "$RUNNER_TEMP/api-docs-generate.txt"
+
+      # Two runs over one tree must be byte-identical. A difference means the
+      # artifact carries machine state, such as a timestamp, a path, or an ordering
+      # that depends on the filesystem instead of on the source.
+      - name: Check reproducibility
+        run: |
+          set -euo pipefail
+          scripts/dev/generate-api-docs.sh --check \
+            | tee "$RUNNER_TEMP/api-docs-check.txt"
+
+      # The tree must stay free of generated output: this gate fails when a page
+      # or a warning log becomes tracked, or when the output stops being ignored.
+      - name: Check the output is not tracked
+        run: |
+          set -euo pipefail
+          if git ls-files --error-unmatch build/api-docs >/dev/null 2>&1; then
+            echo "::error::build/api-docs is tracked; generated HTML belongs in an artifact"
+            exit 1
+          fi
+          if ! git check-ignore -q build/api-docs/html/index.html; then
+            echo "::error::build/api-docs is not ignored by git"
+            exit 1
+          fi
+
+      - name: Publish the summary
+        run: |
+          set -euo pipefail
+          cat "$RUNNER_TEMP/api-docs-generate.txt" "$RUNNER_TEMP/api-docs-check.txt" \
+            > build/api-docs/generation.txt
+          pages="$(find build/api-docs/html -name '*.html' | wc -l | tr -d ' ')"
+          warnings=0
+          if [ -s build/api-docs/warnings.log ]; then
+            warnings="$(grep -c . build/api-docs/warnings.log)"
+          fi
+          {
+            echo "### Public C++ API reference"
+            echo
+            echo "Doxygen $(doxygen --version) over \`include/refrain\` and" \
+              "\`include/montage\`."
+            echo
+            echo "| Result | Value |"
+            echo "|---|---|"
+            echo "| HTML pages | $pages |"
+            echo "| Comment warnings | $warnings |"
+            echo "| Reproducible | yes, two runs byte-identical |"
+            echo
+            echo 'Open `html/index.html` in the `api-docs` artifact to read the' \
+              'reference. `warnings.log` holds one line per comment problem, with' \
+              'repository-relative paths. Warnings are reported rather than fatal:' \
+              'a markup problem is fixed in the `///` comment it names, and a new' \
+              'doxygen release must not break the pipeline for the whole repository.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: api-docs
+          path: build/api-docs
+          if-no-files-found: error
+          retention-days: 14
