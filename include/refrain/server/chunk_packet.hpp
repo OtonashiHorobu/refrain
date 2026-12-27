@@ -23,8 +23,10 @@ struct chunk_encode_table;
 /// used only on the thread that owns the simulation; the server builds the
 /// spawn batch before the tick loop starts.
 struct chunk_packet_source {
-    /// World the encoder reads block data and the block-key registry from.
-    /// A port whose backend cannot expose chunk payloads fails `chunk_load`.
+    /// World the encoder reads block data and the block-key registry from. A
+    /// contract port resolves state keys through `block_state_count()` and
+    /// `block_key()`; a port whose backend cannot expose chunk payloads fails
+    /// `chunk_load`.
     world_port *world{nullptr};
     const data::vanilla_tables *tables{nullptr};
     const net::registry_catalog *registries{nullptr};

@@ -42,6 +42,7 @@ struct chunk_state_encoding {
 /// instead of mutating the one readers hold.
 struct chunk_encode_table {
     const sim::block_registry *registry{nullptr};
+    const world_port *port{nullptr};
     const data::vanilla_tables *tables{nullptr};
     std::uint64_t registry_generation{0};
     std::uint64_t tables_identity{0};
@@ -355,7 +356,16 @@ void write_light_data(std::vector<std::byte> &packet, const light_data &light) {
     const auto *registry{source.world == nullptr ? nullptr
                                                  : source.world->registry()};
     const auto *tables{source.tables};
-    if (registry == nullptr || tables == nullptr) {
+    if (source.world == nullptr || tables == nullptr) {
+        static const auto empty{
+            std::make_shared<const std::vector<chunk_state_encoding>>()};
+        return encode_tables_view{.states = empty, .max_vanilla_id = 0};
+    }
+    const bool direct{registry != nullptr};
+    const auto current_size{
+        direct ? registry->size()
+               : static_cast<std::size_t>(source.world->block_state_count())};
+    if (current_size == 0U) {
         static const auto empty{
             std::make_shared<const std::vector<chunk_state_encoding>>()};
         return encode_tables_view{.states = empty, .max_vanilla_id = 0};
@@ -370,12 +380,15 @@ void write_light_data(std::vector<std::byte> &packet, const light_data &light) {
             source.encode_table = table;
         }
     }
-    const auto current_size{registry->size()};
-    const auto generation{registry->generation()};
+    const auto generation{direct ? registry->generation() : std::uint64_t{0}};
     const auto identity{tables->identity()};
     const std::unique_lock lock{table->mutex};
-    const bool rebuild{table->registry != registry || table->tables != tables ||
-                       table->registry_generation != generation ||
+    const bool source_changed{
+        direct ? table->registry != registry || table->port != nullptr ||
+                     table->registry_generation != generation
+               : table->port != source.world || table->registry != nullptr ||
+                     table->built_states > current_size};
+    const bool rebuild{source_changed || table->tables != tables ||
                        table->tables_identity != identity};
     if (rebuild || table->built_states < current_size) {
         auto next{std::make_shared<std::vector<chunk_state_encoding>>()};
@@ -389,7 +402,9 @@ void write_light_data(std::vector<std::byte> &packet, const light_data &light) {
         auto max_id{rebuild ? 0U : table->max_vanilla_id};
         for (auto id{rebuild ? std::size_t{0} : table->built_states};
              id < current_size; ++id) {
-            const auto key{registry->key(static_cast<sim::block_state_id>(id))};
+            const auto state{static_cast<sim::block_state_id>(id)};
+            const auto key{direct ? registry->key(state)
+                                  : source.world->block_key(state)};
             const auto vanilla{vanilla_state_id(tables, key)};
             (*next)[id] = chunk_state_encoding{
                 .vanilla_id = vanilla,
@@ -398,6 +413,7 @@ void write_light_data(std::vector<std::byte> &packet, const light_data &light) {
             max_id = std::max(max_id, vanilla);
         }
         table->registry = registry;
+        table->port = direct ? nullptr : source.world;
         table->tables = tables;
         table->registry_generation = generation;
         table->tables_identity = identity;

@@ -66,6 +66,7 @@ class snapshot_writer {
         {
             const std::lock_guard lock{mutex_};
             if (pending_.size() >= 2) {
+                world_.discard_pending(batch);
                 return false;
             }
             pending_.push_back(std::move(batch));
@@ -389,11 +390,16 @@ auto maintenance_autosave(void *self, const void *, std::int64_t) noexcept
     auto &context{*static_cast<maintenance_context *>(self)};
     try {
         auto snapshot{context.world->snapshot_pending()};
-        if (snapshot.empty()) {
+        if (!snapshot) {
+            log_storage.error("failed to collect dirty chunks for autosave: {}",
+                              snapshot.error().message);
+            return std::unexpected{snapshot.error()};
+        }
+        if (snapshot->empty()) {
             return refrain::status_ok();
         }
-        const auto batch_size{snapshot.size()};
-        if (context.writer->submit(std::move(snapshot))) {
+        const auto batch_size{snapshot->size()};
+        if (context.writer->submit(std::move(*snapshot))) {
             log_storage.debug("queued {} chunks for the autosave at tick {}",
                               batch_size, context.world->ticks());
         } else {

@@ -21,6 +21,7 @@
 //    projection instead of ignoring the replacement.
 
 #include <refrain/builtin/image.hpp>
+#include <refrain/command/command.hpp>
 #include <refrain/contracts/abi.hpp>
 #include <refrain/contracts/services/sim_abi.h>
 #include <refrain/contracts/services/storage_abi.h>
@@ -29,15 +30,23 @@
 #include <refrain/core/error.hpp>
 #include <refrain/core/log.hpp>
 #include <refrain/data/checksum.hpp>
+#include <refrain/data/vanilla.hpp>
+#include <refrain/host/abi_bridge.hpp>
 #include <refrain/kernel/service_registry.hpp>
 #include <refrain/mod/discovery.hpp>
 #include <refrain/mod/gamepack.hpp>
 #include <refrain/mod/host.hpp>
+#include <refrain/server/chunk_packet.hpp>
+#include <refrain/server/command_bridge.hpp>
+#include <refrain/server/maintenance_service.hpp>
 #include <refrain/server/player_store.hpp>
 #include <refrain/server/server_runtime.hpp>
+#include <refrain/server/world_broker.hpp>
 #include <refrain/server/world_port.hpp>
 #include <refrain/session/play_session.hpp>
+#include <refrain/sim/light.hpp>
 #include <refrain/sim/world.hpp>
+#include <refrain/world/chunk_codec.hpp>
 #include <refrain/world/create.hpp>
 #include <refrain/world/model.hpp>
 #include <refrain/world/store.hpp>
@@ -46,10 +55,16 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
+#include <map>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -66,8 +81,11 @@ namespace {
 using boost::ut::expect;
 using boost::ut::suite;
 using namespace boost::ut::literals;
+using boost::ut::operators::operator/;
 
 namespace abi = refrain::contracts;
+namespace host_abi = refrain::host::abi;
+namespace command = refrain::command;
 namespace data = refrain::data;
 namespace kernel = refrain::kernel;
 namespace mod = refrain::mod;
@@ -112,6 +130,8 @@ struct recording_provider {
     int world_block_writes{0};
     int world_chunks{0};
     int world_levels{0};
+    int world_stored_checks{0};
+    int world_loaded_checks{0};
     /// Compression settings the provider was asked to apply. An implementing
     /// provider records the exact value; a rejected value is not applied.
     int zstd_level_calls{0};
@@ -138,6 +158,70 @@ struct recording_provider {
     int storage_opens{0};
     int storage_writes{0};
     int storage_syncs{0};
+    int storage_level_writes{0};
+    int world_tickets_added{0};
+    int world_tickets_removed{0};
+    int world_unloads{0};
+    int world_resident_counts{0};
+    int world_unticketed_counts{0};
+    int world_payloads{0};
+    int world_inserts{0};
+    int world_block_keys{0};
+    int world_interns{0};
+    int world_state_counts{0};
+    int world_snapshot_requests{0};
+    int world_clean_marks{0};
+    int world_revisions{0};
+    int world_snapshot_captures{0};
+    int world_snapshot_encodes{0};
+    int world_snapshot_releases{0};
+    int world_clock_states{0};
+    int world_light_tables{0};
+    int world_dirty_checks{0};
+    bool block_storage_writes{false};
+    bool storage_write_waiting{false};
+    bool release_storage_writes{false};
+    std::mutex storage_gate_mutex{};
+    std::condition_variable storage_gate_cv{};
+    int world_compacts{0};
+    int world_region_compacts{0};
+    std::uint64_t world_region_min_bytes{0};
+    std::uint32_t world_region_min_percent{0};
+    int world_palette_rebuilds{0};
+    std::uint32_t world_palette_threads{0};
+    int world_seeds{0};
+    int world_item_tables{0};
+    int world_gameplay_reads{0};
+    int world_gameplay_writes{0};
+    int world_spawn_writes{0};
+    int world_spawn_pending_writes{0};
+    int world_spawn_checks{0};
+    int world_spawn_locations{0};
+    int sim_seeds{0};
+    int sim_state_writes{0};
+    int sim_items_added{0};
+    int sim_items_removed{0};
+    int sim_items_damaged{0};
+    int sim_inventory_slots_read{0};
+    int sim_inventory_slots_written{0};
+    int sim_item_tables{0};
+    int sim_light_tables{0};
+    int sim_move_submits{0};
+    std::vector<refrain_services_world_resident_column> unticketed_columns{};
+    std::vector<refrain_core_chunk_pos> resident_positions{};
+    std::vector<std::byte> chunk_payload_bytes{};
+    std::vector<std::vector<std::byte>> snapshot_bytes{};
+    std::vector<refrain_services_world_snapshot_payload> snapshot_entries{};
+    std::uint64_t next_snapshot_token{1};
+    std::map<std::uint64_t, sim::pending_snapshot> captured_snapshots{};
+    std::vector<refrain_services_world_snapshot_capture_entry>
+        snapshot_capture_entries{};
+    std::vector<std::uint8_t> encoded_snapshot_bytes{};
+    std::mutex snapshot_mutex{};
+    std::string inventory_item_name{};
+    std::string inventory_custom_name{};
+    std::vector<refrain_services_sim_inventory_enchantment>
+        inventory_enchantments{};
 };
 
 [[nodiscard]] auto chunk_pos(refrain_core_chunk_pos pos) -> sim::chunk_pos {
@@ -311,6 +395,700 @@ record_world_set_zstd_policy(void *self,
     return REFRAIN_STATUS_OK;
 }
 
+std::uint64_t record_world_loaded_chunks(void *self) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    return provider == nullptr || provider->world == nullptr
+               ? 0
+               : static_cast<std::uint64_t>(provider->world->loaded_chunks());
+}
+
+std::uint8_t record_world_column_loaded(void *self,
+                                        const refrain_core_chunk_pos *pos) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider != nullptr) {
+        ++provider->world_loaded_checks;
+    }
+    return provider != nullptr && pos != nullptr &&
+                   provider->world->find_chunk(chunk_pos(*pos)) != nullptr
+               ? 1
+               : 0;
+}
+
+std::uint8_t record_world_chunk_stored(void *self,
+                                       const refrain_core_chunk_pos *pos) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider != nullptr) {
+        ++provider->world_stored_checks;
+    }
+    return provider != nullptr && pos != nullptr &&
+                   provider->world->store().contains(chunk_pos(*pos))
+               ? 1
+               : 0;
+}
+
+refrain_status
+record_world_add_ticket(void *self, const refrain_core_chunk_pos *pos,
+                        refrain_services_world_ticket_kind kind) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || pos == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_tickets_added;
+    auto added{provider->world->add_ticket(
+        chunk_pos(*pos), static_cast<sim::ticket_kind>(kind))};
+    return added ? REFRAIN_STATUS_OK
+                 : REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+}
+
+std::uint32_t record_world_ticket_count(void *self,
+                                        const refrain_core_chunk_pos *pos) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    return provider == nullptr || pos == nullptr
+               ? 0
+               : provider->world->ticket_count(chunk_pos(*pos));
+}
+
+refrain_status
+record_world_hold_ticket(void *self, const refrain_core_chunk_pos *pos,
+                         refrain_services_world_ticket_kind kind) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || pos == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_tickets_added;
+    auto held{provider->world->hold_ticket(
+        chunk_pos(*pos), static_cast<sim::ticket_kind>(kind))};
+    return held ? REFRAIN_STATUS_OK
+                : REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+}
+
+refrain_status record_world_remove_ticket(void *self,
+                                          const refrain_core_chunk_pos *pos) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || pos == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_tickets_removed;
+    auto removed{provider->world->remove_ticket(chunk_pos(*pos))};
+    return !removed && removed.error().code == refrain::error_code::not_found
+               ? REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED
+               : REFRAIN_STATUS_OK;
+}
+
+refrain_status
+record_world_unload_chunks(void *self, refrain_core_slice_chunk_pos positions,
+                           std::uint8_t commit) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr ||
+        (positions.data == nullptr && positions.len != 0)) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_unloads;
+    std::vector<sim::chunk_pos> batch{};
+    for (std::uint64_t index{0}; index < positions.len; ++index) {
+        batch.push_back(chunk_pos(positions.data[index]));
+    }
+    auto unloaded{provider->world->unload_chunks(batch, commit != 0)};
+    return unloaded ? REFRAIN_STATUS_OK
+                    : REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+}
+
+std::uint64_t record_world_resident_count(void *self) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return 0;
+    }
+    ++provider->world_resident_counts;
+    provider->resident_positions.clear();
+    for (const auto &pos : provider->world->chunk_positions()) {
+        auto entry{refrain_core_chunk_pos{}};
+        entry.struct_size = REFRAIN_CORE_CHUNK_POS_SIZE;
+        entry.x = pos.x;
+        entry.z = pos.z;
+        provider->resident_positions.push_back(entry);
+    }
+    return provider->resident_positions.size();
+}
+
+refrain_status record_world_resident_at(void *self, std::uint64_t index,
+                                        refrain_core_chunk_pos *pos) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || pos == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    if (index >= provider->resident_positions.size()) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_OUT_OF_BOUNDS;
+    }
+    *pos = provider->resident_positions[index];
+    return REFRAIN_STATUS_OK;
+}
+
+std::uint64_t record_world_unticketed_count(void *self) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return 0;
+    }
+    ++provider->world_unticketed_counts;
+    provider->unticketed_columns.clear();
+    for (const auto &entry : provider->world->unticketed_chunks()) {
+        auto projected{refrain_services_world_resident_column{}};
+        projected.struct_size = REFRAIN_SERVICES_WORLD_RESIDENT_COLUMN_SIZE;
+        projected.pos.struct_size = REFRAIN_CORE_CHUNK_POS_SIZE;
+        projected.pos.x = entry.pos.x;
+        projected.pos.z = entry.pos.z;
+        projected.dirty = entry.dirty ? 1 : 0;
+        provider->unticketed_columns.push_back(projected);
+    }
+    return provider->unticketed_columns.size();
+}
+
+refrain_status
+record_world_unticketed_at(void *self, std::uint64_t index,
+                           refrain_services_world_resident_column *column) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || column == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    if (index >= provider->unticketed_columns.size()) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_OUT_OF_BOUNDS;
+    }
+    *column = provider->unticketed_columns[index];
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status
+record_world_chunk_payload(void *self, const refrain_core_chunk_pos *pos,
+                           refrain_services_world_chunk_payload *out) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || pos == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+    }
+    ++provider->world_payloads;
+    auto loaded{provider->world->loaded_chunk_record_at(chunk_pos(*pos))};
+    if (!loaded) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+    }
+    if (!loaded->has_value()) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+    }
+    auto encoded{world::encode_chunk((*loaded)->chunk, nullptr, true,
+                                     world::chunk_palette_mode::inline_keys)};
+    if (!encoded) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    provider->chunk_payload_bytes = std::move(*encoded);
+    out->pos.struct_size = REFRAIN_CORE_CHUNK_POS_SIZE;
+    out->pos.x = pos->x;
+    out->pos.z = pos->z;
+    out->revision = (*loaded)->revision;
+    out->dirty = (*loaded)->dirty ? 1 : 0;
+    out->payload = host_abi::to_bytes(
+        std::span<const std::uint8_t>{reinterpret_cast<const std::uint8_t *>(
+                                          provider->chunk_payload_bytes.data()),
+                                      provider->chunk_payload_bytes.size()});
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_world_chunk_insert(void *self,
+                                         const refrain_core_chunk_pos *pos,
+                                         refrain_bytes payload) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || pos == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_inserts;
+    const auto bytes{abi::as_bytes(payload)};
+    auto decoded{world::decode_chunk(std::span<const std::byte>{
+        reinterpret_cast<const std::byte *>(bytes.data()), bytes.size()})};
+    if (!decoded) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    auto inserted{
+        provider->world->insert_chunk(chunk_pos(*pos), std::move(*decoded))};
+    if (!inserted) {
+        return inserted.error().code == refrain::error_code::already_exists
+                   ? REFRAIN_SERVICES_WORLD_WORLD_ERROR_ALREADY_EXISTS
+                   : REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_str record_world_block_key(void *self, std::uint32_t state) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return abi::to_borrowed(std::string_view{});
+    }
+    ++provider->world_block_keys;
+    return abi::to_borrowed(provider->world->registry().key(state));
+}
+
+refrain_status record_world_intern_block(void *self, refrain_str key,
+                                         std::uint32_t *out) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_interns;
+    *out = provider->world->registry().intern(host_abi::to_string(key));
+    return REFRAIN_STATUS_OK;
+}
+
+std::uint32_t record_world_block_state_count(void *self) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider != nullptr) {
+        ++provider->world_state_counts;
+    }
+    return provider == nullptr
+               ? 0
+               : static_cast<std::uint32_t>(provider->world->registry().size());
+}
+
+refrain_status record_world_chunk_revision(void *self,
+                                           const refrain_core_chunk_pos *pos,
+                                           std::uint64_t *out) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    ++provider->world_revisions;
+    if (provider == nullptr || pos == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+    }
+    auto loaded{provider->world->ensure_chunk(chunk_pos(*pos))};
+    if (!loaded) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+    }
+    *out = (*loaded)->revision;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_world_chunk_dirty(void *self,
+                                        const refrain_core_chunk_pos *pos,
+                                        std::uint8_t *out) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || pos == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+    }
+    ++provider->world_dirty_checks;
+    auto loaded{provider->world->ensure_chunk(chunk_pos(*pos))};
+    if (!loaded) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+    }
+    *out = (*loaded)->dirty ? 1 : 0;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status
+record_world_snapshot_pending(void *self,
+                              refrain_services_world_snapshot_batch *out) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_snapshot_requests;
+    auto dirty{provider->world->snapshot_dirty()};
+    if (!dirty) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    provider->snapshot_bytes.clear();
+    provider->snapshot_entries.clear();
+    for (const auto &entry : *dirty) {
+        auto bytes{world::encode_chunk(entry.chunk, nullptr, true,
+                                       world::chunk_palette_mode::inline_keys)};
+        if (!bytes) {
+            return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+        }
+        provider->snapshot_bytes.push_back(std::move(*bytes));
+        auto projected{refrain_services_world_snapshot_payload{}};
+        projected.struct_size = REFRAIN_SERVICES_WORLD_SNAPSHOT_PAYLOAD_SIZE;
+        projected.pos.struct_size = REFRAIN_CORE_CHUNK_POS_SIZE;
+        projected.pos.x = entry.pos.x;
+        projected.pos.z = entry.pos.z;
+        projected.revision = entry.revision;
+        projected.zstd_level = entry.level;
+        projected.payload = host_abi::to_bytes(std::span<const std::uint8_t>{
+            reinterpret_cast<const std::uint8_t *>(
+                provider->snapshot_bytes.back().data()),
+            provider->snapshot_bytes.back().size()});
+        provider->snapshot_entries.push_back(projected);
+    }
+    out->struct_size = REFRAIN_SERVICES_WORLD_SNAPSHOT_BATCH_SIZE;
+    out->entries.data = provider->snapshot_entries.data();
+    out->entries.len = provider->snapshot_entries.size();
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_world_snapshot_capture(
+    void *self, refrain_services_world_snapshot_capture_batch *out) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_snapshot_captures;
+    auto pending{provider->world->snapshot_pending()};
+    const std::lock_guard lock{provider->snapshot_mutex};
+    provider->snapshot_capture_entries.clear();
+    provider->snapshot_capture_entries.reserve(pending.size());
+    for (auto &entry : pending) {
+        const auto token{provider->next_snapshot_token++};
+        const auto pos{entry.pos};
+        const auto revision{entry.revision};
+        const auto level{entry.level};
+        provider->captured_snapshots.insert_or_assign(token, std::move(entry));
+        auto &descriptor{provider->snapshot_capture_entries.emplace_back()};
+        descriptor.struct_size =
+            REFRAIN_SERVICES_WORLD_SNAPSHOT_CAPTURE_ENTRY_SIZE;
+        descriptor.pos.struct_size = REFRAIN_CORE_CHUNK_POS_SIZE;
+        descriptor.pos.x = pos.x;
+        descriptor.pos.z = pos.z;
+        descriptor.revision = revision;
+        descriptor.zstd_level = level;
+        descriptor.token = token;
+    }
+    out->struct_size = REFRAIN_SERVICES_WORLD_SNAPSHOT_CAPTURE_BATCH_SIZE;
+    out->entries.data = provider->snapshot_capture_entries.data();
+    out->entries.len = provider->snapshot_capture_entries.size();
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status
+record_world_snapshot_encode(void *self, std::uint64_t token,
+                             refrain_services_world_snapshot_encoded *out) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_snapshot_encodes;
+    sim::pending_snapshot captured{};
+    {
+        const std::lock_guard lock{provider->snapshot_mutex};
+        const auto found{provider->captured_snapshots.find(token)};
+        if (found == provider->captured_snapshots.end()) {
+            return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+        }
+        captured = std::move(found->second);
+        provider->captured_snapshots.erase(found);
+    }
+    auto encoded{provider->world->encode_snapshot(captured)};
+    if (!encoded) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    auto bytes{world::encode_chunk(encoded->chunk, nullptr, true,
+                                   world::chunk_palette_mode::inline_keys)};
+    if (!bytes) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    {
+        const std::lock_guard lock{provider->snapshot_mutex};
+        provider->encoded_snapshot_bytes.assign(
+            reinterpret_cast<const std::uint8_t *>(bytes->data()),
+            reinterpret_cast<const std::uint8_t *>(bytes->data()) +
+                bytes->size());
+    }
+    out->struct_size = REFRAIN_SERVICES_WORLD_SNAPSHOT_ENCODED_SIZE;
+    out->payload = host_abi::to_bytes(
+        std::span<const std::uint8_t>{provider->encoded_snapshot_bytes.data(),
+                                      provider->encoded_snapshot_bytes.size()});
+    return REFRAIN_STATUS_OK;
+}
+
+void record_world_snapshot_release(void *self, std::uint64_t token) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider != nullptr) {
+        ++provider->world_snapshot_releases;
+        const std::lock_guard lock{provider->snapshot_mutex};
+        provider->captured_snapshots.erase(token);
+    }
+}
+
+void record_world_mark_clean(
+    void *self, refrain_services_world_slice_snapshot_ack entries) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return;
+    }
+    ++provider->world_clean_marks;
+    std::vector<sim::snapshot_entry> acks{};
+    for (std::uint64_t index{0}; index < entries.len; ++index) {
+        const auto &entry{entries.data[index]};
+        sim::snapshot_entry ack{};
+        ack.pos = sim::chunk_pos{entry.pos.x, entry.pos.z};
+        ack.revision = entry.revision;
+        acks.push_back(std::move(ack));
+    }
+    provider->world->mark_clean(acks);
+}
+
+refrain_status
+record_world_compact_stores(void *self,
+                            refrain_services_world_world_compact *out) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_compacts;
+    auto compacted{provider->world->compact_stores()};
+    if (!compacted) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    out->struct_size = REFRAIN_SERVICES_WORLD_WORLD_COMPACT_SIZE;
+    out->objects.struct_size = REFRAIN_SERVICES_WORLD_OBJECT_STORE_STATS_SIZE;
+    out->objects.objects = compacted->objects.objects;
+    out->objects.segments = compacted->objects.segments;
+    out->objects.live_bytes = compacted->objects.live_bytes;
+    out->objects.garbage_bytes = compacted->objects.garbage_bytes;
+    out->blobs.struct_size = REFRAIN_SERVICES_WORLD_OBJECT_STORE_STATS_SIZE;
+    out->blobs.objects = compacted->blobs.objects;
+    out->blobs.segments = compacted->blobs.segments;
+    out->blobs.live_bytes = compacted->blobs.live_bytes;
+    out->blobs.garbage_bytes = compacted->blobs.garbage_bytes;
+    out->repaired = compacted->repaired ? 1 : 0;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_world_compact_regions(void *self, std::uint64_t min_bytes,
+                                            std::uint32_t min_percent,
+                                            std::uint64_t *out) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_region_compacts;
+    provider->world_region_min_bytes = min_bytes;
+    provider->world_region_min_percent = min_percent;
+    auto compacted{provider->world->compact_regions(
+        min_bytes, static_cast<unsigned>(min_percent))};
+    if (!compacted) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    *out = static_cast<std::uint64_t>(*compacted);
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_world_rebuild_palette(
+    void *self, std::uint32_t threads,
+    refrain_services_world_palette_maintenance_report *out) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_palette_rebuilds;
+    provider->world_palette_threads = threads;
+    auto rebuilt{provider->world->rebuild_palette_in_place(
+        threads, provider->world->store().zstd_level())};
+    if (!rebuilt) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_NOT_IMPLEMENTED;
+    }
+    out->struct_size = REFRAIN_SERVICES_WORLD_PALETTE_MAINTENANCE_REPORT_SIZE;
+    out->entries_before = rebuilt->entries_before;
+    out->entries_after = rebuilt->entries_after;
+    out->chunks = rebuilt->chunks;
+    out->regions = rebuilt->regions;
+    out->bytes_before = rebuilt->bytes_before;
+    out->bytes_after = rebuilt->bytes_after;
+    out->recovered = rebuilt->recovered ? 1 : 0;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status
+record_world_read_gameplay(void *self,
+                           refrain_services_world_gameplay_settings *out) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_gameplay_reads;
+    auto settings{provider->world->store().read_gameplay()};
+    if (!settings) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    out->struct_size = REFRAIN_SERVICES_WORLD_GAMEPLAY_SETTINGS_SIZE;
+    out->game_mode = settings->game_mode;
+    out->hardcore = settings->hardcore ? 1 : 0;
+    out->difficulty = settings->difficulty;
+    out->difficulty_locked = settings->difficulty_locked ? 1 : 0;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_world_write_gameplay(
+    void *self, const refrain_services_world_gameplay_settings *settings) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || settings == nullptr ||
+        settings->struct_size !=
+            REFRAIN_SERVICES_WORLD_GAMEPLAY_SETTINGS_SIZE) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_gameplay_writes;
+    auto written{
+        provider->world->store().write_gameplay(world::gameplay_settings{
+            .game_mode = settings->game_mode,
+            .hardcore = settings->hardcore != 0,
+            .difficulty = settings->difficulty,
+            .difficulty_locked = settings->difficulty_locked != 0,
+        })};
+    return written ? REFRAIN_STATUS_OK
+                   : REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+}
+
+void record_world_seed(void *self, std::uint64_t value) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return;
+    }
+    ++provider->world_seeds;
+    provider->world->seed(value);
+}
+
+refrain_status
+record_world_set_item_table(void *self,
+                            refrain_services_world_slice_item_rule entries) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || (entries.data == nullptr && entries.len != 0)) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_item_tables;
+    sim::item_table table{};
+    for (std::uint64_t index{0}; index < entries.len; ++index) {
+        const auto &rule{entries.data[index]};
+        if (rule.struct_size != REFRAIN_SERVICES_WORLD_ITEM_RULE_SIZE) {
+            return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+        }
+        table.insert(host_abi::to_string(rule.name),
+                     sim::item_definition{.max_stack_size = rule.max_stack_size,
+                                          .max_damage = rule.max_damage});
+    }
+    provider->world->set_item_table(std::move(table));
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_world_spawn_resolution_pending(void *self,
+                                                     std::uint8_t *out) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    auto pending{provider->world->store().spawn_resolution_pending()};
+    if (!pending) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    *out = *pending ? 1 : 0;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_world_set_spawn_resolution_pending(void *self,
+                                                         std::uint8_t pending) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_spawn_pending_writes;
+    auto marked{
+        provider->world->store().set_spawn_resolution_pending(pending != 0)};
+    return marked ? REFRAIN_STATUS_OK
+                  : REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+}
+
+refrain_status
+record_world_stored_spawn_free(void *self, const refrain_core_block_pos *pos,
+                               refrain_services_world_spawn_check *out) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || pos == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_spawn_checks;
+    out->struct_size = REFRAIN_SERVICES_WORLD_SPAWN_CHECK_SIZE;
+    out->stored = 0;
+    out->free = 0;
+    if (pos->y < std::numeric_limits<std::int16_t>::min() ||
+        pos->y > std::numeric_limits<std::int16_t>::max()) {
+        out->stored = provider->world->store().contains(
+                          sim::chunk_pos{pos->x / 16, pos->z / 16})
+                          ? 1
+                          : 0;
+        return REFRAIN_STATUS_OK;
+    }
+    auto check{provider->world->stored_spawn_free(block_pos(*pos))};
+    if (!check) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    if (check->has_value()) {
+        out->stored = 1;
+        out->free = **check ? 1 : 0;
+    }
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_world_locate_surface_spawn(
+    void *self, const refrain_core_chunk_pos *center, std::int32_t radius,
+    refrain_services_world_surface_spawn *out) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || center == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_spawn_locations;
+    auto located{
+        provider->world->locate_surface_spawn(chunk_pos(*center), radius)};
+    if (!located) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    out->struct_size = REFRAIN_SERVICES_WORLD_SURFACE_SPAWN_SIZE;
+    out->found = located->has_value() ? 1 : 0;
+    out->x = located->has_value() ? (**located).x : 0;
+    out->y = located->has_value() ? (**located).y : 0;
+    out->z = located->has_value() ? (**located).z : 0;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_world_write_spawn(void *self, std::int32_t x,
+                                        std::int32_t y, std::int32_t z) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_spawn_writes;
+    auto written{provider->world->store().write_spawn(x, y, z)};
+    return written ? REFRAIN_STATUS_OK
+                   : REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+}
+
+refrain_status record_world_write_resolved_spawn(void *self, std::int32_t x,
+                                                 std::int32_t y,
+                                                 std::int32_t z) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_spawn_writes;
+    auto written{provider->world->store().write_resolved_spawn(x, y, z)};
+    return written ? REFRAIN_STATUS_OK
+                   : REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+}
+
+refrain_status record_world_store_clock_state(void *self) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_clock_states;
+    auto stored{provider->world->store_clock_state()};
+    return stored ? REFRAIN_STATUS_OK
+                  : REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+}
+
+refrain_status record_world_set_block_light_table(void *self,
+                                                  refrain_bytes payload) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_light_tables;
+    const auto bytes{host_abi::to_span(payload)};
+    auto parsed{sim::block_light_table::deserialize(std::span<const std::byte>{
+        reinterpret_cast<const std::byte *>(bytes.data()), bytes.size()})};
+    if (!parsed) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    provider->world->set_block_light_table(std::move(*parsed));
+    return REFRAIN_STATUS_OK;
+}
+
 refrain_status record_sim_open(void *self,
                                const refrain_services_sim_sim_config *config,
                                refrain_services_sim_handle_sim_world *out) {
@@ -415,7 +1193,6 @@ std::uint8_t record_sim_remove_entity(void *self,
 /// for the duration of the call.
 void fill_player_info(const sim::player_state &record,
                       refrain_services_sim_player_info &out) {
-    out.struct_size = REFRAIN_SERVICES_SIM_PLAYER_INFO_SIZE;
     out.connection = record.connection;
     out.profile_id = abi::to_borrowed(std::span<const std::uint8_t>{
         record.profile_id.data(), record.profile_id.size()});
@@ -431,6 +1208,10 @@ void fill_player_info(const sim::player_state &record,
     out.game_mode = record.game_mode;
     out.health = record.health;
     out.view_distance = record.view_distance;
+    if (out.struct_size >= REFRAIN_SERVICES_SIM_PLAYER_INFO_SIZE) {
+        out.client_driven = record.client_driven ? 1 : 0;
+        out.dead = record.dead ? 1 : 0;
+    }
 }
 
 std::uint32_t record_sim_player_count(void *self,
@@ -446,7 +1227,9 @@ refrain_status record_sim_player_at(void *self,
                                     refrain_services_sim_player_info *out) {
     auto *provider{static_cast<recording_provider *>(self)};
     ++provider->sim_player_reads;
-    if (provider == nullptr || out == nullptr) {
+    if (provider == nullptr || out == nullptr ||
+        out->struct_size <
+            offsetof(refrain_services_sim_player_info, client_driven)) {
         return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
     }
     const auto *record{provider->world->players().nth(index)};
@@ -462,7 +1245,9 @@ refrain_status record_sim_player_by_connection(
     refrain_services_sim_player_info *out) {
     auto *provider{static_cast<recording_provider *>(self)};
     ++provider->sim_player_lookups;
-    if (provider == nullptr || out == nullptr) {
+    if (provider == nullptr || out == nullptr ||
+        out->struct_size <
+            offsetof(refrain_services_sim_player_info, client_driven)) {
         return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
     }
     const auto *record{
@@ -482,8 +1267,8 @@ refrain_status record_sim_add_player(
     ++provider->sim_player_adds;
     if (provider == nullptr || registration == nullptr ||
         out_value == nullptr ||
-        registration->struct_size !=
-            REFRAIN_SERVICES_SIM_PLAYER_REGISTRATION_SIZE) {
+        registration->struct_size <
+            offsetof(refrain_services_sim_player_registration, client_driven)) {
         return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
     }
     const auto profile{abi::as_bytes(registration->profile_id)};
@@ -497,6 +1282,10 @@ refrain_status record_sim_add_player(
     record.z = registration->z;
     record.game_mode = registration->game_mode;
     record.inventory_slots = registration->inventory_slots;
+    record.client_driven =
+        registration->struct_size >
+            offsetof(refrain_services_sim_player_registration, client_driven) &&
+        registration->client_driven != 0;
     auto added{provider->world->add_player(std::move(record))};
     if (!added) {
         return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
@@ -601,6 +1390,437 @@ refrain_status record_sim_jump(void *self,
     return REFRAIN_STATUS_OK;
 }
 
+void record_sim_seed(void *self, refrain_services_sim_handle_sim_world,
+                     std::uint64_t value) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return;
+    }
+    ++provider->sim_seeds;
+    provider->world->seed(value);
+}
+
+refrain_status record_sim_set_spawn_point(void *self,
+                                          refrain_services_sim_handle_sim_world,
+                                          double x, double y, double z,
+                                          float yaw, float pitch) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
+    }
+    provider->world->set_spawn_point(sim::world::spawn_point{
+        .x = x, .y = y, .z = z, .yaw = yaw, .pitch = pitch});
+    ++provider->sim_state_writes;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_sim_set_difficulty(void *self,
+                                         refrain_services_sim_handle_sim_world,
+                                         std::uint32_t value) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
+    }
+    provider->world->set_difficulty(value);
+    ++provider->sim_state_writes;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_sim_set_hardcore(void *self,
+                                       refrain_services_sim_handle_sim_world,
+                                       std::uint8_t value) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
+    }
+    provider->world->set_hardcore(value != 0);
+    ++provider->sim_state_writes;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status
+record_sim_set_player_on_ground(void *self,
+                                refrain_services_sim_handle_sim_world,
+                                std::uint64_t connection, std::uint8_t value) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
+    }
+    auto *record{provider->world->players().find_by_connection(connection)};
+    if (record == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+    }
+    record->on_ground = value != 0;
+    ++provider->sim_state_writes;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status
+record_sim_set_player_health(void *self, refrain_services_sim_handle_sim_world,
+                             std::uint64_t connection, float health) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
+    }
+    auto *record{provider->world->players().find_by_connection(connection)};
+    if (record == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+    }
+    record->health = health;
+    ++provider->sim_state_writes;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status
+record_sim_set_player_game_mode(void *self,
+                                refrain_services_sim_handle_sim_world,
+                                std::uint64_t connection, std::uint32_t mode) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
+    }
+    auto *record{provider->world->players().find_by_connection(connection)};
+    if (record == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+    }
+    sim::set_player_game_mode(*provider->world, *record, mode);
+    ++provider->sim_state_writes;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status
+record_sim_set_player_input(void *self, refrain_services_sim_handle_sim_world,
+                            std::uint64_t connection, std::uint8_t flags) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
+    }
+    auto *record{provider->world->players().find_by_connection(connection)};
+    if (record == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+    }
+    record->input = static_cast<sim::player_input>(flags);
+    ++provider->sim_state_writes;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status
+record_sim_set_player_flying(void *self, refrain_services_sim_handle_sim_world,
+                             std::uint64_t connection, std::uint8_t value) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
+    }
+    auto *record{provider->world->players().find_by_connection(connection)};
+    if (record == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+    }
+    record->flying = value != 0;
+    ++provider->sim_state_writes;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_sim_set_player_selected_slot(
+    void *self, refrain_services_sim_handle_sim_world, std::uint64_t connection,
+    std::uint8_t slot) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
+    }
+    auto *record{provider->world->players().find_by_connection(connection)};
+    if (record == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+    }
+    record->selected_slot = slot;
+    ++provider->sim_state_writes;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_sim_damage_player(void *self,
+                                        refrain_services_sim_handle_sim_world,
+                                        std::uint64_t connection,
+                                        std::uint32_t source, float amount,
+                                        std::uint64_t attacker,
+                                        std::uint8_t *out) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || out == nullptr ||
+        source > static_cast<std::uint32_t>(sim::damage_source::mob_attack)) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+    }
+    auto *record{provider->world->players().find_by_connection(connection)};
+    if (record == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+    }
+    *out =
+        !record->dead && provider->world->damage_player(
+                             *record, static_cast<sim::damage_source>(source),
+                             amount, attacker)
+            ? 1
+            : 0;
+    ++provider->sim_state_writes;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_sim_respawn_player(void *self,
+                                         refrain_services_sim_handle_sim_world,
+                                         std::uint64_t connection, double x,
+                                         double y, double z, float yaw,
+                                         float pitch) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
+    }
+    auto *record{provider->world->players().find_by_connection(connection)};
+    if (record == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+    }
+    provider->world->respawn_player(*record, x, y, z, yaw, pitch);
+    ++provider->sim_state_writes;
+    return REFRAIN_STATUS_OK;
+}
+
+void fill_inventory_item(recording_provider &provider,
+                         const sim::item_stack &stack,
+                         refrain_services_sim_inventory_item &out) {
+    provider.inventory_item_name = stack.item;
+    const auto *custom{sim::stack_custom_name(stack)};
+    provider.inventory_custom_name =
+        custom != nullptr ? *custom : std::string{};
+    provider.inventory_enchantments.clear();
+    if (const auto *enchantments{sim::stack_enchantments(stack)};
+        enchantments != nullptr) {
+        for (const auto &entry : *enchantments) {
+            auto projected{refrain_services_sim_inventory_enchantment{}};
+            projected.struct_size =
+                REFRAIN_SERVICES_SIM_INVENTORY_ENCHANTMENT_SIZE;
+            projected.name = abi::to_borrowed(entry.enchantment);
+            projected.level = entry.level;
+            provider.inventory_enchantments.push_back(projected);
+        }
+    }
+    out.struct_size = REFRAIN_SERVICES_SIM_INVENTORY_ITEM_SIZE;
+    out.item = abi::to_borrowed(provider.inventory_item_name);
+    out.count = stack.count;
+    out.damage = sim::stack_damage(stack);
+    out.custom_name = abi::to_borrowed(provider.inventory_custom_name);
+    out.enchantments.data = provider.inventory_enchantments.data();
+    out.enchantments.len = provider.inventory_enchantments.size();
+}
+
+refrain_status record_sim_player_inventory_count(
+    void *self, refrain_services_sim_handle_sim_world, std::uint64_t connection,
+    std::uint32_t *out) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+    }
+    auto *record{provider->world->players().find_by_connection(connection)};
+    if (record == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+    }
+    *out = static_cast<std::uint32_t>(record->inventory.size());
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_sim_player_inventory_at(
+    void *self, refrain_services_sim_handle_sim_world, std::uint64_t connection,
+    std::uint32_t index, refrain_services_sim_inventory_item *entry) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || entry == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+    }
+    auto *record{provider->world->players().find_by_connection(connection)};
+    if (record == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+    }
+    if (index >= record->inventory.size()) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_OUT_OF_BOUNDS;
+    }
+    fill_inventory_item(*provider, record->inventory[index], *entry);
+    ++provider->sim_inventory_slots_read;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_sim_set_player_inventory_at(
+    void *self, refrain_services_sim_handle_sim_world, std::uint64_t connection,
+    std::uint32_t index, const refrain_services_sim_inventory_item *entry) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || entry == nullptr ||
+        entry->struct_size != REFRAIN_SERVICES_SIM_INVENTORY_ITEM_SIZE) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+    }
+    auto *record{provider->world->players().find_by_connection(connection)};
+    if (record == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+    }
+    if (index >= record->inventory.size()) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_OUT_OF_BOUNDS;
+    }
+    sim::item_stack stack{.item = host_abi::to_string(entry->item),
+                          .count = entry->count};
+    if (entry->damage != 0) {
+        sim::set_stack_damage(stack, entry->damage);
+    }
+    if (entry->custom_name.len != 0) {
+        sim::set_stack_custom_name(stack,
+                                   host_abi::to_string(entry->custom_name));
+    }
+    if (entry->enchantments.len != 0) {
+        std::vector<sim::item_enchantment> enchantments{};
+        for (std::uint64_t at{0}; at < entry->enchantments.len; ++at) {
+            const auto &element{entry->enchantments.data[at]};
+            enchantments.push_back(sim::item_enchantment{
+                .enchantment = host_abi::to_string(element.name),
+                .level = element.level,
+            });
+        }
+        if (auto applied{
+                sim::set_stack_enchantments(stack, std::move(enchantments))};
+            !applied) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    record->inventory[index] = std::move(stack);
+    ++provider->sim_inventory_slots_written;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_sim_add_item(void *self,
+                                   refrain_services_sim_handle_sim_world,
+                                   std::uint64_t connection, refrain_str item,
+                                   std::uint32_t count) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
+    }
+    auto *record{provider->world->players().find_by_connection(connection)};
+    if (record == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+    }
+    auto added{
+        provider->world->add_item(*record, host_abi::to_string(item), count)};
+    if (!added) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+    }
+    ++provider->sim_items_added;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_sim_remove_item(void *self,
+                                      refrain_services_sim_handle_sim_world,
+                                      std::uint64_t connection,
+                                      refrain_str item, std::uint32_t count,
+                                      std::uint8_t *out) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+    }
+    auto *record{provider->world->players().find_by_connection(connection)};
+    if (record == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+    }
+    *out =
+        provider->world->remove_item(*record, host_abi::to_string(item), count)
+            ? 1
+            : 0;
+    ++provider->sim_items_removed;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_sim_damage_item(void *self,
+                                      refrain_services_sim_handle_sim_world,
+                                      std::uint64_t connection,
+                                      std::uint32_t index, std::uint32_t amount,
+                                      refrain_services_sim_damage_result *out) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+    }
+    auto *record{provider->world->players().find_by_connection(connection)};
+    if (record == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+    }
+    const auto result{provider->world->damage_item(*record, index, amount)};
+    *out = static_cast<refrain_services_sim_damage_result>(result);
+    ++provider->sim_items_damaged;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status
+record_sim_set_item_table(void *self, refrain_services_sim_handle_sim_world,
+                          refrain_services_sim_slice_item_rule entries) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || (entries.data == nullptr && entries.len != 0)) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+    }
+    ++provider->sim_item_tables;
+    sim::item_table table{};
+    for (std::uint64_t index{0}; index < entries.len; ++index) {
+        const auto &rule{entries.data[index]};
+        if (rule.struct_size != REFRAIN_SERVICES_SIM_ITEM_RULE_SIZE) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+        }
+        table.insert(host_abi::to_string(rule.name),
+                     sim::item_definition{
+                         .max_stack_size = rule.max_stack_size,
+                         .max_damage = rule.max_damage,
+                     });
+    }
+    provider->world->set_item_table(std::move(table));
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_sim_set_block_light_table(
+    void *self, refrain_services_sim_handle_sim_world, refrain_bytes payload) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
+    }
+    ++provider->sim_light_tables;
+    const auto bytes{host_abi::to_span(payload)};
+    auto parsed{sim::block_light_table::deserialize(std::span<const std::byte>{
+        reinterpret_cast<const std::byte *>(bytes.data()), bytes.size()})};
+    if (!parsed) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+    }
+    provider->world->set_block_light_table(std::move(*parsed));
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status record_sim_submit_player_move(
+    void *self, refrain_services_sim_handle_sim_world, std::uint64_t connection,
+    double x, double y, double z, float yaw, float pitch,
+    std::uint8_t on_ground, refrain_services_sim_player_move_result *out) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+    }
+    ++provider->sim_move_submits;
+    auto *record{provider->world->players().find_by_connection(connection)};
+    if (record == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+    }
+    const auto verdict{provider->world->submit_player_move(
+        *record, sim::player_move_request{
+                     .x = x,
+                     .y = y,
+                     .z = z,
+                     .yaw = yaw,
+                     .pitch = pitch,
+                     .on_ground = on_ground != 0,
+                 })};
+    *out = {};
+    out->struct_size = REFRAIN_SERVICES_SIM_PLAYER_MOVE_RESULT_SIZE;
+    out->corrected = verdict == sim::player_move_verdict::corrected ? 1 : 0;
+    out->x = record->x;
+    out->y = record->y;
+    out->z = record->z;
+    out->yaw = record->yaw;
+    out->pitch = record->pitch;
+    out->view_distance = record->view_distance;
+    return REFRAIN_STATUS_OK;
+}
+
 extern const refrain_services_storage_vtable recording_storage_vtable;
 
 refrain_status
@@ -645,6 +1865,17 @@ record_storage_read(void *, refrain_core_handle_storage_world,
     return REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_NOT_FOUND;
 }
 
+void wait_storage_gate(recording_provider *provider) {
+    if (provider == nullptr || !provider->block_storage_writes) {
+        return;
+    }
+    std::unique_lock lock{provider->storage_gate_mutex};
+    provider->storage_write_waiting = true;
+    provider->storage_gate_cv.notify_all();
+    provider->storage_gate_cv.wait(
+        lock, [provider] { return provider->release_storage_writes; });
+}
+
 refrain_status record_storage_write(void *self,
                                     refrain_core_handle_storage_world,
                                     const refrain_services_storage_chunk_key *,
@@ -653,6 +1884,7 @@ refrain_status record_storage_write(void *self,
     if (provider == nullptr) {
         return REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_IO_ERROR;
     }
+    wait_storage_gate(provider);
     ++provider->storage_writes;
     return REFRAIN_STATUS_OK;
 }
@@ -664,6 +1896,19 @@ refrain_status record_storage_sync(void *self,
         return REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_IO_ERROR;
     }
     ++provider->storage_syncs;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status
+record_storage_write_level(void *self, refrain_core_handle_storage_world,
+                           const refrain_services_storage_chunk_key *,
+                           refrain_bytes, std::int32_t) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_IO_ERROR;
+    }
+    wait_storage_gate(provider);
+    ++provider->storage_level_writes;
     return REFRAIN_STATUS_OK;
 }
 
@@ -689,6 +1934,45 @@ const refrain_services_world_vtable recording_world_vtable{
     .zstd_level = &record_world_zstd_level,
     .set_zstd_level = &record_world_set_zstd_level,
     .set_zstd_policy = &record_world_set_zstd_policy,
+    .loaded_chunks = &record_world_loaded_chunks,
+    .column_loaded = &record_world_column_loaded,
+    .chunk_stored = &record_world_chunk_stored,
+    .add_ticket = &record_world_add_ticket,
+    .ticket_count = &record_world_ticket_count,
+    .hold_ticket = &record_world_hold_ticket,
+    .remove_ticket = &record_world_remove_ticket,
+    .unload_chunks = &record_world_unload_chunks,
+    .resident_count = &record_world_resident_count,
+    .resident_at = &record_world_resident_at,
+    .unticketed_count = &record_world_unticketed_count,
+    .unticketed_at = &record_world_unticketed_at,
+    .chunk_payload = &record_world_chunk_payload,
+    .chunk_insert = &record_world_chunk_insert,
+    .block_key = &record_world_block_key,
+    .intern_block = &record_world_intern_block,
+    .block_state_count = &record_world_block_state_count,
+    .snapshot_pending = &record_world_snapshot_pending,
+    .mark_clean = &record_world_mark_clean,
+    .compact_stores = &record_world_compact_stores,
+    .compact_regions = &record_world_compact_regions,
+    .rebuild_palette = &record_world_rebuild_palette,
+    .read_gameplay = &record_world_read_gameplay,
+    .write_gameplay = &record_world_write_gameplay,
+    .seed = &record_world_seed,
+    .set_item_table = &record_world_set_item_table,
+    .spawn_resolution_pending = &record_world_spawn_resolution_pending,
+    .set_spawn_resolution_pending = &record_world_set_spawn_resolution_pending,
+    .stored_spawn_free = &record_world_stored_spawn_free,
+    .locate_surface_spawn = &record_world_locate_surface_spawn,
+    .write_spawn = &record_world_write_spawn,
+    .write_resolved_spawn = &record_world_write_resolved_spawn,
+    .chunk_revision = &record_world_chunk_revision,
+    .snapshot_capture = &record_world_snapshot_capture,
+    .snapshot_encode = &record_world_snapshot_encode,
+    .snapshot_release = &record_world_snapshot_release,
+    .store_clock_state = &record_world_store_clock_state,
+    .set_block_light_table = &record_world_set_block_light_table,
+    .chunk_dirty = &record_world_chunk_dirty,
 };
 
 const refrain_services_sim_vtable recording_sim_vtable{
@@ -714,6 +1998,27 @@ const refrain_services_sim_vtable recording_sim_vtable{
     .set_player_view_distance = &record_sim_set_player_view_distance,
     .move_player = &record_sim_move_player,
     .jump = &record_sim_jump,
+    .seed = &record_sim_seed,
+    .set_spawn_point = &record_sim_set_spawn_point,
+    .set_difficulty = &record_sim_set_difficulty,
+    .set_hardcore = &record_sim_set_hardcore,
+    .set_player_on_ground = &record_sim_set_player_on_ground,
+    .set_player_health = &record_sim_set_player_health,
+    .set_player_game_mode = &record_sim_set_player_game_mode,
+    .set_player_input = &record_sim_set_player_input,
+    .set_player_flying = &record_sim_set_player_flying,
+    .set_player_selected_slot = &record_sim_set_player_selected_slot,
+    .damage_player = &record_sim_damage_player,
+    .respawn_player = &record_sim_respawn_player,
+    .player_inventory_count = &record_sim_player_inventory_count,
+    .player_inventory_at = &record_sim_player_inventory_at,
+    .set_player_inventory_at = &record_sim_set_player_inventory_at,
+    .add_item = &record_sim_add_item,
+    .remove_item = &record_sim_remove_item,
+    .damage_item = &record_sim_damage_item,
+    .set_item_table = &record_sim_set_item_table,
+    .set_block_light_table = &record_sim_set_block_light_table,
+    .submit_player_move = &record_sim_submit_player_move,
 };
 
 const refrain_services_storage_vtable recording_storage_vtable{
@@ -727,6 +2032,7 @@ const refrain_services_storage_vtable recording_storage_vtable{
     .write_chunk = &record_storage_write,
     .sync = &record_storage_sync,
     .is_open = &record_storage_is_open,
+    .write_chunk_level = &record_storage_write_level,
 };
 
 /// One full stone section, enough for block reads and writes to be visible.
@@ -750,6 +2056,62 @@ const refrain_services_storage_vtable recording_storage_vtable{
     });
     chunk.sections.push_back(std::move(section));
     return chunk;
+}
+
+[[nodiscard]] auto stone_tables_bytes() -> std::vector<std::byte> {
+    data::vanilla_spec spec{};
+    spec.data_version = 5023;
+    data::block_spec stone{};
+    stone.name = "minecraft:stone";
+    data::state_spec state{};
+    state.vanilla_id = 1;
+    state.is_default = true;
+    stone.states.push_back(std::move(state));
+    spec.blocks.push_back(std::move(stone));
+    auto bytes{data::build_vanilla_tables(spec)};
+    expect(bytes.has_value());
+    return bytes ? std::move(*bytes) : std::vector<std::byte>{};
+}
+
+[[nodiscard]] auto light_tables_bytes() -> std::vector<std::byte> {
+    data::vanilla_spec spec{};
+    spec.data_version = 5023;
+    const auto add_block = [&spec](std::string_view name,
+                                   std::uint16_t vanilla_id) {
+        data::block_spec block{};
+        block.name = std::string{name};
+        data::state_spec state{};
+        state.vanilla_id = vanilla_id;
+        state.is_default = true;
+        block.states.push_back(std::move(state));
+        spec.blocks.push_back(std::move(block));
+    };
+    add_block("minecraft:air", 0);
+    add_block("minecraft:stone", 1);
+    add_block("minecraft:torch", 2);
+    spec.block_lights = {
+        data::block_light_spec{.vanilla_id = 0,
+                               .emission = 0,
+                               .dampening = 0,
+                               .can_occlude = false,
+                               .use_shape_for_light_occlusion = false,
+                               .shape = data::no_light_shape},
+        data::block_light_spec{.vanilla_id = 1,
+                               .emission = 0,
+                               .dampening = 15,
+                               .can_occlude = true,
+                               .use_shape_for_light_occlusion = false,
+                               .shape = data::no_light_shape},
+        data::block_light_spec{.vanilla_id = 2,
+                               .emission = 14,
+                               .dampening = 0,
+                               .can_occlude = false,
+                               .use_shape_for_light_occlusion = false,
+                               .shape = data::no_light_shape},
+    };
+    auto bytes{data::build_vanilla_tables(spec)};
+    expect(bytes.has_value());
+    return bytes ? std::move(*bytes) : std::vector<std::byte>{};
 }
 
 [[nodiscard]] auto open_flat_world(const std::filesystem::path &directory,
@@ -952,30 +2314,35 @@ const refrain_services_storage_vtable recording_storage_vtable{
             }
 
             const auto interned{port->intern_block("minecraft:dirt")};
-            expect(interned != sim::air_block);
-            expect(port->block_key(interned) == "minecraft:dirt");
+            expect(interned.has_value());
+            if (!interned) {
+                return;
+            }
+            expect(*interned != sim::air_block);
+            expect(port->block_key(*interned) == "minecraft:dirt");
 
             const sim::block_change change{.pos = stone_pos,
                                            .old_state =
                                                port->block_at(stone_pos),
-                                           .new_state = interned};
+                                           .new_state = *interned};
             auto applied{port->set_blocks(
                 std::span<const sim::block_change>{&change, 1})};
             expect(applied.has_value());
             if (applied) {
                 expect(*applied == 1U);
             }
-            expect(port->block_at(stone_pos) == interned);
+            expect(port->block_at(stone_pos) == *interned);
             expect(port->state_hash() == opened->state_hash());
 
             auto pending{port->snapshot_pending()};
-            expect(!pending.empty());
-            auto written{port->write_pending(pending)};
+            expect(pending.has_value() && !pending->empty());
+            auto written{port->write_pending(*pending)};
             expect(written.has_value());
             if (written) {
                 port->mark_clean(*written);
             }
-            expect(port->snapshot_pending().empty());
+            const auto after{port->snapshot_pending()};
+            expect(after.has_value() && after->empty());
             expect(port->flush().has_value());
             expect(port->store_valid());
             expect(!port->open(world_path.string()).has_value());
@@ -1039,8 +2406,11 @@ const refrain_services_storage_vtable recording_storage_vtable{
             expect(port->block_at(stone_pos) == sim::air_block);
 
             const auto interned{port->intern_block("minecraft:stone")};
-            expect(interned == sim::air_block);
-            expect(port->block_key(1) == std::string_view{});
+            expect(interned.has_value());
+            if (interned) {
+                expect(*interned != sim::air_block);
+                expect(port->block_key(*interned) == "minecraft:stone");
+            }
 
             const auto hash{port->state_hash()};
             expect(data::to_hex(hash) == data::to_hex(opened->state_hash()));
@@ -1049,14 +2419,24 @@ const refrain_services_storage_vtable recording_storage_vtable{
             expect(provider.sim_ticks == 1);
 
             expect(port->flush().has_value());
-            expect(provider.storage_syncs == 1);
+            // The dirty column was snapshotted through `refrain:world`,
+            // written through `refrain:storage` at the adaptive level, and
+            // committed; `flush()` then syncs the store once more.
+            expect(provider.world_snapshot_requests == 0);
+            expect(provider.world_snapshot_captures == 1);
+            expect(provider.world_snapshot_encodes == 1);
+            expect(provider.world_snapshot_releases == 0);
+            expect(provider.world_clock_states == 1);
+            expect(provider.storage_level_writes == 1);
+            expect(provider.world_clean_marks == 1);
+            expect(provider.storage_syncs == 2);
             expect(port->store_valid());
 
             auto chunk{flat_chunk()};
             expect(port->write_chunk({0, 0}, chunk).has_value());
             expect(provider.storage_writes == 1);
             expect(port->commit().has_value());
-            expect(provider.storage_syncs == 2);
+            expect(provider.storage_syncs == 3);
 
             // The boot projection is one ABI call; its fields come from the
             // same level record and chunk state the direct port reads.
@@ -1082,12 +2462,51 @@ const refrain_services_storage_vtable recording_storage_vtable{
             }
             expect(provider.world_levels == 1);
 
-            // The packet path and snapshot lifecycle stay on the other side of
-            // the contract; the port names each gap instead of faking a value.
-            expect(!port->chunk_load({0, 0}).has_value());
-            expect(
-                !port->write_pending(std::span<const sim::pending_snapshot>{})
-                     .has_value());
+            // The packet payload and snapshot lifecycle cross the contract:
+            // the loaded column decodes back into a runtime chunk and an empty
+            // pending batch still syncs cleanly.
+            const auto loaded{port->chunk_load({0, 0})};
+            expect(loaded.has_value());
+            if (loaded) {
+                expect(*loaded != nullptr);
+                expect(provider.world_payloads >= 1);
+            }
+            const auto payload_calls{provider.world_payloads};
+            const auto cached{port->chunk_load({0, 0})};
+            expect(cached.has_value());
+            if (loaded && cached) {
+                expect(*cached == *loaded);
+            }
+            expect(provider.world_revisions >= 1);
+            expect(provider.world_dirty_checks >= 1);
+            expect(provider.world_payloads == payload_calls);
+            // A provider-side cleanup outside the port is reflected by the
+            // lightweight dirty query without reloading the payload.
+            if (interned) {
+                expect(opened->set_block(stone_pos, *interned).has_value());
+            }
+            const auto refreshed{port->chunk_load({0, 0})};
+            expect(refreshed.has_value());
+            const auto payloads_after_dirty{provider.world_payloads};
+            auto *live{opened->find_chunk({0, 0})};
+            expect(live != nullptr);
+            if (live != nullptr) {
+                expect(live->dirty);
+                sim::snapshot_entry ack{};
+                ack.pos = {0, 0};
+                ack.revision = live->revision;
+                const std::span<const sim::snapshot_entry> acks{&ack, 1};
+                opened->mark_clean(acks);
+                expect(!live->dirty);
+            }
+            const auto reflected{port->chunk_load({0, 0})};
+            expect(reflected.has_value());
+            if (reflected) {
+                expect(!(*reflected)->dirty);
+            }
+            expect(provider.world_payloads == payloads_after_dirty);
+            expect(port->write_pending(std::span<const sim::pending_snapshot>{})
+                       .has_value());
 
             port->close();
             expect(provider.world_closes == 1);
@@ -1943,6 +3362,7 @@ const refrain_services_storage_vtable recording_storage_vtable{
                        .has_value());
             expect(port.add_player(sim::player_table::registration{
                                        .connection = 7,
+                                       .client_driven = true,
                                        .name = "Alice",
                                        .world = "overworld",
                                        .x = 2.5,
@@ -1952,6 +3372,11 @@ const refrain_services_storage_vtable recording_storage_vtable{
                                        .inventory_slots = 36,
                                    })
                        .has_value());
+            const auto alice{port.player(7)};
+            expect(alice.has_value());
+            if (alice) {
+                expect(alice->client_driven);
+            }
             port.tick();
             hashes.push_back(port.state_hash());
             // Walk and turn in one movement packet.
@@ -2036,6 +3461,7 @@ const refrain_services_storage_vtable recording_storage_vtable{
         auto *record{opened->players().find_by_connection(5)};
         expect(record != nullptr);
         if (record != nullptr) {
+            expect(record->client_driven);
             record->x = 9.5;
         }
         expect(players.player_of(5) != nullptr);
@@ -2055,10 +3481,26 @@ const refrain_services_storage_vtable recording_storage_vtable{
         expect(opened->players().find_by_connection(5)->x == 3.0);
         expect(players.update_position(99, 0.0, 0.0, 0.0, 0.0F, 0.0F) == false);
 
-        // Item operations and health are not part of this contract slice; the
-        // store names the gap instead of writing the cached copy only.
-        expect(players.inventory_of(5) == nullptr);
-        expect(!players.set_health(5, 10.0F));
+        // Inventory and health are connection-addressed provider calls; the
+        // store refreshes its value copy from the provider at the tick
+        // boundary rather than writing the cached copy only.
+        expect(players.inventory_of(5) != nullptr);
+        expect(players.set_health(5, 10.0F));
+        expect(provider.sim_state_writes >= 1);
+        expect(port->add_item(5, "minecraft:stone", 2).has_value());
+        expect(provider.sim_items_added == 1);
+        expect(players.refresh().has_value());
+        const auto *inventory{players.inventory_of(5)};
+        expect(inventory != nullptr);
+        bool has_stone{false};
+        if (inventory != nullptr) {
+            for (const auto &stack : *inventory) {
+                if (stack.item == "minecraft:stone" && stack.count == 2U) {
+                    has_stone = true;
+                }
+            }
+        }
+        expect(has_stone);
         expect(players.remove_player(5));
         expect(provider.sim_player_removals == 1);
         port->close();
@@ -2208,8 +3650,9 @@ const refrain_services_storage_vtable recording_storage_vtable{
         expect(provider.storage_opens == 0);
     };
 
-    "world port/run_server boots the first-party providers through the "
-    "contract port"_test = [] {
+    boost::ut::tag("slow") /
+        "world port/run_server boots the first-party providers through the "
+        "contract port"_test = [] {
         auto spec{refrain::mod::load_gamepack_spec(
             std::string{REFRAIN_SOURCE_DIR} + "/gamepack/gamepack.toml",
             "server")};
@@ -2276,7 +3719,1276 @@ const refrain_services_storage_vtable recording_storage_vtable{
             expect(console->name == "@console");
             expect(console->connection == sim::synthetic_connection);
         }
+        // The first-party world and sim providers share one live world: a
+        // block edit made through the sim provider is visible through the
+        // world provider immediately.
+        const sim::block_pos stone_pos{0, 2, 0};
+        expect(port->block_at(stone_pos) != sim::air_block);
+        expect(port->set_block(stone_pos, sim::air_block).has_value());
+        expect(port->block_at(stone_pos) == sim::air_block);
+        const auto rebuilt{port->rebuild_palette(1)};
+        expect(rebuilt.has_value());
+        if (rebuilt) {
+            expect(rebuilt->chunks >= 1U);
+        }
+        expect(port->block_at(stone_pos) == sim::air_block);
         port->close();
+        expect(!port->store_valid());
+    };
+
+    "world port/contract forwards residency tickets and chunk payloads"_test =
+        [] {
+            test_support::scratch_directory directory{};
+            const auto world_path{directory.path() / "world"};
+            auto opened{open_flat_world(world_path, 31)};
+            expect(opened.has_value());
+            if (!opened) {
+                return;
+            }
+            recording_provider provider{.world = &*opened};
+            auto port{
+                server::make_world_port(recording_contract_handles(provider))};
+            expect(port != nullptr);
+            if (!port) {
+                return;
+            }
+            expect(port->open(world_path.string()).has_value());
+
+            expect(port->loaded_chunks() == 1U);
+            expect(port->column_loaded({0, 0}));
+            expect(provider.world_loaded_checks == 1);
+            expect(!port->column_loaded({4, 4}));
+            expect(provider.world_loaded_checks == 2);
+
+            const auto stored{port->chunk_stored({0, 0})};
+            expect(stored.has_value());
+            if (stored) {
+                expect(*stored);
+            }
+            const auto missing_stored{port->chunk_stored({4, 4})};
+            expect(missing_stored.has_value());
+            if (missing_stored) {
+                expect(!*missing_stored);
+            }
+            expect(provider.world_stored_checks == 2);
+
+            // Addressed tickets reach the provider world and answer through
+            // the connection-free ticket count.
+            expect(port->ticket_count({0, 0}) == 0U);
+            expect(
+                port->add_ticket({0, 0}, sim::ticket_kind::player).has_value());
+            expect(provider.world_tickets_added == 1);
+            expect(port->ticket_count({0, 0}) == 1U);
+            expect(opened->ticket_count({0, 0}) == 1U);
+            expect(port->remove_ticket({0, 0}).has_value());
+            expect(provider.world_tickets_removed == 1);
+            expect(port->ticket_count({0, 0}) == 0U);
+            const auto released{port->remove_ticket({0, 0})};
+            expect(!released.has_value());
+            if (!released) {
+                expect(released.error().code == refrain::error_code::not_found);
+                expect(released.error().message.find("remove_ticket") !=
+                       std::string::npos);
+            }
+
+            // A held ticket can pin a resident column or one the store does
+            // not hold yet; while pinned it leaves the unticketed list.
+            expect(
+                port->hold_ticket({0, 0}, sim::ticket_kind::spawn).has_value());
+            expect(provider.world_tickets_added == 2);
+            expect(port->ticket_count({0, 0}) == 1U);
+            expect(
+                port->hold_ticket({3, 3}, sim::ticket_kind::spawn).has_value());
+            expect(provider.world_tickets_added == 3);
+            expect(port->ticket_count({3, 3}) == 1U);
+            expect(!port->column_loaded({3, 3}));
+            expect(port->resident_chunks().size() == 1U);
+            expect(provider.world_resident_counts == 1);
+            expect(port->unticketed_chunks().empty());
+            expect(provider.world_unticketed_counts == 1);
+            expect(port->controls_residency());
+            expect(port->remove_ticket({3, 3}).has_value());
+            expect(port->ticket_count({3, 3}) == 0U);
+            expect(port->remove_ticket({0, 0}).has_value());
+            expect(port->ticket_count({0, 0}) == 0U);
+
+            const auto unticketed{port->unticketed_chunks()};
+            expect(unticketed.size() == 1U);
+            if (!unticketed.empty()) {
+                expect(unticketed[0].pos == sim::chunk_pos{0, 0});
+                expect(unticketed[0].dirty);
+            }
+
+            // Unloading drops the resident column while keeping its record in
+            // the store; inserting a generated column adopts it back.
+            const auto unloaded{port->unload_chunks(
+                std::array<sim::chunk_pos, 1>{{sim::chunk_pos{0, 0}}}, true)};
+            expect(unloaded.has_value());
+            expect(provider.world_unloads == 1);
+            expect(port->loaded_chunks() == 0U);
+            expect(!port->column_loaded({0, 0}));
+            expect(port->resident_chunks().empty());
+            const auto still_stored{port->chunk_stored({0, 0})};
+            expect(still_stored.has_value());
+            if (still_stored) {
+                expect(*still_stored);
+            }
+
+            auto adopted{port->chunk_insert({0, 0}, flat_chunk())};
+            expect(adopted.has_value());
+            expect(provider.world_inserts == 1);
+            if (adopted) {
+                expect(*adopted != nullptr);
+                expect((*adopted)->sections.size() == 1U);
+            }
+            expect(port->loaded_chunks() == 1U);
+            expect(port->column_loaded({0, 0}));
+            expect(port->block_at({0, 2, 0}) != sim::air_block);
+            expect(port->block_key(port->block_at({0, 2, 0})) ==
+                   "minecraft:stone");
+            const auto adopted_residency{port->unticketed_chunks()};
+            expect(adopted_residency.size() == 1U);
+            if (!adopted_residency.empty()) {
+                expect(adopted_residency[0].pos == sim::chunk_pos{0, 0});
+                expect(adopted_residency[0].dirty);
+            }
+            const auto duplicate{port->chunk_insert({0, 0}, flat_chunk())};
+            expect(!duplicate.has_value());
+            if (!duplicate) {
+                expect(duplicate.error().code ==
+                       refrain::error_code::already_exists);
+                expect(duplicate.error().message.find("chunk_insert") !=
+                       std::string::npos);
+            }
+            expect(provider.world_inserts == 2);
+
+            const auto loaded{port->chunk_load({0, 0})};
+            expect(loaded.has_value());
+            if (loaded) {
+                expect(*loaded != nullptr);
+            }
+            expect(provider.world_payloads >= 1);
+
+            const auto before_count{port->block_state_count()};
+            expect(provider.world_state_counts == 1);
+            expect(before_count > 0U);
+            const auto interns_before{provider.world_interns};
+            const auto keys_before{provider.world_block_keys};
+            const auto interned{port->intern_block("test:unique_block")};
+            expect(interned.has_value());
+            if (interned) {
+                expect(*interned >= before_count);
+                expect(port->block_key(*interned) == "test:unique_block");
+            }
+            expect(provider.world_interns == interns_before + 1);
+            expect(provider.world_block_keys == keys_before + 1);
+            expect(port->block_state_count() == before_count + 1U);
+            expect(provider.world_state_counts == 2);
+
+            port->close();
+            expect(provider.world_closes == 1);
+        };
+
+    boost::ut::tag("slow") /
+        "world port/contract forwards gameplay maintenance and spawn "
+        "persistence"_test = [] {
+        test_support::scratch_directory directory{};
+        const auto world_path{directory.path() / "world"};
+        auto opened{open_flat_world(world_path, 77)};
+        expect(opened.has_value());
+        if (!opened) {
+            return;
+        }
+        recording_provider provider{.world = &*opened};
+        auto port{
+            server::make_world_port(recording_contract_handles(provider))};
+        expect(port != nullptr);
+        if (!port) {
+            return;
+        }
+        expect(port->open(world_path.string()).has_value());
+
+        // Gameplay settings round-trip through the provider's store.
+        const auto initial{port->read_gameplay()};
+        expect(initial.has_value());
+        expect(provider.world_gameplay_reads == 1);
+        const world::gameplay_settings changed{
+            .game_mode = 1,
+            .hardcore = true,
+            .difficulty = 3,
+            .difficulty_locked = true,
+        };
+        expect(port->write_gameplay(changed).has_value());
+        expect(provider.world_gameplay_writes == 1);
+        const auto read_back{port->read_gameplay()};
+        expect(read_back.has_value());
+        if (read_back) {
+            expect(read_back->game_mode == changed.game_mode);
+            expect(read_back->hardcore == changed.hardcore);
+            expect(read_back->difficulty == changed.difficulty);
+            expect(read_back->difficulty_locked == changed.difficulty_locked);
+        }
+        expect(provider.world_gameplay_reads == 2);
+
+        // The pending spawn-resolution marker and spawn position persist
+        // through the store and are observable through the level record.
+        const auto initial_pending{port->spawn_resolution_pending()};
+        expect(initial_pending.has_value());
+        if (initial_pending) {
+            expect(!*initial_pending);
+        }
+        expect(port->set_spawn_resolution_pending(true).has_value());
+        expect(provider.world_spawn_pending_writes == 1);
+        const auto pending{port->spawn_resolution_pending()};
+        expect(pending.has_value());
+        if (pending) {
+            expect(*pending);
+        }
+        expect(port->write_resolved_spawn(2, 70, 3).has_value());
+        expect(provider.world_spawn_writes == 1);
+        const auto resolved_pending{port->spawn_resolution_pending()};
+        expect(resolved_pending.has_value());
+        if (resolved_pending) {
+            expect(!*resolved_pending);
+        }
+        auto level{port->level()};
+        expect(level.has_value());
+        if (level) {
+            expect(level->level.spawn_x == 2);
+            expect(level->level.spawn_y == 70);
+            expect(level->level.spawn_z == 3);
+        }
+        expect(port->write_spawn(4, 72, 5).has_value());
+        expect(provider.world_spawn_writes == 2);
+        level = port->level();
+        expect(level.has_value());
+        if (level) {
+            expect(level->level.spawn_x == 4);
+            expect(level->level.spawn_y == 72);
+            expect(level->level.spawn_z == 5);
+        }
+
+        // Stored-column queries and the surface search match the direct
+        // world and report a missing column as absent rather than unsafe.
+        const sim::block_pos free_pos{0, 16, 0};
+        const sim::block_pos buried_pos{0, 2, 0};
+        const sim::block_pos missing_pos{64, 70, 64};
+        const auto direct_free{opened->stored_spawn_free(free_pos)};
+        const auto port_free{port->stored_spawn_free(free_pos)};
+        expect(direct_free.has_value() && port_free.has_value());
+        if (direct_free && port_free) {
+            expect(*direct_free == *port_free);
+        }
+        const auto directed_buried{opened->stored_spawn_free(buried_pos)};
+        const auto port_buried{port->stored_spawn_free(buried_pos)};
+        expect(directed_buried.has_value() && port_buried.has_value());
+        if (directed_buried && port_buried) {
+            expect(*directed_buried == *port_buried);
+        }
+        const auto directed_missing{opened->stored_spawn_free(missing_pos)};
+        const auto port_missing{port->stored_spawn_free(missing_pos)};
+        expect(directed_missing.has_value() && port_missing.has_value());
+        if (directed_missing && port_missing) {
+            expect(!directed_missing->has_value());
+            expect(!port_missing->has_value());
+        }
+        expect(provider.world_spawn_checks == 3);
+
+        const auto direct_surface{
+            opened->locate_surface_spawn(sim::chunk_pos{0, 0}, 0)};
+        const auto port_surface{
+            port->locate_surface_spawn(sim::chunk_pos{0, 0}, 0)};
+        expect(direct_surface.has_value() && port_surface.has_value());
+        if (direct_surface && port_surface) {
+            expect(direct_surface->has_value() == port_surface->has_value());
+            if (direct_surface->has_value() && port_surface->has_value()) {
+                expect((**direct_surface).x == (**port_surface).x);
+                expect((**direct_surface).y == (**port_surface).y);
+                expect((**direct_surface).z == (**port_surface).z);
+            }
+        }
+        const auto missing_surface{
+            port->locate_surface_spawn(sim::chunk_pos{5, 5}, 0)};
+        expect(missing_surface.has_value());
+        if (missing_surface) {
+            expect(!missing_surface->has_value());
+        }
+        expect(provider.world_spawn_locations == 2);
+
+        // Maintenance operations reach the provider and round-trip the
+        // report values.
+        const auto compacted{port->compact_stores()};
+        expect(compacted.has_value());
+        expect(provider.world_compacts == 1);
+        const auto regions{port->compact_regions(4096, 30)};
+        expect(regions.has_value());
+        expect(provider.world_region_compacts == 1);
+        expect(provider.world_region_min_bytes == 4096);
+        expect(provider.world_region_min_percent == 30U);
+        const auto palette{port->rebuild_palette(2)};
+        expect(palette.has_value());
+        expect(provider.world_palette_rebuilds == 1);
+        expect(provider.world_palette_threads == 2U);
+
+        // Reseeding reaches both providers; the item table and block
+        // registry operations reach the world provider.
+        port->seed(98765);
+        expect(provider.world_seeds == 1);
+        expect(provider.sim_seeds == 1);
+
+        sim::item_table items{};
+        items.insert("test:widget", sim::item_definition{.max_stack_size = 16,
+                                                         .max_damage = 12});
+        port->set_item_table(std::move(items));
+        expect(provider.world_item_tables == 1);
+        expect(provider.sim_item_tables == 1);
+        expect(opened->items().find("test:widget") != nullptr);
+        expect(port->items() != nullptr);
+        if (port->items() != nullptr) {
+            expect(port->items()->find("test:widget") != nullptr);
+        }
+        sim::block_light_table light{};
+        light.insert("minecraft:air",
+                     sim::block_light_property{.emission = 0, .dampening = 0});
+        light.insert("minecraft:stone",
+                     sim::block_light_property{.emission = 0, .dampening = 15});
+        expect(port->set_block_light_table(std::move(light)).has_value());
+        expect(provider.sim_light_tables == 1);
+        expect(provider.world_light_tables == 1);
+        expect(opened->block_light().find("minecraft:stone") != nullptr);
+        port->close();
+    };
+
+    "world port/contract forwards player state inventory and damage"_test = [] {
+        test_support::scratch_directory directory{};
+        const auto world_path{directory.path() / "world"};
+        auto opened{open_flat_world(world_path, 55)};
+        expect(opened.has_value());
+        if (!opened) {
+            return;
+        }
+        recording_provider provider{.world = &*opened};
+        auto port{
+            server::make_world_port(recording_contract_handles(provider))};
+        expect(port != nullptr);
+        if (!port) {
+            return;
+        }
+        expect(port->open(world_path.string()).has_value());
+
+        sim::item_table items{};
+        items.insert("test:tool", sim::item_definition{.max_stack_size = 1,
+                                                       .max_damage = 10});
+        port->set_item_table(std::move(items));
+        expect(provider.world_item_tables == 1);
+
+        auto added{port->add_player(sim::player_table::registration{
+            .connection = 5,
+            .name = "Alice",
+            .world = "overworld",
+            .x = 1.5,
+            .y = 64.0,
+            .z = 2.5,
+            .game_mode = 1,
+            .inventory_slots = 4,
+        })};
+        expect(added.has_value());
+        expect(provider.sim_player_adds == 1);
+        auto *record{opened->players().find_by_connection(5)};
+        expect(record != nullptr);
+        if (!record) {
+            port->close();
+            return;
+        }
+
+        expect(port->set_player_on_ground(5, true).has_value());
+        expect(record->on_ground);
+        expect(port->set_player_health(5, 13.5F).has_value());
+        expect(record->health == 13.5F);
+        expect(port->set_player_game_mode(5, 2).has_value());
+        expect(record->game_mode == 2U);
+        expect(port->set_player_input(5, 5).has_value());
+        expect(static_cast<std::uint8_t>(record->input) == 5U);
+        expect(port->set_player_flying(5, true).has_value());
+        expect(record->flying);
+        expect(port->set_player_selected_slot(5, 2).has_value());
+        expect(record->selected_slot == 2U);
+        expect(provider.sim_state_writes == 6);
+
+        const auto damaged{port->damage_player(5, 0, 3.0F, 0)};
+        expect(damaged.has_value());
+        if (damaged) {
+            expect(*damaged);
+        }
+        expect(record->health == 10.5F);
+        expect(provider.sim_state_writes == 7);
+        const auto killed{port->damage_player(5, 0, 100.0F, 0)};
+        expect(killed.has_value());
+        if (killed) {
+            expect(*killed);
+        }
+        expect(record->dead);
+        expect(provider.sim_state_writes == 8);
+        const auto dead_hit{port->damage_player(5, 0, 1.0F, 0)};
+        expect(dead_hit.has_value());
+        if (dead_hit) {
+            expect(!*dead_hit);
+        }
+        expect(
+            port->respawn_player(5, 3.5, 66.0, 4.5, 90.0F, 5.0F).has_value());
+        expect(!record->dead);
+        expect(record->health == 20.0F);
+        expect(record->x == 3.5);
+        expect(record->y == 66.0);
+        expect(record->z == 4.5);
+        expect(record->yaw == 90.0F);
+        expect(record->pitch == 5.0F);
+        expect(provider.sim_state_writes == 10);
+
+        // Spawn point, difficulty and hardcore land on the simulation.
+        expect(port->set_spawn_point(sim::world::spawn_point{.x = 10.5,
+                                                             .y = 70.0,
+                                                             .z = 11.5,
+                                                             .yaw = 45.0F,
+                                                             .pitch = -10.0F})
+                   .has_value());
+        expect(opened->spawn_point_value().x == 10.5);
+        expect(opened->spawn_point_value().y == 70.0);
+        expect(opened->spawn_point_value().z == 11.5);
+        expect(opened->spawn_point_value().yaw == 45.0F);
+        expect(opened->spawn_point_value().pitch == -10.0F);
+        expect(port->set_difficulty(3).has_value());
+        expect(opened->difficulty() == 3U);
+        expect(port->set_hardcore(true).has_value());
+        expect(opened->hardcore());
+        expect(provider.sim_state_writes == 13);
+
+        // Plain item operations and full-slot reads cross the contract.
+        expect(port->add_item(5, "test:tool", 1).has_value());
+        expect(provider.sim_items_added == 1);
+        expect(record->inventory[0].item == "test:tool");
+        expect(record->inventory[0].count == 1U);
+        const auto removed{port->remove_item(5, "test:tool", 1)};
+        expect(removed.has_value());
+        if (removed) {
+            expect(*removed);
+        }
+        expect(provider.sim_items_removed == 1);
+        const auto missing_item{port->remove_item(5, "test:tool", 1)};
+        expect(missing_item.has_value());
+        if (missing_item) {
+            expect(!*missing_item);
+        }
+        expect(provider.sim_items_removed == 2);
+
+        // A full stack with a custom name, damage and enchantment round-trips
+        // through the borrowed projection, then takes damage and breaks.
+        sim::item_stack tool{.item = "test:tool", .count = 1};
+        sim::set_stack_damage(tool, 5);
+        sim::set_stack_custom_name(tool, "Excalibur");
+        expect(
+            sim::set_stack_enchantments(
+                tool, std::vector<sim::item_enchantment>{sim::item_enchantment{
+                          .enchantment = "test:sharpness", .level = 5}})
+                .has_value());
+        expect(port->set_player_inventory_slot(5, 0, tool).has_value());
+        expect(provider.sim_inventory_slots_written == 1);
+        const auto inventory{port->player_inventory(5)};
+        expect(inventory.has_value());
+        if (inventory) {
+            expect(inventory->size() == 4U);
+            if (!inventory->empty()) {
+                const auto &stack{(*inventory)[0]};
+                expect(stack.item == "test:tool");
+                expect(stack.count == 1U);
+                expect(sim::stack_damage(stack) == 5U);
+                const auto *custom{sim::stack_custom_name(stack)};
+                expect(custom != nullptr);
+                if (custom != nullptr) {
+                    expect(*custom == "Excalibur");
+                }
+                const auto *enchantments{sim::stack_enchantments(stack)};
+                expect(enchantments != nullptr);
+                if (enchantments != nullptr) {
+                    expect(enchantments->size() == 1U);
+                    if (!enchantments->empty()) {
+                        expect((*enchantments)[0].enchantment ==
+                               "test:sharpness");
+                        expect((*enchantments)[0].level == 5U);
+                    }
+                }
+            }
+        }
+        expect(provider.sim_inventory_slots_read == 4);
+        const auto missing_inventory{port->player_inventory(9)};
+        expect(!missing_inventory.has_value());
+        if (!missing_inventory) {
+            expect(missing_inventory.error().code ==
+                   refrain::error_code::not_found);
+        }
+        const auto out_of_range{port->set_player_inventory_slot(5, 9, tool)};
+        expect(!out_of_range.has_value());
+        if (!out_of_range) {
+            expect(out_of_range.error().code ==
+                   refrain::error_code::invalid_argument);
+            expect(out_of_range.error().message.find(
+                       "set_player_inventory_at") != std::string::npos);
+        }
+
+        const auto scratched{port->damage_item(5, 0, 2)};
+        expect(scratched.has_value());
+        if (scratched) {
+            expect(*scratched == sim::damage_result::damaged);
+        }
+        expect(sim::stack_damage(record->inventory[0]) == 7U);
+        const auto broken{port->damage_item(5, 0, 3)};
+        expect(broken.has_value());
+        if (broken) {
+            expect(*broken == sim::damage_result::broken);
+        }
+        expect(record->inventory[0].count == 0U);
+        expect(provider.sim_items_damaged == 2);
+        port->close();
+    };
+
+    "world port/contract reports missing world and sim slots by operation"_test =
+        [] {
+            test_support::scratch_directory directory{};
+            const auto world_path{directory.path() / "world"};
+            auto opened{open_flat_world(world_path, 9)};
+            expect(opened.has_value());
+            if (!opened) {
+                return;
+            }
+            recording_provider provider{.world = &*opened};
+            auto handles{recording_contract_handles(provider)};
+            auto without_world{recording_world_vtable};
+            without_world.loaded_chunks = nullptr;
+            without_world.column_loaded = nullptr;
+            without_world.chunk_stored = nullptr;
+            without_world.add_ticket = nullptr;
+            without_world.ticket_count = nullptr;
+            without_world.hold_ticket = nullptr;
+            without_world.remove_ticket = nullptr;
+            without_world.unload_chunks = nullptr;
+            without_world.resident_count = nullptr;
+            without_world.resident_at = nullptr;
+            without_world.unticketed_count = nullptr;
+            without_world.unticketed_at = nullptr;
+            without_world.chunk_payload = nullptr;
+            without_world.chunk_insert = nullptr;
+            without_world.block_key = nullptr;
+            without_world.intern_block = nullptr;
+            without_world.block_state_count = nullptr;
+            without_world.snapshot_pending = nullptr;
+            without_world.mark_clean = nullptr;
+            without_world.compact_stores = nullptr;
+            without_world.compact_regions = nullptr;
+            without_world.rebuild_palette = nullptr;
+            without_world.read_gameplay = nullptr;
+            without_world.write_gameplay = nullptr;
+            without_world.seed = nullptr;
+            without_world.set_item_table = nullptr;
+            without_world.spawn_resolution_pending = nullptr;
+            without_world.set_spawn_resolution_pending = nullptr;
+            without_world.stored_spawn_free = nullptr;
+            without_world.locate_surface_spawn = nullptr;
+            without_world.write_spawn = nullptr;
+            without_world.write_resolved_spawn = nullptr;
+            without_world.chunk_revision = nullptr;
+            without_world.snapshot_capture = nullptr;
+            without_world.snapshot_encode = nullptr;
+            without_world.snapshot_release = nullptr;
+            without_world.store_clock_state = nullptr;
+            without_world.set_block_light_table = nullptr;
+            handles.world = &without_world;
+            auto without_sim{recording_sim_vtable};
+            without_sim.seed = nullptr;
+            without_sim.set_spawn_point = nullptr;
+            without_sim.set_difficulty = nullptr;
+            without_sim.set_hardcore = nullptr;
+            without_sim.set_player_on_ground = nullptr;
+            without_sim.set_player_health = nullptr;
+            without_sim.set_player_game_mode = nullptr;
+            without_sim.set_player_input = nullptr;
+            without_sim.set_player_flying = nullptr;
+            without_sim.set_player_selected_slot = nullptr;
+            without_sim.damage_player = nullptr;
+            without_sim.respawn_player = nullptr;
+            without_sim.player_inventory_count = nullptr;
+            without_sim.player_inventory_at = nullptr;
+            without_sim.set_player_inventory_at = nullptr;
+            without_sim.add_item = nullptr;
+            without_sim.remove_item = nullptr;
+            without_sim.damage_item = nullptr;
+            without_sim.set_item_table = nullptr;
+            without_sim.set_block_light_table = nullptr;
+            without_sim.submit_player_move = nullptr;
+            handles.sim = &without_sim;
+            auto port{server::make_world_port(handles)};
+            expect(port != nullptr);
+            if (!port) {
+                return;
+            }
+            expect(port->open(world_path.string()).has_value());
+
+            expect(port->loaded_chunks() == 0U);
+            expect(port->column_loaded({0, 0}));
+            const auto stored{port->chunk_stored({0, 0})};
+            expect(!stored.has_value());
+            if (!stored) {
+                expect(stored.error().code == refrain::error_code::unsupported);
+                expect(stored.error().message.find("chunk_stored") !=
+                       std::string::npos);
+            }
+            expect(port->ticket_count({0, 0}) == 0U);
+            const auto added{
+                port->add_ticket({0, 0}, sim::ticket_kind::player)};
+            expect(!added.has_value());
+            if (!added) {
+                expect(added.error().message.find("add_ticket") !=
+                       std::string::npos);
+            }
+            const auto held{port->hold_ticket({0, 0}, sim::ticket_kind::spawn)};
+            expect(!held.has_value());
+            const auto released{port->remove_ticket({0, 0})};
+            expect(!released.has_value());
+            const auto unloaded{port->unload_chunks(
+                std::array<sim::chunk_pos, 1>{{sim::chunk_pos{0, 0}}}, true)};
+            expect(!unloaded.has_value());
+            expect(port->resident_chunks().empty());
+            expect(port->unticketed_chunks().empty());
+            expect(!port->controls_residency());
+
+            const auto loaded{port->chunk_load({0, 0})};
+            expect(!loaded.has_value());
+            if (!loaded) {
+                expect(loaded.error().message.find("chunk payload and "
+                                                   "block-key registry") !=
+                       std::string::npos);
+            }
+            const auto inserted{port->chunk_insert({0, 0}, flat_chunk())};
+            expect(!inserted.has_value());
+            if (!inserted) {
+                expect(inserted.error().message.find("chunk_insert") !=
+                       std::string::npos);
+            }
+            expect(port->block_key(1).empty());
+            const auto interned{port->intern_block("test:block")};
+            expect(!interned.has_value());
+            if (!interned) {
+                expect(interned.error().message.find("intern_block") !=
+                       std::string::npos);
+            }
+            expect(port->block_state_count() == 0U);
+            const auto snapshots{port->snapshot_pending()};
+            expect(!snapshots.has_value());
+            if (!snapshots) {
+                expect(snapshots.error().message.find("snapshot_pending") !=
+                       std::string::npos);
+            }
+            port->mark_clean({});
+
+            const auto compacts{port->compact_stores()};
+            expect(!compacts.has_value());
+            if (!compacts) {
+                expect(compacts.error().message.find("compact_stores") !=
+                       std::string::npos);
+            }
+            const auto regions{port->compact_regions(1024, 10)};
+            expect(!regions.has_value());
+            const auto palette{port->rebuild_palette(1)};
+            expect(!palette.has_value());
+            const auto gameplay{port->read_gameplay()};
+            expect(!gameplay.has_value());
+            const auto written{
+                port->write_gameplay(world::gameplay_settings{})};
+            expect(!written.has_value());
+            port->seed(1234);
+            expect(provider.world_seeds == 0);
+            expect(provider.sim_seeds == 0);
+            port->set_item_table(sim::item_table{});
+            expect(provider.world_item_tables == 0);
+            expect(provider.sim_item_tables == 0);
+            expect(port->items() == nullptr);
+            const auto light{
+                port->set_block_light_table(sim::block_light_table{})};
+            expect(!light.has_value());
+            if (!light) {
+                expect(light.error().message.find("set_block_light_table") !=
+                       std::string::npos);
+            }
+
+            const auto pending{port->spawn_resolution_pending()};
+            expect(!pending.has_value());
+            if (!pending) {
+                expect(pending.error().message.find(
+                           "spawn_resolution_pending") != std::string::npos);
+            }
+            const auto marked{port->set_spawn_resolution_pending(true)};
+            expect(!marked.has_value());
+            const auto spawn_free{port->stored_spawn_free({0, 16, 0})};
+            expect(!spawn_free.has_value());
+            const auto surface{
+                port->locate_surface_spawn(sim::chunk_pos{0, 0}, 0)};
+            expect(!surface.has_value());
+            const auto spawn_written{port->write_spawn(1, 2, 3)};
+            expect(!spawn_written.has_value());
+            const auto resolved{port->write_resolved_spawn(1, 2, 3)};
+            expect(!resolved.has_value());
+
+            expect(
+                !port->set_spawn_point(sim::world::spawn_point{}).has_value());
+            expect(!port->set_difficulty(1).has_value());
+            expect(!port->set_hardcore(false).has_value());
+            port->seed(42);
+            expect(provider.world_seeds == 0);
+            expect(provider.sim_seeds == 0);
+
+            expect(port->add_player(sim::player_table::registration{
+                                        .connection = 5,
+                                        .name = "Alice",
+                                        .world = "overworld",
+                                        .inventory_slots = 4})
+                       .has_value());
+            const auto on_ground{port->set_player_on_ground(5, true)};
+            expect(!on_ground.has_value());
+            if (!on_ground) {
+                expect(on_ground.error().message.find("set_player_on_ground") !=
+                       std::string::npos);
+            }
+            const auto health{port->set_player_health(5, 5.0F)};
+            expect(!health.has_value());
+            const auto mode{port->set_player_game_mode(5, 1)};
+            expect(!mode.has_value());
+            const auto input{port->set_player_input(5, 1)};
+            expect(!input.has_value());
+            const auto flying{port->set_player_flying(5, true)};
+            expect(!flying.has_value());
+            const auto slot{port->set_player_selected_slot(5, 1)};
+            expect(!slot.has_value());
+            const auto damage{port->damage_player(5, 0, 1.0F, 0)};
+            expect(!damage.has_value());
+            const auto respawn{
+                port->respawn_player(5, 0.5, 65.0, 0.5, 0.0F, 0.0F)};
+            expect(!respawn.has_value());
+            const auto inventory{port->player_inventory(5)};
+            expect(!inventory.has_value());
+            if (!inventory) {
+                expect(inventory.error().message.find("player_inventory") !=
+                       std::string::npos);
+            }
+            const auto set_slot{port->set_player_inventory_slot(
+                5, 0, sim::item_stack{.item = "test:tool", .count = 1})};
+            expect(!set_slot.has_value());
+            const auto added_item{port->add_item(5, "test:tool", 1)};
+            expect(!added_item.has_value());
+            if (!added_item) {
+                expect(added_item.error().message.find("add_item") !=
+                       std::string::npos);
+            }
+            const auto removed_item{port->remove_item(5, "test:tool", 1)};
+            expect(!removed_item.has_value());
+            const auto damaged_item{port->damage_item(5, 0, 1)};
+            expect(!damaged_item.has_value());
+            expect(provider.sim_state_writes == 0);
+            expect(provider.sim_items_added == 0);
+            expect(provider.sim_items_removed == 0);
+            expect(provider.sim_items_damaged == 0);
+            const auto moved{
+                port->submit_player_move(5, 0.5, 64.0, 0.5, 0.0F, 0.0F, true)};
+            expect(!moved.has_value());
+            if (!moved) {
+                expect(moved.error().message.find("submit_player_move") !=
+                       std::string::npos);
+            }
+            expect(provider.sim_move_submits == 0);
+            const auto flushed{port->flush()};
+            expect(!flushed.has_value());
+            if (!flushed) {
+                expect(flushed.error().message.find("snapshot_pending") !=
+                       std::string::npos);
+            }
+            port->close();
+        };
+
+    "world port/contract encodes chunk packets from the provider registry and "
+    "payload"_test = [] {
+        test_support::scratch_directory directory{};
+        const auto world_path{directory.path() / "world"};
+        auto opened{open_flat_world(world_path, 64)};
+        expect(opened.has_value());
+        if (!opened) {
+            return;
+        }
+        recording_provider provider{.world = &*opened};
+        auto port{
+            server::make_world_port(recording_contract_handles(provider))};
+        expect(port != nullptr);
+        if (!port) {
+            return;
+        }
+        expect(port->open(world_path.string()).has_value());
+        auto direct_port{server::make_borrowed_world_port(*opened)};
+        expect(direct_port != nullptr);
+        if (!direct_port) {
+            port->close();
+            return;
+        }
+
+        const auto table_bytes{stone_tables_bytes()};
+        auto tables{data::vanilla_tables::open(table_bytes, false)};
+        expect(tables.has_value());
+        if (!tables) {
+            port->close();
+            return;
+        }
+        server::chunk_packet_source direct_source{
+            .world = direct_port.get(),
+            .tables = &*tables,
+        };
+        server::chunk_packet_source contract_source{
+            .world = port.get(),
+            .tables = &*tables,
+        };
+        const auto prepared_direct{
+            server::prepare_chunk_encode_tables(direct_source)};
+        const auto prepared_contract{
+            server::prepare_chunk_encode_tables(contract_source)};
+        expect(prepared_direct == opened->registry().size());
+        expect(prepared_contract == port->block_state_count());
+        expect(prepared_contract == prepared_direct);
+        expect(prepared_contract > 0U);
+
+        const auto stone{port->intern_block("minecraft:stone")};
+        expect(stone.has_value());
+        if (!stone) {
+            port->close();
+            return;
+        }
+        const sim::block_change change{
+            .pos = {0, 2, 0},
+            .old_state = sim::air_block,
+            .new_state = *stone,
+        };
+        const auto direct_update{
+            server::encode_block_update(direct_source, change)};
+        const auto contract_update{
+            server::encode_block_update(contract_source, change)};
+        expect(direct_update.has_value() && contract_update.has_value());
+        if (direct_update && contract_update) {
+            expect(*direct_update == *contract_update);
+        }
+        const auto direct_packet{
+            server::encode_full_chunk(direct_source, {0, 0})};
+        const auto contract_packet{
+            server::encode_full_chunk(contract_source, {0, 0})};
+        expect(direct_packet.has_value() && contract_packet.has_value());
+        if (direct_packet && contract_packet) {
+            expect(*direct_packet == *contract_packet);
+        }
+
+        // A newly interned state grows the dense table through the contract
+        // without changing the encoding of already-known states.
+        const auto seagrass{port->intern_block("minecraft:seagrass")};
+        expect(seagrass.has_value());
+        expect(server::prepare_chunk_encode_tables(contract_source) ==
+               port->block_state_count());
+        const auto after_growth{
+            server::encode_block_update(contract_source, change)};
+        expect(after_growth.has_value() && contract_update.has_value());
+        if (after_growth && contract_update) {
+            expect(*after_growth == *contract_update);
+        }
+        port->close();
+    };
+
+    boost::ut::tag("slow") /
+        "world port/run_server installs the light and item tables through the "
+        "contract"_test = [] {
+        test_support::scratch_directory directory{};
+        const auto world_path{directory.path() / "world"};
+        const auto tables_path{directory.path() / "tables.rvtb"};
+        auto opened{open_flat_world(world_path, 17)};
+        expect(opened.has_value());
+        if (!opened) {
+            return;
+        }
+        const auto tables{light_tables_bytes()};
+        {
+            std::ofstream out{tables_path, std::ios::binary};
+            out.write(reinterpret_cast<const char *>(tables.data()),
+                      static_cast<std::streamsize>(tables.size()));
+            expect(static_cast<bool>(out));
+        }
+        recording_provider provider{.world = &*opened};
+        auto handles{recording_contract_handles(provider)};
+        auto port{server::make_world_port(handles)};
+        expect(port != nullptr);
+        if (!port) {
+            return;
+        }
+        server::server_run_options options{};
+        options.world_path = world_path.string();
+        options.tables_path = tables_path.string();
+        options.ticks = 1;
+        expect(server::run_server(options, handles, *port) == 0);
+        expect(provider.sim_light_tables == 1);
+        expect(provider.world_light_tables == 1);
+        expect(provider.world_item_tables == 1);
+        expect(provider.sim_item_tables == 1);
+        const auto *torch{opened->block_light().find("minecraft:torch")};
+        expect(torch != nullptr);
+        if (torch != nullptr) {
+            expect(torch->emission == 14);
+            expect(torch->dampening == 0);
+        }
+        port->close();
+    };
+
+    "world port/contract validates movement reports and registers driven "
+    "players identically"_test = [] {
+        test_support::scratch_directory directory{};
+        const auto direct_path{directory.path() / "direct"};
+        const auto contract_path{directory.path() / "contract"};
+        auto direct_world{open_flat_world(direct_path, 222)};
+        auto contract_world{open_flat_world(contract_path, 222)};
+        expect(direct_world.has_value() && contract_world.has_value());
+        if (!direct_world || !contract_world) {
+            return;
+        }
+        auto direct_port{server::make_borrowed_world_port(*direct_world)};
+        recording_provider provider{.world = &*contract_world};
+        auto contract_port{
+            server::make_world_port(recording_contract_handles(provider))};
+        expect(direct_port != nullptr && contract_port != nullptr);
+        if (!direct_port || !contract_port) {
+            return;
+        }
+        expect(contract_port->open(contract_path.string()).has_value());
+        const auto join = [](server::world_port &port) {
+            expect(port.add_player(sim::player_table::registration{
+                                       .connection = 7,
+                                       .client_driven = true,
+                                       .name = "Alice",
+                                       .world = "overworld",
+                                       .x = 0.5,
+                                       .y = 64.0,
+                                       .z = 0.5,
+                                       .inventory_slots = 36,
+                                   })
+                       .has_value());
+        };
+        join(*direct_port);
+        join(*contract_port);
+        const auto direct_ok{direct_port->submit_player_move(
+            7, 1.5, 64.0, 0.5, 45.0F, 10.0F, true)};
+        const auto contract_ok{contract_port->submit_player_move(
+            7, 1.5, 64.0, 0.5, 45.0F, 10.0F, true)};
+        expect(direct_ok.has_value() && contract_ok.has_value());
+        if (direct_ok && contract_ok) {
+            expect(!direct_ok->corrected && !contract_ok->corrected);
+            expect(direct_ok->x == contract_ok->x);
+            expect(direct_ok->y == contract_ok->y);
+            expect(direct_ok->z == contract_ok->z);
+            expect(direct_ok->yaw == contract_ok->yaw);
+            expect(direct_ok->pitch == contract_ok->pitch);
+            expect(direct_ok->view_distance == contract_ok->view_distance);
+        }
+        direct_port->tick();
+        contract_port->tick();
+        expect(data::to_hex(direct_port->state_hash()) ==
+               data::to_hex(contract_port->state_hash()));
+        const auto direct_bad{direct_port->submit_player_move(
+            7, 200.0, 64.0, 0.5, 0.0F, 0.0F, true)};
+        const auto contract_bad{contract_port->submit_player_move(
+            7, 200.0, 64.0, 0.5, 0.0F, 0.0F, true)};
+        expect(direct_bad.has_value() && contract_bad.has_value());
+        if (direct_bad && contract_bad) {
+            expect(direct_bad->corrected && contract_bad->corrected);
+            expect(direct_bad->x == contract_bad->x);
+            expect(direct_bad->y == contract_bad->y);
+            expect(direct_bad->z == contract_bad->z);
+        }
+        direct_port->tick();
+        contract_port->tick();
+        expect(data::to_hex(direct_port->state_hash()) ==
+               data::to_hex(contract_port->state_hash()));
+        contract_port->close();
+    };
+
+    "world port/contract routes legacy snapshot payloads when capture is "
+    "absent"_test = [] {
+        test_support::scratch_directory directory{};
+        const auto world_path{directory.path() / "world"};
+        auto opened{open_flat_world(world_path, 9)};
+        expect(opened.has_value());
+        if (!opened) {
+            return;
+        }
+        recording_provider provider{.world = &*opened};
+        auto handles{recording_contract_handles(provider)};
+        auto legacy{recording_world_vtable};
+        legacy.snapshot_capture = nullptr;
+        legacy.snapshot_encode = nullptr;
+        legacy.snapshot_release = nullptr;
+        handles.world = &legacy;
+        auto port{server::make_world_port(handles)};
+        expect(port != nullptr);
+        if (!port) {
+            return;
+        }
+        expect(port->open(world_path.string()).has_value());
+        const auto dirt{port->intern_block("minecraft:dirt")};
+        expect(dirt.has_value());
+        if (dirt) {
+            expect(port->set_block({0, 2, 0}, *dirt).has_value());
+        }
+        const auto pending{port->snapshot_pending()};
+        expect(pending.has_value() && !pending->empty());
+        expect(provider.world_snapshot_requests >= 1);
+        expect(provider.world_snapshot_captures == 0);
+        if (pending) {
+            auto written{port->write_pending(*pending)};
+            expect(written.has_value());
+            if (written) {
+                port->mark_clean(*written);
+            }
+        }
+        expect(port->flush().has_value());
+        expect(provider.world_clock_states == 1);
+        expect(provider.world_snapshot_encodes == 0);
+        port->close();
+    };
+
+    "world port/contract discards pending snapshot captures on request and "
+    "when the writer queue is full"_test = [] {
+        test_support::scratch_directory directory{};
+        const auto world_path{directory.path() / "world"};
+        auto opened{open_flat_world(world_path, 19)};
+        expect(opened.has_value());
+        if (!opened) {
+            return;
+        }
+        recording_provider provider{.world = &*opened};
+        auto handles{recording_contract_handles(provider)};
+        auto port{server::make_world_port(handles)};
+        expect(port != nullptr);
+        if (!port) {
+            return;
+        }
+        expect(port->open(world_path.string()).has_value());
+        const auto dirt{port->intern_block("minecraft:dirt")};
+        expect(dirt.has_value());
+        if (dirt) {
+            expect(port->set_block({0, 2, 0}, *dirt).has_value());
+        }
+        const auto pending{port->snapshot_pending()};
+        expect(pending.has_value() && !pending->empty());
+        if (pending) {
+            port->discard_pending(*pending);
+            expect(provider.world_snapshot_releases ==
+                   static_cast<int>(pending->size()));
+            expect(provider.captured_snapshots.empty());
+        }
+        const auto releases_before{provider.world_snapshot_releases};
+        const auto captures_before{provider.world_snapshot_captures};
+
+        provider.block_storage_writes = true;
+        server::server_run_options options{};
+        options.autosave_interval_ticks = 1;
+        options.compact_interval_ticks = 0;
+        options.store_compact_interval_ticks = 0;
+        options.content_gc_interval_ticks = 0;
+        server::maintenance_service maintenance{};
+        expect(maintenance.start(*port, options).has_value());
+        std::unique_lock gate{provider.storage_gate_mutex};
+        for (int tick{1}; tick <= 20 && !provider.storage_write_waiting;
+             ++tick) {
+            gate.unlock();
+            maintenance.post_tick(tick);
+            gate.lock();
+        }
+        provider.storage_gate_cv.wait_for(
+            gate, std::chrono::seconds{2},
+            [&provider] { return provider.storage_write_waiting; });
+        expect(provider.storage_write_waiting);
+        for (int tick{21};
+             tick <= 60 && provider.world_snapshot_releases == releases_before;
+             ++tick) {
+            gate.unlock();
+            maintenance.post_tick(tick);
+            gate.lock();
+        }
+        expect(provider.world_snapshot_releases >= releases_before + 1);
+        expect(provider.world_snapshot_captures >= captures_before + 4);
+        provider.release_storage_writes = true;
+        gate.unlock();
+        provider.storage_gate_cv.notify_all();
+        maintenance.drain();
+        maintenance.stop();
+        expect(provider.captured_snapshots.empty());
+        port->close();
+    };
+
+    "world port/contract command give fails closed without item rules and "
+    "uses a separate sim provider when present"_test = [] {
+        test_support::scratch_directory directory{};
+        const auto first_path{directory.path() / "world1"};
+        auto opened{open_flat_world(first_path, 13)};
+        expect(opened.has_value());
+        if (!opened) {
+            return;
+        }
+        recording_provider provider{.world = &*opened};
+        auto handles{recording_contract_handles(provider)};
+        auto without_world_rules{recording_world_vtable};
+        without_world_rules.set_item_table = nullptr;
+        auto without_sim_rules{recording_sim_vtable};
+        without_sim_rules.set_item_table = nullptr;
+        handles.world = &without_world_rules;
+        handles.sim = &without_sim_rules;
+        auto port{server::make_world_port(handles)};
+        expect(port != nullptr);
+        if (!port) {
+            return;
+        }
+        expect(port->open(first_path.string()).has_value());
+        expect(port->add_player(sim::player_table::registration{
+                                    .connection = 5,
+                                    .name = "Alice",
+                                    .world = "overworld",
+                                    .x = 1.5,
+                                    .y = 64.0,
+                                    .z = 2.5,
+                                    .inventory_slots = 36,
+                                })
+                   .has_value());
+        auto environment{std::make_shared<server::command_environment>()};
+        environment->world = port.get();
+        auto bridge{server::make_command_bridge(environment)};
+        (void)bridge;
+        environment->remember_key(11, 5, "11111111-1111-1111-1111-111111111111",
+                                  "minecraft:overworld");
+        std::vector<std::string> replies{};
+        command::player_source source{
+            "Alice",
+            11,
+            command::level::admin,
+            [&replies](std::string_view message) {
+                replies.emplace_back(message);
+            },
+            []() { return std::vector<std::string>{"Alice"}; },
+        };
+        const auto refused{environment->dispatcher.execute(
+            "give Alice minecraft:stone 1", source)};
+        expect(!refused.has_value());
+        if (!refused) {
+            expect(refused.error().message.find("item registry") !=
+                   std::string::npos)
+                << refused.error().message;
+        }
+        expect(provider.sim_items_added == 0);
+        port->close();
+
+        const auto second_path{directory.path() / "world2"};
+        const auto sim_path{directory.path() / "world-sim"};
+        auto opened2{open_flat_world(second_path, 13)};
+        auto opened_sim{open_flat_world(sim_path, 13)};
+        expect(opened2.has_value() && opened_sim.has_value());
+        if (!opened2 || !opened_sim) {
+            return;
+        }
+        recording_provider world_provider2{.world = &*opened2};
+        recording_provider sim_provider2{.world = &*opened_sim};
+        recording_provider storage_provider2{};
+        auto handles2{recording_contract_handles(world_provider2)};
+        handles2.sim_self = &sim_provider2;
+        handles2.storage_self = &storage_provider2;
+        auto port2{server::make_world_port(handles2)};
+        expect(port2 != nullptr);
+        if (!port2) {
+            return;
+        }
+        expect(port2->open(second_path.string()).has_value());
+        expect(port2
+                   ->add_player(sim::player_table::registration{
+                       .connection = 6,
+                       .name = "Bob",
+                       .world = "overworld",
+                       .x = 1.5,
+                       .y = 64.0,
+                       .z = 2.5,
+                       .inventory_slots = 36,
+                   })
+                   .has_value());
+        sim::item_table items{};
+        items.insert("minecraft:stone",
+                     sim::item_definition{.max_stack_size = 64});
+        port2->set_item_table(std::move(items));
+        expect(world_provider2.world_item_tables == 1);
+        expect(sim_provider2.world_item_tables == 0);
+        expect(world_provider2.sim_item_tables == 0);
+        expect(sim_provider2.sim_item_tables == 1);
+        expect(opened2->items().find("minecraft:stone") != nullptr);
+        expect(opened_sim->items().find("minecraft:stone") != nullptr);
+        expect(port2->items() != nullptr);
+        if (port2->items() != nullptr) {
+            expect(port2->items()->find("minecraft:stone") != nullptr);
+        }
+        sim::block_light_table light{};
+        light.insert("minecraft:stone",
+                     sim::block_light_property{.emission = 0, .dampening = 15});
+        expect(port2->set_block_light_table(std::move(light)).has_value());
+        expect(world_provider2.world_light_tables == 1);
+        expect(sim_provider2.world_light_tables == 0);
+        expect(world_provider2.sim_light_tables == 0);
+        expect(sim_provider2.sim_light_tables == 1);
+        expect(opened2->block_light().find("minecraft:stone") != nullptr);
+        expect(opened_sim->block_light().find("minecraft:stone") != nullptr);
+        auto environment2{std::make_shared<server::command_environment>()};
+        environment2->world = port2.get();
+        auto bridge2{server::make_command_bridge(environment2)};
+        (void)bridge2;
+        environment2->remember_key(21, 6,
+                                   "22222222-2222-2222-2222-222222222222",
+                                   "minecraft:overworld");
+        command::player_source source2{
+            "Bob",
+            21,
+            command::level::admin,
+            [](std::string_view) {},
+            []() { return std::vector<std::string>{"Bob"}; },
+        };
+        const auto given{environment2->dispatcher.execute(
+            "give Bob minecraft:stone 2", source2)};
+        expect(given.has_value());
+        if (given) {
+            expect(given->value == 2);
+        }
+        expect(sim_provider2.sim_items_added == 1);
+        expect(world_provider2.sim_items_added == 0);
+        expect(opened_sim->players().find_by_connection(6) != nullptr);
+        expect(opened2->players().find_by_connection(6) == nullptr);
+        port2->close();
+    };
+
+    "world port/broker refuses an in-process store without a registered "
+    "first-party resolver"_test = [] {
+        int dummy{0};
+        auto storage{refrain::services::storage::make_storage_handle()};
+        storage.owner.struct_size = REFRAIN_HOST_CORE_PROVIDER_REF_SIZE;
+        storage.owner.vtable = const_cast<void *>(
+            static_cast<const void *>(&recording_storage_vtable));
+        storage.owner.self = &dummy;
+        storage.store = &dummy;
+        const auto acquired{server::acquire_shared_sim_world(storage, 1)};
+        expect(!acquired.has_value());
+        if (!acquired) {
+            expect(acquired.error().code == refrain::error_code::unsupported);
+            expect(acquired.error().message.find("first-party") !=
+                   std::string::npos);
+        }
     };
 
     "world_port/applied block changes survive a throwing listener"_test = [] {

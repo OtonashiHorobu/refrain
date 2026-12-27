@@ -109,6 +109,10 @@ struct player_info {
     f32 health;
     /// View distance in chunks the provider keeps for the player.
     i32 view_distance;
+    /// True when a network client drives the player's position.
+    bool client_driven;
+    /// True while the player is dead and awaiting a respawn.
+    bool dead;
 }
 
 /// Everything needed to register one player. The provider allocates the
@@ -133,9 +137,55 @@ struct player_registration {
     /// so a registration carries it even though item operations stay out of
     /// this contract.
     u32 inventory_slots;
+    /// True when a network client drives the player's position.
+    bool client_driven;
 }
 
-service sim : 1.1.0 {
+/// One item rule passed by the runtime so a provider can apply the same stack
+/// limits and durability the runtime content tables describe.
+struct item_rule {
+    string name;
+    u16 max_stack_size;
+    u32 max_damage;
+}
+
+/// Outcome of one reported player movement.
+struct player_move_result {
+    /// True when the provider rejected the report and kept its authoritative
+    /// position.
+    bool corrected;
+    f64 x;
+    f64 y;
+    f64 z;
+    f32 yaw;
+    f32 pitch;
+    i32 view_distance;
+}
+
+/// Outcome of one use of an inventory stack.
+enum damage_result : u8 {
+    unchanged = 0,
+    damaged = 1,
+    broken = 2,
+}
+
+/// One enchantment entry in an inventory stack projection.
+struct inventory_enchantment {
+    string name;
+    u32 level;
+}
+
+/// Projection of one inventory stack. The item, custom name and enchantment
+/// strings are borrowed for the duration of the call.
+struct inventory_item {
+    string item;
+    u32 count;
+    u32 damage;
+    string custom_name;
+    slice<inventory_enchantment> enchantments;
+}
+
+service sim : 1.2.0 {
     side = server;
     thread = sim;
     provides = [ "refrain:sim" ];
@@ -248,4 +298,109 @@ service sim : 1.1.0 {
     /// Make the player jump when it stands on the ground.
     #[thread(sim)] #[can_fail]
     fn jump(sim_world world, u64 connection) -> result<void, sim_error>;
+
+    /// Reseed the provider's deterministic RNG stream.
+    #[thread(sim)]
+    fn seed(sim_world world, u64 value) -> void;
+
+    /// Set the spawn point the provider respawns players at.
+    #[thread(sim)] #[can_fail]
+    fn set_spawn_point(sim_world world, f64 x, f64 y, f64 z, f32 yaw,
+                       f32 pitch) -> result<void, sim_error>;
+
+    /// Set the difficulty level (0 peaceful .. 3 hard).
+    #[thread(sim)] #[can_fail]
+    fn set_difficulty(sim_world world, u32 value)
+        -> result<void, sim_error>;
+
+    #[thread(sim)] #[can_fail]
+    fn set_hardcore(sim_world world, bool value) -> result<void, sim_error>;
+
+    #[thread(sim)] #[can_fail]
+    fn set_player_on_ground(sim_world world, u64 connection, bool value)
+        -> result<void, sim_error>;
+
+    #[thread(sim)] #[can_fail]
+    fn set_player_health(sim_world world, u64 connection, f32 health)
+        -> result<void, sim_error>;
+
+    #[thread(sim)] #[can_fail]
+    fn set_player_game_mode(sim_world world, u64 connection, u32 mode)
+        -> result<void, sim_error>;
+
+    #[thread(sim)] #[can_fail]
+    fn set_player_input(sim_world world, u64 connection, u8 flags)
+        -> result<void, sim_error>;
+
+    #[thread(sim)] #[can_fail]
+    fn set_player_flying(sim_world world, u64 connection, bool value)
+        -> result<void, sim_error>;
+
+    #[thread(sim)] #[can_fail]
+    fn set_player_selected_slot(sim_world world, u64 connection, u8 slot)
+        -> result<void, sim_error>;
+
+    /// Apply one damage hit and report whether it changed health.
+    #[thread(sim)] #[can_fail]
+    fn damage_player(sim_world world, u64 connection, u32 source, f32 amount,
+                     u64 attacker) -> result<bool, sim_error>;
+
+    /// Respawn one dead player at the given position.
+    #[thread(sim)] #[can_fail]
+    fn respawn_player(sim_world world, u64 connection, f64 x, f64 y, f64 z,
+                      f32 yaw, f32 pitch) -> result<void, sim_error>;
+
+    /// Number of inventory slots the player record holds.
+    #[thread(sim)] #[can_fail]
+    fn player_inventory_count(sim_world world, u64 connection)
+        -> result<u32, sim_error>;
+
+    /// One inventory stack by slot index.
+    #[thread(sim)] #[can_fail]
+    fn player_inventory_at(sim_world world, u64 connection, u32 index,
+                           out inventory_item entry)
+        -> result<void, sim_error>;
+
+    /// Replace one inventory stack by slot index.
+    #[thread(sim)] #[can_fail]
+    fn set_player_inventory_at(sim_world world, u64 connection, u32 index,
+                               in inventory_item entry)
+        -> result<void, sim_error>;
+
+    /// Add items to the player's inventory.
+    #[thread(sim)] #[can_fail]
+    fn add_item(sim_world world, u64 connection, in string item, u32 count)
+        -> result<void, sim_error>;
+
+    /// Remove plain items from the player's inventory; returns false when the
+    /// inventory cannot supply the whole count.
+    #[thread(sim)] #[can_fail]
+    fn remove_item(sim_world world, u64 connection, in string item, u32 count)
+        -> result<bool, sim_error>;
+
+    /// Apply one use to the stack in `index` and report the damage outcome.
+    #[thread(sim)] #[can_fail]
+    fn damage_item(sim_world world, u64 connection, u32 index, u32 amount)
+        -> result<damage_result, sim_error>;
+
+    /// Optional. Apply the runtime's item rules to this world so stack limits
+    /// and durability match the content tables. A provider that owns its item
+    /// model leaves the slot empty, which means the call does not apply to it
+    /// rather than that the call failed.
+    #[thread(sim)] #[can_fail]
+    fn set_item_table(sim_world world, in slice<item_rule> entries)
+        -> result<void, sim_error>;
+
+    /// Optional. Install a serialized block-light table for this world. The
+    /// payload is the provider-independent form produced by the simulation's
+    /// light table serializer.
+    #[thread(sim)] #[can_fail]
+    fn set_block_light_table(sim_world world, in bytes payload)
+        -> result<void, sim_error>;
+
+    /// Validate one reported movement and return the authoritative pose.
+    #[thread(sim)] #[can_fail]
+    fn submit_player_move(sim_world world, u64 connection, f64 x, f64 y,
+                          f64 z, f32 yaw, f32 pitch, bool on_ground)
+        -> result<player_move_result, sim_error>;
 }

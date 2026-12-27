@@ -204,10 +204,13 @@ every read and write to the simulation's player table without a copy. A
 composition reached through the contracts keeps the table inside the provider:
 the session's store holds a value projection refreshed by one bulk read per
 tick (`player_count()` plus the indexed accessor) and turns the mutation calls
-into the provider's connection-addressed player calls. Either way a packet's
-connection lookup is answered from the session's view, not by a provider call
-per packet, and the runtime never holds a pointer into a provider's table
-across calls.
+into the provider's connection-addressed player calls. Health, game mode, the
+ground flag and movement are written through those calls; inventory slots are
+read and written through the inventory calls, with pending local changes pushed
+slot by slot before each refresh so a provider-side edit is preserved. Either
+way a packet's connection lookup is answered from the session's view, not by a
+provider call per packet, and the runtime never holds a pointer into a
+provider's table across calls.
 
 The network shell reports neutral events (`player_join`, `player_leave`,
 `movement`, `player_input`, `flight`, `teleport_confirm`, `attack`,
@@ -259,6 +262,36 @@ The simulation owns the loaded chunks, tickets, block registry, entity store and
 inventory state. A tick advances player movement, entities, RNG and timers in a
 fixed order. The tick loop runs at 20 Hz and derives a state hash from the
 world contents and simulation state.
+
+The runtime reaches the world through `world_port`. The bundled provider set
+uses an in-process direct port; any other composition uses the contract port
+over `refrain:world`, `refrain:sim` and `refrain:storage`. The runtime opens one
+store through `refrain:storage` and hands its handle to the world and sim
+providers, so a composition shares one store instead of opening the level
+directory per provider. The bundled world and sim providers share one live
+`sim::world` for each open store: the first provider to open creates and seeds
+it, every later open borrows it, and the last release destroys it.
+
+The contract surface covers the level projection, chunk payloads and block-key
+registry, lightweight chunk revisions, tickets and residency, deferred
+snapshot capture and writer-side encoding, store and region compaction,
+palette rebuild, gameplay and spawn persistence, clock-state persistence,
+seed and item rules on both the world and simulation providers, serialized
+block-light rules on both providers, movement-report validation, and the connection-addressed
+player, inventory, health, damage and respawn calls. Process-local accessors
+such as raw player tables, block registries, event buses, clocks and entity
+maps remain direct-port only and return null over the contract port; the
+contract port caches the item rules it receives so command item lookups keep
+working.
+
+Systems that still need those in-process tables remain direct-port only:
+server-authoritative block breaking, survival/death packet sync, attack reach
+validation, teleport-confirmation authoritative state, console food and
+experience commands, entity-listing commands and incremental block/light
+streams. On a contract composition those paths warn explicitly when
+unavailable, while movement validation, edit permission, respawn, teleport
+confirmation and attack callbacks fail closed instead of writing unvalidated
+state.
 
 Determinism is a contract: the same world and the same command sequence produce
 the same hash at the same tick. Timers are ordered by due tick and insertion

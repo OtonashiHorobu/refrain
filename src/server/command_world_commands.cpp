@@ -560,13 +560,19 @@ selector_random_seed(const std::shared_ptr<command_environment> &environment,
                         parsed.error().message)};
     }
     auto canonical{world::format_block_state_key(*parsed)};
-    const auto id{level.intern_block(canonical)};
-    if (level.block_key(id) != canonical) {
+    auto id{level.intern_block(canonical)};
+    if (!id) {
+        return std::unexpected{fmt::format(
+            "The active world provider cannot resolve the block state '{}': "
+            "{}",
+            canonical, id.error().message)};
+    }
+    if (level.block_key(*id) != canonical) {
         return std::unexpected{fmt::format(
             "The active world provider cannot resolve the block state '{}'",
             canonical)};
     }
-    return std::pair{std::move(canonical), id};
+    return std::pair{std::move(canonical), *id};
 }
 
 /// Every column of `region` must already be loadable, which is the reference's
@@ -1231,7 +1237,7 @@ void register_give(command::dispatcher &dispatcher,
         const auto *items{level->items()};
         if (items == nullptr) {
             return fail(context, error_code::unsupported,
-                        "The active world provider keeps no item registry");
+                        "The active world provider exposes no item registry");
         }
         const auto *definition{items->find(item_name)};
         if (definition == nullptr) {
@@ -1239,21 +1245,15 @@ void register_give(command::dispatcher &dispatcher,
                         fmt::format("Unknown item '{}'", item_name));
         }
         const auto count{context.has("count") ? context.integer("count") : 1};
-        const auto maximum{
-            static_cast<std::int64_t>(definition->max_stack_size) *
-            give_stack_limit};
+        const auto stack_limit{
+            static_cast<std::int64_t>(definition->max_stack_size)};
+        const auto maximum{stack_limit * give_stack_limit};
         if (count < 1 || count > maximum) {
             return fail(context, error_code::invalid_argument,
                         fmt::format("Cannot give more than {} items", maximum));
         }
         for (const auto &player : *selected) {
-            if (player.record == nullptr) {
-                return fail(context, error_code::unsupported,
-                            fmt::format("The active world provider keeps no "
-                                        "inventory for '{}'",
-                                        player.name));
-            }
-            auto added{level->add_item(*player.record, item_name,
+            auto added{level->add_item(player.connection, item_name,
                                        static_cast<std::uint32_t>(count))};
             if (!added) {
                 return fail(context, added.error().code,

@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 6f1a9b12ce0f549f
+// Schema hash: b0d28186dae9947a
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_HPP
@@ -35,6 +35,15 @@ enum class world_error : std::uint32_t { // enum 'world_error'
     already_open = 5,
     open_failed = 6,
     storage_unavailable = 7,
+    already_exists = 8,
+};
+
+/// Kind of residency ticket held on a chunk column.
+enum class ticket_kind : std::uint32_t { // enum 'ticket_kind'
+    player = 0,
+    spawn = 1,
+    forced = 2,
+    portal = 3,
 };
 
 using world_config = ::refrain_services_world_world_config;
@@ -76,6 +85,135 @@ using zstd_policy = ::refrain_services_world_zstd_policy;
     ::refrain::contracts::init_struct(value);
     return value;
 }
+/// Result of checking the stored column that holds a position for a spawn
+/// body. `stored` is false when no stored column holds the position.
+using spawn_check = ::refrain_services_world_spawn_check;
+/// Zero-initialized `spawn_check` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_spawn_check() noexcept -> spawn_check {
+    spawn_check value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// Surface spawn position selected from stored columns, or `found = false`
+/// when no supported cell exists in the search square.
+using surface_spawn = ::refrain_services_world_surface_spawn;
+/// Zero-initialized `surface_spawn` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_surface_spawn() noexcept -> surface_spawn {
+    surface_spawn value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// One loaded column that holds no ticket, as the residency sweep sees it.
+using resident_column = ::refrain_services_world_resident_column;
+/// Zero-initialized `resident_column` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_resident_column() noexcept -> resident_column {
+    resident_column value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// One loaded column encoded for a consumer that keeps no in-process world.
+/// The payload is the canonical RWF chunk TLV with inline palette keys; the
+/// consumer resolves the palette keys to its runtime ids through `intern_block`.
+using chunk_payload = ::refrain_services_world_chunk_payload;
+/// Zero-initialized `chunk_payload` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_chunk_payload() noexcept -> chunk_payload {
+    chunk_payload value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// One detached dirty column queued for the store writer. The payload is the
+/// canonical RWF chunk TLV with inline palette keys.
+using snapshot_payload = ::refrain_services_world_snapshot_payload;
+/// Zero-initialized `snapshot_payload` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_snapshot_payload() noexcept -> snapshot_payload {
+    snapshot_payload value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// Borrowed batch of dirty columns; valid until the next snapshot call.
+using snapshot_batch = ::refrain_services_world_snapshot_batch;
+/// Zero-initialized `snapshot_batch` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_snapshot_batch() noexcept -> snapshot_batch {
+    snapshot_batch value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// Lightweight descriptor of one captured dirty column. The provider keeps
+/// the detached copy behind `token` until `snapshot_encode` or
+/// `snapshot_release` consumes it.
+using snapshot_capture_entry = ::refrain_services_world_snapshot_capture_entry;
+/// Zero-initialized `snapshot_capture_entry` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_snapshot_capture_entry() noexcept -> snapshot_capture_entry {
+    snapshot_capture_entry value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// Borrowed batch of dirty column descriptors; valid until the next snapshot
+/// capture call.
+using snapshot_capture_batch = ::refrain_services_world_snapshot_capture_batch;
+/// Zero-initialized `snapshot_capture_batch` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_snapshot_capture_batch() noexcept -> snapshot_capture_batch {
+    snapshot_capture_batch value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// One captured dirty column encoded for the store writer. The payload is the
+/// canonical RWF chunk TLV with inline palette keys.
+using snapshot_encoded = ::refrain_services_world_snapshot_encoded;
+/// Zero-initialized `snapshot_encoded` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_snapshot_encoded() noexcept -> snapshot_encoded {
+    snapshot_encoded value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// Written snapshot ack: clears the dirty flag while the revision matches.
+using snapshot_ack = ::refrain_services_world_snapshot_ack;
+/// Zero-initialized `snapshot_ack` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_snapshot_ack() noexcept -> snapshot_ack {
+    snapshot_ack value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// Editable gameplay subset of the level record.
+using gameplay_settings = ::refrain_services_world_gameplay_settings;
+/// Zero-initialized `gameplay_settings` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_gameplay_settings() noexcept -> gameplay_settings {
+    gameplay_settings value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// One item rule passed by the runtime so a provider can apply the same stack
+/// limits and durability the first-party item model uses.
+using item_rule = ::refrain_services_world_item_rule;
+/// Zero-initialized `item_rule` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_item_rule() noexcept -> item_rule {
+    item_rule value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// Statistics of one aux object store after compaction.
+using object_store_stats = ::refrain_services_world_object_store_stats;
+/// Zero-initialized `object_store_stats` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_object_store_stats() noexcept -> object_store_stats {
+    object_store_stats value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+using world_compact = ::refrain_services_world_world_compact;
+/// Zero-initialized `world_compact` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_world_compact() noexcept -> world_compact {
+    world_compact value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// Outcome of a completed in-place palette rebuild.
+using palette_maintenance_report = ::refrain_services_world_palette_maintenance_report;
+/// Zero-initialized `palette_maintenance_report` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_palette_maintenance_report() noexcept -> palette_maintenance_report {
+    palette_maintenance_report value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
 
 static_assert(sizeof(world_config) == 72);
 static_assert(alignof(world_config) == 8);
@@ -109,10 +247,101 @@ static_assert(offsetof(zstd_policy, mid_level) == 8);
 static_assert(offsetof(zstd_policy, far_level) == 12);
 static_assert(offsetof(zstd_policy, near_radius) == 16);
 static_assert(offsetof(zstd_policy, mid_radius) == 20);
+static_assert(sizeof(spawn_check) == 8);
+static_assert(alignof(spawn_check) == 4);
+static_assert(offsetof(spawn_check, struct_size) == 0);
+static_assert(offsetof(spawn_check, stored) == 4);
+static_assert(offsetof(spawn_check, free) == 5);
+static_assert(sizeof(surface_spawn) == 20);
+static_assert(alignof(surface_spawn) == 4);
+static_assert(offsetof(surface_spawn, struct_size) == 0);
+static_assert(offsetof(surface_spawn, found) == 4);
+static_assert(offsetof(surface_spawn, x) == 8);
+static_assert(offsetof(surface_spawn, y) == 12);
+static_assert(offsetof(surface_spawn, z) == 16);
+static_assert(sizeof(resident_column) == 20);
+static_assert(alignof(resident_column) == 4);
+static_assert(offsetof(resident_column, struct_size) == 0);
+static_assert(offsetof(resident_column, pos) == 4);
+static_assert(offsetof(resident_column, dirty) == 16);
+static_assert(sizeof(chunk_payload) == 48);
+static_assert(alignof(chunk_payload) == 8);
+static_assert(offsetof(chunk_payload, struct_size) == 0);
+static_assert(offsetof(chunk_payload, pos) == 4);
+static_assert(offsetof(chunk_payload, revision) == 16);
+static_assert(offsetof(chunk_payload, dirty) == 24);
+static_assert(offsetof(chunk_payload, payload) == 32);
+static_assert(sizeof(snapshot_payload) == 48);
+static_assert(alignof(snapshot_payload) == 8);
+static_assert(offsetof(snapshot_payload, struct_size) == 0);
+static_assert(offsetof(snapshot_payload, pos) == 4);
+static_assert(offsetof(snapshot_payload, revision) == 16);
+static_assert(offsetof(snapshot_payload, zstd_level) == 24);
+static_assert(offsetof(snapshot_payload, payload) == 32);
+static_assert(sizeof(snapshot_batch) == 24);
+static_assert(alignof(snapshot_batch) == 8);
+static_assert(offsetof(snapshot_batch, struct_size) == 0);
+static_assert(offsetof(snapshot_batch, entries) == 8);
+static_assert(sizeof(snapshot_capture_entry) == 40);
+static_assert(alignof(snapshot_capture_entry) == 8);
+static_assert(offsetof(snapshot_capture_entry, struct_size) == 0);
+static_assert(offsetof(snapshot_capture_entry, pos) == 4);
+static_assert(offsetof(snapshot_capture_entry, revision) == 16);
+static_assert(offsetof(snapshot_capture_entry, zstd_level) == 24);
+static_assert(offsetof(snapshot_capture_entry, token) == 32);
+static_assert(sizeof(snapshot_capture_batch) == 24);
+static_assert(alignof(snapshot_capture_batch) == 8);
+static_assert(offsetof(snapshot_capture_batch, struct_size) == 0);
+static_assert(offsetof(snapshot_capture_batch, entries) == 8);
+static_assert(sizeof(snapshot_encoded) == 24);
+static_assert(alignof(snapshot_encoded) == 8);
+static_assert(offsetof(snapshot_encoded, struct_size) == 0);
+static_assert(offsetof(snapshot_encoded, payload) == 8);
+static_assert(sizeof(snapshot_ack) == 24);
+static_assert(alignof(snapshot_ack) == 8);
+static_assert(offsetof(snapshot_ack, struct_size) == 0);
+static_assert(offsetof(snapshot_ack, pos) == 4);
+static_assert(offsetof(snapshot_ack, revision) == 16);
+static_assert(sizeof(gameplay_settings) == 20);
+static_assert(alignof(gameplay_settings) == 4);
+static_assert(offsetof(gameplay_settings, struct_size) == 0);
+static_assert(offsetof(gameplay_settings, game_mode) == 4);
+static_assert(offsetof(gameplay_settings, hardcore) == 8);
+static_assert(offsetof(gameplay_settings, difficulty) == 12);
+static_assert(offsetof(gameplay_settings, difficulty_locked) == 16);
+static_assert(sizeof(item_rule) == 32);
+static_assert(alignof(item_rule) == 8);
+static_assert(offsetof(item_rule, struct_size) == 0);
+static_assert(offsetof(item_rule, name) == 8);
+static_assert(offsetof(item_rule, max_stack_size) == 24);
+static_assert(offsetof(item_rule, max_damage) == 28);
+static_assert(sizeof(object_store_stats) == 40);
+static_assert(alignof(object_store_stats) == 8);
+static_assert(offsetof(object_store_stats, struct_size) == 0);
+static_assert(offsetof(object_store_stats, objects) == 8);
+static_assert(offsetof(object_store_stats, segments) == 16);
+static_assert(offsetof(object_store_stats, live_bytes) == 24);
+static_assert(offsetof(object_store_stats, garbage_bytes) == 32);
+static_assert(sizeof(world_compact) == 96);
+static_assert(alignof(world_compact) == 8);
+static_assert(offsetof(world_compact, struct_size) == 0);
+static_assert(offsetof(world_compact, objects) == 8);
+static_assert(offsetof(world_compact, blobs) == 48);
+static_assert(offsetof(world_compact, repaired) == 88);
+static_assert(sizeof(palette_maintenance_report) == 64);
+static_assert(alignof(palette_maintenance_report) == 8);
+static_assert(offsetof(palette_maintenance_report, struct_size) == 0);
+static_assert(offsetof(palette_maintenance_report, entries_before) == 8);
+static_assert(offsetof(palette_maintenance_report, entries_after) == 16);
+static_assert(offsetof(palette_maintenance_report, chunks) == 24);
+static_assert(offsetof(palette_maintenance_report, regions) == 32);
+static_assert(offsetof(palette_maintenance_report, bytes_before) == 40);
+static_assert(offsetof(palette_maintenance_report, bytes_after) == 48);
+static_assert(offsetof(palette_maintenance_report, recovered) == 56);
 
 inline constexpr std::string_view service_id = "refrain:world";
 inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 3;
+inline constexpr std::uint32_t abi_minor = 4;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::server;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::sim;
@@ -241,6 +470,334 @@ class provider final {
             return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
         }
         return {};
+    }
+
+    /// Number of chunks the provider keeps resident.
+    [[nodiscard]] auto loaded_chunks() const -> std::uint64_t {
+        return static_cast<std::uint64_t>(table_->loaded_chunks(self_));
+    }
+
+    /// True when the column is resident in the provider's live world.
+    [[nodiscard]] auto column_loaded(const ::refrain::core::chunk_pos &pos) const -> bool {
+        const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
+        return (table_->column_loaded(self_, &abi_pos) != 0);
+    }
+
+    /// True when the store holds a saved column at `pos`.
+    [[nodiscard]] auto chunk_stored(const ::refrain::core::chunk_pos &pos) const -> bool {
+        const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
+        return (table_->chunk_stored(self_, &abi_pos) != 0);
+    }
+
+    /// Add one residency ticket and load the column.
+    [[nodiscard]] auto add_ticket(const ::refrain::core::chunk_pos &pos, ::refrain::services::world::ticket_kind kind) const -> std::expected<void, ::refrain::services::world::world_error> {
+        const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
+        if (const auto code = table_->add_ticket(self_, &abi_pos, static_cast<refrain_services_world_ticket_kind>(kind)); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return {};
+    }
+
+    [[nodiscard]] auto ticket_count(const ::refrain::core::chunk_pos &pos) const -> std::uint32_t {
+        const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
+        return static_cast<std::uint32_t>(table_->ticket_count(self_, &abi_pos));
+    }
+
+    /// Record one residency ticket without requiring the column to exist.
+    [[nodiscard]] auto hold_ticket(const ::refrain::core::chunk_pos &pos, ::refrain::services::world::ticket_kind kind) const -> std::expected<void, ::refrain::services::world::world_error> {
+        const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
+        if (const auto code = table_->hold_ticket(self_, &abi_pos, static_cast<refrain_services_world_ticket_kind>(kind)); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return {};
+    }
+
+    /// Release one residency ticket.
+    [[nodiscard]] auto remove_ticket(const ::refrain::core::chunk_pos &pos) const -> std::expected<void, ::refrain::services::world::world_error> {
+        const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
+        if (const auto code = table_->remove_ticket(self_, &abi_pos); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return {};
+    }
+
+    /// Flush every dirty column of `positions` and drop it from memory.
+    [[nodiscard]] auto unload_chunks(std::span<const ::refrain::core::chunk_pos> positions, bool commit) const -> std::expected<void, ::refrain::services::world::world_error> {
+        if (const auto code = table_->unload_chunks(self_, refrain_core_slice_chunk_pos{positions.data(), static_cast<std::uint64_t>(positions.size())}, static_cast<std::uint8_t>(commit)); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return {};
+    }
+
+    /// Loaded column count in ascending position order.
+    [[nodiscard]] auto resident_count() const -> std::uint64_t {
+        return static_cast<std::uint64_t>(table_->resident_count(self_));
+    }
+
+    /// Loaded column at `index` in ascending position order.
+    [[nodiscard]] auto resident_at(std::uint64_t index, ::refrain::core::chunk_pos &pos) const -> std::expected<void, ::refrain::services::world::world_error> {
+        ::refrain::contracts::init_struct(pos);
+        if (const auto code = table_->resident_at(self_, index, &pos); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return {};
+    }
+
+    /// Loaded column count with no ticket, in ascending position order.
+    [[nodiscard]] auto unticketed_count() const -> std::uint64_t {
+        return static_cast<std::uint64_t>(table_->unticketed_count(self_));
+    }
+
+    /// Unticketed column at `index` in ascending position order.
+    [[nodiscard]] auto unticketed_at(std::uint64_t index, ::refrain::services::world::resident_column &column) const -> std::expected<void, ::refrain::services::world::world_error> {
+        ::refrain::contracts::init_struct(column);
+        if (const auto code = table_->unticketed_at(self_, index, &column); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return {};
+    }
+
+    /// Load or adopt one column and encode its current runtime state as a
+    /// self-contained payload for a consumer without an in-process world.
+    [[nodiscard]] auto chunk_payload(const ::refrain::core::chunk_pos &pos) const -> std::expected<::refrain::services::world::chunk_payload, ::refrain::services::world::world_error> {
+        const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
+        ::refrain_services_world_chunk_payload value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->chunk_payload(self_, &abi_pos, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return value;
+    }
+
+    /// Adopt a generated column encoded by the runtime. Fails with
+    /// `already_exists` when the column is already loaded.
+    [[nodiscard]] auto chunk_insert(const ::refrain::core::chunk_pos &pos, std::span<const std::uint8_t> payload) const -> std::expected<void, ::refrain::services::world::world_error> {
+        const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
+        if (const auto code = table_->chunk_insert(self_, &abi_pos, ::refrain::contracts::to_borrowed(payload)); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return {};
+    }
+
+    /// Canonical state key for a runtime block-state id; empty when unknown.
+    [[nodiscard]] auto block_key(std::uint32_t state) const -> std::string_view {
+        return ::refrain::contracts::as_string_view(table_->block_key(self_, state));
+    }
+
+    /// Intern a canonical state key and return its runtime block-state id.
+    [[nodiscard]] auto intern_block(std::string_view key) const -> std::expected<std::uint32_t, ::refrain::services::world::world_error> {
+        ::uint32_t value{};
+        if (const auto code = table_->intern_block(self_, ::refrain::contracts::to_borrowed(key), &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return static_cast<std::uint32_t>(value);
+    }
+
+    /// Number of block-state ids in the provider's registry.
+    [[nodiscard]] auto block_state_count() const -> std::uint32_t {
+        return static_cast<std::uint32_t>(table_->block_state_count(self_));
+    }
+
+    /// Detached encoded snapshot of every dirty column.
+    [[nodiscard]] auto snapshot_pending() const -> std::expected<::refrain::services::world::snapshot_batch, ::refrain::services::world::world_error> {
+        ::refrain_services_world_snapshot_batch value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->snapshot_pending(self_, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return value;
+    }
+
+    /// Clear the dirty flag of each acknowledged column whose revision still
+    /// matches.
+    auto mark_clean(std::span<const ::refrain::services::world::snapshot_ack> entries) const -> void {
+        table_->mark_clean(self_, refrain_services_world_slice_snapshot_ack{entries.data(), static_cast<std::uint64_t>(entries.size())});
+    }
+
+    /// Compact the auxiliary object and blob stores.
+    [[nodiscard]] auto compact_stores() const -> std::expected<::refrain::services::world::world_compact, ::refrain::services::world::world_error> {
+        ::refrain_services_world_world_compact value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->compact_stores(self_, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return value;
+    }
+
+    /// Compact region files reaching the garbage thresholds.
+    [[nodiscard]] auto compact_regions(std::uint64_t min_bytes, std::uint32_t min_percent) const -> std::expected<std::uint64_t, ::refrain::services::world::world_error> {
+        ::uint64_t value{};
+        if (const auto code = table_->compact_regions(self_, min_bytes, min_percent, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return static_cast<std::uint64_t>(value);
+    }
+
+    /// Rebuild the world palette in place and return the report.
+    [[nodiscard]] auto rebuild_palette(std::uint32_t threads) const -> std::expected<::refrain::services::world::palette_maintenance_report, ::refrain::services::world::world_error> {
+        ::refrain_services_world_palette_maintenance_report value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->rebuild_palette(self_, threads, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return value;
+    }
+
+    /// Read the editable gameplay subset of the level record.
+    [[nodiscard]] auto read_gameplay() const -> std::expected<::refrain::services::world::gameplay_settings, ::refrain::services::world::world_error> {
+        ::refrain_services_world_gameplay_settings value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->read_gameplay(self_, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return value;
+    }
+
+    /// Write the editable gameplay subset of the level record.
+    [[nodiscard]] auto write_gameplay(const ::refrain::services::world::gameplay_settings &settings) const -> std::expected<void, ::refrain::services::world::world_error> {
+        const auto abi_settings = ::refrain::contracts::with_struct_size(settings);
+        if (const auto code = table_->write_gameplay(self_, &abi_settings); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return {};
+    }
+
+    /// Reseed the provider's deterministic RNG and weather streams.
+    auto seed(std::uint64_t value) const -> void {
+        table_->seed(self_, value);
+    }
+
+    /// Optional. Apply the runtime's item rules so the provider's stack
+    /// limits and durability match the content tables. A provider that owns
+    /// its item model leaves the slot empty, which means the call does not
+    /// apply to it rather than that the call failed.
+    [[nodiscard]] auto set_item_table(std::span<const ::refrain::services::world::item_rule> entries) const -> std::expected<void, ::refrain::services::world::world_error> {
+        if (const auto code = table_->set_item_table(self_, refrain_services_world_slice_item_rule{entries.data(), static_cast<std::uint64_t>(entries.size())}); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return {};
+    }
+
+    /// True while the level record carries an unfinished fresh-world surface
+    /// spawn resolution.
+    [[nodiscard]] auto spawn_resolution_pending() const -> std::expected<bool, ::refrain::services::world::world_error> {
+        ::uint8_t value{};
+        if (const auto code = table_->spawn_resolution_pending(self_, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return (value != 0);
+    }
+
+    /// Set or clear the pending fresh-world spawn resolution marker.
+    [[nodiscard]] auto set_spawn_resolution_pending(bool pending) const -> std::expected<void, ::refrain::services::world::world_error> {
+        if (const auto code = table_->set_spawn_resolution_pending(self_, static_cast<std::uint8_t>(pending)); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return {};
+    }
+
+    /// Check the stored column for a spawn body at `pos`.
+    [[nodiscard]] auto stored_spawn_free(const ::refrain::core::block_pos &pos) const -> std::expected<::refrain::services::world::spawn_check, ::refrain::services::world::world_error> {
+        const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
+        ::refrain_services_world_spawn_check value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->stored_spawn_free(self_, &abi_pos, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return value;
+    }
+
+    /// Select a safe surface spawn around `center` from stored columns.
+    [[nodiscard]] auto locate_surface_spawn(const ::refrain::core::chunk_pos &center, std::int32_t chunk_radius) const -> std::expected<::refrain::services::world::surface_spawn, ::refrain::services::world::world_error> {
+        const auto abi_center = ::refrain::contracts::with_struct_size(center);
+        ::refrain_services_world_surface_spawn value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->locate_surface_spawn(self_, &abi_center, chunk_radius, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return value;
+    }
+
+    /// Replace the persisted spawn position.
+    [[nodiscard]] auto write_spawn(std::int32_t x, std::int32_t y, std::int32_t z) const -> std::expected<void, ::refrain::services::world::world_error> {
+        if (const auto code = table_->write_spawn(self_, x, y, z); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return {};
+    }
+
+    /// Replace the persisted spawn position and clear the pending resolution
+    /// marker in one rewrite.
+    [[nodiscard]] auto write_resolved_spawn(std::int32_t x, std::int32_t y, std::int32_t z) const -> std::expected<void, ::refrain::services::world::world_error> {
+        if (const auto code = table_->write_resolved_spawn(self_, x, y, z); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return {};
+    }
+
+    /// Lightweight revision query for one loaded or stored column. Resolves
+    /// the column when necessary without encoding its payload.
+    [[nodiscard]] auto chunk_revision(const ::refrain::core::chunk_pos &pos) const -> std::expected<std::uint64_t, ::refrain::services::world::world_error> {
+        const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
+        ::uint64_t value{};
+        if (const auto code = table_->chunk_revision(self_, &abi_pos, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return static_cast<std::uint64_t>(value);
+    }
+
+    /// Detach a copy of every dirty column on the simulation thread and return
+    /// descriptors that the store writer can encode later.
+    [[nodiscard]] auto snapshot_capture() const -> std::expected<::refrain::services::world::snapshot_capture_batch, ::refrain::services::world::world_error> {
+        ::refrain_services_world_snapshot_capture_batch value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->snapshot_capture(self_, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return value;
+    }
+
+    /// Encode and consume one captured dirty column on the calling thread.
+    [[nodiscard]] auto snapshot_encode(std::uint64_t token) const -> std::expected<::refrain::services::world::snapshot_encoded, ::refrain::services::world::world_error> {
+        ::refrain_services_world_snapshot_encoded value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->snapshot_encode(self_, token, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return value;
+    }
+
+    /// Drop one captured dirty column without encoding it.
+    auto snapshot_release(std::uint64_t token) const -> void {
+        table_->snapshot_release(self_, token);
+    }
+
+    /// Persist the world clock and weather saved data and commit the store.
+    [[nodiscard]] auto store_clock_state() const -> std::expected<void, ::refrain::services::world::world_error> {
+        if (const auto code = table_->store_clock_state(self_); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return {};
+    }
+
+    /// Install a serialized block-light table in the world provider's chunk
+    /// and light state. The payload is the provider-independent form produced
+    /// by the simulation's light table serializer.
+    [[nodiscard]] auto set_block_light_table(std::span<const std::uint8_t> payload) const -> std::expected<void, ::refrain::services::world::world_error> {
+        if (const auto code = table_->set_block_light_table(self_, ::refrain::contracts::to_borrowed(payload)); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return {};
+    }
+
+    /// True when the loaded or stored column at `pos` has unsaved edits.
+    [[nodiscard]] auto chunk_dirty(const ::refrain::core::chunk_pos &pos) const -> std::expected<bool, ::refrain::services::world::world_error> {
+        const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
+        ::uint8_t value{};
+        if (const auto code = table_->chunk_dirty(self_, &abi_pos, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return (value != 0);
     }
 
   private:

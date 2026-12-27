@@ -9,6 +9,7 @@
 #include <refrain/mod/discovery.hpp>
 #include <refrain/mod/gamepack.hpp>
 #include <refrain/mod/host.hpp>
+#include <refrain/sim/light.hpp>
 #include <refrain/sim/player.hpp>
 #include <refrain/world/store.hpp>
 
@@ -171,6 +172,8 @@ namespace world = refrain::world;
         const sim::provider provider{
             *static_cast<const refrain_services_sim_vtable *>(sim_api->vtable),
             sim_api->self};
+        const auto &raw_table{
+            *static_cast<const refrain_services_sim_vtable *>(sim_api->vtable)};
         const storage_service::provider storage{
             *static_cast<const refrain_services_storage_vtable *>(
                 storage_api->vtable),
@@ -246,6 +249,8 @@ namespace world = refrain::world;
             registration.z = -2.5;
             registration.game_mode = 1;
             registration.inventory_slots = slots;
+            registration.client_driven =
+                connection == ::refrain::sim::synthetic_connection ? 0 : 1;
             return provider.add_player(*handle, registration);
         };
         const auto console{register_player(::refrain::sim::synthetic_connection,
@@ -287,6 +292,8 @@ namespace world = refrain::world;
         if (second) {
             expect(second->connection == 7U);
             expect(refrain::contracts::as_string_view(second->name) == "Alice");
+            expect(second->client_driven != 0);
+            expect(second->dead == 0);
         }
         expect(!provider.player_at(*handle, 2U).has_value());
 
@@ -296,6 +303,96 @@ namespace world = refrain::world;
             expect(by_connection->entity_id == *alice);
         }
         expect(!provider.player_by_connection(*handle, 8U).has_value());
+
+        // An old consumer's 120-byte player projection and 96-byte
+        // registration remain safe: appended fields are written only when the
+        // caller's capacity covers them, and an old registration defaults
+        // `client_driven` to false without reading past its buffer.
+        constexpr auto legacy_info_size{
+            offsetof(refrain_services_sim_player_info, client_driven)};
+        constexpr auto legacy_registration_size{
+            offsetof(refrain_services_sim_player_registration, client_driven)};
+        alignas(refrain_services_sim_player_info)
+            std::array<std::uint8_t, REFRAIN_SERVICES_SIM_PLAYER_INFO_SIZE>
+                legacy_info_bytes{};
+        legacy_info_bytes.fill(0xA5U);
+        auto *legacy_info{reinterpret_cast<refrain_services_sim_player_info *>(
+            legacy_info_bytes.data())};
+        legacy_info->struct_size = static_cast<std::uint32_t>(legacy_info_size);
+        expect(raw_table.player_by_connection(sim_api->self, handle->raw(), 7U,
+                                              legacy_info) ==
+               REFRAIN_STATUS_OK);
+        expect(legacy_info->struct_size == legacy_info_size);
+        expect(legacy_info->connection == 7U);
+        for (auto index{legacy_info_size}; index < legacy_info_bytes.size();
+             ++index) {
+            expect(legacy_info_bytes[index] == 0xA5U);
+        }
+        legacy_info_bytes.fill(0xA5U);
+        legacy_info->struct_size = static_cast<std::uint32_t>(legacy_info_size);
+        expect(raw_table.player_at(sim_api->self, handle->raw(), 0U,
+                                   legacy_info) == REFRAIN_STATUS_OK);
+        expect(legacy_info->struct_size == legacy_info_size);
+        for (auto index{legacy_info_size}; index < legacy_info_bytes.size();
+             ++index) {
+            expect(legacy_info_bytes[index] == 0xA5U);
+        }
+        legacy_info_bytes.fill(0xA5U);
+        legacy_info->struct_size =
+            static_cast<std::uint32_t>(legacy_info_size - 8U);
+        expect(raw_table.player_by_connection(sim_api->self, handle->raw(), 7U,
+                                              legacy_info) ==
+               REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT);
+        expect(legacy_info->struct_size ==
+               static_cast<std::uint32_t>(legacy_info_size - 8U));
+        for (auto index{sizeof(std::uint32_t)};
+             index < legacy_info_bytes.size(); ++index) {
+            expect(legacy_info_bytes[index] == 0xA5U);
+        }
+        legacy_info_bytes.fill(0);
+        legacy_info->struct_size = REFRAIN_SERVICES_SIM_PLAYER_INFO_SIZE;
+        expect(raw_table.player_at(sim_api->self, handle->raw(), 1U,
+                                   legacy_info) == REFRAIN_STATUS_OK);
+        expect(legacy_info->struct_size ==
+               REFRAIN_SERVICES_SIM_PLAYER_INFO_SIZE);
+        expect(legacy_info->client_driven != 0);
+        expect(legacy_info->dead == 0);
+
+        auto legacy_registration{sim::make_player_registration()};
+        legacy_registration.struct_size =
+            static_cast<std::uint32_t>(legacy_registration_size);
+        legacy_registration.connection = 9;
+        legacy_registration.client_driven = 1;
+        legacy_registration.profile_id =
+            refrain::contracts::to_borrowed(std::span<const std::uint8_t>{});
+        legacy_registration.name = refrain::contracts::to_borrowed("Legacy");
+        legacy_registration.world =
+            refrain::contracts::to_borrowed("overworld");
+        legacy_registration.x = 0.5;
+        legacy_registration.y = 64.0;
+        legacy_registration.z = 0.5;
+        legacy_registration.game_mode = 0;
+        legacy_registration.inventory_slots = 4;
+        std::uint64_t legacy_id{0};
+        expect(raw_table.add_player(sim_api->self, handle->raw(),
+                                    &legacy_registration,
+                                    &legacy_id) == REFRAIN_STATUS_OK);
+        const auto legacy_player{provider.player_by_connection(*handle, 9U)};
+        expect(legacy_player.has_value());
+        if (legacy_player) {
+            expect(legacy_player->client_driven == 0);
+            expect(legacy_player->dead == 0);
+            expect(refrain::contracts::as_string_view(legacy_player->name) ==
+                   "Legacy");
+        }
+        legacy_registration.struct_size =
+            static_cast<std::uint32_t>(legacy_registration_size - 8U);
+        legacy_registration.connection = 10;
+        std::uint64_t rejected_id{0};
+        expect(raw_table.add_player(sim_api->self, handle->raw(),
+                                    &legacy_registration, &rejected_id) ==
+               REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT);
+        expect(raw_table.remove_player(sim_api->self, handle->raw(), 9U) == 1U);
 
         // Two connections cannot share a player, and a player needs a name.
         const auto duplicate{register_player(7, "Dup", 0)};
@@ -337,6 +434,133 @@ namespace world = refrain::world;
             !provider
                  .set_player_transform(*handle, 8U, 0.0, 0.0, 0.0, 0.0F, 0.0F)
                  .has_value());
+
+        expect(provider.set_player_on_ground(*handle, 7U, true).has_value());
+        expect(provider.set_player_health(*handle, 7U, 13.5F).has_value());
+        expect(provider.set_player_game_mode(*handle, 7U, 2U).has_value());
+        expect(provider.set_player_input(*handle, 7U, 5U).has_value());
+        expect(provider.set_player_flying(*handle, 7U, true).has_value());
+        expect(provider.set_player_selected_slot(*handle, 7U, 2U).has_value());
+        const auto stated{provider.player_by_connection(*handle, 7U)};
+        expect(stated.has_value());
+        if (stated) {
+            expect(stated->on_ground != 0);
+            expect(stated->health == 13.5F);
+            expect(stated->game_mode == 2U);
+        }
+
+        const auto hurt{provider.damage_player(*handle, 7U, 0, 3.0F, 0)};
+        expect(hurt.has_value());
+        if (hurt) {
+            expect(*hurt);
+        }
+        const auto dead{provider.damage_player(*handle, 7U, 0, 100.0F, 0)};
+        expect(dead.has_value());
+        if (dead) {
+            expect(*dead);
+        }
+        const auto dead_hit{provider.damage_player(*handle, 7U, 0, 1.0F, 0)};
+        expect(dead_hit.has_value());
+        if (dead_hit) {
+            expect(!*dead_hit);
+        }
+        expect(provider.respawn_player(*handle, 7U, 3.5, 66.0, 4.5, 90.0F, 5.0F)
+                   .has_value());
+        const auto respawned{provider.player_by_connection(*handle, 7U)};
+        expect(respawned.has_value());
+        if (respawned) {
+            expect(respawned->health == 20.0F);
+            expect(respawned->x == 3.5);
+            expect(respawned->y == 66.0);
+            expect(respawned->z == 4.5);
+            expect(respawned->yaw == 90.0F);
+            expect(respawned->pitch == 5.0F);
+        }
+
+        expect(provider.set_spawn_point(*handle, 1.5, 70.0, 2.5, 0.0F, 0.0F)
+                   .has_value());
+        expect(provider.set_difficulty(*handle, 3U).has_value());
+        expect(provider.set_hardcore(*handle, true).has_value());
+        provider.seed(*handle, 98765U);
+
+        auto rule{sim::make_item_rule()};
+        rule.name = refrain::contracts::to_borrowed("test:tool");
+        rule.max_stack_size = 1;
+        rule.max_damage = 10;
+        const std::array<sim::item_rule, 1> rules{rule};
+        expect(provider.set_item_table(*handle, rules).has_value());
+        const auto light_table = [] {
+            refrain::sim::block_light_table table{};
+            table.insert("minecraft:stone",
+                         refrain::sim::block_light_property{.emission = 0,
+                                                            .dampening = 15});
+            return table.serialize();
+        }();
+        expect(provider
+                   .set_block_light_table(
+                       *handle,
+                       std::span<const std::uint8_t>{
+                           reinterpret_cast<const std::uint8_t *>(
+                               light_table.data()),
+                           light_table.size()})
+                   .has_value());
+        expect(!provider
+                    .set_block_light_table(*handle,
+                                           std::span<const std::uint8_t>{})
+                    .has_value());
+
+        const auto move_ok{provider.submit_player_move(*handle, 7U, 4.5, 66.0,
+                                                       4.5, 0.0F, 0.0F, 1)};
+        expect(move_ok.has_value());
+        if (move_ok) {
+            expect(move_ok->corrected == 0);
+            expect(move_ok->x == 3.5);
+            expect(move_ok->y == 66.0);
+        }
+        const auto move_bad{provider.submit_player_move(
+            *handle, 7U, 200.0, 66.0, 4.5, 0.0F, 0.0F, 1)};
+        expect(move_bad.has_value());
+        if (move_bad) {
+            expect(move_bad->corrected != 0);
+            expect(move_bad->x == 3.5);
+        }
+
+        expect(provider.add_item(*handle, 7U, "test:tool", 2).has_value());
+        const auto slots{provider.player_inventory_count(*handle, 7U)};
+        expect(slots.has_value() && *slots == 36U);
+        const auto removed{provider.remove_item(*handle, 7U, "test:tool", 1U)};
+        expect(removed.has_value() && *removed);
+        const auto short_removal{
+            provider.remove_item(*handle, 7U, "test:tool", 2U)};
+        expect(short_removal.has_value() && !*short_removal);
+
+        auto entry{sim::make_inventory_item()};
+        entry.item = refrain::contracts::to_borrowed("test:tool");
+        entry.count = 1;
+        entry.damage = 5;
+        entry.custom_name = refrain::contracts::to_borrowed("Excalibur");
+        expect(provider.set_player_inventory_at(*handle, 7U, 0U, entry)
+                   .has_value());
+        auto projected{sim::make_inventory_item()};
+        expect(provider.player_inventory_at(*handle, 7U, 0U, projected)
+                   .has_value());
+        expect(refrain::contracts::as_string_view(projected.item) ==
+               "test:tool");
+        expect(projected.count == 1U);
+        expect(projected.damage == 5U);
+        expect(refrain::contracts::as_string_view(projected.custom_name) ==
+               "Excalibur");
+        expect(!provider.player_inventory_at(*handle, 7U, 36U, projected)
+                    .has_value());
+        expect(!provider.player_inventory_count(*handle, 8U).has_value());
+        expect(!provider.set_player_inventory_at(*handle, 7U, 36U, entry)
+                    .has_value());
+
+        const auto damaged{provider.damage_item(*handle, 7U, 0U, 1U)};
+        expect(damaged.has_value());
+        if (damaged) {
+            expect(*damaged == sim::damage_result::damaged);
+        }
 
         // The state hash is a view onto the provider's buffer, and the next
         // call may rebuild it; copy before mutating the player table.
@@ -383,6 +607,90 @@ namespace world = refrain::world;
             if (!handle) {
                 expect(handle.error() == sim::sim_error::storage_unavailable);
             }
+        };
+
+    "sim/block light table roundtrips shapes and rejects malformed bytes"_test =
+        [] {
+            using table_type = refrain::sim::block_light_table;
+            table_type table{};
+            // More than four empty shapes must not be mistaken for an
+            // implausible count, and one shape carries a concrete box.
+            for (int index{0}; index < 6; ++index) {
+                static_cast<void>(
+                    table.append_shape(refrain::sim::block_light_shape{}));
+            }
+            refrain::sim::block_light_shape shaped{};
+            shaped.faces[0].push_back(refrain::sim::block_light_box{
+                .bounds = {0.0, 0.0, 0.0, 0.5, 0.5, 0.5}});
+            const auto *shape{table.append_shape(std::move(shaped))};
+            table.insert("minecraft:stone",
+                         refrain::sim::block_light_property{
+                             .emission = 0, .dampening = 15, .shape = shape});
+            table.insert("minecraft:torch",
+                         refrain::sim::block_light_property{.emission = 14,
+                                                            .dampening = 0});
+            const auto bytes{table.serialize()};
+            expect(!bytes.empty());
+            const auto parsed{table_type::deserialize(bytes)};
+            expect(parsed.has_value());
+            if (parsed) {
+                expect(parsed->shape_count() == 7U);
+                expect(parsed->size() == 2U);
+                const auto *stone{parsed->find("minecraft:stone")};
+                expect(stone != nullptr);
+                if (stone != nullptr) {
+                    expect(stone->dampening == 15);
+                    expect(stone->shape != nullptr);
+                    if (stone->shape != nullptr) {
+                        expect(stone->shape->faces[0].size() == 1U);
+                        expect(stone->shape->faces[0][0].bounds[3] == 0.5);
+                    }
+                }
+                const auto *torch{parsed->find("minecraft:torch")};
+                expect(torch != nullptr);
+                if (torch != nullptr) {
+                    expect(torch->emission == 14);
+                    expect(torch->shape == nullptr);
+                }
+            }
+
+            expect(
+                !table_type::deserialize(
+                     std::span<const std::byte>{bytes}.first(bytes.size() - 1))
+                     .has_value());
+            auto trailing{bytes};
+            trailing.push_back(std::byte{0});
+            expect(!table_type::deserialize(trailing).has_value());
+            auto bad_magic{bytes};
+            bad_magic[0] ^= std::byte{1};
+            expect(!table_type::deserialize(bad_magic).has_value());
+            auto bad_version{bytes};
+            bad_version[4] = std::byte{99};
+            expect(!table_type::deserialize(bad_version).has_value());
+            auto bad_count{bytes};
+            bad_count[8] = std::byte{0xFF};
+            bad_count[9] = std::byte{0xFF};
+            expect(!table_type::deserialize(bad_count).has_value());
+
+            table_type single{};
+            single.insert("minecraft:torch",
+                          refrain::sim::block_light_property{.emission = 14,
+                                                             .dampening = 0});
+            const auto single_bytes{single.serialize()};
+            auto bad_emission{single_bytes};
+            bad_emission[bad_emission.size() - 6] = std::byte{16};
+            expect(!table_type::deserialize(bad_emission).has_value());
+            auto bad_dampening{single_bytes};
+            bad_dampening[bad_dampening.size() - 5] = std::byte{16};
+            expect(!table_type::deserialize(bad_dampening).has_value());
+            auto bad_shape{single_bytes};
+            bad_shape[bad_shape.size() - 4] = std::byte{0};
+            bad_shape[bad_shape.size() - 3] = std::byte{0};
+            bad_shape[bad_shape.size() - 2] = std::byte{0};
+            bad_shape[bad_shape.size() - 1] = std::byte{0};
+            expect(!table_type::deserialize(bad_shape).has_value());
+            expect(!table_type::deserialize(std::span<const std::byte>{})
+                        .has_value());
         };
 };
 

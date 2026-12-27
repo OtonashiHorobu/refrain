@@ -11,15 +11,17 @@
 // the session already makes.
 //
 // The contract slice covers registration, removal, the movement transform, the
-// teleport, the view distance and the relative move. Health, game mode, the
-// ground flag and the inventory are separate surfaces and are named as gaps
-// below instead of being applied to the cached copy only.
+// teleport, the view distance and the relative move, plus health, game mode,
+// the ground flag and the inventory. Local inventory changes are written slot
+// by slot against the provider baseline before the next refresh, so a
+// provider-side edit is not overwritten by a stale copy.
 
 #include <refrain/server/player_store.hpp>
 
 #include <refrain/core/log.hpp>
 #include <refrain/sim/player.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -134,11 +136,18 @@ class port_player_store final : public refrain::session::player_store {
         return true;
     }
 
-    auto set_on_ground(std::uint64_t, bool) -> bool override {
-        // TODO: the contract has no ground-flag write; a composition reached
-        // through it cannot apply the value and must not change the cached
-        // copy, which the next projection refresh would overwrite anyway.
-        return false;
+    auto set_on_ground(std::uint64_t connection, bool value) -> bool override {
+        auto changed{world_->set_player_on_ground(connection, value)};
+        if (!changed) {
+            log_session.warn(
+                "failed to set the ground flag of connection {}: {}",
+                connection, changed.error().message);
+            return false;
+        }
+        if (auto *record{mutable_record(connection)}; record != nullptr) {
+            record->on_ground = value;
+        }
+        return true;
     }
 
     auto set_view_distance(std::uint64_t connection, std::int32_t distance)
@@ -156,30 +165,58 @@ class port_player_store final : public refrain::session::player_store {
         return true;
     }
 
-    auto set_health(std::uint64_t, float) -> bool override {
-        // TODO: damage is a separate contract surface; a provider-backed
-        // session cannot apply a health change until the sim contract carries
-        // one.
-        return false;
+    auto set_health(std::uint64_t connection, float health) -> bool override {
+        auto changed{world_->set_player_health(connection, health)};
+        if (!changed) {
+            log_session.warn(
+                "failed to set the health of connection {} to {}: {}",
+                connection, health, changed.error().message);
+            return false;
+        }
+        if (auto *record{mutable_record(connection)}; record != nullptr) {
+            record->health = health;
+        }
+        return true;
     }
 
-    auto set_game_mode(std::uint64_t, std::uint32_t) -> bool override {
-        // TODO: the contract has no game-mode write; the projection reports
-        // the mode the provider holds, and a console or command path that
-        // changes it needs a provider call first.
-        return false;
+    auto set_game_mode(std::uint64_t connection, std::uint32_t mode)
+        -> bool override {
+        auto changed{world_->set_player_game_mode(connection, mode)};
+        if (!changed) {
+            log_session.warn(
+                "failed to set the game mode of connection {} to {}: {}",
+                connection, mode, changed.error().message);
+            return false;
+        }
+        if (auto *record{mutable_record(connection)}; record != nullptr) {
+            record->game_mode = mode;
+        }
+        return true;
     }
 
-    auto inventory_of(std::uint64_t)
+    auto inventory_of(std::uint64_t connection)
         -> std::vector<refrain::sim::item_stack> * override {
-        // TODO: item operations are a separate contract surface, so the
-        // provider-backed projection carries no inventory. A caller that needs
-        // one keeps using the in-process table, which this store does not
-        // expose.
-        return nullptr;
+        if (mutable_record(connection) == nullptr) {
+            return nullptr;
+        }
+        if (const auto found{inventories_.find(connection)};
+            found != inventories_.end()) {
+            return &found->second;
+        }
+        auto loaded{world_->player_inventory(connection)};
+        if (!loaded) {
+            log_session.warn(
+                "failed to read the inventory of connection {}: {}", connection,
+                loaded.error().message);
+            return nullptr;
+        }
+        auto inserted{inventories_.emplace(connection, std::move(*loaded))};
+        inventory_baselines_[connection] = inserted.first->second;
+        return &inserted.first->second;
     }
 
     auto refresh() -> refrain::status override {
+        flush_inventories();
         auto count{world_->player_count()};
         if (!count) {
             return std::unexpected{std::move(count.error())};
@@ -208,14 +245,66 @@ class port_player_store final : public refrain::session::player_store {
             record.game_mode = projected->game_mode;
             record.health = projected->health;
             record.view_distance = projected->view_distance;
+            record.client_driven = projected->client_driven;
+            record.dead = projected->dead;
             index.emplace(record.connection, id);
         }
         records_ = std::move(refreshed);
         by_connection_ = std::move(index);
+        for (auto iterator{inventories_.begin()};
+             iterator != inventories_.end();) {
+            if (!by_connection_.contains(iterator->first)) {
+                inventory_baselines_.erase(iterator->first);
+                iterator = inventories_.erase(iterator);
+            } else {
+                ++iterator;
+            }
+        }
+        reload_inventories();
         return refrain::status_ok();
     }
 
   private:
+    /// Push local inventory mutations back to the provider slot by slot so a
+    /// concurrent provider-side edit (a console give, a tool use) is not
+    /// overwritten by a stale full copy.
+    void flush_inventories() {
+        for (const auto &[connection, inventory] : inventories_) {
+            const auto baseline{inventory_baselines_.find(connection)};
+            if (baseline == inventory_baselines_.end()) {
+                continue;
+            }
+            const auto shared{
+                std::min(inventory.size(), baseline->second.size())};
+            for (std::size_t index{0}; index < shared; ++index) {
+                if (inventory[index] == baseline->second[index]) {
+                    continue;
+                }
+                auto changed{world_->set_player_inventory_slot(
+                    connection, index, inventory[index])};
+                if (!changed) {
+                    log_session.warn(
+                        "failed to write inventory slot {} of connection {}: "
+                        "{}",
+                        index, connection, changed.error().message);
+                }
+            }
+        }
+    }
+
+    /// Reload cached inventories after the provider's tick so a provider-side
+    /// change reaches the packet processor on the next tick.
+    void reload_inventories() {
+        for (auto &[connection, inventory] : inventories_) {
+            auto loaded{world_->player_inventory(connection)};
+            if (!loaded) {
+                continue;
+            }
+            inventory = std::move(*loaded);
+            inventory_baselines_[connection] = inventory;
+        }
+    }
+
     /// Cache one projected record. The projection is a value, so this is the
     /// only place the runtime copies provider state.
     void store(const refrain::server::player_projection &projected) {
@@ -244,6 +333,8 @@ class port_player_store final : public refrain::session::player_store {
         }
         records_.erase(found->second);
         by_connection_.erase(found);
+        inventories_.erase(connection);
+        inventory_baselines_.erase(connection);
     }
 
     [[nodiscard]] auto mutable_record(std::uint64_t connection)
@@ -259,6 +350,10 @@ class port_player_store final : public refrain::session::player_store {
     refrain::server::world_port *world_{nullptr};
     std::map<refrain::sim::entity_id, refrain::sim::player_state> records_{};
     std::unordered_map<std::uint64_t, refrain::sim::entity_id> by_connection_{};
+    std::unordered_map<std::uint64_t, std::vector<refrain::sim::item_stack>>
+        inventories_{};
+    std::unordered_map<std::uint64_t, std::vector<refrain::sim::item_stack>>
+        inventory_baselines_{};
 };
 
 } // namespace

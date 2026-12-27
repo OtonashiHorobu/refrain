@@ -8,6 +8,7 @@
 #include <refrain/mod/discovery.hpp>
 #include <refrain/mod/gamepack.hpp>
 #include <refrain/mod/host.hpp>
+#include <refrain/server/world_broker.hpp>
 #include <refrain/world/chunk_codec.hpp>
 #include <refrain/world/model.hpp>
 #include <refrain/world/store.hpp>
@@ -127,6 +128,20 @@ namespace world = refrain::world;
             expect(handle->store != nullptr);
             expect(
                 provider.is_open(refrain::core::storage_world{handle->world}));
+            const auto resolved{refrain::server::resolve_shared_store(*handle)};
+            expect(resolved.has_value());
+            if (resolved) {
+                expect(*resolved ==
+                       static_cast<world::world_store *>(handle->store));
+            }
+            auto wrong_handle{*handle};
+            wrong_handle.world = handle->world + 1000U;
+            expect(!refrain::server::resolve_shared_store(wrong_handle)
+                        .has_value());
+            auto wrong_store{*handle};
+            wrong_store.store = handle->owner.self;
+            expect(!refrain::server::resolve_shared_store(wrong_store)
+                        .has_value());
 
             const auto chunk{make_chunk()};
             auto payload{world::encode_chunk(
@@ -143,6 +158,30 @@ namespace world = refrain::world;
                         reinterpret_cast<const std::uint8_t *>(payload->data()),
                         payload->size()})};
                 expect(written.has_value());
+                expect(
+                    provider.sync(refrain::core::storage_world{handle->world})
+                        .has_value());
+                // The optional adaptive write applies the requested level and
+                // rejects one outside the supported zstd range.
+                expect(provider
+                           .write_chunk_level(
+                               refrain::core::storage_world{handle->world}, key,
+                               std::span<const std::uint8_t>{
+                                   reinterpret_cast<const std::uint8_t *>(
+                                       payload->data()),
+                                   payload->size()},
+                               5)
+                           .has_value());
+                expect(!provider
+                            .write_chunk_level(
+                                refrain::core::storage_world{handle->world},
+                                key,
+                                std::span<const std::uint8_t>{
+                                    reinterpret_cast<const std::uint8_t *>(
+                                        payload->data()),
+                                    payload->size()},
+                                0)
+                            .has_value());
                 expect(
                     provider.sync(refrain::core::storage_world{handle->world})
                         .has_value());

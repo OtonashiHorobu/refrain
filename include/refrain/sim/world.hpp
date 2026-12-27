@@ -174,6 +174,9 @@ struct zstd_policy {
 /// Immutable encoded chunk snapshot used by the background writer.
 struct snapshot_entry {
     chunk_pos pos{};
+    /// The decoded column. Empty for a contract port batch whose captured
+    /// payload was written straight to storage; `mark_clean()` uses only
+    /// `pos` and `revision` in that case.
     storage_chunk chunk{};
     std::uint64_t revision{0};
     /// zstd level chosen by `compression_level_for()` when the snapshot was
@@ -207,7 +210,26 @@ struct pending_snapshot {
     chunk column{};
     std::uint64_t revision{0};
     int level{::refrain::world::rwf::default_zstd_level};
+    /// Port-private capture handle used by a contract port that defers TLV
+    /// encoding to its writer thread; zero for a direct snapshot copy.
+    std::uint64_t capture_token{0};
 };
+
+/// One loaded column encoded for a consumer without an in-process world.
+struct loaded_chunk_record {
+    chunk_pos pos{};
+    storage_chunk chunk{};
+    std::uint64_t revision{0};
+    bool dirty{false};
+};
+
+/// Decode a stored chunk record into the runtime representation using
+/// `intern` for every palette key. `intern` returns the runtime block-state id
+/// for a canonical key.
+[[nodiscard]] auto decode_runtime_chunk(
+    storage_chunk storage, const chunk_pos &pos,
+    const std::function<result<block_state_id>(std::string_view)> &intern)
+    -> result<chunk>;
 
 /// One loaded column that holds no ticket, as seen by a residency sweep.
 struct resident_column {
@@ -423,6 +445,11 @@ class world {
     [[nodiscard]] auto write_pending(std::span<const pending_snapshot> pending)
         -> result<std::vector<snapshot_entry>>;
 
+    /// Ensure `pos` is loaded and encode its current state as a detached
+    /// storage record with the column revision and dirty flag.
+    [[nodiscard]] auto loaded_chunk_record_at(const chunk_pos &pos)
+        -> result<std::optional<loaded_chunk_record>>;
+
     /// Write a snapshot batch and commit the world store. Thread-safe with
     /// respect to `ensure_chunk()` reads (the store has its own mutex); does
     /// not clear dirty flags, so a failed/duplicated write is retried by the
@@ -470,6 +497,9 @@ class world {
 
     /// Write every dirty chunk and commit the world store (group commit).
     [[nodiscard]] auto flush() -> status;
+
+    /// Persist the clock and weather saved-data objects and commit the store.
+    [[nodiscard]] auto store_clock_state() -> status;
 
     /// Drop every loaded chunk. Dirty chunks must be flushed first.
     void unload_all() noexcept;
@@ -849,8 +879,6 @@ class world {
     /// is not an error: the level age seeds the clock and the weather starts
     /// clear.
     [[nodiscard]] auto load_clock_state() -> status;
-    /// Persist the clock and weather saved-data objects.
-    [[nodiscard]] auto store_clock_state() -> status;
     /// Queue one applied block change for the update broadcast.
     void record_block_edit(const block_pos &pos, block_state_id old_state,
                            block_state_id new_state);
@@ -874,7 +902,7 @@ class world {
     /// Remove every generated entity the world holds. Used by the full chunk
     /// reset paths (`unload_all`, palette rebuild).
     void despawn_all_column_entities() noexcept;
-    [[nodiscard]] auto encode_chunk(const chunk &value)
+    [[nodiscard]] auto encode_chunk(const chunk &value) const
         -> result<storage_chunk>;
     /// The record a flush writes: the decoded record while the column has
     /// never been edited, the rebuilt encoding otherwise.

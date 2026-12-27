@@ -316,6 +316,10 @@ struct runtime_context {
     std::int64_t ticks_run{};
     bool player_projection_failed{};
     bool provider_validation_failed{};
+    bool survival_projection_unavailable{false};
+    bool clock_projection_unavailable{false};
+    bool teleport_validation_unavailable{false};
+    bool attack_validation_unavailable{false};
     // Declared last so a destruction path that skipped the explicit shutdown
     // still stops the network listener and drains its lifecycle events before
     // the composition scope that owns the session observers goes away.
@@ -461,15 +465,17 @@ open_world_and_tables([[maybe_unused]] runtime_context &rt,
     }
     if (rt.tables) {
         world.set_item_table(refrain::sim::item_table::from_tables(*rt.tables));
-        if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
-            auto light_table{
-                refrain::sim::block_light_table::from_tables(*rt.tables)};
-            if (light_table.empty()) {
-                log_world.warn(
-                    "vanilla tables carry no block light data: every block "
-                    "state falls back to opaque and emits nothing");
-            }
-            sim_level->set_block_light_table(std::move(light_table));
+        auto light_table{
+            refrain::sim::block_light_table::from_tables(*rt.tables)};
+        if (light_table.empty()) {
+            log_world.warn(
+                "vanilla tables carry no block light data: every block "
+                "state falls back to opaque and emits nothing");
+        }
+        if (auto configured{
+                world.set_block_light_table(std::move(light_table))};
+            !configured) {
+            return report_error(configured.error());
         }
     }
     rt.packet_source = refrain::server::chunk_packet_source{
@@ -514,13 +520,17 @@ namespace {
 constexpr std::int32_t spawn_search_radius{3};
 constexpr std::int32_t spawn_wide_search_radius{5};
 
-[[nodiscard]] auto search_square_stored(refrain::world::world_store &store,
+[[nodiscard]] auto search_square_stored(world_port &world,
                                         const refrain::sim::chunk_pos &center,
-                                        std::int32_t radius) -> bool {
+                                        std::int32_t radius) -> result<bool> {
     for (std::int32_t dz{-radius}; dz <= radius; ++dz) {
         for (std::int32_t dx{-radius}; dx <= radius; ++dx) {
-            if (!store.contains(
-                    refrain::sim::chunk_pos{center.x + dx, center.z + dz})) {
+            auto stored{world.chunk_stored(
+                refrain::sim::chunk_pos{center.x + dx, center.z + dz})};
+            if (!stored) {
+                return std::unexpected{std::move(stored.error())};
+            }
+            if (!*stored) {
                 return false;
             }
         }
@@ -534,26 +544,13 @@ constexpr std::int32_t spawn_wide_search_radius{5};
 /// liquid. Returns the resolved spawn or the store error.
 [[nodiscard]] auto resolve_world_spawn(runtime_context &rt, world_port &world,
                                        bool fresh_world) -> status {
-    auto *sim_level{world.sim_world()};
-    if (sim_level == nullptr) {
-        if (fresh_world) {
-            log_world.warn("the world port cannot inspect stored columns, so "
-                           "the fresh world spawn is not relocated to a safe "
-                           "surface");
-        }
-        // TODO: resolve and persist a safe surface spawn through the contract
-        // world port once `refrain:world` exposes a level-record write and a
-        // way to read stored columns that are not loaded yet; this path keeps
-        // the persisted spawn.
-        return status_ok();
-    }
     const auto &level{rt.boot_projection->level};
     const auto center{spawn_chunk_of(level)};
     auto chosen{std::optional<refrain::sim::world::surface_spawn>{}};
     if (fresh_world) {
         if (!rt.boot_projection->has_chunks) {
             auto located{
-                sim_level->locate_surface_spawn(center, spawn_search_radius)};
+                world.locate_surface_spawn(center, spawn_search_radius)};
             if (!located) {
                 return std::unexpected{located.error()};
             }
@@ -562,8 +559,12 @@ constexpr std::int32_t spawn_wide_search_radius{5};
         if (!chosen.has_value()) {
             // Seven by seven chunks held no supported free surface; widen to
             // the reference eleven by eleven search square before giving up.
-            if (!search_square_stored(sim_level->store(), center,
-                                      spawn_wide_search_radius)) {
+            auto stored{
+                search_square_stored(world, center, spawn_wide_search_radius)};
+            if (!stored) {
+                return std::unexpected{stored.error()};
+            }
+            if (!*stored) {
                 auto widened{refrain::server::generate_spawn_area(
                     world,
                     refrain::server::world_bootstrap_config{
@@ -585,8 +586,8 @@ constexpr std::int32_t spawn_wide_search_radius{5};
                                "search around chunk {},{}",
                                *widened, center.x, center.z);
             }
-            auto resized{sim_level->locate_surface_spawn(
-                center, spawn_wide_search_radius)};
+            auto resized{
+                world.locate_surface_spawn(center, spawn_wide_search_radius)};
             if (!resized) {
                 return std::unexpected{resized.error()};
             }
@@ -600,7 +601,11 @@ constexpr std::int32_t spawn_wide_search_radius{5};
                             center.x, center.z))};
         }
     } else {
-        if (!sim_level->store().contains(center)) {
+        auto stored{world.chunk_stored(center)};
+        if (!stored) {
+            return std::unexpected{stored.error()};
+        }
+        if (!*stored) {
             auto generated{refrain::server::generate_spawn_area(
                 world,
                 refrain::server::world_bootstrap_config{
@@ -626,7 +631,7 @@ constexpr std::int32_t spawn_wide_search_radius{5};
         auto obstructed{level.spawn_y < refrain::sim::world::build_min_y() ||
                         level.spawn_y > refrain::sim::world::build_max_y()};
         if (!obstructed) {
-            auto free{sim_level->stored_spawn_free(refrain::sim::block_pos{
+            auto free{world.stored_spawn_free(refrain::sim::block_pos{
                 level.spawn_x, static_cast<std::int16_t>(level.spawn_y),
                 level.spawn_z})};
             if (!free) {
@@ -643,8 +648,8 @@ constexpr std::int32_t spawn_wide_search_radius{5};
             obstructed = !**free;
         }
         if (obstructed) {
-            auto located{sim_level->locate_surface_spawn(
-                center, spawn_wide_search_radius)};
+            auto located{
+                world.locate_surface_spawn(center, spawn_wide_search_radius)};
             if (!located) {
                 return std::unexpected{located.error()};
             }
@@ -661,8 +666,8 @@ constexpr std::int32_t spawn_wide_search_radius{5};
         }
     }
     if (fresh_world) {
-        if (auto written{sim_level->store().write_resolved_spawn(
-                chosen->x, chosen->y, chosen->z)};
+        if (auto written{
+                world.write_resolved_spawn(chosen->x, chosen->y, chosen->z)};
             !written) {
             return written;
         }
@@ -677,8 +682,7 @@ constexpr std::int32_t spawn_wide_search_radius{5};
         chosen->z == level.spawn_z) {
         return status_ok();
     }
-    if (auto written{
-            sim_level->store().write_spawn(chosen->x, chosen->y, chosen->z)};
+    if (auto written{world.write_spawn(chosen->x, chosen->y, chosen->z)};
         !written) {
         return written;
     }
@@ -702,20 +706,16 @@ constexpr std::int32_t spawn_wide_search_radius{5};
     rt.boot_projection = std::move(*loaded_boot_projection);
     const auto fresh_chunks{!rt.boot_projection->has_chunks};
     auto pending_spawn{false};
-    if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
-        auto pending{sim_level->store().spawn_resolution_pending()};
-        if (!pending) {
-            return report_error(pending.error());
+    auto pending{world.spawn_resolution_pending()};
+    if (!pending) {
+        return report_error(pending.error());
+    }
+    pending_spawn = *pending;
+    if (fresh_chunks && !pending_spawn) {
+        if (auto marked{world.set_spawn_resolution_pending(true)}; !marked) {
+            return report_error(marked.error());
         }
-        pending_spawn = *pending;
-        if (fresh_chunks && !pending_spawn) {
-            if (auto marked{
-                    sim_level->store().set_spawn_resolution_pending(true)};
-                !marked) {
-                return report_error(marked.error());
-            }
-            pending_spawn = true;
-        }
+        pending_spawn = true;
     }
     if (fresh_chunks) {
         // The store holds no chunk yet, so this is a fresh world: fill the
@@ -800,20 +800,27 @@ constexpr std::int32_t spawn_wide_search_radius{5};
     rt.spawn_x = static_cast<double>(rt.projection->level.spawn_x) + 0.5;
     rt.spawn_y = static_cast<double>(rt.projection->level.spawn_y);
     rt.spawn_z = static_cast<double>(rt.projection->level.spawn_z) + 0.5;
-    if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
-        sim_level->set_spawn_point(refrain::sim::world::spawn_point{
+    if (auto configured{world.set_spawn_point(refrain::sim::world::spawn_point{
             .x = rt.spawn_x,
             .y = rt.spawn_y,
             .z = rt.spawn_z,
             .yaw = 0.0F,
             .pitch = 0.0F,
-        });
-        sim_level->set_difficulty(
+        })};
+        !configured) {
+        return report_error(configured.error());
+    }
+    if (auto configured{world.set_difficulty(
             rt.projection->level.difficulty >= 0 &&
                     rt.projection->level.difficulty <= 3
                 ? static_cast<std::uint32_t>(rt.projection->level.difficulty)
-                : 2U);
-        sim_level->set_hardcore(rt.projection->level.hardcore);
+                : 2U)};
+        !configured) {
+        return report_error(configured.error());
+    }
+    if (auto configured{world.set_hardcore(rt.projection->level.hardcore)};
+        !configured) {
+        return report_error(configured.error());
     }
     // The console and replay scripts drive one synthetic player; it is created
     // before the listener starts, so it is always the first player by entity id
@@ -1236,16 +1243,11 @@ void configure_mining_service(
     (*rt.broadcaster)
         .set_damage_handler([&world](std::uint64_t attacker,
                                      std::uint64_t target, float damage) {
-            auto *sim_level{world.sim_world()};
-            if (sim_level == nullptr) {
-                return false;
-            }
-            auto *record{sim_level->players().find_by_connection(target)};
-            if (record == nullptr || record->dead) {
-                return false;
-            }
-            return sim_level->damage_player(
-                *record, sim::damage_source::player_attack, damage, attacker);
+            auto damaged{world.damage_player(
+                target,
+                static_cast<std::uint32_t>(sim::damage_source::player_attack),
+                damage, attacker)};
+            return damaged.has_value() && *damaged;
         });
 
     // Server-authoritative block breaking. The service owns one break record
@@ -1499,107 +1501,75 @@ void install_movement_callbacks(
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
     [[maybe_unused]] world_port &world) {
-    rt.network_inputs.movement =
-        [&rt, &world](const refrain::net::movement_event &event) {
-            const auto update_view = [&rt](std::uint64_t connection,
-                                           const sim::player_state &record) {
-                static_cast<void>(rt.views.update(
-                    connection, view_chunk(record.x), view_chunk(record.z),
-                    std::min(record.view_distance, rt.view_distance)));
-            };
-            if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
-                auto *record{
-                    sim_level->players().find_by_connection(event.connection)};
-                if (record == nullptr) {
-                    return;
-                }
-                const auto verdict{sim_level->submit_player_move(
-                    *record, sim::player_move_request{
-                                 .x = event.x,
-                                 .y = event.y,
-                                 .z = event.z,
-                                 .yaw = event.yaw,
-                                 .pitch = event.pitch,
-                                 .on_ground = event.on_ground,
-                             })};
-                if (verdict == sim::player_move_verdict::corrected &&
-                    rt.active_listener != nullptr) {
-                    // The client reported a position the world does not
-                    // allow. Send the authoritative position and keep the
-                    // teleport confirmation handshake, so the client's next
-                    // packets are not validated against the stale position. A
-                    // break in flight must not finish from the old position.
-                    log_net.debug(
-                        "rejected the movement report of connection {} at "
-                        "({:.3f}, {:.3f}, {:.3f}) and sent the position "
-                        "({:.3f}, {:.3f}, {:.3f}) back",
-                        event.connection, event.x, event.y, event.z, record->x,
-                        record->y, record->z);
-                    if (rt.mining) {
-                        rt.mining->reset(event.connection);
-                    }
-                    rt.active_listener->teleport_player(
-                        event.connection, record->x, record->y, record->z,
-                        record->yaw, record->pitch);
-                }
-                update_view(event.connection, *record);
-                return;
+    rt.network_inputs
+        .movement = [&rt, &world](const refrain::net::movement_event &event) {
+        auto moved{world.submit_player_move(event.connection, event.x, event.y,
+                                            event.z, event.yaw, event.pitch,
+                                            event.on_ground)};
+        if (!moved) {
+            log_net.warn("failed to validate the movement report of connection "
+                         "{}: {}",
+                         event.connection, moved.error().message);
+            return;
+        }
+        if (moved->corrected && rt.active_listener != nullptr) {
+            // The client reported a position the world does not allow.
+            // Send the authoritative position and keep the teleport
+            // confirmation handshake, so the client's next packets are
+            // not validated against the stale position. A break in flight
+            // must not finish from the old position.
+            log_net.debug("rejected the movement report of connection {} at "
+                          "({:.3f}, {:.3f}, {:.3f}) and sent the position "
+                          "({:.3f}, {:.3f}, {:.3f}) back",
+                          event.connection, event.x, event.y, event.z, moved->x,
+                          moved->y, moved->z);
+            if (rt.mining) {
+                rt.mining->reset(event.connection);
             }
-            // A provider-owned simulation decides movement itself; the
-            // runtime only applies the projection so visibility and chunk
-            // streaming keep following the player. A non-finite report has no
-            // position the projection can hold, so it is dropped before the
-            // store sees it.
-            if (!finite_position(event.x, event.y, event.z, event.yaw,
-                                 event.pitch)) {
-                return;
-            }
-            static_cast<void>((*rt.players)
-                                  .update_position(event.connection, event.x,
-                                                   event.y, event.z, event.yaw,
-                                                   event.pitch));
-            if (const auto *player{(*rt.players).player_of(event.connection)};
-                player != nullptr) {
-                static_cast<void>(rt.views.update(
-                    event.connection, view_chunk(player->x),
-                    view_chunk(player->z),
-                    std::min(player->view_distance, rt.view_distance)));
-            }
-        };
+            rt.active_listener->teleport_player(event.connection, moved->x,
+                                                moved->y, moved->z, moved->yaw,
+                                                moved->pitch);
+        }
+        static_cast<void>(rt.views.update(
+            event.connection, view_chunk(moved->x), view_chunk(moved->z),
+            std::min(moved->view_distance, rt.view_distance)));
+    };
     rt.network_inputs.input =
         [&world](const refrain::net::player_input_event &event) {
-            auto *sim_level{world.sim_world()};
-            if (sim_level == nullptr) {
-                return;
-            }
-            if (auto *record{
-                    sim_level->players().find_by_connection(event.connection)};
-                record != nullptr) {
-                record->input = static_cast<sim::player_input>(event.flags);
+            if (auto applied{
+                    world.set_player_input(event.connection, event.flags)};
+                !applied) {
+                log_net.warn("failed to apply player input for connection "
+                             "{}: {}",
+                             event.connection, applied.error().message);
             }
         };
     rt.network_inputs.flight = [&world,
                                 &rt](const refrain::net::flight_event &event) {
-        auto *sim_level{world.sim_world()};
-        if (sim_level == nullptr) {
+        auto projected{world.player(event.connection)};
+        if (!projected) {
             return;
         }
-        auto *record{sim_level->players().find_by_connection(event.connection)};
-        if (record == nullptr) {
-            return;
-        }
-        const auto may_fly{record->game_mode == sim::game_mode_creative ||
-                           record->game_mode == sim::game_mode_spectator};
+        const auto may_fly{projected->game_mode == sim::game_mode_creative ||
+                           projected->game_mode == sim::game_mode_spectator};
         if (event.flying && may_fly) {
-            record->flying = true;
+            if (auto applied{world.set_player_flying(event.connection, true)};
+                !applied) {
+                log_net.warn("failed to set flight for connection {}: {}",
+                             event.connection, applied.error().message);
+            }
         } else if (!event.flying) {
-            record->flying = false;
+            if (auto applied{world.set_player_flying(event.connection, false)};
+                !applied) {
+                log_net.warn("failed to clear flight for connection {}: {}",
+                             event.connection, applied.error().message);
+            }
         } else if (rt.active_listener != nullptr) {
             // A survival client asked to fly: re-send the abilities for
             // its mode, which also clears the client-side flight flag.
             rt.active_listener->set_player_game_mode(
                 event.connection,
-                static_cast<refrain::net::game_mode>(record->game_mode));
+                static_cast<refrain::net::game_mode>(projected->game_mode));
         }
     };
 }
@@ -1710,33 +1680,12 @@ void install_teleport_confirm_callback(
                 }
                 return;
             }
-            // A provider-owned simulation keeps its own movement rules; the
-            // runtime projects the pose the selected policy exposes.
-            if (hardened) {
-                static_cast<void>(
-                    (*rt.players)
-                        .update_position(event.connection, event.x, event.y,
-                                         event.z, event.reported_yaw,
-                                         event.reported_pitch));
-                return;
-            }
-            if (finite_position(event.reported_x, event.reported_y,
-                                event.reported_z, event.reported_yaw,
-                                event.reported_pitch) &&
-                addressable_position(event.reported_x, event.reported_y,
-                                     event.reported_z)) {
-                static_cast<void>(
-                    (*rt.players)
-                        .update_position(event.connection, event.reported_x,
-                                         event.reported_y, event.reported_z,
-                                         event.reported_yaw,
-                                         event.reported_pitch));
-            } else {
+            if (!rt.teleport_validation_unavailable) {
                 log_net.warn(
-                    "refused the teleport confirmation of connection {} "
-                    "because the reported position is not finite or outside "
-                    "the world",
-                    event.connection);
+                    "teleport confirmation validation is unavailable because "
+                    "the active world provider exposes no in-process player "
+                    "state");
+                rt.teleport_validation_unavailable = true;
             }
         };
 }
@@ -1785,23 +1734,31 @@ void install_view_and_combat_callbacks(
             if (rt.active_listener == nullptr) {
                 return;
             }
-            if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
-                const auto *attacker{
-                    sim_level->players().find_by_connection(event.connection)};
-                const auto *target{sim_level->players().find(
-                    static_cast<sim::entity_id>(event.target_entity))};
-                if (attacker == nullptr || target == nullptr ||
-                    target->id == attacker->id || target->dead ||
-                    attacker->game_mode == sim::game_mode_spectator) {
-                    return;
+            auto *sim_level{world.sim_world()};
+            if (sim_level == nullptr) {
+                if (!rt.attack_validation_unavailable) {
+                    log_net.warn(
+                        "attack validation is unavailable because the active "
+                        "world provider exposes no in-process player state");
+                    rt.attack_validation_unavailable = true;
                 }
-                // Vanilla's player attack reach is three blocks from the eye.
-                const auto dx{target->x - attacker->x};
-                const auto dy{target->y + 0.9 - (attacker->y + 1.62)};
-                const auto dz{target->z - attacker->z};
-                if (dx * dx + dy * dy + dz * dz > 9.0) {
-                    return;
-                }
+                return;
+            }
+            const auto *attacker{
+                sim_level->players().find_by_connection(event.connection)};
+            const auto *target{sim_level->players().find(
+                static_cast<sim::entity_id>(event.target_entity))};
+            if (attacker == nullptr || target == nullptr ||
+                target->id == attacker->id || target->dead ||
+                attacker->game_mode == sim::game_mode_spectator) {
+                return;
+            }
+            // Vanilla's player attack reach is three blocks from the eye.
+            const auto dx{target->x - attacker->x};
+            const auto dy{target->y + 0.9 - (attacker->y + 1.62)};
+            const auto dz{target->z - attacker->z};
+            if (dx * dx + dy * dy + dz * dz > 9.0) {
+                return;
             }
             montage::dispatch_payload payload{
                 .number = static_cast<std::int64_t>(event.connection),
@@ -1839,26 +1796,19 @@ void install_view_and_combat_callbacks(
             }
         };
     rt.network_inputs.respawn_request = [&world](std::uint64_t connection) {
-        auto *sim_level{world.sim_world()};
-        if (sim_level == nullptr) {
-            // A provider-owned simulation keeps the death state; the runtime
-            // cannot verify it, so the request is left to the provider path.
-            return true;
-        }
-        const auto *record{sim_level->players().find_by_connection(connection)};
-        return record != nullptr && record->dead;
+        auto projected{world.player(connection)};
+        return projected.has_value() && projected->dead;
     };
     rt.network_inputs.respawn = [&rt, &world](std::uint64_t connection) {
         if (rt.mining) {
             rt.mining->reset(connection);
         }
-        if (auto *sim_level{world.sim_world()}; sim_level != nullptr) {
-            if (auto *record{
-                    sim_level->players().find_by_connection(connection)};
-                record != nullptr) {
-                sim_level->respawn_player(*record, rt.spawn_x, rt.spawn_y,
-                                          rt.spawn_z, 0.0F, 0.0F);
-            }
+        if (auto respawned{world.respawn_player(
+                connection, rt.spawn_x, rt.spawn_y, rt.spawn_z, 0.0F, 0.0F)};
+            !respawned) {
+            log_net.warn("failed to respawn connection {}: {}", connection,
+                         respawned.error().message);
+            return;
         }
         montage::dispatch_payload payload{
             .number = static_cast<std::int64_t>(connection),
@@ -1902,36 +1852,30 @@ void install_block_callbacks(
     // mining service; neither path models neighbour updates yet.
     const auto may_edit = [&world](std::uint64_t connection, std::int32_t x,
                                    std::int32_t y, std::int32_t z) {
-        auto *sim_level{world.sim_world()};
-        if (sim_level == nullptr) {
-            return true;
-        }
-        const auto *record{sim_level->players().find_by_connection(connection)};
-        if (record == nullptr || record->dead) {
+        auto projected{world.player(connection)};
+        if (!projected || projected->dead) {
             return false;
         }
-        if (record->game_mode == sim::game_mode_spectator ||
-            record->game_mode == sim::game_mode_adventure) {
+        if (projected->game_mode == sim::game_mode_spectator ||
+            projected->game_mode == sim::game_mode_adventure) {
             return false;
         }
-        const auto reach{record->game_mode == sim::game_mode_creative ? 6.0
-                                                                      : 5.0};
-        const auto dx{static_cast<double>(x) + 0.5 - record->x};
-        const auto dy{static_cast<double>(y) + 0.5 - (record->y + 1.62)};
-        const auto dz{static_cast<double>(z) + 0.5 - record->z};
+        const auto reach{projected->game_mode == sim::game_mode_creative ? 6.0
+                                                                         : 5.0};
+        const auto dx{static_cast<double>(x) + 0.5 - projected->x};
+        const auto dy{static_cast<double>(y) + 0.5 - (projected->y + 1.62)};
+        const auto dz{static_cast<double>(z) + 0.5 - projected->z};
         return dx * dx + dy * dy + dz * dz <= reach * reach;
     };
     // The selected hotbar slot is part of the player record: the break rules
     // read the held tool from it and the console can inspect it.
     rt.network_inputs.held_slot = [&world](std::uint64_t connection,
                                            std::uint8_t slot) {
-        auto *sim_level{world.sim_world()};
-        if (sim_level == nullptr) {
-            return;
-        }
-        if (auto *record{sim_level->players().find_by_connection(connection)};
-            record != nullptr) {
-            record->selected_slot = slot;
+        if (auto changed{world.set_player_selected_slot(connection, slot)};
+            !changed) {
+            log_net.warn("failed to set the selected slot of connection "
+                         "{} to {}: {}",
+                         connection, slot, changed.error().message);
         }
     };
     const auto action_pos = [](const refrain::net::break_action_event &event) {
@@ -1967,7 +1911,11 @@ void install_block_callbacks(
             !may_edit(connection, x, y, z)) {
             return false;
         }
-        const auto stone{world.intern_block(std::string{"minecraft:stone"})};
+        auto interned{world.intern_block(std::string{"minecraft:stone"})};
+        if (!interned) {
+            return false;
+        }
+        const auto stone{*interned};
         return apply_block(
             refrain::sim::block_pos{x, static_cast<std::int16_t>(y), z}, stone);
     };
@@ -2079,6 +2027,12 @@ void define_world_state_publisher(
         }
         const auto *clock{world.clock()};
         if (clock == nullptr) {
+            if (!rt.clock_projection_unavailable) {
+                log_world.warn(
+                    "world time and weather updates are unavailable: the "
+                    "active world provider exposes no in-process clock");
+                rt.clock_projection_unavailable = true;
+            }
             return;
         }
         const auto snapshot{clock->snapshot()};
@@ -2473,6 +2427,11 @@ void sync_survival_state(
                     sent.total = record.total_experience;
                 }
             });
+    } else if (!rt.survival_projection_unavailable) {
+        log_server.warn(
+            "survival state updates are unavailable: the active world "
+            "provider exposes no in-process player table");
+        rt.survival_projection_unavailable = true;
     }
 }
 

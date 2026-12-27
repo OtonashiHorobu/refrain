@@ -225,6 +225,68 @@ suite console_player_tests = [] {
         fs::remove_all(directory, error);
     };
 
+    "server/heal refuses dead players and damage reports remaining health"_test =
+        [] {
+            const auto directory{scratch_directory()};
+            auto world{make_world_with_players(directory)};
+            expect(world.has_value());
+            if (!world) {
+                std::error_code error;
+                fs::remove_all(directory, error);
+                return;
+            }
+            auto port{server::make_borrowed_world_port(*world)};
+            server::tick_metrics metrics{};
+            server::console_commands commands{
+                server::console_dependencies{.world = port.get()}, metrics};
+            const refrain::core::tick_info tick{};
+            auto *alice{find_player(*world, "Alice")};
+            expect(alice != nullptr);
+            if (alice == nullptr) {
+                std::error_code error;
+                fs::remove_all(directory, error);
+                return;
+            }
+            alice->dead = true;
+            alice->health = 0.0F;
+            const auto heal_log = directory / "heal.log";
+            refrain::log::shutdown();
+            refrain::log::config cfg{};
+            cfg.console_level = refrain::log::level::off;
+            cfg.file_path = heal_log.string();
+            cfg.file_level = refrain::log::level::info;
+            expect(static_cast<bool>(refrain::log::init(cfg)));
+            commands.execute("heal Alice", tick);
+            refrain::log::shutdown();
+            const auto heal_text{read_text(heal_log)};
+            expect(heal_text.find("Alice is dead; respawn before healing") !=
+                   std::string::npos)
+                << heal_text;
+            expect(alice->dead);
+            expect(alice->health == 0.0F);
+
+            alice->dead = false;
+            alice->health = 20.0F;
+            alice->game_mode = sim::game_mode_survival;
+            alice->invulnerable_time = 0;
+            const auto damage_log = directory / "damage.log";
+            refrain::log::config damage_cfg{};
+            damage_cfg.console_level = refrain::log::level::off;
+            damage_cfg.file_path = damage_log.string();
+            damage_cfg.file_level = refrain::log::level::info;
+            expect(static_cast<bool>(refrain::log::init(damage_cfg)));
+            commands.execute("damage Alice 3", tick);
+            refrain::log::shutdown();
+            const auto damage_text{read_text(damage_log)};
+            expect(
+                damage_text.find("Alice took 3 damage and is at 17 health") !=
+                std::string::npos)
+                << damage_text;
+            expect(alice->health == 17.0F);
+            std::error_code error;
+            fs::remove_all(directory, error);
+        };
+
     "server/walk moves only the named player"_test = [] {
         const auto directory{scratch_directory()};
         auto world{make_world_with_players(directory)};

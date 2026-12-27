@@ -251,7 +251,9 @@ auto world::registry() const noexcept -> const block_registry & {
     return registry_;
 }
 
-auto world::decode_chunk(storage_chunk storage, const chunk_pos &pos)
+auto decode_runtime_chunk(
+    storage_chunk storage, const chunk_pos &pos,
+    const std::function<result<block_state_id>(std::string_view)> &intern)
     -> result<chunk> {
     if (auto valid{world_ns::validate(storage)}; !valid) {
         return std::unexpected{std::move(valid.error())};
@@ -284,7 +286,11 @@ auto world::decode_chunk(storage_chunk storage, const chunk_pos &pos)
         } else if (base.kind ==
                    ::refrain::storage::section_kind::single_value) {
             runtime.uniform = true;
-            runtime.value = registry_.intern(base.palette.front().key);
+            auto id{intern(base.palette.front().key)};
+            if (!id) {
+                return std::unexpected{std::move(id.error())};
+            }
+            runtime.value = *id;
         } else {
             std::vector<std::uint32_t> indices(world_ns::section_volume);
             auto unpacked{world_ns::unpack_palette_indices(
@@ -296,7 +302,11 @@ auto world::decode_chunk(storage_chunk storage, const chunk_pos &pos)
             std::vector<block_state_id> palette{};
             palette.reserve(base.palette.size());
             for (const auto &entry : base.palette) {
-                palette.push_back(registry_.intern(entry.key));
+                auto id{intern(entry.key)};
+                if (!id) {
+                    return std::unexpected{std::move(id.error())};
+                }
+                palette.push_back(*id);
             }
             runtime.blocks.resize(indices.size());
             for (std::size_t index{0}; index < indices.size(); ++index) {
@@ -322,6 +332,15 @@ auto world::decode_chunk(storage_chunk storage, const chunk_pos &pos)
     }
     out.storage = std::move(storage);
     return out;
+}
+
+auto world::decode_chunk(storage_chunk storage, const chunk_pos &pos)
+    -> result<chunk> {
+    return decode_runtime_chunk(
+        std::move(storage), pos,
+        [this](std::string_view key) -> result<block_state_id> {
+            return registry_.intern(std::string{key});
+        });
 }
 
 auto world::stored_column(const chunk_pos &pos)
@@ -674,7 +693,7 @@ auto world::set_blocks(std::span<const block_change> changes)
     return applied.size();
 }
 
-auto world::encode_chunk(const chunk &value) -> result<storage_chunk> {
+auto world::encode_chunk(const chunk &value) const -> result<storage_chunk> {
     storage_chunk out{value.storage};
     out.y_pos = value.y_pos;
     out.sections.clear();
@@ -1064,6 +1083,24 @@ auto world::write_pending(std::span<const pending_snapshot> pending)
     return encoded;
 }
 
+auto world::loaded_chunk_record_at(const chunk_pos &pos)
+    -> result<std::optional<loaded_chunk_record>> {
+    auto loaded{ensure_chunk(pos)};
+    if (!loaded) {
+        return std::unexpected{std::move(loaded.error())};
+    }
+    auto encoded{encode_chunk(**loaded)};
+    if (!encoded) {
+        return std::unexpected{std::move(encoded.error())};
+    }
+    return loaded_chunk_record{
+        .pos = pos,
+        .chunk = std::move(*encoded),
+        .revision = (*loaded)->revision,
+        .dirty = (*loaded)->dirty,
+    };
+}
+
 auto world::write_snapshot(std::span<const snapshot_entry> snapshot) -> status {
     const std::lock_guard lock{store_mutex_};
     if (snapshot.empty()) {
@@ -1092,12 +1129,6 @@ auto world::compact_regions(std::uint64_t min_bytes, unsigned min_percent)
 
 auto world::rebuild_palette_in_place(unsigned threads, int zstd_level)
     -> result<::refrain::world::palette_maintenance_report> {
-    if (borrowed_ != nullptr) {
-        return std::unexpected{make_error(
-            error_code::unsupported,
-            "palette maintenance replaces the store object, which a world "
-            "built on a borrowed store does not own")};
-    }
     if (zstd_level < ::refrain::world::rwf::min_zstd_level ||
         zstd_level > ::refrain::world::rwf::max_zstd_level) {
         return std::unexpected{make_error(
@@ -1105,6 +1136,46 @@ auto world::rebuild_palette_in_place(unsigned threads, int zstd_level)
             fmt::format("zstd level {} is outside [{}, {}]", zstd_level,
                         ::refrain::world::rwf::min_zstd_level,
                         ::refrain::world::rwf::max_zstd_level))};
+    }
+    if (borrowed_ != nullptr) {
+        auto flushed{flush()};
+        if (!flushed) {
+            return std::unexpected{std::move(flushed.error())};
+        }
+        std::vector<chunk_pos> positions;
+        positions.reserve(chunks_.size());
+        std::map<chunk_pos, std::vector<entity_id>, chunk_order>
+            column_entities;
+        for (const auto &[pos, column] : chunks_) {
+            positions.push_back(pos);
+            if (!column.entity_ids.empty()) {
+                column_entities.emplace(pos, column.entity_ids);
+            }
+        }
+        std::sort(positions.begin(), positions.end(), chunk_order{});
+        despawn_all_column_entities();
+        chunks_.clear();
+        light_ = light_engine{*this};
+        auto maintenance{
+            borrowed_->rebuild_palette_in_place(threads, zstd_level)};
+        for (const auto &pos : positions) {
+            auto reused{std::span<const entity_id>{}};
+            if (const auto found{column_entities.find(pos)};
+                found != column_entities.end()) {
+                reused = found->second;
+            }
+            auto loaded{load_chunk(pos, reused)};
+            if (!loaded) {
+                if (!maintenance) {
+                    return std::unexpected{std::move(maintenance.error())};
+                }
+                return std::unexpected{std::move(loaded.error())};
+            }
+        }
+        if (!maintenance) {
+            return std::unexpected{std::move(maintenance.error())};
+        }
+        return std::move(*maintenance);
     }
     auto flushed{flush()};
     if (!flushed) {

@@ -21,6 +21,7 @@
 #include <refrain/host/abi_bridge.hpp>
 #include <refrain/mod/host.hpp>
 #include <refrain/mod/static_mod.hpp>
+#include <refrain/server/world_broker.hpp>
 #include <refrain/world/chunk_codec.hpp>
 #include <refrain/world/store.hpp>
 
@@ -234,6 +235,37 @@ struct storage_provider {
                          REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED);
     }
 
+    static auto write_chunk_level(void *self,
+                                  refrain_core_handle_storage_world handle,
+                                  const refrain_services_storage_chunk_key *key,
+                                  refrain_bytes payload,
+                                  std::int32_t zstd_level) -> refrain_status {
+        auto *provider{static_cast<storage_provider *>(self)};
+        if (provider == nullptr || key == nullptr) {
+            return REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_IO_ERROR;
+        }
+        auto *world{provider->find(handle)};
+        if (world == nullptr) {
+            return REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_NOT_FOUND;
+        }
+        const auto bytes{abi::to_span(payload)};
+        auto chunk{refrain::world::decode_chunk(std::span<const std::byte>{
+            reinterpret_cast<const std::byte *>(bytes.data()), bytes.size()})};
+        if (!chunk) {
+            return abi::to_status(
+                chunk.error(), storage_statuses,
+                REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED);
+        }
+        auto written{world->store.write_chunk(
+            refrain::world::chunk_pos{key->pos.x, key->pos.z}, *chunk,
+            static_cast<int>(zstd_level))};
+        return written
+                   ? REFRAIN_STATUS_OK
+                   : abi::to_status(
+                         written.error(), storage_statuses,
+                         REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED);
+    }
+
     static auto sync(void *self, refrain_core_handle_storage_world handle)
         -> refrain_status {
         auto *provider{static_cast<storage_provider *>(self)};
@@ -259,6 +291,24 @@ struct storage_provider {
     }
 };
 
+std::unique_ptr<storage_provider> active_storage_provider{};
+
+auto resolve_storage_store(void *self, std::uint64_t world_handle,
+                           void *opaque_store)
+    -> refrain::world::world_store * {
+    if (self == nullptr || opaque_store == nullptr ||
+        active_storage_provider == nullptr ||
+        self != active_storage_provider.get()) {
+        return nullptr;
+    }
+    const auto found{active_storage_provider->worlds.find(world_handle)};
+    if (found == active_storage_provider->worlds.end() ||
+        &found->second.store != opaque_store) {
+        return nullptr;
+    }
+    return &found->second.store;
+}
+
 auto storage_vtable() -> const refrain_services_storage_vtable & {
     static const refrain_services_storage_vtable table{
         .struct_size = REFRAIN_SERVICES_STORAGE_VTABLE_SIZE,
@@ -271,13 +321,16 @@ auto storage_vtable() -> const refrain_services_storage_vtable & {
         .write_chunk = &storage_provider::write_chunk,
         .sync = &storage_provider::sync,
         .is_open = &storage_provider::is_open,
+        .write_chunk_level = &storage_provider::write_chunk_level,
     };
     return table;
 }
 
 auto make_storage_rwf(refrain::mod::host &host) -> refrain::status {
-    static std::unique_ptr<storage_provider> provider{};
-    provider = std::make_unique<storage_provider>();
+    active_storage_provider = std::make_unique<storage_provider>();
+    auto &provider{active_storage_provider};
+    refrain::server::register_shared_store_resolver(&storage_vtable(),
+                                                    &resolve_storage_store);
     const refrain::mod::provider_api api{
         .vtable = &storage_vtable(),
         .self = provider.get(),

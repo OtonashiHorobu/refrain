@@ -34,6 +34,7 @@
 
 #pragma once
 
+#include <refrain/core/error.hpp>
 #include <refrain/world/model.hpp>
 
 #include <array>
@@ -173,6 +174,16 @@ class block_light_table {
 
     /// Add or replace the property of one canonical key.
     void insert(std::string key, block_light_property property);
+
+    /// Canonical serialized form of this table, used to pass content light
+    /// rules through a service contract. Deterministic for the same table
+    /// content.
+    [[nodiscard]] auto serialize() const -> std::vector<std::byte>;
+
+    /// Parse one serialized table. Rejects truncation, trailing bytes, unknown
+    /// versions and out-of-range shape references.
+    [[nodiscard]] static auto deserialize(std::span<const std::byte> bytes)
+        -> result<block_light_table>;
 
   private:
     /// Lookup that accepts a `string_view` key without allocating.

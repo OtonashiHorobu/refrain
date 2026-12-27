@@ -204,7 +204,8 @@ auto mining_service::break_block(sim::player_state &actor,
         tool_slot < actor.inventory.size()) {
         if (const auto *tool{held_tool(actor, tool_slot)};
             tool != nullptr && tool->damage_per_block > 0) {
-            (void)world_.damage_item(actor, tool_slot, tool->damage_per_block);
+            static_cast<void>(world_.damage_item(actor.connection, tool_slot,
+                                                 tool->damage_per_block));
         }
     }
     return true;

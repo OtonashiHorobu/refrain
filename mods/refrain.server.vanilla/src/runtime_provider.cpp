@@ -11,12 +11,14 @@
 //
 // The port selection rule lives in `server/world_port.hpp`: a first-party
 // provider set keeps the runtime on the in-process world, while any other
-// composition is reached through the contract ABI. A contract composition
-// answers the boot projection and the player table through the ABI; chunk
-// payloads, tickets, the snapshot lifecycle and the store configuration still
-// have no contract surface, so `run_server` fails closed at the first
-// operation a replaced provider cannot serve instead of silently ignoring the
-// replacement.
+// composition is reached through the contract ABI. The contract path carries
+// the boot projection, chunk payloads and revisions, block registry, tickets
+// and residency, deferred snapshot capture, maintenance, store configuration,
+// player state, inventory, movement validation, gameplay and spawn
+// persistence, item rules, block-light rules and clock persistence. Optional
+// calls that a provider does not implement are reported by operation name or
+// fail closed when the runtime requires them; a replacement provider is never
+// silently ignored on those paths.
 
 #include <refrain/contracts/abi.hpp>
 #include <refrain/contracts/services/net_protocol.hpp>

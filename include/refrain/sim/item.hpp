@@ -61,6 +61,10 @@ class item_table {
         return items_.size();
     }
     [[nodiscard]] auto empty() const noexcept -> bool { return items_.empty(); }
+    [[nodiscard]] auto entries() const noexcept
+        -> const std::map<std::string, item_definition, std::less<>> & {
+        return items_;
+    }
 
   private:
     std::map<std::string, item_definition, std::less<>> items_{};

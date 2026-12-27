@@ -1621,6 +1621,45 @@ auto world_store::palette() const -> const palette_table & {
     return impl_ != nullptr ? impl_->palette : empty;
 }
 
+auto world_store::rebuild_palette_in_place(unsigned threads, int level)
+    -> result<palette_maintenance_report> {
+    if (!valid()) {
+        return std::unexpected{
+            make_error(error_code::not_initialized, "world store is closed")};
+    }
+    const std::string world_root{impl_->root};
+    const int previous_level{zstd_level()};
+    // Release every region, object and blob handle before the maintenance
+    // helper renames the root directory and swaps the rebuilt tree in.
+    impl_.reset();
+    auto rebuilt{::refrain::world::rebuild_palette_in_place(
+        world_root, {.threads = threads, .zstd_level = level})};
+    auto reopened{world_store::open(world_root)};
+    if (!reopened) {
+        if (!rebuilt) {
+            return std::unexpected{make_error(
+                rebuilt.error().code,
+                fmt::format("palette maintenance failed: {}; reopening '{}' "
+                            "failed: {} (world store is closed)",
+                            rebuilt.error().message, world_root,
+                            reopened.error().message))};
+        }
+        return std::unexpected{make_error(
+            reopened.error().code,
+            fmt::format("cannot reopen '{}' after palette maintenance: {} "
+                        "(world store is closed)",
+                        world_root, reopened.error().message))};
+    }
+    *this = std::move(*reopened);
+    if (auto restored{set_zstd_level(previous_level)}; !restored) {
+        return std::unexpected{std::move(restored.error())};
+    }
+    if (!rebuilt) {
+        return std::unexpected{std::move(rebuilt.error())};
+    }
+    return std::move(*rebuilt);
+}
+
 auto world_store::stats() -> result<world_stats> {
     if (!valid()) {
         return std::unexpected{

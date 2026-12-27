@@ -152,6 +152,8 @@ refrain_status fake_sim_player_at(void *self,
     out->game_mode = record->game_mode;
     out->health = record->health;
     out->view_distance = record->view_distance;
+    out->client_driven = record->client_driven ? 1 : 0;
+    out->dead = record->dead ? 1 : 0;
     return REFRAIN_STATUS_OK;
 }
 
@@ -178,6 +180,27 @@ const refrain_services_sim_vtable fake_sim_table{
     .set_player_view_distance = nullptr,
     .move_player = nullptr,
     .jump = nullptr,
+    .seed = nullptr,
+    .set_spawn_point = nullptr,
+    .set_difficulty = nullptr,
+    .set_hardcore = nullptr,
+    .set_player_on_ground = nullptr,
+    .set_player_health = nullptr,
+    .set_player_game_mode = nullptr,
+    .set_player_input = nullptr,
+    .set_player_flying = nullptr,
+    .set_player_selected_slot = nullptr,
+    .damage_player = nullptr,
+    .respawn_player = nullptr,
+    .player_inventory_count = nullptr,
+    .player_inventory_at = nullptr,
+    .set_player_inventory_at = nullptr,
+    .add_item = nullptr,
+    .remove_item = nullptr,
+    .damage_item = nullptr,
+    .set_item_table = nullptr,
+    .set_block_light_table = nullptr,
+    .submit_player_move = nullptr,
 };
 
 const refrain_services_world_vtable fake_world_table{
@@ -197,6 +220,45 @@ const refrain_services_world_vtable fake_world_table{
     .zstd_level = nullptr,
     .set_zstd_level = nullptr,
     .set_zstd_policy = nullptr,
+    .loaded_chunks = nullptr,
+    .column_loaded = nullptr,
+    .chunk_stored = nullptr,
+    .add_ticket = nullptr,
+    .ticket_count = nullptr,
+    .hold_ticket = nullptr,
+    .remove_ticket = nullptr,
+    .unload_chunks = nullptr,
+    .resident_count = nullptr,
+    .resident_at = nullptr,
+    .unticketed_count = nullptr,
+    .unticketed_at = nullptr,
+    .chunk_payload = nullptr,
+    .chunk_insert = nullptr,
+    .block_key = nullptr,
+    .intern_block = nullptr,
+    .block_state_count = nullptr,
+    .snapshot_pending = nullptr,
+    .mark_clean = nullptr,
+    .compact_stores = nullptr,
+    .compact_regions = nullptr,
+    .rebuild_palette = nullptr,
+    .read_gameplay = nullptr,
+    .write_gameplay = nullptr,
+    .seed = nullptr,
+    .set_item_table = nullptr,
+    .spawn_resolution_pending = nullptr,
+    .set_spawn_resolution_pending = nullptr,
+    .stored_spawn_free = nullptr,
+    .locate_surface_spawn = nullptr,
+    .write_spawn = nullptr,
+    .write_resolved_spawn = nullptr,
+    .chunk_revision = nullptr,
+    .snapshot_capture = nullptr,
+    .snapshot_encode = nullptr,
+    .snapshot_release = nullptr,
+    .store_clock_state = nullptr,
+    .set_block_light_table = nullptr,
+    .chunk_dirty = nullptr,
 };
 
 const refrain_services_storage_vtable fake_storage_table{
@@ -210,6 +272,7 @@ const refrain_services_storage_vtable fake_storage_table{
     .write_chunk = &fake_storage_write,
     .sync = &fake_storage_sync,
     .is_open = &fake_storage_is_open,
+    .write_chunk_level = nullptr,
 };
 
 [[nodiscard]] auto scratch_directory() -> std::filesystem::path {
