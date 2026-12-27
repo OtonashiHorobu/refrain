@@ -1156,6 +1156,10 @@ void server::impl::handle(std::uint64_t id, std::span<const std::byte> body) {
             }
             context.online_players = playing_count();
             auto info{status_hook ? status_hook(context) : config.status};
+            // No status provider can make secure-chat advertisement truthful:
+            // chat signatures are never validated and player chat stays
+            // unsigned.
+            info.enforces_secure_chat = false;
             auto response{encode_status_response(build_status_json(info))};
             if (!response) {
                 reject(id, "malformed or unexpected packet");
@@ -4821,8 +4825,17 @@ auto server::start(server_inputs inputs, core::config::view view)
     config.status.max_players = static_cast<std::int32_t>(configured);
     config.status.online_players = 0;
     config.status.replies_to_status = view.get_bool("status.enabled", true);
-    config.status.enforces_secure_chat = bool_or(
-        "enforce_secure_profile", inputs.fallback_secure_chat.value_or(true));
+    // `enforce_secure_profile` is imported from vanilla server.properties for
+    // compatibility, but Refrain accepts chat leniently, rebroadcasts player
+    // messages as unsigned system_chat and never validates signatures. A true
+    // value must not advertise secure-chat enforcement in status or play
+    // login; warn once and keep the advertised state truthful.
+    if (bool_or("enforce_secure_profile",
+                inputs.fallback_secure_chat.value_or(false))) {
+        log_net.warn("ignoring enabled secure-profile enforcement because "
+                     "Refrain does not validate chat signatures");
+    }
+    config.status.enforces_secure_chat = false;
     config.session_server =
         view.get_string("session_server", "https://sessionserver.mojang.com");
     if (auto checked{

@@ -117,6 +117,7 @@ const suite tests = [] {
             expect(result->status.description == "Refrain test");
             expect(result->status.max_players == 7);
             expect(result->status.online_players == 0);
+            expect(!result->status.enforces_secure_chat);
         }
         (*running)->stop();
         std::error_code error;
@@ -149,6 +150,7 @@ const suite tests = [] {
             info.max_players = 99;
             info.online_players = context.online_players + 5;
             info.sample.push_back({.name = "Dynamic", .id = {}});
+            info.enforces_secure_chat = true;
             return info;
         };
         auto running{net::server::start(std::move(inputs), *view)};
@@ -167,6 +169,7 @@ const suite tests = [] {
             expect(result->status.max_players == 99);
             expect(result->status.online_players == 5);
             expect(result->status.sample.size() == 1U);
+            expect(!result->status.enforces_secure_chat);
         }
         (*running)->stop();
         std::error_code error;

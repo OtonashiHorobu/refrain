@@ -43,6 +43,7 @@ void write_text_file(const std::filesystem::path &path, std::string_view text) {
             expect(properties->max_players == 20);
             expect(properties->view_distance == 10);
             expect(properties->online_mode);
+            expect(!properties->enforce_secure_profile);
         }
     };
 
@@ -119,7 +120,7 @@ void write_text_file(const std::filesystem::path &path, std::string_view text) {
             expect(network->get_int64("simulation_distance", 0) == 6);
             expect(!network->get_bool("online_mode", true));
             expect(network->get_int64("compression_threshold", 0) == -1);
-            expect(!network->get_bool("enforce_secure_profile", true));
+            expect(!network->get_bool("enforce_secure_profile", false));
             expect(network->get_bool("prevent_proxy_connections", false));
             expect(network->get_int64("rate_limit", 0) == 10);
             expect(network->get_int64("player_idle_timeout", 0) == 60);
@@ -206,6 +207,32 @@ void write_text_file(const std::filesystem::path &path, std::string_view text) {
         std::error_code error;
         std::filesystem::remove_all(dir, error);
     };
+
+    "server-properties/import keeps vanilla true without enabling secure chat"_test =
+        [] {
+            const auto dir{make_temp_dir()};
+            const auto properties{refrain::server::parse_server_properties(
+                "enforce-secure-profile=true\n")};
+            expect(properties.has_value());
+            if (properties) {
+                expect(properties->enforce_secure_profile);
+            }
+            auto report{refrain::server::import_server_properties(
+                "enforce-secure-profile=true\n", dir.string(),
+                refrain::server::server_properties_import_mode::merge, false)};
+            expect(static_cast<bool>(report));
+            if (report) {
+                expect(report->applied == 1);
+            }
+            const auto network{refrain::core::config::document::parse_file(
+                (dir / "network.toml").string())};
+            expect(static_cast<bool>(network));
+            if (network) {
+                expect(network->get_bool("enforce_secure_profile", false));
+            }
+            std::error_code error;
+            std::filesystem::remove_all(dir, error);
+        };
 
     "server-properties/rejects malformed assignments"_test = [] {
         expect(!refrain::server::parse_server_properties("just-a-key"));

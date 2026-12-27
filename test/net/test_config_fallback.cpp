@@ -54,7 +54,6 @@ suite config_fallback_tests = [] {
         net::server_inputs inputs{};
         inputs.protocol = refrain::test::make_test_protocol();
         inputs.fallback_simulation_distance = 3;
-        inputs.fallback_secure_chat = false;
         auto running{net::server::start(std::move(inputs), *view)};
         expect(running.has_value());
         if (!running) {
