@@ -8,6 +8,7 @@
 #include <refrain/mod/discovery.hpp>
 #include <refrain/mod/gamepack.hpp>
 #include <refrain/mod/host.hpp>
+#include <refrain/sim/light.hpp>
 #include <refrain/sim/world.hpp>
 #include <refrain/world/create.hpp>
 #include <refrain/world/model.hpp>
@@ -430,6 +431,16 @@ namespace world = refrain::world;
         rule.max_damage = 12;
         const std::array<world_service::item_rule, 1> rules{rule};
         expect(provider.set_item_table(rules).has_value());
+        refrain::sim::block_light_table light{};
+        light.insert("minecraft:stone", refrain::sim::block_light_property{
+                                            .emission = 0, .dampening = 15});
+        const auto light_bytes{light.serialize()};
+        expect(
+            provider
+                .set_block_light_table(std::span<const std::uint8_t>{
+                    reinterpret_cast<const std::uint8_t *>(light_bytes.data()),
+                    light_bytes.size()})
+                .has_value());
         provider.seed(98765);
 
         expect(provider.close_world().has_value());

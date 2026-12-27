@@ -570,14 +570,18 @@ class contract_world_port final : public world_port {
 
     auto set_block_light_table(sim::block_light_table table)
         -> status override {
-        if (!world_open_ || sim_world_ == services::sim::sim_world{}) {
+        if (!world_open_) {
             return contract_status("set_block_light_table",
-                                   "the sim world is not open");
+                                   "the world is not open");
         }
-        if (sim_provider().table().set_block_light_table == nullptr) {
-            return contract_status(
-                "set_block_light_table",
-                "the sim provider does not implement block light rules");
+        const bool world_slot{world_provider().table().set_block_light_table !=
+                              nullptr};
+        const bool sim_slot{sim_world_ != services::sim::sim_world{} &&
+                            sim_provider().table().set_block_light_table !=
+                                nullptr};
+        if (!world_slot && !sim_slot) {
+            return contract_status("set_block_light_table",
+                                   "no provider implements block light rules");
         }
         auto payload{table.serialize()};
         if (payload.empty() && !table.empty()) {
@@ -588,11 +592,22 @@ class contract_world_port final : public world_port {
         const auto bytes{std::span<const std::uint8_t>{
             reinterpret_cast<const std::uint8_t *>(payload.data()),
             payload.size()}};
-        auto applied{sim_provider().set_block_light_table(sim_world_, bytes)};
-        if (!applied) {
-            return std::unexpected{
-                sim_failure("set_block_light_table",
-                            static_cast<std::uint32_t>(applied.error()))};
+        if (world_slot) {
+            auto applied{world_provider().set_block_light_table(bytes)};
+            if (!applied) {
+                return std::unexpected{
+                    world_failure("set_block_light_table",
+                                  static_cast<std::uint32_t>(applied.error()))};
+            }
+        }
+        if (sim_slot) {
+            auto applied{
+                sim_provider().set_block_light_table(sim_world_, bytes)};
+            if (!applied) {
+                return std::unexpected{
+                    sim_failure("set_block_light_table",
+                                static_cast<std::uint32_t>(applied.error()))};
+            }
         }
         return status_ok();
     }

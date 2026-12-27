@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 5ee68f032854491b
+// Schema hash: fa198a5bca104ff0
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_HPP
@@ -775,6 +775,16 @@ class provider final {
     /// Persist the world clock and weather saved data and commit the store.
     [[nodiscard]] auto store_clock_state() const -> std::expected<void, ::refrain::services::world::world_error> {
         if (const auto code = table_->store_clock_state(self_); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return {};
+    }
+
+    /// Install a serialized block-light table in the world provider's chunk
+    /// and light state. The payload is the provider-independent form produced
+    /// by the simulation's light table serializer.
+    [[nodiscard]] auto set_block_light_table(std::span<const std::uint8_t> payload) const -> std::expected<void, ::refrain::services::world::world_error> {
+        if (const auto code = table_->set_block_light_table(self_, ::refrain::contracts::to_borrowed(payload)); code != REFRAIN_STATUS_OK) {
             return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
         }
         return {};

@@ -84,28 +84,30 @@ static_assert(sizeof(world_service::palette_maintenance_report) == 64);
 static_assert(sizeof(world_service::spawn_check) == 8);
 static_assert(sizeof(world_service::surface_spawn) == 20);
 static_assert(offsetof(refrain_services_world_vtable, level) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 41 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 42 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, zstd_level) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 40 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 41 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, set_zstd_level) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 39 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 40 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, set_zstd_policy) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 38 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 39 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, loaded_chunks) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 37 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 38 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, chunk_payload) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 25 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 26 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, write_resolved_spawn) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 6 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 7 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, chunk_revision) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 5 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 6 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, snapshot_capture) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 4 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 5 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, snapshot_encode) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 3 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 4 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, snapshot_release) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 2 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 3 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, store_clock_state) ==
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 2 * sizeof(void *));
+static_assert(offsetof(refrain_services_world_vtable, set_block_light_table) ==
               REFRAIN_SERVICES_WORLD_VTABLE_SIZE - sizeof(void *));
 
 /// Settings a fake provider records when the generated wrapper dispatches the

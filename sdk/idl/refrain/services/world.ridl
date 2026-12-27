@@ -444,4 +444,10 @@ service world : 1.4.0 {
     /// Persist the world clock and weather saved data and commit the store.
     #[thread(sim)] #[can_fail]
     fn store_clock_state() -> result<void, world_error>;
+
+    /// Install a serialized block-light table in the world provider's chunk
+    /// and light state. The payload is the provider-independent form produced
+    /// by the simulation's light table serializer.
+    #[thread(sim)] #[can_fail]
+    fn set_block_light_table(in bytes payload) -> result<void, world_error>;
 }

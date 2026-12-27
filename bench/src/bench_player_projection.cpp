@@ -257,6 +257,7 @@ const refrain_services_world_vtable fake_world_table{
     .snapshot_encode = nullptr,
     .snapshot_release = nullptr,
     .store_clock_state = nullptr,
+    .set_block_light_table = nullptr,
 };
 
 const refrain_services_storage_vtable fake_storage_table{

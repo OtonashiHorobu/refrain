@@ -43,6 +43,7 @@
 #include <refrain/server/world_broker.hpp>
 #include <refrain/server/world_port.hpp>
 #include <refrain/session/play_session.hpp>
+#include <refrain/sim/light.hpp>
 #include <refrain/sim/world.hpp>
 #include <refrain/world/chunk_codec.hpp>
 #include <refrain/world/create.hpp>
@@ -170,6 +171,7 @@ struct recording_provider {
     int world_snapshot_encodes{0};
     int world_snapshot_releases{0};
     int world_clock_states{0};
+    int world_light_tables{0};
     int world_compacts{0};
     int world_region_compacts{0};
     std::uint64_t world_region_min_bytes{0};
@@ -1030,6 +1032,23 @@ refrain_status record_world_store_clock_state(void *self) {
     auto stored{provider->world->store_clock_state()};
     return stored ? REFRAIN_STATUS_OK
                   : REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+}
+
+refrain_status record_world_set_block_light_table(void *self,
+                                                  refrain_bytes payload) {
+    auto *provider{static_cast<recording_provider *>(self)};
+    if (provider == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    ++provider->world_light_tables;
+    const auto bytes{host_abi::to_span(payload)};
+    auto parsed{sim::block_light_table::deserialize(std::span<const std::byte>{
+        reinterpret_cast<const std::byte *>(bytes.data()), bytes.size()})};
+    if (!parsed) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL;
+    }
+    provider->world->set_block_light_table(std::move(*parsed));
+    return REFRAIN_STATUS_OK;
 }
 
 refrain_status record_sim_open(void *self,
@@ -1893,6 +1912,7 @@ const refrain_services_world_vtable recording_world_vtable{
     .snapshot_encode = &record_world_snapshot_encode,
     .snapshot_release = &record_world_snapshot_release,
     .store_clock_state = &record_world_store_clock_state,
+    .set_block_light_table = &record_world_set_block_light_table,
 };
 
 const refrain_services_sim_vtable recording_sim_vtable{
@@ -3948,6 +3968,7 @@ const refrain_services_storage_vtable recording_storage_vtable{
                      sim::block_light_property{.emission = 0, .dampening = 15});
         expect(port->set_block_light_table(std::move(light)).has_value());
         expect(provider.sim_light_tables == 1);
+        expect(provider.world_light_tables == 1);
         expect(opened->block_light().find("minecraft:stone") != nullptr);
         port->close();
     };
@@ -4193,6 +4214,7 @@ const refrain_services_storage_vtable recording_storage_vtable{
             without_world.snapshot_encode = nullptr;
             without_world.snapshot_release = nullptr;
             without_world.store_clock_state = nullptr;
+            without_world.set_block_light_table = nullptr;
             handles.world = &without_world;
             auto without_sim{recording_sim_vtable};
             without_sim.seed = nullptr;
@@ -4495,8 +4517,9 @@ const refrain_services_storage_vtable recording_storage_vtable{
         port->close();
     };
 
-    "world port/run_server installs the light and item tables through the "
-    "contract"_test = [] {
+    boost::ut::tag("slow") /
+        "world port/run_server installs the light and item tables through the "
+        "contract"_test = [] {
         test_support::scratch_directory directory{};
         const auto world_path{directory.path() / "world"};
         const auto tables_path{directory.path() / "tables.rvtb"};
@@ -4525,6 +4548,7 @@ const refrain_services_storage_vtable recording_storage_vtable{
         options.ticks = 1;
         expect(server::run_server(options, handles, *port) == 0);
         expect(provider.sim_light_tables == 1);
+        expect(provider.world_light_tables == 1);
         expect(provider.world_item_tables == 1);
         expect(provider.sim_item_tables == 1);
         const auto *torch{opened->block_light().find("minecraft:torch")};
@@ -4712,14 +4736,19 @@ const refrain_services_storage_vtable recording_storage_vtable{
         port->close();
 
         const auto second_path{directory.path() / "world2"};
+        const auto sim_path{directory.path() / "world-sim"};
         auto opened2{open_flat_world(second_path, 13)};
-        expect(opened2.has_value());
-        if (!opened2) {
+        auto opened_sim{open_flat_world(sim_path, 13)};
+        expect(opened2.has_value() && opened_sim.has_value());
+        if (!opened2 || !opened_sim) {
             return;
         }
-        recording_provider provider2{.world = &*opened2};
-        auto handles2{recording_contract_handles(provider2)};
-        handles2.world = &without_world_rules;
+        recording_provider world_provider2{.world = &*opened2};
+        recording_provider sim_provider2{.world = &*opened_sim};
+        recording_provider storage_provider2{};
+        auto handles2{recording_contract_handles(world_provider2)};
+        handles2.sim_self = &sim_provider2;
+        handles2.storage_self = &storage_provider2;
         auto port2{server::make_world_port(handles2)};
         expect(port2 != nullptr);
         if (!port2) {
@@ -4741,12 +4770,26 @@ const refrain_services_storage_vtable recording_storage_vtable{
         items.insert("minecraft:stone",
                      sim::item_definition{.max_stack_size = 64});
         port2->set_item_table(std::move(items));
-        expect(provider2.world_item_tables == 0);
-        expect(provider2.sim_item_tables == 1);
+        expect(world_provider2.world_item_tables == 1);
+        expect(sim_provider2.world_item_tables == 0);
+        expect(world_provider2.sim_item_tables == 0);
+        expect(sim_provider2.sim_item_tables == 1);
+        expect(opened2->items().find("minecraft:stone") != nullptr);
+        expect(opened_sim->items().find("minecraft:stone") != nullptr);
         expect(port2->items() != nullptr);
         if (port2->items() != nullptr) {
             expect(port2->items()->find("minecraft:stone") != nullptr);
         }
+        sim::block_light_table light{};
+        light.insert("minecraft:stone",
+                     sim::block_light_property{.emission = 0, .dampening = 15});
+        expect(port2->set_block_light_table(std::move(light)).has_value());
+        expect(world_provider2.world_light_tables == 1);
+        expect(sim_provider2.world_light_tables == 0);
+        expect(world_provider2.sim_light_tables == 0);
+        expect(sim_provider2.sim_light_tables == 1);
+        expect(opened2->block_light().find("minecraft:stone") != nullptr);
+        expect(opened_sim->block_light().find("minecraft:stone") != nullptr);
         auto environment2{std::make_shared<server::command_environment>()};
         environment2->world = port2.get();
         auto bridge2{server::make_command_bridge(environment2)};
@@ -4767,7 +4810,10 @@ const refrain_services_storage_vtable recording_storage_vtable{
         if (given) {
             expect(given->value == 2);
         }
-        expect(provider2.sim_items_added == 1);
+        expect(sim_provider2.sim_items_added == 1);
+        expect(world_provider2.sim_items_added == 0);
+        expect(opened_sim->players().find_by_connection(6) != nullptr);
+        expect(opened2->players().find_by_connection(6) == nullptr);
         port2->close();
     };
 

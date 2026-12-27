@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 5ee68f032854491b
+// Schema hash: fa198a5bca104ff0
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_WORLD_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_WORLD_ABI_H
@@ -493,6 +493,11 @@ typedef struct refrain_services_world_vtable {
     // Persist the world clock and weather saved data and commit the store.
     // attributes: #[thread(sim)] #[can_fail]
     refrain_status (*store_clock_state)(void *self);
+    // Install a serialized block-light table in the world provider's chunk
+    // and light state. The payload is the provider-independent form produced
+    // by the simulation's light table serializer.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*set_block_light_table)(void *self, refrain_bytes payload);
 } refrain_services_world_vtable; // service refrain:world
 
 #define REFRAIN_SERVICES_WORLD_VTABLE_SIZE ((uint32_t)sizeof(refrain_services_world_vtable))

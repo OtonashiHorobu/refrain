@@ -277,7 +277,7 @@ registry, lightweight chunk revisions, tickets and residency, deferred
 snapshot capture and writer-side encoding, store and region compaction,
 palette rebuild, gameplay and spawn persistence, clock-state persistence,
 seed and item rules on both the world and simulation providers, serialized
-block-light rules, movement-report validation, and the connection-addressed
+block-light rules on both providers, movement-report validation, and the connection-addressed
 player, inventory, health, damage and respawn calls. Process-local accessors
 such as raw player tables, block registries, event buses, clocks and entity
 maps remain direct-port only and return null over the contract port; the

@@ -343,7 +343,8 @@ compression settings, while every existing slot kept its offset.
 `refrain:world` 1.4.0 appends the chunk payload, block-key registry, ticket and
 residency, snapshot lifecycle, maintenance, gameplay and spawn persistence,
 seed and item-rule calls, lightweight chunk revisions, deferred snapshot
-capture/encoding/release calls and clock-state persistence. `refrain:sim`
+capture/encoding/release calls, clock-state persistence and block-light
+rule installation. `refrain:sim`
 moved from `1.0.0` to `1.1.0` when it gained the player projection and the
 connection-addressed player calls, and to `1.2.0` when it gained player state,
 inventory, damage and respawn calls plus seed and simulation settings,

@@ -20,6 +20,7 @@
 #include <refrain/mod/host.hpp>
 #include <refrain/mod/static_mod.hpp>
 #include <refrain/server/world_broker.hpp>
+#include <refrain/sim/light.hpp>
 #include <refrain/sim/world.hpp>
 #include <refrain/world/chunk_codec.hpp>
 #include <refrain/world/store.hpp>
@@ -1001,6 +1002,24 @@ struct world_provider {
         return stored ? REFRAIN_STATUS_OK : world_failure(stored.error());
     }
 
+    static auto set_block_light_table(void *self, refrain_bytes payload)
+        -> refrain_status {
+        auto *provider{static_cast<world_provider *>(self)};
+        if (provider == nullptr || provider->world == nullptr) {
+            return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+        }
+        const auto bytes{abi::to_span(payload)};
+        auto parsed{refrain::sim::block_light_table::deserialize(
+            std::span<const std::byte>{
+                reinterpret_cast<const std::byte *>(bytes.data()),
+                bytes.size()})};
+        if (!parsed) {
+            return world_failure(parsed.error());
+        }
+        provider->world->set_block_light_table(std::move(*parsed));
+        return REFRAIN_STATUS_OK;
+    }
+
     static constexpr std::int32_t world_limit{refrain::world::max_section_y *
                                                   refrain::world::section_edge +
                                               refrain::world::section_edge - 1};
@@ -1062,6 +1081,7 @@ auto world_vtable() -> const refrain_services_world_vtable & {
         .snapshot_encode = &world_provider::snapshot_encode,
         .snapshot_release = &world_provider::snapshot_release,
         .store_clock_state = &world_provider::store_clock_state,
+        .set_block_light_table = &world_provider::set_block_light_table,
     };
     return table;
 }
