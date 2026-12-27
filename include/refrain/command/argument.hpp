@@ -207,8 +207,8 @@ struct entity_selector {
     std::optional<double> delta_z{};
     std::vector<selector_name_filter> names{};
     std::vector<selector_gamemode_filter> gamemodes{};
-    /// `type=` predicates: at most one positive entry, only when no inverted
-    /// entry precedes it; any number of inverted entries are allowed.
+    /// `type=` predicates: one positive entry alone, or any number of inverted
+    /// entries; positive and inverted entries never combine in either order.
     std::vector<selector_type_filter> types{};
 
     friend auto operator==(const entity_selector &, const entity_selector &)
