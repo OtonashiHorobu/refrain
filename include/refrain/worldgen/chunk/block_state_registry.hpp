@@ -58,7 +58,7 @@ class block_tag_set {
         resolved_{};
 };
 
-/// Reads `<data_root>/<namespace>/tags/block/**/*.json` for every namespace
+/// Reads data_root/\<namespace\>/tags/block/**/*.json for every namespace
 /// directory present. A missing `tags/block` directory yields an empty set.
 [[nodiscard]] auto load_block_tags(std::string_view data_root)
     -> result<block_tag_set>;

@@ -256,7 +256,7 @@ struct datapack_load_options {
     /// `pack_version.data_major`. A layer that declares nothing fails with
     /// `version_mismatch` instead of silently passing.
     std::uint32_t expected_pack_format{0};
-    /// Decode `data/<ns>/structure/**/*.nbt` templates (gzip NBT). When false
+    /// Decode data/\<ns\>/structure/**/*.nbt templates (gzip NBT). When false
     /// the files are counted but not read.
     bool parse_structures{true};
 };

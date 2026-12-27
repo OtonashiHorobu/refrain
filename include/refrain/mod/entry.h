@@ -158,20 +158,22 @@ typedef const refrain_mod_desc *(*refrain_mod_main_fn)(
 
 /// Define the exported entry point:
 ///
-///   static refrain_status apply(const refrain_mod_scope *scope,
-///                               refrain_str config) {
-///       /* register effects through scope->host_core */
-///       return REFRAIN_STATUS_OK;
-///   }
+/// \code{.cpp}
+/// static refrain_status apply(const refrain_mod_scope *scope,
+///                             refrain_str config) {
+///     /* register effects through scope->host_core */
+///     return REFRAIN_STATUS_OK;
+/// }
 ///
-///   REFRAIN_MOD_MAIN(refrain_mod_main) {
-///       static const refrain_mod_desc desc = {
-///           .struct_size = sizeof(refrain_mod_desc),
-///           .abi_major = REFRAIN_MOD_ABI_MAJOR,
-///           .apply = &apply,
-///       };
-///       return &desc;
-///   }
+/// REFRAIN_MOD_MAIN(refrain_mod_main) {
+///     static const refrain_mod_desc desc = {
+///         .struct_size = sizeof(refrain_mod_desc),
+///         .abi_major = REFRAIN_MOD_ABI_MAJOR,
+///         .apply = &apply,
+///     };
+///     return &desc;
+/// }
+/// \endcode
 #define REFRAIN_MOD_MAIN(name)                                                 \
     REFRAIN_MOD_EXTERN_C REFRAIN_EXPORT const refrain_mod_desc *name(          \
         const refrain_mod_init *init)

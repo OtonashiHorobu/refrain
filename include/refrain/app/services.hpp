@@ -289,7 +289,7 @@ struct builtin_image_options {
     std::string emit_cpp{};
     /// Explicit mod ids (repeatable); when set the image contains only these.
     std::vector<std::string> mods{};
-    /// Profile file (same schema as profiles/<name>.toml) selecting the mods.
+    /// Profile file (same schema as profiles/\<name\>.toml) selecting the mods.
     std::string mod_list{};
     /// Profile name under `profiles_dir` selecting the mods.
     std::string profile{};
