@@ -2447,7 +2447,8 @@ const refrain_services_storage_vtable recording_storage_vtable{
 }
 
 [[nodiscard]] auto open_flat_world(const std::filesystem::path &directory,
-                                   std::int64_t seed = 0)
+                                   std::int64_t seed = 0, bool load = true,
+                                   int columns = 1)
     -> std::optional<sim::world> {
     if (!world::create_world(directory.string(), seed, "world")) {
         return std::nullopt;
@@ -2456,8 +2457,13 @@ const refrain_services_storage_vtable recording_storage_vtable{
     if (!store) {
         return std::nullopt;
     }
-    auto chunk{flat_chunk()};
-    if (!store->write_chunk({0, 0}, chunk) || !store->commit()) {
+    for (int column{0}; column < columns; ++column) {
+        auto chunk{flat_chunk()};
+        if (!store->write_chunk({column, 0}, chunk)) {
+            return std::nullopt;
+        }
+    }
+    if (!store->commit()) {
         return std::nullopt;
     }
     auto opened{sim::world::open(directory.string())};
@@ -2466,7 +2472,7 @@ const refrain_services_storage_vtable recording_storage_vtable{
     }
     // The runtime loads columns on demand; a test that reads blocks first has
     // to load the column, otherwise `block_at` correctly reports air.
-    if (!opened->ensure_chunk({0, 0})) {
+    if (load && !opened->ensure_chunk({0, 0})) {
         return std::nullopt;
     }
     return std::optional<sim::world>{std::move(*opened)};
@@ -5609,6 +5615,101 @@ const refrain_services_storage_vtable recording_storage_vtable{
         }
         expect(direct_port->set_block(pos, sim::air_block).has_value());
         expect(contract_port->set_block(pos, sim::air_block).has_value());
+        expect(direct_events.size() == 1U);
+        expect(contract_events.size() == 1U);
+        contract_port->close();
+    };
+
+    "world port/set_block reports the applied previous state on an unloaded "
+    "stored column on both ports"_test = [] {
+        test_support::scratch_directory directory{};
+        const auto direct_path{directory.path() / "direct"};
+        const auto contract_path{directory.path() / "contract"};
+        auto direct_world{open_flat_world(direct_path, 606, false, 2)};
+        auto contract_world{open_flat_world(contract_path, 606, false, 2)};
+        expect(direct_world.has_value() && contract_world.has_value());
+        if (!direct_world || !contract_world) {
+            return;
+        }
+        auto direct_port{server::make_borrowed_world_port(*direct_world)};
+        recording_provider provider{.world = &*contract_world};
+        auto contract_port{
+            server::make_world_port(recording_contract_handles(provider))};
+        expect(direct_port != nullptr && contract_port != nullptr);
+        if (!direct_port || !contract_port) {
+            return;
+        }
+        expect(contract_port->open(contract_path.string()).has_value());
+        expect(direct_port->loaded_chunks() == 0U);
+        expect(contract_port->loaded_chunks() == 0U);
+
+        std::vector<refrain::services::sim::block_changed> direct_events{};
+        std::vector<refrain::services::sim::block_changed> contract_events{};
+        const auto watch =
+            [](server::world_port &port,
+               std::vector<refrain::services::sim::block_changed> &events) {
+                expect(port.events() != nullptr);
+                if (port.events() == nullptr) {
+                    return;
+                }
+                (void)port.events()
+                    ->subscribe<refrain::services::sim::block_changed>(
+                        [&events](const refrain::services::sim::block_changed
+                                      &event) { events.push_back(event); });
+            };
+        watch(*direct_port, direct_events);
+        watch(*contract_port, contract_events);
+
+        const auto direct_stone{direct_port->intern_block("minecraft:stone")};
+        const auto contract_stone{
+            contract_port->intern_block("minecraft:stone")};
+        expect(direct_stone.has_value());
+        expect(contract_stone.has_value());
+        if (!direct_stone || !contract_stone) {
+            contract_port->close();
+            return;
+        }
+        expect(*direct_stone == *contract_stone);
+        expect(*direct_stone != sim::air_block);
+
+        // A real change on a persisted but unloaded column loads the column
+        // and reports the actual stored block as the previous state.
+        const sim::block_pos change_pos{17, 2, 1};
+        expect(direct_port->block_at(change_pos) == sim::air_block);
+        expect(contract_port->block_at(change_pos) == sim::air_block);
+        expect(direct_port->set_block(change_pos, sim::air_block).has_value());
+        expect(
+            contract_port->set_block(change_pos, sim::air_block).has_value());
+        expect(direct_port->loaded_chunks() == 1U);
+        expect(contract_port->loaded_chunks() == 1U);
+        expect(direct_port->block_at(change_pos) == sim::air_block);
+        expect(contract_port->block_at(change_pos) == sim::air_block);
+        expect(direct_events.size() == 1U);
+        expect(contract_events.size() == direct_events.size());
+        if (direct_events.size() == 1U && contract_events.size() == 1U) {
+            const auto &left{direct_events.front()};
+            const auto &right{contract_events.front()};
+            expect(left.x == change_pos.x && right.x == change_pos.x);
+            expect(left.y == change_pos.y && right.y == change_pos.y);
+            expect(left.z == change_pos.z && right.z == change_pos.z);
+            expect(left.old_state == *direct_stone);
+            expect(right.old_state == *contract_stone);
+            expect(left.old_state != sim::air_block);
+            expect(left.new_state == sim::air_block);
+            expect(right.new_state == sim::air_block);
+        }
+
+        // Writing the stored state back to another persisted but unloaded
+        // column is a no-op and must not publish an event on either port.
+        const sim::block_pos noop_pos{0, 2, 0};
+        expect(direct_port->block_at(noop_pos) == sim::air_block);
+        expect(contract_port->block_at(noop_pos) == sim::air_block);
+        expect(direct_port->set_block(noop_pos, *direct_stone).has_value());
+        expect(contract_port->set_block(noop_pos, *contract_stone).has_value());
+        expect(direct_port->loaded_chunks() == 2U);
+        expect(contract_port->loaded_chunks() == 2U);
+        expect(direct_port->block_at(noop_pos) == *direct_stone);
+        expect(contract_port->block_at(noop_pos) == *contract_stone);
         expect(direct_events.size() == 1U);
         expect(contract_events.size() == 1U);
         contract_port->close();
