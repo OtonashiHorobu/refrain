@@ -9,6 +9,7 @@
 #include <refrain/mod/discovery.hpp>
 #include <refrain/mod/gamepack.hpp>
 #include <refrain/mod/host.hpp>
+#include <refrain/sim/light.hpp>
 #include <refrain/sim/player.hpp>
 #include <refrain/world/store.hpp>
 
@@ -246,6 +247,8 @@ namespace world = refrain::world;
             registration.z = -2.5;
             registration.game_mode = 1;
             registration.inventory_slots = slots;
+            registration.client_driven =
+                connection == ::refrain::sim::synthetic_connection ? 0 : 1;
             return provider.add_player(*handle, registration);
         };
         const auto console{register_player(::refrain::sim::synthetic_connection,
@@ -287,6 +290,8 @@ namespace world = refrain::world;
         if (second) {
             expect(second->connection == 7U);
             expect(refrain::contracts::as_string_view(second->name) == "Alice");
+            expect(second->client_driven != 0);
+            expect(second->dead == 0);
         }
         expect(!provider.player_at(*handle, 2U).has_value());
 
@@ -386,6 +391,48 @@ namespace world = refrain::world;
         expect(provider.set_hardcore(*handle, true).has_value());
         provider.seed(*handle, 98765U);
 
+        auto rule{sim::make_item_rule()};
+        rule.name = refrain::contracts::to_borrowed("test:tool");
+        rule.max_stack_size = 1;
+        rule.max_damage = 10;
+        const std::array<sim::item_rule, 1> rules{rule};
+        expect(provider.set_item_table(*handle, rules).has_value());
+        const auto light_table = [] {
+            refrain::sim::block_light_table table{};
+            table.insert("minecraft:stone",
+                         refrain::sim::block_light_property{.emission = 0,
+                                                            .dampening = 15});
+            return table.serialize();
+        }();
+        expect(provider
+                   .set_block_light_table(
+                       *handle,
+                       std::span<const std::uint8_t>{
+                           reinterpret_cast<const std::uint8_t *>(
+                               light_table.data()),
+                           light_table.size()})
+                   .has_value());
+        expect(!provider
+                    .set_block_light_table(*handle,
+                                           std::span<const std::uint8_t>{})
+                    .has_value());
+
+        const auto move_ok{provider.submit_player_move(*handle, 7U, 4.5, 66.0,
+                                                       4.5, 0.0F, 0.0F, 1)};
+        expect(move_ok.has_value());
+        if (move_ok) {
+            expect(move_ok->corrected == 0);
+            expect(move_ok->x == 3.5);
+            expect(move_ok->y == 66.0);
+        }
+        const auto move_bad{provider.submit_player_move(
+            *handle, 7U, 200.0, 66.0, 4.5, 0.0F, 0.0F, 1)};
+        expect(move_bad.has_value());
+        if (move_bad) {
+            expect(move_bad->corrected != 0);
+            expect(move_bad->x == 3.5);
+        }
+
         expect(provider.add_item(*handle, 7U, "test:tool", 2).has_value());
         const auto slots{provider.player_inventory_count(*handle, 7U)};
         expect(slots.has_value() && *slots == 36U);
@@ -420,7 +467,7 @@ namespace world = refrain::world;
         const auto damaged{provider.damage_item(*handle, 7U, 0U, 1U)};
         expect(damaged.has_value());
         if (damaged) {
-            expect(*damaged == sim::damage_result::unchanged);
+            expect(*damaged == sim::damage_result::damaged);
         }
 
         // The state hash is a view onto the provider's buffer, and the next

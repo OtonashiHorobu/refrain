@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: c9007283dd739257
+// Schema hash: 5ee68f032854491b
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_HPP
@@ -138,6 +138,34 @@ using snapshot_batch = ::refrain_services_world_snapshot_batch;
     ::refrain::contracts::init_struct(value);
     return value;
 }
+/// Lightweight descriptor of one captured dirty column. The provider keeps
+/// the detached copy behind `token` until `snapshot_encode` or
+/// `snapshot_release` consumes it.
+using snapshot_capture_entry = ::refrain_services_world_snapshot_capture_entry;
+/// Zero-initialized `snapshot_capture_entry` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_snapshot_capture_entry() noexcept -> snapshot_capture_entry {
+    snapshot_capture_entry value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// Borrowed batch of dirty column descriptors; valid until the next snapshot
+/// capture call.
+using snapshot_capture_batch = ::refrain_services_world_snapshot_capture_batch;
+/// Zero-initialized `snapshot_capture_batch` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_snapshot_capture_batch() noexcept -> snapshot_capture_batch {
+    snapshot_capture_batch value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// One captured dirty column encoded for the store writer. The payload is the
+/// canonical RWF chunk TLV with inline palette keys.
+using snapshot_encoded = ::refrain_services_world_snapshot_encoded;
+/// Zero-initialized `snapshot_encoded` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_snapshot_encoded() noexcept -> snapshot_encoded {
+    snapshot_encoded value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
 /// Written snapshot ack: clears the dirty flag while the revision matches.
 using snapshot_ack = ::refrain_services_world_snapshot_ack;
 /// Zero-initialized `snapshot_ack` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
@@ -254,6 +282,21 @@ static_assert(sizeof(snapshot_batch) == 24);
 static_assert(alignof(snapshot_batch) == 8);
 static_assert(offsetof(snapshot_batch, struct_size) == 0);
 static_assert(offsetof(snapshot_batch, entries) == 8);
+static_assert(sizeof(snapshot_capture_entry) == 40);
+static_assert(alignof(snapshot_capture_entry) == 8);
+static_assert(offsetof(snapshot_capture_entry, struct_size) == 0);
+static_assert(offsetof(snapshot_capture_entry, pos) == 4);
+static_assert(offsetof(snapshot_capture_entry, revision) == 16);
+static_assert(offsetof(snapshot_capture_entry, zstd_level) == 24);
+static_assert(offsetof(snapshot_capture_entry, token) == 32);
+static_assert(sizeof(snapshot_capture_batch) == 24);
+static_assert(alignof(snapshot_capture_batch) == 8);
+static_assert(offsetof(snapshot_capture_batch, struct_size) == 0);
+static_assert(offsetof(snapshot_capture_batch, entries) == 8);
+static_assert(sizeof(snapshot_encoded) == 24);
+static_assert(alignof(snapshot_encoded) == 8);
+static_assert(offsetof(snapshot_encoded, struct_size) == 0);
+static_assert(offsetof(snapshot_encoded, payload) == 8);
 static_assert(sizeof(snapshot_ack) == 24);
 static_assert(alignof(snapshot_ack) == 8);
 static_assert(offsetof(snapshot_ack, struct_size) == 0);
@@ -687,6 +730,51 @@ class provider final {
     /// marker in one rewrite.
     [[nodiscard]] auto write_resolved_spawn(std::int32_t x, std::int32_t y, std::int32_t z) const -> std::expected<void, ::refrain::services::world::world_error> {
         if (const auto code = table_->write_resolved_spawn(self_, x, y, z); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return {};
+    }
+
+    /// Lightweight revision query for one loaded or stored column. Resolves
+    /// the column when necessary without encoding its payload.
+    [[nodiscard]] auto chunk_revision(const ::refrain::core::chunk_pos &pos) const -> std::expected<std::uint64_t, ::refrain::services::world::world_error> {
+        const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
+        ::uint64_t value{};
+        if (const auto code = table_->chunk_revision(self_, &abi_pos, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return static_cast<std::uint64_t>(value);
+    }
+
+    /// Detach a copy of every dirty column on the simulation thread and return
+    /// descriptors that the store writer can encode later.
+    [[nodiscard]] auto snapshot_capture() const -> std::expected<::refrain::services::world::snapshot_capture_batch, ::refrain::services::world::world_error> {
+        ::refrain_services_world_snapshot_capture_batch value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->snapshot_capture(self_, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return value;
+    }
+
+    /// Encode and consume one captured dirty column on the calling thread.
+    [[nodiscard]] auto snapshot_encode(std::uint64_t token) const -> std::expected<::refrain::services::world::snapshot_encoded, ::refrain::services::world::world_error> {
+        ::refrain_services_world_snapshot_encoded value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->snapshot_encode(self_, token, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return value;
+    }
+
+    /// Drop one captured dirty column without encoding it.
+    auto snapshot_release(std::uint64_t token) const -> void {
+        table_->snapshot_release(self_, token);
+    }
+
+    /// Persist the world clock and weather saved data and commit the store.
+    [[nodiscard]] auto store_clock_state() const -> std::expected<void, ::refrain::services::world::world_error> {
+        if (const auto code = table_->store_clock_state(self_); code != REFRAIN_STATUS_OK) {
             return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
         }
         return {};

@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: c9007283dd739257
+// Schema hash: 5ee68f032854491b
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_SIM_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_SIM_ABI_H
@@ -23,6 +23,8 @@ extern "C" {
 typedef struct refrain_services_sim_sim_config refrain_services_sim_sim_config;
 typedef struct refrain_services_sim_player_info refrain_services_sim_player_info;
 typedef struct refrain_services_sim_player_registration refrain_services_sim_player_registration;
+typedef struct refrain_services_sim_item_rule refrain_services_sim_item_rule;
+typedef struct refrain_services_sim_player_move_result refrain_services_sim_player_move_result;
 typedef struct refrain_services_sim_inventory_enchantment refrain_services_sim_inventory_enchantment;
 typedef struct refrain_services_sim_inventory_item refrain_services_sim_inventory_item;
 
@@ -97,6 +99,11 @@ typedef struct refrain_services_sim_entity_removed {
 #define REFRAIN_SERVICES_SIM_EVENT_ENTITY_REMOVED_DISPATCH REFRAIN_EVENT_DISPATCH_EMIT
 #define REFRAIN_SERVICES_SIM_EVENT_ENTITY_REMOVED_DISPATCH_NAME "emit"
 
+typedef struct refrain_services_sim_slice_item_rule {
+    const refrain_services_sim_item_rule *data;
+    uint64_t len;
+} refrain_services_sim_slice_item_rule; // slice<item_rule>
+
 typedef struct refrain_services_sim_slice_inventory_enchantment {
     const refrain_services_sim_inventory_enchantment *data;
     uint64_t len;
@@ -148,7 +155,12 @@ struct refrain_services_sim_player_info {
     float health;
     // View distance in chunks the provider keeps for the player.
     int32_t view_distance;
-}; // refrain_services_sim_player_info size = 120
+    // True when a network client drives the player's position.
+    uint8_t client_driven;
+    // True while the player is dead and awaiting a respawn.
+    uint8_t dead;
+    uint8_t reserved_2[6];
+}; // refrain_services_sim_player_info size = 128
 #define REFRAIN_SERVICES_SIM_PLAYER_INFO_SIZE ((uint32_t)sizeof(refrain_services_sim_player_info))
 
 // Everything needed to register one player. The provider allocates the
@@ -175,8 +187,40 @@ struct refrain_services_sim_player_registration {
     // so a registration carries it even though item operations stay out of
     // this contract.
     uint32_t inventory_slots;
-}; // refrain_services_sim_player_registration size = 96
+    // True when a network client drives the player's position.
+    uint8_t client_driven;
+    uint8_t reserved_1[7];
+}; // refrain_services_sim_player_registration size = 104
 #define REFRAIN_SERVICES_SIM_PLAYER_REGISTRATION_SIZE ((uint32_t)sizeof(refrain_services_sim_player_registration))
+
+// One item rule passed by the runtime so a provider can apply the same stack
+// limits and durability the runtime content tables describe.
+struct refrain_services_sim_item_rule {
+    uint32_t struct_size;
+    uint8_t reserved_0[4];
+    refrain_str name;
+    uint16_t max_stack_size;
+    uint8_t reserved_1[2];
+    uint32_t max_damage;
+}; // refrain_services_sim_item_rule size = 32
+#define REFRAIN_SERVICES_SIM_ITEM_RULE_SIZE ((uint32_t)sizeof(refrain_services_sim_item_rule))
+
+// Outcome of one reported player movement.
+struct refrain_services_sim_player_move_result {
+    uint32_t struct_size;
+    // True when the provider rejected the report and kept its authoritative
+    // position.
+    uint8_t corrected;
+    uint8_t reserved_0[3];
+    double x;
+    double y;
+    double z;
+    float yaw;
+    float pitch;
+    int32_t view_distance;
+    uint8_t reserved_1[4];
+}; // refrain_services_sim_player_move_result size = 48
+#define REFRAIN_SERVICES_SIM_PLAYER_MOVE_RESULT_SIZE ((uint32_t)sizeof(refrain_services_sim_player_move_result))
 
 // One enchantment entry in an inventory stack projection.
 struct refrain_services_sim_inventory_enchantment {
@@ -345,6 +389,20 @@ typedef struct refrain_services_sim_vtable {
     // Apply one use to the stack in `index` and report the damage outcome.
     // attributes: #[thread(sim)] #[can_fail]
     refrain_status (*damage_item)(void *self, refrain_services_sim_handle_sim_world world, uint64_t connection, uint32_t index, uint32_t amount, refrain_services_sim_damage_result *out_value);
+    // Optional. Apply the runtime's item rules to this world so stack limits
+    // and durability match the content tables. A provider that owns its item
+    // model leaves the slot empty, which means the call does not apply to it
+    // rather than that the call failed.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*set_item_table)(void *self, refrain_services_sim_handle_sim_world world, refrain_services_sim_slice_item_rule entries);
+    // Optional. Install a serialized block-light table for this world. The
+    // payload is the provider-independent form produced by the simulation's
+    // light table serializer.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*set_block_light_table)(void *self, refrain_services_sim_handle_sim_world world, refrain_bytes payload);
+    // Validate one reported movement and return the authoritative pose.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*submit_player_move)(void *self, refrain_services_sim_handle_sim_world world, uint64_t connection, double x, double y, double z, float yaw, float pitch, uint8_t on_ground, refrain_services_sim_player_move_result *out_value);
 } refrain_services_sim_vtable; // service refrain:sim
 
 #define REFRAIN_SERVICES_SIM_VTABLE_SIZE ((uint32_t)sizeof(refrain_services_sim_vtable))

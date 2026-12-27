@@ -89,6 +89,13 @@ service storage : 1.1.0 {
     fn write_chunk(storage_world world, in chunk_key key, in bytes payload)
         -> result<void, storage_error>;
 
+    /// Flush pending writes (group commit). Called at tick boundaries.
+    #[thread(worker)] #[can_fail]
+    fn sync(storage_world world) -> result<void, storage_error>;
+
+    #[thread(any)]
+    fn is_open(storage_world world) -> bool;
+
     /// Optional. Write one chunk record at an explicit zstd level in [1, 19]
     /// for adaptive snapshot writes. A provider that does not expose a level
     /// choice leaves the slot empty, and the caller falls back to
@@ -97,11 +104,4 @@ service storage : 1.1.0 {
     fn write_chunk_level(storage_world world, in chunk_key key,
                          in bytes payload, i32 zstd_level)
         -> result<void, storage_error>;
-
-    /// Flush pending writes (group commit). Called at tick boundaries.
-    #[thread(worker)] #[can_fail]
-    fn sync(storage_world world) -> result<void, storage_error>;
-
-    #[thread(any)]
-    fn is_open(storage_world world) -> bool;
 }

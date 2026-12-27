@@ -20,6 +20,7 @@ struct broker_state {
     std::map<refrain::server::world_share_key,
              std::shared_ptr<refrain::sim::world>>
         worlds{};
+    std::map<const void *, refrain::server::shared_store_resolver> resolvers{};
 };
 
 auto state() -> broker_state & {
@@ -42,14 +43,61 @@ auto world_share_key_of(
     };
 }
 
-auto acquire_shared_sim_world(const services::storage::storage_handle &storage,
-                              std::uint64_t seed)
-    -> result<std::shared_ptr<sim::world>> {
+void register_shared_store_resolver(const void *provider_vtable,
+                                    shared_store_resolver resolver) {
+    if (provider_vtable == nullptr) {
+        return;
+    }
+    auto &broker{state()};
+    const std::lock_guard lock{broker.mutex};
+    if (resolver == nullptr) {
+        broker.resolvers.erase(provider_vtable);
+    } else {
+        broker.resolvers.insert_or_assign(provider_vtable, resolver);
+    }
+}
+
+auto resolve_shared_store(const services::storage::storage_handle &storage)
+    -> result<world::world_store *> {
     if (storage.store == nullptr) {
         return std::unexpected{make_error(
             error_code::unsupported,
             "the active storage provider keeps its store private; the "
             "first-party world view needs an in-process store")};
+    }
+    shared_store_resolver resolver{nullptr};
+    {
+        auto &broker{state()};
+        const std::lock_guard lock{broker.mutex};
+        if (storage.owner.vtable != nullptr) {
+            const auto found{broker.resolvers.find(storage.owner.vtable)};
+            if (found != broker.resolvers.end()) {
+                resolver = found->second;
+            }
+        }
+    }
+    if (resolver == nullptr) {
+        return std::unexpected{
+            make_error(error_code::unsupported,
+                       "the storage handle does not belong to a first-party "
+                       "in-process storage provider")};
+    }
+    auto *store{resolver(storage.owner.self, storage.store)};
+    if (store == nullptr) {
+        return std::unexpected{make_error(
+            error_code::unsupported,
+            "the storage handle carries a store that does not belong to its "
+            "registered first-party provider instance")};
+    }
+    return store;
+}
+
+auto acquire_shared_sim_world(const services::storage::storage_handle &storage,
+                              std::uint64_t seed)
+    -> result<std::shared_ptr<sim::world>> {
+    auto resolved{resolve_shared_store(storage)};
+    if (!resolved) {
+        return std::unexpected{std::move(resolved.error())};
     }
     auto &broker{state()};
     const auto key{world_share_key_of(storage)};
@@ -58,8 +106,7 @@ auto acquire_shared_sim_world(const services::storage::storage_handle &storage,
         found != broker.worlds.end()) {
         return found->second;
     }
-    auto *store{static_cast<world::world_store *>(storage.store)};
-    auto created{std::make_shared<sim::world>(sim::world::attach(*store))};
+    auto created{std::make_shared<sim::world>(sim::world::attach(**resolved))};
     created->seed(seed);
     broker.worlds.emplace(key, created);
     return created;

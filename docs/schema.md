@@ -342,13 +342,17 @@ read-only `level()` projection, and to `1.2.0` when it gained the storage
 compression settings, while every existing slot kept its offset.
 `refrain:world` 1.4.0 appends the chunk payload, block-key registry, ticket and
 residency, snapshot lifecycle, maintenance, gameplay and spawn persistence,
-seed and item-rule calls. `refrain:sim` moved from `1.0.0` to `1.1.0` when it
-gained the player projection and the connection-addressed player calls, and to
-`1.2.0` when it gained player state, inventory, damage and respawn calls plus
-seed and simulation settings. `refrain:storage` moved to `1.1.0` when it gained
-the optional `write_chunk_level` slot. The table records its full length in
-`struct_size`, so a consumer can reject a provider built against the older
-layout with a version error before dispatching the new slot.
+seed and item-rule calls, lightweight chunk revisions, deferred snapshot
+capture/encoding/release calls and clock-state persistence. `refrain:sim`
+moved from `1.0.0` to `1.1.0` when it gained the player projection and the
+connection-addressed player calls, and to `1.2.0` when it gained player state,
+inventory, damage and respawn calls plus seed and simulation settings,
+item-rule and block-light delivery, client-driven and dead projection fields,
+and movement-report validation. `refrain:storage` moved to `1.1.0` when it
+gained the optional `write_chunk_level` slot appended after `is_open`. The
+table records its full length in `struct_size`, so a consumer can reject a
+provider built against the older layout with a version error before
+dispatching the new slot.
 
 A bulk read whose records carry borrowed strings is expressed as a count plus
 an indexed accessor, not as a packed buffer or a per-record provider callback.

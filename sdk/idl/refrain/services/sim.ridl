@@ -109,6 +109,10 @@ struct player_info {
     f32 health;
     /// View distance in chunks the provider keeps for the player.
     i32 view_distance;
+    /// True when a network client drives the player's position.
+    bool client_driven;
+    /// True while the player is dead and awaiting a respawn.
+    bool dead;
 }
 
 /// Everything needed to register one player. The provider allocates the
@@ -133,6 +137,29 @@ struct player_registration {
     /// so a registration carries it even though item operations stay out of
     /// this contract.
     u32 inventory_slots;
+    /// True when a network client drives the player's position.
+    bool client_driven;
+}
+
+/// One item rule passed by the runtime so a provider can apply the same stack
+/// limits and durability the runtime content tables describe.
+struct item_rule {
+    string name;
+    u16 max_stack_size;
+    u32 max_damage;
+}
+
+/// Outcome of one reported player movement.
+struct player_move_result {
+    /// True when the provider rejected the report and kept its authoritative
+    /// position.
+    bool corrected;
+    f64 x;
+    f64 y;
+    f64 z;
+    f32 yaw;
+    f32 pitch;
+    i32 view_distance;
 }
 
 /// Outcome of one use of an inventory stack.
@@ -355,4 +382,25 @@ service sim : 1.2.0 {
     #[thread(sim)] #[can_fail]
     fn damage_item(sim_world world, u64 connection, u32 index, u32 amount)
         -> result<damage_result, sim_error>;
+
+    /// Optional. Apply the runtime's item rules to this world so stack limits
+    /// and durability match the content tables. A provider that owns its item
+    /// model leaves the slot empty, which means the call does not apply to it
+    /// rather than that the call failed.
+    #[thread(sim)] #[can_fail]
+    fn set_item_table(sim_world world, in slice<item_rule> entries)
+        -> result<void, sim_error>;
+
+    /// Optional. Install a serialized block-light table for this world. The
+    /// payload is the provider-independent form produced by the simulation's
+    /// light table serializer.
+    #[thread(sim)] #[can_fail]
+    fn set_block_light_table(sim_world world, in bytes payload)
+        -> result<void, sim_error>;
+
+    /// Validate one reported movement and return the authoritative pose.
+    #[thread(sim)] #[can_fail]
+    fn submit_player_move(sim_world world, u64 connection, f64 x, f64 y,
+                          f64 z, f32 yaw, f32 pitch, bool on_ground)
+        -> result<player_move_result, sim_error>;
 }

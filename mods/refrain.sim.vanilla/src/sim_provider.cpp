@@ -30,6 +30,7 @@
 #include <refrain/mod/host.hpp>
 #include <refrain/mod/static_mod.hpp>
 #include <refrain/server/world_broker.hpp>
+#include <refrain/sim/light.hpp>
 #include <refrain/sim/world.hpp>
 #include <refrain/world/store.hpp>
 
@@ -216,15 +217,15 @@ struct sim_provider {
         if (found == provider->worlds.end()) {
             return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
         }
-        if (auto flushed{found->second.world->flush()}; !flushed) {
-            return abi::to_status(flushed.error(), sim_statuses,
-                                  REFRAIN_SERVICES_SIM_SIM_ERROR_INTERNAL);
-        }
+        auto flushed{found->second.world->flush()};
         auto held{std::move(found->second.world)};
         const auto storage{found->second.storage};
         provider->worlds.erase(found);
         refrain::server::release_shared_sim_world(storage, held);
-        return REFRAIN_STATUS_OK;
+        return flushed
+                   ? REFRAIN_STATUS_OK
+                   : abi::to_status(flushed.error(), sim_statuses,
+                                    REFRAIN_SERVICES_SIM_SIM_ERROR_INTERNAL);
     }
 
     static auto tick(void *self, refrain_services_sim_handle_sim_world handle)
@@ -397,6 +398,8 @@ struct sim_provider {
         out.game_mode = record.game_mode;
         out.health = record.health;
         out.view_distance = record.view_distance;
+        out.client_driven = record.client_driven ? 1 : 0;
+        out.dead = record.dead ? 1 : 0;
     }
 
     static auto player_count(void *self,
@@ -492,6 +495,7 @@ struct sim_provider {
         record.z = registration->z;
         record.game_mode = registration->game_mode;
         record.inventory_slots = registration->inventory_slots;
+        record.client_driven = registration->client_driven != 0;
         auto added{world->add_player(std::move(record))};
         if (!added) {
             return entity_error(added.error());
@@ -956,6 +960,89 @@ struct sim_provider {
         return REFRAIN_STATUS_OK;
     }
 
+    static auto set_item_table(void *self,
+                               refrain_services_sim_handle_sim_world handle,
+                               refrain_services_sim_slice_item_rule entries)
+        -> refrain_status {
+        auto *world{find_world(self, handle)};
+        if (world == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        if (entries.len != 0 && entries.data == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+        }
+        sim::item_table table{};
+        for (std::uint64_t index{0}; index < entries.len; ++index) {
+            const auto &rule{entries.data[index]};
+            if (rule.struct_size != REFRAIN_SERVICES_SIM_ITEM_RULE_SIZE) {
+                return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+            }
+            table.insert(abi::to_string(rule.name),
+                         sim::item_definition{
+                             .max_stack_size = rule.max_stack_size,
+                             .max_damage = rule.max_damage,
+                         });
+        }
+        world->set_item_table(std::move(table));
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto
+    set_block_light_table(void *self,
+                          refrain_services_sim_handle_sim_world handle,
+                          refrain_bytes payload) -> refrain_status {
+        auto *world{find_world(self, handle)};
+        if (world == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        const auto bytes{abi::to_span(payload)};
+        auto parsed{
+            sim::block_light_table::deserialize(std::span<const std::byte>{
+                reinterpret_cast<const std::byte *>(bytes.data()),
+                bytes.size()})};
+        if (!parsed) {
+            return entity_error(parsed.error());
+        }
+        world->set_block_light_table(std::move(*parsed));
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto
+    submit_player_move(void *self, refrain_services_sim_handle_sim_world handle,
+                       std::uint64_t connection, double x, double y, double z,
+                       float yaw, float pitch, std::uint8_t on_ground,
+                       refrain_services_sim_player_move_result *out_value)
+        -> refrain_status {
+        if (out_value == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
+        }
+        auto *player{find_player(self, handle, connection)};
+        auto *world{find_world(self, handle)};
+        if (world == nullptr || player == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        const auto verdict{
+            world->submit_player_move(*player, sim::player_move_request{
+                                                   .x = x,
+                                                   .y = y,
+                                                   .z = z,
+                                                   .yaw = yaw,
+                                                   .pitch = pitch,
+                                                   .on_ground = on_ground != 0,
+                                               })};
+        *out_value = {};
+        out_value->struct_size = REFRAIN_SERVICES_SIM_PLAYER_MOVE_RESULT_SIZE;
+        out_value->corrected =
+            verdict == sim::player_move_verdict::corrected ? 1 : 0;
+        out_value->x = player->x;
+        out_value->y = player->y;
+        out_value->z = player->z;
+        out_value->yaw = player->yaw;
+        out_value->pitch = player->pitch;
+        out_value->view_distance = player->view_distance;
+        return REFRAIN_STATUS_OK;
+    }
+
     [[nodiscard]] static auto
     find_world(void *self, refrain_services_sim_handle_sim_world handle)
         -> sim::world * {
@@ -1020,6 +1107,9 @@ auto sim_vtable() -> const refrain_services_sim_vtable & {
         .add_item = &sim_provider::add_item,
         .remove_item = &sim_provider::remove_item,
         .damage_item = &sim_provider::damage_item,
+        .set_item_table = &sim_provider::set_item_table,
+        .set_block_light_table = &sim_provider::set_block_light_table,
+        .submit_player_move = &sim_provider::submit_player_move,
     };
     return table;
 }

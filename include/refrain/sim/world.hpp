@@ -207,6 +207,9 @@ struct pending_snapshot {
     chunk column{};
     std::uint64_t revision{0};
     int level{::refrain::world::rwf::default_zstd_level};
+    /// Port-private capture handle used by a contract port that defers TLV
+    /// encoding to its writer thread; zero for a direct snapshot copy.
+    std::uint64_t capture_token{0};
 };
 
 /// One loaded column encoded for a consumer without an in-process world.
@@ -491,6 +494,9 @@ class world {
 
     /// Write every dirty chunk and commit the world store (group commit).
     [[nodiscard]] auto flush() -> status;
+
+    /// Persist the clock and weather saved-data objects and commit the store.
+    [[nodiscard]] auto store_clock_state() -> status;
 
     /// Drop every loaded chunk. Dirty chunks must be flushed first.
     void unload_all() noexcept;
@@ -870,8 +876,6 @@ class world {
     /// is not an error: the level age seeds the clock and the weather starts
     /// clear.
     [[nodiscard]] auto load_clock_state() -> status;
-    /// Persist the clock and weather saved-data objects.
-    [[nodiscard]] auto store_clock_state() -> status;
     /// Queue one applied block change for the update broadcast.
     void record_block_edit(const block_pos &pos, block_state_id old_state,
                            block_state_id new_state);

@@ -14,6 +14,10 @@ namespace refrain::sim {
 class world;
 } // namespace refrain::sim
 
+namespace refrain::world {
+class world_store;
+} // namespace refrain::world
+
 namespace refrain::server {
 
 /// Identity of one storage handle for the process-local shared world.
@@ -41,6 +45,24 @@ world_share_key_of(const services::storage::storage_handle &storage) noexcept
 acquire_shared_sim_world(const services::storage::storage_handle &storage,
                          std::uint64_t seed)
     -> result<std::shared_ptr<sim::world>>;
+
+/// Resolver registered by the first-party storage provider for its own
+/// provider table. It validates the owning instance and returns the open
+/// in-process store that belongs to that handle, or null.
+using shared_store_resolver = world::world_store *(*)(void *provider_self,
+                                                      void *opaque_store);
+
+/// Register the resolver for one first-party storage provider table. A null
+/// resolver removes the registration.
+void register_shared_store_resolver(const void *provider_vtable,
+                                    shared_store_resolver resolver);
+
+/// Resolve the validated in-process store of a storage handle. Refuses a
+/// private store or an in-process pointer whose owner is not a registered
+/// first-party storage provider.
+[[nodiscard]] auto
+resolve_shared_store(const services::storage::storage_handle &storage)
+    -> result<world::world_store *>;
 
 /// Drop one provider's reference to the shared world. The world is destroyed
 /// when no provider holds it any more.

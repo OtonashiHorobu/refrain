@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: c9007283dd739257
+// Schema hash: 5ee68f032854491b
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_REFLECTION_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_REFLECTION_HPP
@@ -3154,7 +3154,9 @@ template <> struct custom_traits<::refrain::services::sim::player_info> {
         refrain::reflect::custom_field{"on_ground", &::refrain::services::sim::player_info::on_ground},
         refrain::reflect::custom_field{"game_mode", &::refrain::services::sim::player_info::game_mode},
         refrain::reflect::custom_field{"health", &::refrain::services::sim::player_info::health},
-        refrain::reflect::custom_field{"view_distance", &::refrain::services::sim::player_info::view_distance});
+        refrain::reflect::custom_field{"view_distance", &::refrain::services::sim::player_info::view_distance},
+        refrain::reflect::custom_field{"client_driven", &::refrain::services::sim::player_info::client_driven},
+        refrain::reflect::custom_field{"dead", &::refrain::services::sim::player_info::dead});
 };
 
 /// Generated RIDL struct 'refrain::services::sim::player_registration'.
@@ -3169,7 +3171,30 @@ template <> struct custom_traits<::refrain::services::sim::player_registration> 
         refrain::reflect::custom_field{"y", &::refrain::services::sim::player_registration::y},
         refrain::reflect::custom_field{"z", &::refrain::services::sim::player_registration::z},
         refrain::reflect::custom_field{"game_mode", &::refrain::services::sim::player_registration::game_mode},
-        refrain::reflect::custom_field{"inventory_slots", &::refrain::services::sim::player_registration::inventory_slots});
+        refrain::reflect::custom_field{"inventory_slots", &::refrain::services::sim::player_registration::inventory_slots},
+        refrain::reflect::custom_field{"client_driven", &::refrain::services::sim::player_registration::client_driven});
+};
+
+/// Generated RIDL struct 'refrain::services::sim::item_rule'.
+template <> struct custom_traits<::refrain::services::sim::item_rule> {
+    static constexpr std::string_view type_name = "refrain::services::sim::item_rule";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"name", &::refrain::services::sim::item_rule::name},
+        refrain::reflect::custom_field{"max_stack_size", &::refrain::services::sim::item_rule::max_stack_size},
+        refrain::reflect::custom_field{"max_damage", &::refrain::services::sim::item_rule::max_damage});
+};
+
+/// Generated RIDL struct 'refrain::services::sim::player_move_result'.
+template <> struct custom_traits<::refrain::services::sim::player_move_result> {
+    static constexpr std::string_view type_name = "refrain::services::sim::player_move_result";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"corrected", &::refrain::services::sim::player_move_result::corrected},
+        refrain::reflect::custom_field{"x", &::refrain::services::sim::player_move_result::x},
+        refrain::reflect::custom_field{"y", &::refrain::services::sim::player_move_result::y},
+        refrain::reflect::custom_field{"z", &::refrain::services::sim::player_move_result::z},
+        refrain::reflect::custom_field{"yaw", &::refrain::services::sim::player_move_result::yaw},
+        refrain::reflect::custom_field{"pitch", &::refrain::services::sim::player_move_result::pitch},
+        refrain::reflect::custom_field{"view_distance", &::refrain::services::sim::player_move_result::view_distance});
 };
 
 /// Generated RIDL struct 'refrain::services::sim::inventory_enchantment'.
@@ -3352,6 +3377,30 @@ template <> struct custom_traits<::refrain::services::world::snapshot_batch> {
     static constexpr std::string_view type_name = "refrain::services::world::snapshot_batch";
     static constexpr auto fields = std::make_tuple(
         refrain::reflect::custom_field{"entries", &::refrain::services::world::snapshot_batch::entries});
+};
+
+/// Generated RIDL struct 'refrain::services::world::snapshot_capture_entry'.
+template <> struct custom_traits<::refrain::services::world::snapshot_capture_entry> {
+    static constexpr std::string_view type_name = "refrain::services::world::snapshot_capture_entry";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"pos", &::refrain::services::world::snapshot_capture_entry::pos},
+        refrain::reflect::custom_field{"revision", &::refrain::services::world::snapshot_capture_entry::revision},
+        refrain::reflect::custom_field{"zstd_level", &::refrain::services::world::snapshot_capture_entry::zstd_level},
+        refrain::reflect::custom_field{"token", &::refrain::services::world::snapshot_capture_entry::token});
+};
+
+/// Generated RIDL struct 'refrain::services::world::snapshot_capture_batch'.
+template <> struct custom_traits<::refrain::services::world::snapshot_capture_batch> {
+    static constexpr std::string_view type_name = "refrain::services::world::snapshot_capture_batch";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"entries", &::refrain::services::world::snapshot_capture_batch::entries});
+};
+
+/// Generated RIDL struct 'refrain::services::world::snapshot_encoded'.
+template <> struct custom_traits<::refrain::services::world::snapshot_encoded> {
+    static constexpr std::string_view type_name = "refrain::services::world::snapshot_encoded";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"payload", &::refrain::services::world::snapshot_encoded::payload});
 };
 
 /// Generated RIDL struct 'refrain::services::world::snapshot_ack'.

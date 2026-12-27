@@ -1129,12 +1129,6 @@ auto world::compact_regions(std::uint64_t min_bytes, unsigned min_percent)
 
 auto world::rebuild_palette_in_place(unsigned threads, int zstd_level)
     -> result<::refrain::world::palette_maintenance_report> {
-    if (borrowed_ != nullptr) {
-        return std::unexpected{make_error(
-            error_code::unsupported,
-            "palette maintenance replaces the store object, which a world "
-            "built on a borrowed store does not own")};
-    }
     if (zstd_level < ::refrain::world::rwf::min_zstd_level ||
         zstd_level > ::refrain::world::rwf::max_zstd_level) {
         return std::unexpected{make_error(
@@ -1142,6 +1136,46 @@ auto world::rebuild_palette_in_place(unsigned threads, int zstd_level)
             fmt::format("zstd level {} is outside [{}, {}]", zstd_level,
                         ::refrain::world::rwf::min_zstd_level,
                         ::refrain::world::rwf::max_zstd_level))};
+    }
+    if (borrowed_ != nullptr) {
+        auto flushed{flush()};
+        if (!flushed) {
+            return std::unexpected{std::move(flushed.error())};
+        }
+        std::vector<chunk_pos> positions;
+        positions.reserve(chunks_.size());
+        std::map<chunk_pos, std::vector<entity_id>, chunk_order>
+            column_entities;
+        for (const auto &[pos, column] : chunks_) {
+            positions.push_back(pos);
+            if (!column.entity_ids.empty()) {
+                column_entities.emplace(pos, column.entity_ids);
+            }
+        }
+        std::sort(positions.begin(), positions.end(), chunk_order{});
+        despawn_all_column_entities();
+        chunks_.clear();
+        light_ = light_engine{*this};
+        auto maintenance{
+            borrowed_->rebuild_palette_in_place(threads, zstd_level)};
+        for (const auto &pos : positions) {
+            auto reused{std::span<const entity_id>{}};
+            if (const auto found{column_entities.find(pos)};
+                found != column_entities.end()) {
+                reused = found->second;
+            }
+            auto loaded{load_chunk(pos, reused)};
+            if (!loaded) {
+                if (!maintenance) {
+                    return std::unexpected{std::move(maintenance.error())};
+                }
+                return std::unexpected{std::move(loaded.error())};
+            }
+        }
+        if (!maintenance) {
+            return std::unexpected{std::move(maintenance.error())};
+        }
+        return std::move(*maintenance);
     }
     auto flushed{flush()};
     if (!flushed) {

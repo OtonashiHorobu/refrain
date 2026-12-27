@@ -73,6 +73,9 @@ static_assert(sizeof(world_service::chunk_payload) == 48);
 static_assert(alignof(world_service::chunk_payload) == 8);
 static_assert(sizeof(world_service::snapshot_payload) == 48);
 static_assert(sizeof(world_service::snapshot_batch) == 24);
+static_assert(sizeof(world_service::snapshot_capture_entry) == 40);
+static_assert(sizeof(world_service::snapshot_capture_batch) == 24);
+static_assert(sizeof(world_service::snapshot_encoded) == 24);
 static_assert(sizeof(world_service::snapshot_ack) == 24);
 static_assert(sizeof(world_service::gameplay_settings) == 20);
 static_assert(sizeof(world_service::item_rule) == 32);
@@ -81,18 +84,28 @@ static_assert(sizeof(world_service::palette_maintenance_report) == 64);
 static_assert(sizeof(world_service::spawn_check) == 8);
 static_assert(sizeof(world_service::surface_spawn) == 20);
 static_assert(offsetof(refrain_services_world_vtable, level) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 36 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 41 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, zstd_level) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 35 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 40 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, set_zstd_level) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 34 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 39 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, set_zstd_policy) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 33 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 38 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, loaded_chunks) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 32 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 37 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, chunk_payload) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 20 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 25 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, write_resolved_spawn) ==
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 6 * sizeof(void *));
+static_assert(offsetof(refrain_services_world_vtable, chunk_revision) ==
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 5 * sizeof(void *));
+static_assert(offsetof(refrain_services_world_vtable, snapshot_capture) ==
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 4 * sizeof(void *));
+static_assert(offsetof(refrain_services_world_vtable, snapshot_encode) ==
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 3 * sizeof(void *));
+static_assert(offsetof(refrain_services_world_vtable, snapshot_release) ==
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 2 * sizeof(void *));
+static_assert(offsetof(refrain_services_world_vtable, store_clock_state) ==
               REFRAIN_SERVICES_WORLD_VTABLE_SIZE - sizeof(void *));
 
 /// Settings a fake provider records when the generated wrapper dispatches the
@@ -335,7 +348,7 @@ static_assert(sizeof(sim_service::inventory_enchantment) == 32);
 static_assert(sizeof(sim_service::inventory_item) == 64);
 static_assert(alignof(sim_service::inventory_item) == 8);
 static_assert(std::string_view{sim_service::service_id} == "refrain:sim");
-static_assert(sizeof(sim_service::player_info) == 120);
+static_assert(sizeof(sim_service::player_info) == 128);
 static_assert(alignof(sim_service::player_info) == 8);
 static_assert(offsetof(sim_service::player_info, struct_size) == 0);
 static_assert(offsetof(sim_service::player_info, connection) == 8);
@@ -352,7 +365,9 @@ static_assert(offsetof(sim_service::player_info, on_ground) == 104);
 static_assert(offsetof(sim_service::player_info, game_mode) == 108);
 static_assert(offsetof(sim_service::player_info, health) == 112);
 static_assert(offsetof(sim_service::player_info, view_distance) == 116);
-static_assert(sizeof(sim_service::player_registration) == 96);
+static_assert(offsetof(sim_service::player_info, client_driven) == 120);
+static_assert(offsetof(sim_service::player_info, dead) == 121);
+static_assert(sizeof(sim_service::player_registration) == 104);
 static_assert(alignof(sim_service::player_registration) == 8);
 static_assert(offsetof(sim_service::player_registration, struct_size) == 0);
 static_assert(offsetof(sim_service::player_registration, connection) == 8);
@@ -365,32 +380,55 @@ static_assert(offsetof(sim_service::player_registration, z) == 80);
 static_assert(offsetof(sim_service::player_registration, game_mode) == 88);
 static_assert(offsetof(sim_service::player_registration, inventory_slots) ==
               92);
+static_assert(offsetof(sim_service::player_registration, client_driven) == 96);
+static_assert(sizeof(sim_service::item_rule) == 32);
+static_assert(sizeof(sim_service::player_move_result) == 48);
 static_assert(offsetof(refrain_services_sim_vtable, remove_entity) ==
-              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 29 * sizeof(void *));
+              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 32 * sizeof(void *));
 static_assert(offsetof(refrain_services_sim_vtable, player_count) ==
-              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 28 * sizeof(void *));
+              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 31 * sizeof(void *));
 static_assert(offsetof(refrain_services_sim_vtable, player_at) ==
-              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 27 * sizeof(void *));
+              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 30 * sizeof(void *));
 static_assert(offsetof(refrain_services_sim_vtable, player_by_connection) ==
-              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 26 * sizeof(void *));
+              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 29 * sizeof(void *));
 static_assert(offsetof(refrain_services_sim_vtable, add_player) ==
-              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 25 * sizeof(void *));
+              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 28 * sizeof(void *));
 static_assert(offsetof(refrain_services_sim_vtable, remove_player) ==
-              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 24 * sizeof(void *));
+              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 27 * sizeof(void *));
 static_assert(offsetof(refrain_services_sim_vtable, set_player_transform) ==
-              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 23 * sizeof(void *));
+              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 26 * sizeof(void *));
 static_assert(offsetof(refrain_services_sim_vtable, set_player_position) ==
-              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 22 * sizeof(void *));
+              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 25 * sizeof(void *));
 static_assert(offsetof(refrain_services_sim_vtable, set_player_view_distance) ==
-              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 21 * sizeof(void *));
+              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 24 * sizeof(void *));
 static_assert(offsetof(refrain_services_sim_vtable, move_player) ==
-              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 20 * sizeof(void *));
+              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 23 * sizeof(void *));
 static_assert(offsetof(refrain_services_sim_vtable, jump) ==
-              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 19 * sizeof(void *));
+              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 22 * sizeof(void *));
 static_assert(offsetof(refrain_services_sim_vtable, seed) ==
-              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 18 * sizeof(void *));
+              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 21 * sizeof(void *));
 static_assert(offsetof(refrain_services_sim_vtable, damage_item) ==
+              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 4 * sizeof(void *));
+static_assert(offsetof(refrain_services_sim_vtable, set_item_table) ==
+              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 3 * sizeof(void *));
+static_assert(offsetof(refrain_services_sim_vtable, set_block_light_table) ==
+              REFRAIN_SERVICES_SIM_VTABLE_SIZE - 2 * sizeof(void *));
+static_assert(offsetof(refrain_services_sim_vtable, submit_player_move) ==
               REFRAIN_SERVICES_SIM_VTABLE_SIZE - sizeof(void *));
+
+static_assert(offsetof(refrain_services_storage_vtable, open_world) ==
+              4 * sizeof(std::uint32_t));
+static_assert(offsetof(refrain_services_storage_vtable, write_chunk) ==
+              offsetof(refrain_services_storage_vtable, open_world) +
+                  3 * sizeof(void *));
+static_assert(offsetof(refrain_services_storage_vtable, sync) ==
+              offsetof(refrain_services_storage_vtable, write_chunk) +
+                  sizeof(void *));
+static_assert(offsetof(refrain_services_storage_vtable, is_open) ==
+              offsetof(refrain_services_storage_vtable, sync) + sizeof(void *));
+static_assert(offsetof(refrain_services_storage_vtable, write_chunk_level) ==
+              offsetof(refrain_services_storage_vtable, is_open) +
+                  sizeof(void *));
 
 refrain_status
 fake_configure(void *,

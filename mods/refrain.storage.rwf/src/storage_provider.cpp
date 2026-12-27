@@ -21,6 +21,7 @@
 #include <refrain/host/abi_bridge.hpp>
 #include <refrain/mod/host.hpp>
 #include <refrain/mod/static_mod.hpp>
+#include <refrain/server/world_broker.hpp>
 #include <refrain/world/chunk_codec.hpp>
 #include <refrain/world/store.hpp>
 
@@ -290,6 +291,24 @@ struct storage_provider {
     }
 };
 
+std::unique_ptr<storage_provider> active_storage_provider{};
+
+auto resolve_storage_store(void *self, void *opaque_store)
+    -> refrain::world::world_store * {
+    if (self == nullptr || opaque_store == nullptr ||
+        active_storage_provider == nullptr ||
+        self != active_storage_provider.get()) {
+        return nullptr;
+    }
+    for (auto &[handle, entry] : active_storage_provider->worlds) {
+        static_cast<void>(handle);
+        if (&entry.store == opaque_store) {
+            return &entry.store;
+        }
+    }
+    return nullptr;
+}
+
 auto storage_vtable() -> const refrain_services_storage_vtable & {
     static const refrain_services_storage_vtable table{
         .struct_size = REFRAIN_SERVICES_STORAGE_VTABLE_SIZE,
@@ -300,16 +319,18 @@ auto storage_vtable() -> const refrain_services_storage_vtable & {
         .close_world = &storage_provider::close_world,
         .read_chunk = &storage_provider::read_chunk,
         .write_chunk = &storage_provider::write_chunk,
-        .write_chunk_level = &storage_provider::write_chunk_level,
         .sync = &storage_provider::sync,
         .is_open = &storage_provider::is_open,
+        .write_chunk_level = &storage_provider::write_chunk_level,
     };
     return table;
 }
 
 auto make_storage_rwf(refrain::mod::host &host) -> refrain::status {
-    static std::unique_ptr<storage_provider> provider{};
-    provider = std::make_unique<storage_provider>();
+    active_storage_provider = std::make_unique<storage_provider>();
+    auto &provider{active_storage_provider};
+    refrain::server::register_shared_store_resolver(&storage_vtable(),
+                                                    &resolve_storage_store);
     const refrain::mod::provider_api api{
         .vtable = &storage_vtable(),
         .self = provider.get(),

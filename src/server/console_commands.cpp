@@ -309,6 +309,8 @@ void execute_console_permissions_command(
     record.game_mode = projected.game_mode;
     record.health = projected.health;
     record.view_distance = projected.view_distance;
+    record.client_driven = projected.client_driven;
+    record.dead = projected.dead;
     return record;
 }
 
@@ -768,6 +770,11 @@ void console_commands::execute(std::string_view line,
             log_server.warn("no player is connected");
             return;
         }
+        if (selected->dead) {
+            log_server.warn("{} is dead; respawn before healing",
+                            selected->name);
+            return;
+        }
         auto healed{world.set_player_health(selected->connection, 20.0F)};
         if (!healed) {
             log_server.warn("failed to heal {}: {}", selected->name,
@@ -783,6 +790,11 @@ void console_commands::execute(std::string_view line,
         if (!parse_number(tokens[named ? 2 : 1], level) || level < 0 ||
             level > 20) {
             log_server.warn("food expects a level between 0 and 20");
+            return;
+        }
+        if (world.sim_world() == nullptr) {
+            log_server.warn("the active world provider keeps no in-process "
+                            "player state");
             return;
         }
         auto *record{selected_record(named ? tokens[1] : "")};
@@ -815,7 +827,9 @@ void console_commands::execute(std::string_view line,
                             damaged.error().message);
             return;
         }
-        log_server.info("{} took {} damage", selected->name, amount);
+        const auto after{world.player(selected->connection)};
+        log_server.info("{} took {} damage and is at {} health", selected->name,
+                        amount, after ? after->health : selected->health);
         return;
     }
     if ((tokens.size() == 2 || tokens.size() == 3) && tokens[0] == "xp") {
@@ -823,6 +837,11 @@ void console_commands::execute(std::string_view line,
         std::int32_t points{0};
         if (!parse_number(tokens[named ? 2 : 1], points) || points <= 0) {
             log_server.warn("xp expects a positive amount");
+            return;
+        }
+        if (world.sim_world() == nullptr) {
+            log_server.warn("the active world provider keeps no in-process "
+                            "player state");
             return;
         }
         auto *record{selected_record(named ? tokens[1] : "")};

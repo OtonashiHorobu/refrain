@@ -704,18 +704,23 @@ void register_runtime_commands(
                 return std::unexpected{
                     make_error(error_code::not_found, "player not found")};
             }
-            {
-                const std::lock_guard lock{environment->mode_mutex};
-                environment->modes[*connection] = to_net_mode(*mode);
-            }
             // The simulation owns the game-mode rules; the network push only
             // tells the client what changed. Applying both in the same command
             // keeps damage, flight and collision rules effective on the next
             // tick.
             if (environment->world != nullptr) {
-                static_cast<void>(environment->world->set_player_game_mode(
-                    *connection, static_cast<std::uint32_t>(
-                                     static_cast<std::uint8_t>(*mode))));
+                if (auto changed{environment->world->set_player_game_mode(
+                        *connection, static_cast<std::uint32_t>(
+                                         static_cast<std::uint8_t>(*mode)))};
+                    !changed) {
+                    context.fail(fmt::format("Cannot set game mode: {}",
+                                             changed.error().message));
+                    return std::unexpected{changed.error()};
+                }
+            }
+            {
+                const std::lock_guard lock{environment->mode_mutex};
+                environment->modes[*connection] = to_net_mode(*mode);
             }
             if (environment->listener != nullptr) {
                 environment->listener->set_player_game_mode(*connection,

@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: c9007283dd739257
+// Schema hash: 5ee68f032854491b
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_SIM_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_SIM_HPP
@@ -157,6 +157,23 @@ using player_registration = ::refrain_services_sim_player_registration;
     ::refrain::contracts::init_struct(value);
     return value;
 }
+/// One item rule passed by the runtime so a provider can apply the same stack
+/// limits and durability the runtime content tables describe.
+using item_rule = ::refrain_services_sim_item_rule;
+/// Zero-initialized `item_rule` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_item_rule() noexcept -> item_rule {
+    item_rule value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// Outcome of one reported player movement.
+using player_move_result = ::refrain_services_sim_player_move_result;
+/// Zero-initialized `player_move_result` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_player_move_result() noexcept -> player_move_result {
+    player_move_result value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
 /// One enchantment entry in an inventory stack projection.
 using inventory_enchantment = ::refrain_services_sim_inventory_enchantment;
 /// Zero-initialized `inventory_enchantment` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
@@ -180,7 +197,7 @@ static_assert(alignof(sim_config) == 8);
 static_assert(offsetof(sim_config, struct_size) == 0);
 static_assert(offsetof(sim_config, storage) == 8);
 static_assert(offsetof(sim_config, seed) == 64);
-static_assert(sizeof(player_info) == 120);
+static_assert(sizeof(player_info) == 128);
 static_assert(alignof(player_info) == 8);
 static_assert(offsetof(player_info, struct_size) == 0);
 static_assert(offsetof(player_info, connection) == 8);
@@ -197,7 +214,9 @@ static_assert(offsetof(player_info, on_ground) == 104);
 static_assert(offsetof(player_info, game_mode) == 108);
 static_assert(offsetof(player_info, health) == 112);
 static_assert(offsetof(player_info, view_distance) == 116);
-static_assert(sizeof(player_registration) == 96);
+static_assert(offsetof(player_info, client_driven) == 120);
+static_assert(offsetof(player_info, dead) == 121);
+static_assert(sizeof(player_registration) == 104);
 static_assert(alignof(player_registration) == 8);
 static_assert(offsetof(player_registration, struct_size) == 0);
 static_assert(offsetof(player_registration, connection) == 8);
@@ -209,6 +228,23 @@ static_assert(offsetof(player_registration, y) == 72);
 static_assert(offsetof(player_registration, z) == 80);
 static_assert(offsetof(player_registration, game_mode) == 88);
 static_assert(offsetof(player_registration, inventory_slots) == 92);
+static_assert(offsetof(player_registration, client_driven) == 96);
+static_assert(sizeof(item_rule) == 32);
+static_assert(alignof(item_rule) == 8);
+static_assert(offsetof(item_rule, struct_size) == 0);
+static_assert(offsetof(item_rule, name) == 8);
+static_assert(offsetof(item_rule, max_stack_size) == 24);
+static_assert(offsetof(item_rule, max_damage) == 28);
+static_assert(sizeof(player_move_result) == 48);
+static_assert(alignof(player_move_result) == 8);
+static_assert(offsetof(player_move_result, struct_size) == 0);
+static_assert(offsetof(player_move_result, corrected) == 4);
+static_assert(offsetof(player_move_result, x) == 8);
+static_assert(offsetof(player_move_result, y) == 16);
+static_assert(offsetof(player_move_result, z) == 24);
+static_assert(offsetof(player_move_result, yaw) == 32);
+static_assert(offsetof(player_move_result, pitch) == 36);
+static_assert(offsetof(player_move_result, view_distance) == 40);
 static_assert(sizeof(inventory_enchantment) == 32);
 static_assert(alignof(inventory_enchantment) == 8);
 static_assert(offsetof(inventory_enchantment, struct_size) == 0);
@@ -557,6 +593,37 @@ class provider final {
             return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
         }
         return static_cast<::refrain::services::sim::damage_result>(value);
+    }
+
+    /// Optional. Apply the runtime's item rules to this world so stack limits
+    /// and durability match the content tables. A provider that owns its item
+    /// model leaves the slot empty, which means the call does not apply to it
+    /// rather than that the call failed.
+    [[nodiscard]] auto set_item_table(::refrain::services::sim::sim_world world, std::span<const ::refrain::services::sim::item_rule> entries) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+        if (const auto code = table_->set_item_table(self_, world.raw(), refrain_services_sim_slice_item_rule{entries.data(), static_cast<std::uint64_t>(entries.size())}); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+        }
+        return {};
+    }
+
+    /// Optional. Install a serialized block-light table for this world. The
+    /// payload is the provider-independent form produced by the simulation's
+    /// light table serializer.
+    [[nodiscard]] auto set_block_light_table(::refrain::services::sim::sim_world world, std::span<const std::uint8_t> payload) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+        if (const auto code = table_->set_block_light_table(self_, world.raw(), ::refrain::contracts::to_borrowed(payload)); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+        }
+        return {};
+    }
+
+    /// Validate one reported movement and return the authoritative pose.
+    [[nodiscard]] auto submit_player_move(::refrain::services::sim::sim_world world, std::uint64_t connection, double x, double y, double z, float yaw, float pitch, bool on_ground) const -> std::expected<::refrain::services::sim::player_move_result, ::refrain::services::sim::sim_error> {
+        ::refrain_services_sim_player_move_result value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->submit_player_move(self_, world.raw(), connection, x, y, z, yaw, pitch, static_cast<std::uint8_t>(on_ground), &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+        }
+        return value;
     }
 
   private:

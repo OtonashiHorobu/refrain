@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: c9007283dd739257
+// Schema hash: 5ee68f032854491b
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_WORLD_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_WORLD_ABI_H
@@ -29,6 +29,9 @@ typedef struct refrain_services_world_resident_column refrain_services_world_res
 typedef struct refrain_services_world_chunk_payload refrain_services_world_chunk_payload;
 typedef struct refrain_services_world_snapshot_payload refrain_services_world_snapshot_payload;
 typedef struct refrain_services_world_snapshot_batch refrain_services_world_snapshot_batch;
+typedef struct refrain_services_world_snapshot_capture_entry refrain_services_world_snapshot_capture_entry;
+typedef struct refrain_services_world_snapshot_capture_batch refrain_services_world_snapshot_capture_batch;
+typedef struct refrain_services_world_snapshot_encoded refrain_services_world_snapshot_encoded;
 typedef struct refrain_services_world_snapshot_ack refrain_services_world_snapshot_ack;
 typedef struct refrain_services_world_gameplay_settings refrain_services_world_gameplay_settings;
 typedef struct refrain_services_world_item_rule refrain_services_world_item_rule;
@@ -57,6 +60,11 @@ typedef struct refrain_services_world_slice_snapshot_payload {
     const refrain_services_world_snapshot_payload *data;
     uint64_t len;
 } refrain_services_world_slice_snapshot_payload; // slice<snapshot_payload>
+
+typedef struct refrain_services_world_slice_snapshot_capture_entry {
+    const refrain_services_world_snapshot_capture_entry *data;
+    uint64_t len;
+} refrain_services_world_slice_snapshot_capture_entry; // slice<snapshot_capture_entry>
 
 typedef struct refrain_services_world_slice_snapshot_ack {
     const refrain_services_world_snapshot_ack *data;
@@ -201,6 +209,37 @@ struct refrain_services_world_snapshot_batch {
     refrain_services_world_slice_snapshot_payload entries;
 }; // refrain_services_world_snapshot_batch size = 24
 #define REFRAIN_SERVICES_WORLD_SNAPSHOT_BATCH_SIZE ((uint32_t)sizeof(refrain_services_world_snapshot_batch))
+
+// Lightweight descriptor of one captured dirty column. The provider keeps
+// the detached copy behind `token` until `snapshot_encode` or
+// `snapshot_release` consumes it.
+struct refrain_services_world_snapshot_capture_entry {
+    uint32_t struct_size;
+    refrain_core_chunk_pos pos;
+    uint64_t revision;
+    int32_t zstd_level;
+    uint8_t reserved_0[4];
+    uint64_t token;
+}; // refrain_services_world_snapshot_capture_entry size = 40
+#define REFRAIN_SERVICES_WORLD_SNAPSHOT_CAPTURE_ENTRY_SIZE ((uint32_t)sizeof(refrain_services_world_snapshot_capture_entry))
+
+// Borrowed batch of dirty column descriptors; valid until the next snapshot
+// capture call.
+struct refrain_services_world_snapshot_capture_batch {
+    uint32_t struct_size;
+    uint8_t reserved_0[4];
+    refrain_services_world_slice_snapshot_capture_entry entries;
+}; // refrain_services_world_snapshot_capture_batch size = 24
+#define REFRAIN_SERVICES_WORLD_SNAPSHOT_CAPTURE_BATCH_SIZE ((uint32_t)sizeof(refrain_services_world_snapshot_capture_batch))
+
+// One captured dirty column encoded for the store writer. The payload is the
+// canonical RWF chunk TLV with inline palette keys.
+struct refrain_services_world_snapshot_encoded {
+    uint32_t struct_size;
+    uint8_t reserved_0[4];
+    refrain_bytes payload;
+}; // refrain_services_world_snapshot_encoded size = 24
+#define REFRAIN_SERVICES_WORLD_SNAPSHOT_ENCODED_SIZE ((uint32_t)sizeof(refrain_services_world_snapshot_encoded))
 
 // Written snapshot ack: clears the dirty flag while the revision matches.
 struct refrain_services_world_snapshot_ack {
@@ -437,6 +476,23 @@ typedef struct refrain_services_world_vtable {
     // marker in one rewrite.
     // attributes: #[thread(sim)] #[can_fail]
     refrain_status (*write_resolved_spawn)(void *self, int32_t x, int32_t y, int32_t z);
+    // Lightweight revision query for one loaded or stored column. Resolves
+    // the column when necessary without encoding its payload.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*chunk_revision)(void *self, const refrain_core_chunk_pos *pos, uint64_t *out_value);
+    // Detach a copy of every dirty column on the simulation thread and return
+    // descriptors that the store writer can encode later.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*snapshot_capture)(void *self, refrain_services_world_snapshot_capture_batch *out_value);
+    // Encode and consume one captured dirty column on the calling thread.
+    // attributes: #[thread(worker)] #[can_fail]
+    refrain_status (*snapshot_encode)(void *self, uint64_t token, refrain_services_world_snapshot_encoded *out_value);
+    // Drop one captured dirty column without encoding it.
+    // attributes: #[thread(any)]
+    void (*snapshot_release)(void *self, uint64_t token);
+    // Persist the world clock and weather saved data and commit the store.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*store_clock_state)(void *self);
 } refrain_services_world_vtable; // service refrain:world
 
 #define REFRAIN_SERVICES_WORLD_VTABLE_SIZE ((uint32_t)sizeof(refrain_services_world_vtable))

@@ -22,6 +22,7 @@
 #include <refrain/mod/host.hpp>
 #include <refrain/mod/static_mod.hpp>
 #include <refrain/platform/process.hpp>
+#include <refrain/server/world_broker.hpp>
 #include <refrain/world/model.hpp>
 #include <refrain/world/store.hpp>
 
@@ -312,9 +313,18 @@ sim = "refrain.sim.vanilla@^1.0.0"
             auto sim_config{sim_service::make_sim_config()};
             sim_config.storage =
                 refrain::services::storage::make_storage_handle();
+            static int store_owner_key{0};
+            refrain::server::register_shared_store_resolver(
+                &store_owner_key,
+                [](void *, void *opaque) -> refrain::world::world_store * {
+                    return static_cast<refrain::world::world_store *>(opaque);
+                });
+            sim_config.storage.owner.vtable = &store_owner_key;
             sim_config.storage.store = &*store;
             sim_config.seed = 7;
             auto handle{sim.open_world(sim_config)};
+            refrain::server::register_shared_store_resolver(&store_owner_key,
+                                                            nullptr);
             expect(handle.has_value());
             if (!handle) {
                 return;

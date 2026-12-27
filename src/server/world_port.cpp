@@ -150,6 +150,8 @@ namespace {
         .game_mode = record.game_mode,
         .health = record.health,
         .view_distance = record.view_distance,
+        .client_driven = record.client_driven,
+        .dead = record.dead,
     };
 }
 
@@ -207,6 +209,12 @@ class direct_world_port final : public world_port {
 
     void set_item_table(sim::item_table table) override {
         world().set_item_table(std::move(table));
+    }
+
+    auto set_block_light_table(sim::block_light_table table)
+        -> status override {
+        world().set_block_light_table(std::move(table));
+        return status_ok();
     }
 
     auto players() noexcept -> sim::player_table * override {
@@ -332,6 +340,35 @@ class direct_world_port final : public world_port {
         record->yaw = yaw;
         record->pitch = pitch;
         return status_ok();
+    }
+
+    auto submit_player_move(std::uint64_t connection, double x, double y,
+                            double z, float yaw, float pitch, bool on_ground)
+        -> result<player_move_outcome> override {
+        auto *record{world().players().find_by_connection(connection)};
+        if (record == nullptr) {
+            return std::unexpected{make_error(
+                error_code::not_found,
+                fmt::format("connection {} owns no player", connection))};
+        }
+        const auto verdict{
+            world().submit_player_move(*record, sim::player_move_request{
+                                                    .x = x,
+                                                    .y = y,
+                                                    .z = z,
+                                                    .yaw = yaw,
+                                                    .pitch = pitch,
+                                                    .on_ground = on_ground,
+                                                })};
+        return player_move_outcome{
+            .corrected = verdict == sim::player_move_verdict::corrected,
+            .x = record->x,
+            .y = record->y,
+            .z = record->z,
+            .yaw = record->yaw,
+            .pitch = record->pitch,
+            .view_distance = record->view_distance,
+        };
     }
 
     auto set_player_position(std::uint64_t connection, double x, double y,
@@ -669,7 +706,8 @@ class direct_world_port final : public world_port {
         return world().store().contains(pos);
     }
 
-    auto snapshot_pending() -> std::vector<sim::pending_snapshot> override {
+    auto snapshot_pending()
+        -> result<std::vector<sim::pending_snapshot>> override {
         return world().snapshot_pending();
     }
 

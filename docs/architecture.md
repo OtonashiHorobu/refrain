@@ -273,15 +273,25 @@ directory per provider. The bundled world and sim providers share one live
 it, every later open borrows it, and the last release destroys it.
 
 The contract surface covers the level projection, chunk payloads and block-key
-registry, tickets and residency, the snapshot lifecycle, store and region
-compaction, palette rebuild, gameplay and spawn persistence, seed and item
-rules, and the connection-addressed player, inventory, health and damage calls.
-Process-local accessors such as raw player tables, block registries, event
-buses and entity maps remain direct-port only and return null over the contract
-port; the contract port caches the item rules it receives so command item
-lookups keep working. An operation that requires an in-process view is
-unavailable on the contract path, while the contract-backed operations above
-serve a replaced provider.
+registry, lightweight chunk revisions, tickets and residency, deferred
+snapshot capture and writer-side encoding, store and region compaction,
+palette rebuild, gameplay and spawn persistence, clock-state persistence,
+seed and item rules on both the world and simulation providers, serialized
+block-light rules, movement-report validation, and the connection-addressed
+player, inventory, health, damage and respawn calls. Process-local accessors
+such as raw player tables, block registries, event buses, clocks and entity
+maps remain direct-port only and return null over the contract port; the
+contract port caches the item rules it receives so command item lookups keep
+working.
+
+Systems that still need those in-process tables remain direct-port only:
+server-authoritative block breaking, survival/death packet sync, attack reach
+validation, teleport-confirmation authoritative state, console food and
+experience commands, entity-listing commands and incremental block/light
+streams. On a contract composition those paths warn explicitly when
+unavailable, while movement validation, edit permission, respawn, teleport
+confirmation and attack callbacks fail closed instead of writing unvalidated
+state.
 
 Determinism is a contract: the same world and the same command sequence produce
 the same hash at the same tick. Timers are ordered by due tick and insertion

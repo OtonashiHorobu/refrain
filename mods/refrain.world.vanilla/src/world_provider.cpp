@@ -26,7 +26,9 @@
 
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -71,6 +73,13 @@ struct world_provider {
     std::vector<std::byte> chunk_payload_bytes{};
     std::vector<std::vector<std::byte>> snapshot_bytes{};
     std::vector<refrain_services_world_snapshot_payload> snapshot_entries{};
+    std::mutex snapshot_mutex{};
+    std::map<std::uint64_t, refrain::sim::pending_snapshot>
+        captured_snapshots{};
+    std::uint64_t next_snapshot_token{1};
+    std::vector<refrain_services_world_snapshot_capture_entry>
+        captured_entries{};
+    std::vector<std::uint8_t> encoded_snapshot_bytes{};
     std::vector<refrain::sim::chunk_pos> resident_cache{};
     std::vector<refrain::sim::resident_column> unticketed_cache{};
 
@@ -118,6 +127,12 @@ struct world_provider {
         provider->unticketed_cache.clear();
         provider->snapshot_bytes.clear();
         provider->snapshot_entries.clear();
+        {
+            const std::lock_guard lock{provider->snapshot_mutex};
+            provider->captured_snapshots.clear();
+            provider->captured_entries.clear();
+            provider->encoded_snapshot_bytes.clear();
+        }
         return flushed ? REFRAIN_STATUS_OK : world_failure(flushed.error());
     }
 
@@ -534,6 +549,21 @@ struct world_provider {
         return REFRAIN_STATUS_OK;
     }
 
+    static auto chunk_revision(void *self, const refrain_core_chunk_pos *pos,
+                               std::uint64_t *out_value) -> refrain_status {
+        auto *provider{static_cast<world_provider *>(self)};
+        if (provider == nullptr || pos == nullptr || out_value == nullptr ||
+            provider->world == nullptr) {
+            return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+        }
+        auto loaded{provider->world->ensure_chunk({pos->x, pos->z})};
+        if (!loaded) {
+            return world_failure(loaded.error());
+        }
+        *out_value = (*loaded)->revision;
+        return REFRAIN_STATUS_OK;
+    }
+
     static auto block_key(void *self, std::uint32_t state) -> refrain_str {
         auto *provider{static_cast<world_provider *>(self)};
         if (provider == nullptr || provider->world == nullptr) {
@@ -874,6 +904,103 @@ struct world_provider {
         return written ? REFRAIN_STATUS_OK : world_failure(written.error());
     }
 
+    static auto
+    snapshot_capture(void *self,
+                     refrain_services_world_snapshot_capture_batch *out)
+        -> refrain_status {
+        auto *provider{static_cast<world_provider *>(self)};
+        if (provider == nullptr || out == nullptr ||
+            provider->world == nullptr) {
+            return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+        }
+        auto pending{provider->world->snapshot_pending()};
+        const std::lock_guard lock{provider->snapshot_mutex};
+        provider->captured_entries.clear();
+        provider->captured_entries.reserve(pending.size());
+        for (auto &entry : pending) {
+            auto token{provider->next_snapshot_token++};
+            if (token == 0) {
+                token = provider->next_snapshot_token++;
+            }
+            const auto pos{entry.pos};
+            const auto revision{entry.revision};
+            const auto level{entry.level};
+            provider->captured_snapshots.insert_or_assign(token,
+                                                          std::move(entry));
+            auto &descriptor{provider->captured_entries.emplace_back()};
+            descriptor.struct_size =
+                REFRAIN_SERVICES_WORLD_SNAPSHOT_CAPTURE_ENTRY_SIZE;
+            descriptor.pos.struct_size = REFRAIN_CORE_CHUNK_POS_SIZE;
+            descriptor.pos.x = pos.x;
+            descriptor.pos.z = pos.z;
+            descriptor.revision = revision;
+            descriptor.zstd_level = level;
+            descriptor.token = token;
+        }
+        out->struct_size = REFRAIN_SERVICES_WORLD_SNAPSHOT_CAPTURE_BATCH_SIZE;
+        out->entries.data = provider->captured_entries.data();
+        out->entries.len = provider->captured_entries.size();
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto snapshot_encode(void *self, std::uint64_t token,
+                                refrain_services_world_snapshot_encoded *out)
+        -> refrain_status {
+        auto *provider{static_cast<world_provider *>(self)};
+        if (provider == nullptr || out == nullptr ||
+            provider->world == nullptr) {
+            return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+        }
+        std::optional<refrain::sim::pending_snapshot> captured{};
+        {
+            const std::lock_guard lock{provider->snapshot_mutex};
+            const auto found{provider->captured_snapshots.find(token)};
+            if (found == provider->captured_snapshots.end()) {
+                return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+            }
+            captured = std::move(found->second);
+            provider->captured_snapshots.erase(found);
+        }
+        auto encoded{provider->world->encode_snapshot(*captured)};
+        if (!encoded) {
+            return world_failure(encoded.error());
+        }
+        auto bytes{refrain::world::encode_chunk(
+            encoded->chunk, nullptr, true,
+            refrain::world::chunk_palette_mode::inline_keys)};
+        if (!bytes) {
+            return world_failure(bytes.error());
+        }
+        const std::lock_guard lock{provider->snapshot_mutex};
+        provider->encoded_snapshot_bytes.assign(
+            reinterpret_cast<const std::uint8_t *>(bytes->data()),
+            reinterpret_cast<const std::uint8_t *>(bytes->data()) +
+                bytes->size());
+        out->struct_size = REFRAIN_SERVICES_WORLD_SNAPSHOT_ENCODED_SIZE;
+        out->payload = abi::to_bytes(std::span<const std::uint8_t>{
+            provider->encoded_snapshot_bytes.data(),
+            provider->encoded_snapshot_bytes.size()});
+        return REFRAIN_STATUS_OK;
+    }
+
+    static auto snapshot_release(void *self, std::uint64_t token) -> void {
+        auto *provider{static_cast<world_provider *>(self)};
+        if (provider == nullptr) {
+            return;
+        }
+        const std::lock_guard lock{provider->snapshot_mutex};
+        provider->captured_snapshots.erase(token);
+    }
+
+    static auto store_clock_state(void *self) -> refrain_status {
+        auto *provider{static_cast<world_provider *>(self)};
+        if (provider == nullptr || provider->world == nullptr) {
+            return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
+        }
+        auto stored{provider->world->store_clock_state()};
+        return stored ? REFRAIN_STATUS_OK : world_failure(stored.error());
+    }
+
     static constexpr std::int32_t world_limit{refrain::world::max_section_y *
                                                   refrain::world::section_edge +
                                               refrain::world::section_edge - 1};
@@ -930,6 +1057,11 @@ auto world_vtable() -> const refrain_services_world_vtable & {
         .locate_surface_spawn = &world_provider::locate_surface_spawn,
         .write_spawn = &world_provider::write_spawn,
         .write_resolved_spawn = &world_provider::write_resolved_spawn,
+        .chunk_revision = &world_provider::chunk_revision,
+        .snapshot_capture = &world_provider::snapshot_capture,
+        .snapshot_encode = &world_provider::snapshot_encode,
+        .snapshot_release = &world_provider::snapshot_release,
+        .store_clock_state = &world_provider::store_clock_state,
     };
     return table;
 }

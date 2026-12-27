@@ -136,6 +136,28 @@ struct snapshot_batch {
     slice<snapshot_payload> entries;
 }
 
+/// Lightweight descriptor of one captured dirty column. The provider keeps
+/// the detached copy behind `token` until `snapshot_encode` or
+/// `snapshot_release` consumes it.
+struct snapshot_capture_entry {
+    chunk_pos pos;
+    u64 revision;
+    i32 zstd_level;
+    u64 token;
+}
+
+/// Borrowed batch of dirty column descriptors; valid until the next snapshot
+/// capture call.
+struct snapshot_capture_batch {
+    slice<snapshot_capture_entry> entries;
+}
+
+/// One captured dirty column encoded for the store writer. The payload is the
+/// canonical RWF chunk TLV with inline palette keys.
+struct snapshot_encoded {
+    bytes payload;
+}
+
 /// Written snapshot ack: clears the dirty flag while the revision matches.
 struct snapshot_ack {
     chunk_pos pos;
@@ -399,4 +421,27 @@ service world : 1.4.0 {
     #[thread(sim)] #[can_fail]
     fn write_resolved_spawn(i32 x, i32 y, i32 z)
         -> result<void, world_error>;
+
+    /// Lightweight revision query for one loaded or stored column. Resolves
+    /// the column when necessary without encoding its payload.
+    #[thread(sim)] #[can_fail]
+    fn chunk_revision(in chunk_pos pos) -> result<u64, world_error>;
+
+    /// Detach a copy of every dirty column on the simulation thread and return
+    /// descriptors that the store writer can encode later.
+    #[thread(sim)] #[can_fail]
+    fn snapshot_capture()
+        -> result<snapshot_capture_batch, world_error>;
+
+    /// Encode and consume one captured dirty column on the calling thread.
+    #[thread(worker)] #[can_fail]
+    fn snapshot_encode(u64 token) -> result<snapshot_encoded, world_error>;
+
+    /// Drop one captured dirty column without encoding it.
+    #[thread(any)]
+    fn snapshot_release(u64 token) -> void;
+
+    /// Persist the world clock and weather saved data and commit the store.
+    #[thread(sim)] #[can_fail]
+    fn store_clock_state() -> result<void, world_error>;
 }

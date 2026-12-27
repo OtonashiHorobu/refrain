@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: c9007283dd739257
+// Schema hash: 5ee68f032854491b
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_STORAGE_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_STORAGE_HPP
@@ -171,18 +171,6 @@ class provider final {
         return {};
     }
 
-    /// Optional. Write one chunk record at an explicit zstd level in [1, 19]
-    /// for adaptive snapshot writes. A provider that does not expose a level
-    /// choice leaves the slot empty, and the caller falls back to
-    /// `write_chunk`.
-    [[nodiscard]] auto write_chunk_level(::refrain::core::storage_world world, const ::refrain::services::storage::chunk_key &key, std::span<const std::uint8_t> payload, std::int32_t zstd_level) const -> std::expected<void, ::refrain::services::storage::storage_error> {
-        const auto abi_key = ::refrain::contracts::with_struct_size(key);
-        if (const auto code = table_->write_chunk_level(self_, world.raw(), &abi_key, ::refrain::contracts::to_borrowed(payload), zstd_level); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::storage::storage_error>(code));
-        }
-        return {};
-    }
-
     /// Flush pending writes (group commit). Called at tick boundaries.
     [[nodiscard]] auto sync(::refrain::core::storage_world world) const -> std::expected<void, ::refrain::services::storage::storage_error> {
         if (const auto code = table_->sync(self_, world.raw()); code != REFRAIN_STATUS_OK) {
@@ -193,6 +181,18 @@ class provider final {
 
     [[nodiscard]] auto is_open(::refrain::core::storage_world world) const -> bool {
         return (table_->is_open(self_, world.raw()) != 0);
+    }
+
+    /// Optional. Write one chunk record at an explicit zstd level in [1, 19]
+    /// for adaptive snapshot writes. A provider that does not expose a level
+    /// choice leaves the slot empty, and the caller falls back to
+    /// `write_chunk`.
+    [[nodiscard]] auto write_chunk_level(::refrain::core::storage_world world, const ::refrain::services::storage::chunk_key &key, std::span<const std::uint8_t> payload, std::int32_t zstd_level) const -> std::expected<void, ::refrain::services::storage::storage_error> {
+        const auto abi_key = ::refrain::contracts::with_struct_size(key);
+        if (const auto code = table_->write_chunk_level(self_, world.raw(), &abi_key, ::refrain::contracts::to_borrowed(payload), zstd_level); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::storage::storage_error>(code));
+        }
+        return {};
     }
 
   private:

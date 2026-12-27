@@ -152,6 +152,8 @@ refrain_status fake_sim_player_at(void *self,
     out->game_mode = record->game_mode;
     out->health = record->health;
     out->view_distance = record->view_distance;
+    out->client_driven = record->client_driven ? 1 : 0;
+    out->dead = record->dead ? 1 : 0;
     return REFRAIN_STATUS_OK;
 }
 
@@ -196,6 +198,9 @@ const refrain_services_sim_vtable fake_sim_table{
     .add_item = nullptr,
     .remove_item = nullptr,
     .damage_item = nullptr,
+    .set_item_table = nullptr,
+    .set_block_light_table = nullptr,
+    .submit_player_move = nullptr,
 };
 
 const refrain_services_world_vtable fake_world_table{
@@ -247,6 +252,11 @@ const refrain_services_world_vtable fake_world_table{
     .locate_surface_spawn = nullptr,
     .write_spawn = nullptr,
     .write_resolved_spawn = nullptr,
+    .chunk_revision = nullptr,
+    .snapshot_capture = nullptr,
+    .snapshot_encode = nullptr,
+    .snapshot_release = nullptr,
+    .store_clock_state = nullptr,
 };
 
 const refrain_services_storage_vtable fake_storage_table{
@@ -258,9 +268,9 @@ const refrain_services_storage_vtable fake_storage_table{
     .close_world = &fake_storage_close,
     .read_chunk = &fake_storage_read,
     .write_chunk = &fake_storage_write,
-    .write_chunk_level = nullptr,
     .sync = &fake_storage_sync,
     .is_open = &fake_storage_is_open,
+    .write_chunk_level = nullptr,
 };
 
 [[nodiscard]] auto scratch_directory() -> std::filesystem::path {

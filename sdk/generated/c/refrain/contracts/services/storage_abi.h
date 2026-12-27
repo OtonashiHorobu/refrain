@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: c9007283dd739257
+// Schema hash: 5ee68f032854491b
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_STORAGE_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_STORAGE_ABI_H
@@ -116,17 +116,17 @@ typedef struct refrain_services_storage_vtable {
     // the call (the provider copies before returning).
     // attributes: #[thread(worker)] #[can_fail]
     refrain_status (*write_chunk)(void *self, refrain_core_handle_storage_world world, const refrain_services_storage_chunk_key *key, refrain_bytes payload);
+    // Flush pending writes (group commit). Called at tick boundaries.
+    // attributes: #[thread(worker)] #[can_fail]
+    refrain_status (*sync)(void *self, refrain_core_handle_storage_world world);
+    // attributes: #[thread(any)]
+    uint8_t (*is_open)(void *self, refrain_core_handle_storage_world world);
     // Optional. Write one chunk record at an explicit zstd level in [1, 19]
     // for adaptive snapshot writes. A provider that does not expose a level
     // choice leaves the slot empty, and the caller falls back to
     // `write_chunk`.
     // attributes: #[thread(worker)] #[can_fail]
     refrain_status (*write_chunk_level)(void *self, refrain_core_handle_storage_world world, const refrain_services_storage_chunk_key *key, refrain_bytes payload, int32_t zstd_level);
-    // Flush pending writes (group commit). Called at tick boundaries.
-    // attributes: #[thread(worker)] #[can_fail]
-    refrain_status (*sync)(void *self, refrain_core_handle_storage_world world);
-    // attributes: #[thread(any)]
-    uint8_t (*is_open)(void *self, refrain_core_handle_storage_world world);
 } refrain_services_storage_vtable; // service refrain:storage
 
 #define REFRAIN_SERVICES_STORAGE_VTABLE_SIZE ((uint32_t)sizeof(refrain_services_storage_vtable))

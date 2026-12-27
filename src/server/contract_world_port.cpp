@@ -166,6 +166,8 @@ namespace {
     projected.game_mode = info.game_mode;
     projected.health = info.health;
     projected.view_distance = info.view_distance;
+    projected.client_driven = info.client_driven != 0;
+    projected.dead = info.dead != 0;
     return projected;
 }
 
@@ -185,6 +187,7 @@ make_player_registration(const sim::player_table::registration &record)
     value.z = record.z;
     value.game_mode = record.game_mode;
     value.inventory_slots = record.inventory_slots;
+    value.client_driven = record.client_driven ? 1 : 0;
     return value;
 }
 
@@ -297,6 +300,7 @@ class contract_world_port final : public world_port {
                            "contract world port already open")};
         }
         item_table_ = {};
+        item_rules_available_ = false;
         // One store, opened once: the world and sim providers receive the
         // handle instead of opening the directory themselves.
         auto storage{storage_provider().open_world(make_storage_config(path))};
@@ -331,6 +335,9 @@ class contract_world_port final : public world_port {
         }
         world_open_ = true;
         opened_ = true;
+        item_rules_available_ =
+            world_provider().table().set_item_table != nullptr ||
+            sim_provider().table().set_item_table != nullptr;
         return status_ok();
     }
 
@@ -496,33 +503,98 @@ class contract_world_port final : public world_port {
             return;
         }
         item_table_ = std::move(table);
-        if (world_provider().table().set_item_table == nullptr) {
+        const bool apply_world_rules{world_provider().table().set_item_table !=
+                                     nullptr};
+        const bool apply_sim_rules{sim_provider().table().set_item_table !=
+                                       nullptr &&
+                                   sim_world_ != services::sim::sim_world{}};
+        if (!apply_world_rules && !apply_sim_rules) {
             if (!item_table_skip_reported_) {
                 log_world.warn(
-                    "the world provider owns its item model, so the runtime "
-                    "item table is not applied");
+                    "the active providers own their item model, so the "
+                    "runtime item table is not applied");
                 item_table_skip_reported_ = true;
             }
+            item_rules_available_ = false;
             return;
         }
         std::vector<services::world::item_rule> rules{};
         rules.reserve(item_table_.size());
+        std::vector<services::sim::item_rule> sim_rule_entries{};
+        if (apply_sim_rules) {
+            sim_rule_entries.reserve(item_table_.size());
+        }
         for (const auto &[name, definition] : item_table_.entries()) {
             auto rule{services::world::make_item_rule()};
             rule.name = abi::to_borrowed(name);
             rule.max_stack_size = definition.max_stack_size;
             rule.max_damage = definition.max_damage;
             rules.push_back(rule);
+            if (apply_sim_rules) {
+                auto sim_rule{services::sim::make_item_rule()};
+                sim_rule.name = abi::to_borrowed(name);
+                sim_rule.max_stack_size = definition.max_stack_size;
+                sim_rule.max_damage = definition.max_damage;
+                sim_rule_entries.push_back(sim_rule);
+            }
         }
-        auto applied{world_provider().set_item_table(rules)};
+        bool accepted{false};
+        if (apply_world_rules) {
+            auto applied{world_provider().set_item_table(rules)};
+            if (!applied) {
+                log_world.warn(
+                    "failed to pass the item table to the world "
+                    "provider: {}",
+                    world_failure("set_item_table",
+                                  static_cast<std::uint32_t>(applied.error()))
+                        .message);
+            } else {
+                accepted = true;
+            }
+        }
+        if (apply_sim_rules) {
+            auto applied{
+                sim_provider().set_item_table(sim_world_, sim_rule_entries)};
+            if (!applied) {
+                log_world.warn(
+                    "failed to pass the item table to the sim provider: {}",
+                    sim_failure("set_item_table",
+                                static_cast<std::uint32_t>(applied.error()))
+                        .message);
+            } else {
+                accepted = true;
+            }
+        }
+        item_rules_available_ = accepted;
+    }
+
+    auto set_block_light_table(sim::block_light_table table)
+        -> status override {
+        if (!world_open_ || sim_world_ == services::sim::sim_world{}) {
+            return contract_status("set_block_light_table",
+                                   "the sim world is not open");
+        }
+        if (sim_provider().table().set_block_light_table == nullptr) {
+            return contract_status(
+                "set_block_light_table",
+                "the sim provider does not implement block light rules");
+        }
+        auto payload{table.serialize()};
+        if (payload.empty() && !table.empty()) {
+            return std::unexpected{
+                make_error(error_code::invalid_argument,
+                           "failed to serialize the block light table")};
+        }
+        const auto bytes{std::span<const std::uint8_t>{
+            reinterpret_cast<const std::uint8_t *>(payload.data()),
+            payload.size()}};
+        auto applied{sim_provider().set_block_light_table(sim_world_, bytes)};
         if (!applied) {
-            log_world.warn(
-                "failed to pass the item table to the world "
-                "provider: {}",
-                world_failure("set_item_table",
-                              static_cast<std::uint32_t>(applied.error()))
-                    .message);
+            return std::unexpected{
+                sim_failure("set_block_light_table",
+                            static_cast<std::uint32_t>(applied.error()))};
         }
+        return status_ok();
     }
 
     auto players() noexcept -> sim::player_table * override { return nullptr; }
@@ -534,8 +606,7 @@ class contract_world_port final : public world_port {
     auto events() noexcept -> core::events::bus * override { return nullptr; }
 
     auto items() const noexcept -> const sim::item_table * override {
-        if (!world_open_ ||
-            world_provider().table().set_item_table == nullptr) {
+        if (!world_open_ || !item_rules_available_) {
             return nullptr;
         }
         return &item_table_;
@@ -789,6 +860,34 @@ class contract_world_port final : public world_port {
                             static_cast<std::uint32_t>(changed.error()))};
         }
         return status_ok();
+    }
+
+    auto submit_player_move(std::uint64_t connection, double x, double y,
+                            double z, float yaw, float pitch, bool on_ground)
+        -> result<player_move_outcome> override {
+        if (sim_world_ == services::sim::sim_world{}) {
+            return std::unexpected{contract_error("submit_player_move",
+                                                  "the sim world is not open")};
+        }
+        if (sim_provider().table().submit_player_move == nullptr) {
+            return std::unexpected{player_gap("submit_player_move")};
+        }
+        auto moved{sim_provider().submit_player_move(
+            sim_world_, connection, x, y, z, yaw, pitch, on_ground)};
+        if (!moved) {
+            return std::unexpected{
+                sim_failure("submit_player_move",
+                            static_cast<std::uint32_t>(moved.error()))};
+        }
+        return player_move_outcome{
+            .corrected = moved->corrected != 0,
+            .x = moved->x,
+            .y = moved->y,
+            .z = moved->z,
+            .yaw = moved->yaw,
+            .pitch = moved->pitch,
+            .view_distance = moved->view_distance,
+        };
     }
 
     auto set_player_position(std::uint64_t connection, double x, double y,
@@ -1330,6 +1429,19 @@ class contract_world_port final : public world_port {
                 "block-key registry calls")};
         }
         auto abi_pos{to_core_chunk_pos(pos)};
+        if (const auto found{chunk_cache_.find(pos)};
+            found != chunk_cache_.end() &&
+            world_provider().table().chunk_revision != nullptr) {
+            auto revision{world_provider().chunk_revision(abi_pos)};
+            if (!revision) {
+                return std::unexpected{world_failure(
+                    "chunk_revision",
+                    static_cast<std::uint32_t>(revision.error()))};
+            }
+            if (*revision == found->second.revision) {
+                return &found->second;
+            }
+        }
         auto payload{world_provider().chunk_payload(abi_pos)};
         if (!payload) {
             return std::unexpected{world_failure(
@@ -1440,36 +1552,95 @@ class contract_world_port final : public world_port {
         return status_ok();
     }
 
-    auto snapshot_pending() -> std::vector<sim::pending_snapshot> override {
-        if (!world_open_ ||
-            world_provider().table().snapshot_pending == nullptr) {
-            return {};
+    auto snapshot_pending()
+        -> result<std::vector<sim::pending_snapshot>> override {
+        if (!world_open_) {
+            return std::unexpected{
+                contract_error("snapshot_pending", "the world is not open")};
+        }
+        const auto &table{world_provider().table()};
+        if (table.mark_clean == nullptr) {
+            return std::unexpected{
+                contract_error("snapshot_pending",
+                               "the provider does not implement dirty chunk "
+                               "acknowledgements")};
+        }
+        const bool capture{table.snapshot_capture != nullptr &&
+                           table.snapshot_encode != nullptr &&
+                           table.snapshot_release != nullptr};
+        if (capture) {
+            auto batch{world_provider().snapshot_capture()};
+            if (!batch) {
+                return std::unexpected{
+                    world_failure("snapshot_capture",
+                                  static_cast<std::uint32_t>(batch.error()))};
+            }
+            std::vector<sim::pending_snapshot> out{};
+            out.reserve(static_cast<std::size_t>(batch->entries.len));
+            for (std::uint64_t index{0}; index < batch->entries.len; ++index) {
+                const auto &entry{batch->entries.data[index]};
+                if (entry.struct_size !=
+                    REFRAIN_SERVICES_WORLD_SNAPSHOT_CAPTURE_ENTRY_SIZE) {
+                    return std::unexpected{make_error(
+                        error_code::invalid_argument,
+                        fmt::format(
+                            "snapshot capture entry {} has layout "
+                            "size {}, expected {}",
+                            index, entry.struct_size,
+                            REFRAIN_SERVICES_WORLD_SNAPSHOT_CAPTURE_ENTRY_SIZE))};
+                }
+                if (entry.token == 0) {
+                    return std::unexpected{make_error(
+                        error_code::invalid_argument,
+                        fmt::format("snapshot capture entry {} carries no "
+                                    "token",
+                                    index))};
+                }
+                sim::pending_snapshot pending{};
+                pending.pos = sim::chunk_pos{entry.pos.x, entry.pos.z};
+                pending.column.pos = pending.pos;
+                pending.revision = entry.revision;
+                pending.level = entry.zstd_level;
+                pending.capture_token = entry.token;
+                out.push_back(std::move(pending));
+            }
+            return out;
+        }
+        if (table.snapshot_pending == nullptr) {
+            return std::unexpected{contract_error(
+                "snapshot_pending",
+                "the provider does not implement snapshot capture")};
         }
         auto batch{world_provider().snapshot_pending()};
         if (!batch) {
-            log_world.warn(
-                "failed to snapshot dirty chunks through the world provider: "
-                "{}",
-                world_failure("snapshot_pending",
-                              static_cast<std::uint32_t>(batch.error()))
-                    .message);
-            return {};
+            return std::unexpected{world_failure(
+                "snapshot_pending", static_cast<std::uint32_t>(batch.error()))};
         }
         std::vector<sim::pending_snapshot> out{};
         out.reserve(static_cast<std::size_t>(batch->entries.len));
         for (std::uint64_t index{0}; index < batch->entries.len; ++index) {
             const auto &entry{batch->entries.data[index]};
+            if (entry.struct_size !=
+                REFRAIN_SERVICES_WORLD_SNAPSHOT_PAYLOAD_SIZE) {
+                return std::unexpected{make_error(
+                    error_code::invalid_argument,
+                    fmt::format("snapshot payload {} has layout size {}, "
+                                "expected {}",
+                                index, entry.struct_size,
+                                REFRAIN_SERVICES_WORLD_SNAPSHOT_PAYLOAD_SIZE))};
+            }
             const auto bytes{abi::as_bytes(entry.payload)};
             auto storage{
                 refrain::world::decode_chunk(std::span<const std::byte>{
                     reinterpret_cast<const std::byte *>(bytes.data()),
                     bytes.size()})};
             if (!storage) {
-                log_world.warn(
-                    "failed to decode the snapshot payload for chunk {},{}: "
-                    "{}",
-                    entry.pos.x, entry.pos.z, storage.error().message);
-                continue;
+                return std::unexpected{make_error(
+                    storage.error().code,
+                    fmt::format("failed to decode the snapshot payload for "
+                                "chunk {},{}: {}",
+                                entry.pos.x, entry.pos.z,
+                                storage.error().message))};
             }
             sim::pending_snapshot pending{};
             pending.pos = sim::chunk_pos{entry.pos.x, entry.pos.z};
@@ -1491,44 +1662,107 @@ class contract_world_port final : public world_port {
         }
         std::vector<sim::snapshot_entry> written{};
         written.reserve(pending.size());
-        for (const auto &entry : pending) {
-            auto payload{refrain::world::encode_chunk(
-                entry.column.storage, nullptr, true,
-                refrain::world::chunk_palette_mode::inline_keys)};
-            if (!payload) {
-                return std::unexpected{std::move(payload.error())};
-            }
+        const auto write_encoded = [this](const sim::chunk_pos &pos,
+                                          std::span<const std::uint8_t> bytes,
+                                          int level) -> status {
             auto key{services::storage::make_chunk_key()};
-            key.pos.x = entry.pos.x;
-            key.pos.z = entry.pos.z;
+            key.pos.x = pos.x;
+            key.pos.z = pos.z;
             key.format_version = world::chunk_format_version;
-            const auto bytes{std::span<const std::uint8_t>{
-                reinterpret_cast<const std::uint8_t *>(payload->data()),
-                payload->size()}};
             if (storage_provider().table().write_chunk_level != nullptr) {
                 auto stored{storage_provider().write_chunk_level(
-                    storage_world_, key, bytes, entry.level)};
+                    storage_world_, key, bytes, level)};
                 if (!stored) {
                     return std::unexpected{make_error(
                         error_code::io_error,
                         fmt::format(
                             "refrain:storage write_chunk_level failed "
                             "for chunk {},{} ({})",
-                            entry.pos.x, entry.pos.z,
+                            pos.x, pos.z,
                             static_cast<std::uint32_t>(stored.error())))};
                 }
-            } else {
-                auto stored{
-                    storage_provider().write_chunk(storage_world_, key, bytes)};
-                if (!stored) {
-                    return std::unexpected{make_error(
-                        error_code::io_error,
-                        fmt::format(
-                            "refrain:storage write_chunk failed for "
-                            "chunk {},{} ({})",
-                            entry.pos.x, entry.pos.z,
-                            static_cast<std::uint32_t>(stored.error())))};
+                return status_ok();
+            }
+            auto stored{
+                storage_provider().write_chunk(storage_world_, key, bytes)};
+            if (!stored) {
+                return std::unexpected{make_error(
+                    error_code::io_error,
+                    fmt::format(
+                        "refrain:storage write_chunk failed for chunk {},{} "
+                        "({})",
+                        pos.x, pos.z,
+                        static_cast<std::uint32_t>(stored.error())))};
+            }
+            return status_ok();
+        };
+        const auto release_tokens = [this,
+                                     &pending](std::size_t from) noexcept {
+            if (world_provider().table().snapshot_release == nullptr) {
+                return;
+            }
+            for (std::size_t index{from}; index < pending.size(); ++index) {
+                if (pending[index].capture_token != 0) {
+                    world_provider().snapshot_release(
+                        pending[index].capture_token);
                 }
+            }
+        };
+        for (std::size_t index{0}; index < pending.size(); ++index) {
+            const auto &entry{pending[index]};
+            if (entry.capture_token != 0) {
+                if (world_provider().table().snapshot_encode == nullptr ||
+                    world_provider().table().snapshot_release == nullptr) {
+                    release_tokens(index);
+                    return std::unexpected{contract_error(
+                        "write_pending",
+                        "the provider does not implement snapshot encoding")};
+                }
+                auto encoded{
+                    world_provider().snapshot_encode(entry.capture_token)};
+                if (!encoded) {
+                    world_provider().snapshot_release(entry.capture_token);
+                    release_tokens(index + 1);
+                    return std::unexpected{world_failure(
+                        "snapshot_encode",
+                        static_cast<std::uint32_t>(encoded.error()))};
+                }
+                const auto bytes{abi::as_bytes(encoded->payload)};
+                auto storage{
+                    refrain::world::decode_chunk(std::span<const std::byte>{
+                        reinterpret_cast<const std::byte *>(bytes.data()),
+                        bytes.size()})};
+                if (!storage) {
+                    release_tokens(index + 1);
+                    return std::unexpected{std::move(storage.error())};
+                }
+                if (auto stored{write_encoded(entry.pos, bytes, entry.level)};
+                    !stored) {
+                    release_tokens(index + 1);
+                    return std::unexpected{std::move(stored.error())};
+                }
+                written.push_back(sim::snapshot_entry{
+                    .pos = entry.pos,
+                    .chunk = std::move(*storage),
+                    .revision = entry.revision,
+                    .level = entry.level,
+                });
+                continue;
+            }
+            auto payload{refrain::world::encode_chunk(
+                entry.column.storage, nullptr, true,
+                refrain::world::chunk_palette_mode::inline_keys)};
+            if (!payload) {
+                release_tokens(index + 1);
+                return std::unexpected{std::move(payload.error())};
+            }
+            const auto bytes{std::span<const std::uint8_t>{
+                reinterpret_cast<const std::uint8_t *>(payload->data()),
+                payload->size()}};
+            if (auto stored{write_encoded(entry.pos, bytes, entry.level)};
+                !stored) {
+                release_tokens(index + 1);
+                return std::unexpected{std::move(stored.error())};
             }
             written.push_back(sim::snapshot_entry{
                 .pos = entry.pos,
@@ -1560,18 +1794,36 @@ class contract_world_port final : public world_port {
             ack.pos = to_core_chunk_pos(entry.pos);
             ack.revision = entry.revision;
             acks.push_back(ack);
+            if (const auto cached{chunk_cache_.find(entry.pos)};
+                cached != chunk_cache_.end() &&
+                cached->second.revision == entry.revision) {
+                cached->second.dirty = false;
+            }
         }
         world_provider().mark_clean(acks);
     }
 
     auto flush() -> status override {
         auto pending{snapshot_pending()};
-        if (!pending.empty()) {
-            auto written{write_pending(pending)};
+        if (!pending) {
+            return std::unexpected{std::move(pending.error())};
+        }
+        if (!pending->empty()) {
+            auto written{write_pending(*pending)};
             if (!written) {
                 return std::unexpected{std::move(written.error())};
             }
             mark_clean(*written);
+        }
+        if (world_provider().table().store_clock_state == nullptr) {
+            return contract_status(
+                "flush",
+                "the world provider does not implement clock persistence");
+        }
+        if (auto persisted{world_provider().store_clock_state()}; !persisted) {
+            return std::unexpected{
+                world_failure("store_clock_state",
+                              static_cast<std::uint32_t>(persisted.error()))};
         }
         return commit();
     }
@@ -1919,6 +2171,7 @@ class contract_world_port final : public world_port {
     bool zstd_level_skip_reported_{false};
     bool zstd_policy_skip_reported_{false};
     bool item_table_skip_reported_{false};
+    bool item_rules_available_{false};
     sim::item_table item_table_{};
     std::map<sim::chunk_pos, sim::chunk> chunk_cache_{};
 };

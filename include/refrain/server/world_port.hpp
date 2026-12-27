@@ -147,6 +147,20 @@ struct player_projection {
     std::uint32_t game_mode{0};
     float health{20.0F};
     std::int32_t view_distance{10};
+    bool client_driven{false};
+    bool dead{false};
+};
+
+/// Outcome of one reported movement through the port. A corrected report
+/// leaves the provider's authoritative pose in the result.
+struct player_move_outcome {
+    bool corrected{false};
+    double x{0.0};
+    double y{0.0};
+    double z{0.0};
+    float yaw{0.0F};
+    float pitch{0.0F};
+    std::int32_t view_distance{10};
 };
 
 /// The world operations the runtime performs while it boots and ticks.
@@ -201,6 +215,11 @@ class world_port {
 
     virtual void seed(std::uint64_t value) noexcept = 0;
     virtual void set_item_table(sim::item_table table) = 0;
+    /// Install the content block-light table before any column is loaded.
+    /// A port whose provider cannot accept the table returns an error so the
+    /// runtime does not silently run with the fallback table.
+    [[nodiscard]] virtual auto
+    set_block_light_table(sim::block_light_table table) -> status = 0;
 
     // --- in-process state --------------------------------------------------
 
@@ -303,6 +322,13 @@ class world_port {
                                                     double x, double y,
                                                     double z, float yaw,
                                                     float pitch) -> status = 0;
+
+    /// Validate one reported movement and return the provider's authoritative
+    /// pose. The provider applies its own reach and collision rules.
+    [[nodiscard]] virtual auto
+    submit_player_move(std::uint64_t connection, double x, double y, double z,
+                       float yaw, float pitch, bool on_ground)
+        -> result<player_move_outcome> = 0;
 
     /// Set position and clear velocity and the ground flag: the teleport
     /// semantics the console move command uses.
@@ -438,8 +464,11 @@ class world_port {
 
     // --- snapshots and store maintenance -----------------------------------
 
+    /// Capture dirty columns on the simulation thread. A contract provider
+    /// returns lightweight descriptors that the writer encodes later; a
+    /// missing or failed snapshot path is an error, not an empty success.
     [[nodiscard]] virtual auto snapshot_pending()
-        -> std::vector<sim::pending_snapshot> = 0;
+        -> result<std::vector<sim::pending_snapshot>> = 0;
     [[nodiscard]] virtual auto
     write_pending(std::span<const sim::pending_snapshot> pending)
         -> result<std::vector<sim::snapshot_entry>> = 0;
@@ -564,7 +593,8 @@ select_world_port(const server_service_handles &services) noexcept
 ///    registries, event buses and entity maps) return null on this path; the
 ///    item table is cached locally when the provider accepts the item rules.
 ///    The contract calls cover the runtime's block, chunk payload, residency,
-///    snapshot, maintenance and player operations.
+///    deferred snapshot, maintenance, gameplay, spawn, light-table, clock and
+///    player operations.
 [[nodiscard]] auto make_world_port(const server_service_handles &services)
     -> std::unique_ptr<world_port>;
 

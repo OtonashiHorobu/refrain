@@ -277,6 +277,57 @@ namespace world = refrain::world;
             expect(clean->entries.len == 0U);
         }
 
+        // Lightweight revision and deferred writer encoding: the capture
+        // returns only descriptors, and the payload is encoded on demand.
+        refrain::core::block_change second_change{};
+        second_change.pos.struct_size = REFRAIN_CORE_BLOCK_POS_SIZE;
+        second_change.pos.x = 0;
+        second_change.pos.y = 3;
+        second_change.pos.z = 0;
+        second_change.old_state = provider.block_at(second_change.pos);
+        second_change.new_state = 0;
+        const refrain::core::block_change second_changes[]{second_change};
+        expect(provider.apply_block_changes(second_changes).has_value());
+        const auto revision{provider.chunk_revision(pos)};
+        expect(revision.has_value() && *revision > 0U);
+        auto captured{provider.snapshot_capture()};
+        expect(captured.has_value());
+        if (captured) {
+            expect(captured->entries.len == 1U);
+            if (captured->entries.len == 1U) {
+                const auto descriptor{captured->entries.data[0]};
+                expect(descriptor.token != 0U);
+                const auto encoded{provider.snapshot_encode(descriptor.token)};
+                expect(encoded.has_value());
+                if (encoded) {
+                    expect(encoded->payload.len > 0U);
+                }
+                expect(!provider.snapshot_encode(descriptor.token).has_value());
+                auto ack{world_service::make_snapshot_ack()};
+                ack.pos = descriptor.pos;
+                ack.revision = descriptor.revision;
+                const std::array<world_service::snapshot_ack, 1> acks{ack};
+                provider.mark_clean(acks);
+            }
+        }
+        second_change.pos.y = 4;
+        second_change.old_state = provider.block_at(second_change.pos);
+        const refrain::core::block_change released_changes[]{second_change};
+        expect(provider.apply_block_changes(released_changes).has_value());
+        auto scratch{provider.snapshot_capture()};
+        expect(scratch.has_value());
+        if (scratch && scratch->entries.len == 1U) {
+            const auto descriptor{scratch->entries.data[0]};
+            provider.snapshot_release(descriptor.token);
+            expect(!provider.snapshot_encode(descriptor.token).has_value());
+            auto ack{world_service::make_snapshot_ack()};
+            ack.pos = descriptor.pos;
+            ack.revision = descriptor.revision;
+            const std::array<world_service::snapshot_ack, 1> acks{ack};
+            provider.mark_clean(acks);
+        }
+        expect(provider.store_clock_state().has_value());
+
         // Payload encode/decode: one loaded column's payload can be adopted
         // at another position and the duplicate adoption is refused.
         auto payload{provider.chunk_payload(pos)};

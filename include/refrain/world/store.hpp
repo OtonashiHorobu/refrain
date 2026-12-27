@@ -15,6 +15,7 @@
 #pragma once
 
 #include <refrain/core/error.hpp>
+#include <refrain/world/maintenance.hpp>
 #include <refrain/world/model.hpp>
 #include <refrain/world/palette_table.hpp>
 #include <refrain/world/rwf.hpp>
@@ -277,6 +278,14 @@ class world_store {
     [[nodiscard]] auto compact_regions(std::uint64_t min_bytes,
                                        unsigned min_percent)
         -> result<std::size_t>;
+
+    /// Rebuild the palette of this open store in place. Every open handle is
+    /// released, the directory is rebuilt with the same crash-safe swap as
+    /// the offline maintenance helper, and this object reopens the rebuilt
+    /// root while keeping its address. Fails with `not_initialized` when the
+    /// store is closed; if reopening fails the store is left closed.
+    [[nodiscard]] auto rebuild_palette_in_place(unsigned threads, int level)
+        -> result<palette_maintenance_report>;
 
     [[nodiscard]] auto blobs() -> rwf::blob_store &;
 

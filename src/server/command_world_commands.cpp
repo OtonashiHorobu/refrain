@@ -1235,17 +1235,18 @@ void register_give(command::dispatcher &dispatcher,
         }
         const auto item_name{item->to_string()};
         const auto *items{level->items()};
-        const auto *definition{items != nullptr ? items->find(item_name)
-                                                : nullptr};
-        if (items != nullptr && definition == nullptr) {
+        if (items == nullptr) {
+            return fail(context, error_code::unsupported,
+                        "The active world provider exposes no item registry");
+        }
+        const auto *definition{items->find(item_name)};
+        if (definition == nullptr) {
             return fail(context, error_code::not_found,
                         fmt::format("Unknown item '{}'", item_name));
         }
         const auto count{context.has("count") ? context.integer("count") : 1};
         const auto stack_limit{
-            definition != nullptr
-                ? static_cast<std::int64_t>(definition->max_stack_size)
-                : static_cast<std::int64_t>(refrain::sim::absolute_stack_size)};
+            static_cast<std::int64_t>(definition->max_stack_size)};
         const auto maximum{stack_limit * give_stack_limit};
         if (count < 1 || count > maximum) {
             return fail(context, error_code::invalid_argument,
