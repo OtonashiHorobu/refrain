@@ -282,6 +282,11 @@ template <typename Allowed>
 /// fields plus the "given once" bookkeeping of its option states.
 class selector_parser {
   public:
+    /// Limitation states of the invertible type option: a positive entry sets
+    /// `single` and forbids any later entry, while an inverted entry sets
+    /// `multiple`, which allows more inverted entries but no positive one.
+    enum class type_option_state { none, single, multiple };
+
     selector_parser(reader &in, std::size_t start, bool single,
                     bool players_only)
         : in_{in}, start_{start}, single_{single}, players_only_{players_only} {
@@ -605,7 +610,8 @@ class selector_parser {
         -> std::optional<argument_error> {
         const auto value_start{in_.cursor()};
         const auto inverted{read_negation()};
-        if (type_filter_positive_ && !inverted) {
+        if (type_state_ == type_option_state::single ||
+            (type_state_ == type_option_state::multiple && !inverted)) {
             return error_at(
                 "the entity selector option 'type' isn't applicable here",
                 key_start);
@@ -620,14 +626,14 @@ class selector_parser {
             return error_at(fmt::format("invalid entity type '{}'", text),
                             value_start);
         }
-        if (!inverted) {
-            type_filter_positive_ = true;
-        }
         const auto canonical{id->to_string()};
         if (!inverted && canonical == player_type) {
             includes_entities_ = false;
         }
-        type_ = selector_type_filter{.id = canonical, .inverted = inverted};
+        type_state_ =
+            inverted ? type_option_state::multiple : type_option_state::single;
+        types_.push_back(
+            selector_type_filter{.id = canonical, .inverted = inverted});
         return std::nullopt;
     }
 
@@ -675,7 +681,7 @@ class selector_parser {
         selector.delta_z = delta_z_;
         selector.names = std::move(names_);
         selector.gamemodes = std::move(gamemodes_);
-        selector.type = std::move(type_);
+        selector.types = std::move(types_);
         if (selector.max_results > 1 && single_) {
             return std::unexpected{make_argument_error(
                 players_only_
@@ -716,7 +722,7 @@ class selector_parser {
     std::optional<double> delta_z_{};
     std::vector<selector_name_filter> names_{};
     std::vector<selector_gamemode_filter> gamemodes_{};
-    std::optional<selector_type_filter> type_{};
+    std::vector<selector_type_filter> types_{};
 
     bool limit_given_{false};
     bool sort_given_{false};
@@ -729,7 +735,7 @@ class selector_parser {
     bool delta_z_given_{false};
     bool name_filter_positive_{false};
     bool gamemode_filter_positive_{false};
-    bool type_filter_positive_{false};
+    type_option_state type_state_{type_option_state::none};
 };
 
 /// SplitMix64: the deterministic stream behind `@r` and `sort=random`.
@@ -983,10 +989,12 @@ auto resolve_selector(const entity_selector &selector,
         return matches;
     }
 
-    // `type=` names the entity type a match must have. Only players exist in
-    // this build, so any other type fails closed instead of selecting nothing.
-    if (selector.type.has_value() && selector.type->id != player_type) {
-        return std::unexpected{make_unsupported_type_error(selector.type->id)};
+    // Each `type=` entry adds one predicate. Only players exist in this build,
+    // so any other type fails closed instead of selecting nothing.
+    for (const auto &filter : selector.types) {
+        if (filter.id != player_type) {
+            return std::unexpected{make_unsupported_type_error(filter.id)};
+        }
     }
 
     // The origin is only resolved when a filter or an ordering needs it. A
@@ -1026,9 +1034,11 @@ auto resolve_selector(const entity_selector &selector,
     const auto matches_filters = [&selector, &origin,
                                   &box](const selector_candidate &candidate)
         -> std::expected<bool, selector_error> {
-        if (selector.type.has_value() &&
-            candidate.player == selector.type->inverted) {
-            return false;
+        for (const auto &filter : selector.types) {
+            if ((candidate.player == (filter.id == player_type)) ==
+                filter.inverted) {
+                return false;
+            }
         }
         for (const auto &filter : selector.names) {
             if ((candidate.name == filter.name) == filter.inverted) {
