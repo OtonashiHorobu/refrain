@@ -1750,8 +1750,13 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
         if (created) {
             world_scope.store(created->get());
         }
-        for (std::size_t index{0}; index < 500; ++index) {
+        // Both counters are incremented only after resolve returns, so their
+        // sum is a handshake: parent rebinds continue until the worker has
+        // completed at least one lookup before stop can end the loop.
+        for (std::size_t index{0};
+             index < 500 || (resolved.load() + failed.load()) == 0U; ++index) {
             expect(root.bind_current("refrain:alpha").has_value());
+            std::this_thread::yield();
         }
         stop.store(true);
         worker.join();
