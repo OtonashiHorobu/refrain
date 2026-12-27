@@ -132,8 +132,10 @@ class recording_player final : public command::source {
         return ladder_;
     }
 
-    void reply(std::string_view message) override {
-        replies_.emplace_back(message);
+    void reply(const refrain::command::message &feedback) override {
+        // A recording sink shows the English text; a transport would instead
+        // read the key and arguments the message carries.
+        replies_.emplace_back(feedback.fallback);
     }
 
   private:
@@ -526,7 +528,7 @@ const suite mod_game_bridge_tests = [] {
             expect(saw_node) << "the tree query did not ask for the node";
             const auto feedback{bridge.execute(operator_identity, "mods list")};
             expect(feedback.handled);
-            expect(feedback.success) << feedback.message;
+            expect(feedback.success) << feedback.message.fallback;
             expect(fixture.audit.size() == 1U);
             expect(fixture.audit.front().actor_kind == "player");
             expect(fixture.audit.front().actor_uuid ==
@@ -579,9 +581,16 @@ const suite mod_game_bridge_tests = [] {
         const auto feedback{bridge.execute(guest, "mods list")};
         expect(feedback.handled);
         expect(!feedback.success);
-        expect(feedback.message.find(app::mod_admin_permission) !=
-               std::string::npos)
-            << feedback.message;
+        // The denial names the node as an argument of a keyed message.
+        expect(feedback.message.key.text() ==
+               "refrain.command.permission_denied")
+            << feedback.message.fallback;
+        expect(feedback.message.arguments.size() == 2U);
+        if (feedback.message.arguments.size() == 2U) {
+            expect(std::get<std::string>(feedback.message.arguments[1].value) ==
+                   app::mod_admin_permission)
+                << feedback.message.fallback;
+        }
         expect(fixture.audit.empty());
 
         // Completion offers nothing below the hidden root.
@@ -665,7 +674,7 @@ const suite mod_game_bridge_tests = [] {
             identity_of(operator_uuid_text, "Alice", 1)};
         const auto feedback{bridge.execute(operator_identity, "mods list")};
         expect(feedback.handled);
-        expect(feedback.success) << feedback.message;
+        expect(feedback.success) << feedback.message.fallback;
         expect(fixture.audit.size() == 1U);
         expect(fixture.audit.front().actor_kind == "player");
         expect(fixture.audit.front().actor_name == "Alice");
@@ -695,7 +704,7 @@ const suite mod_game_bridge_tests = [] {
         const auto feedback{bridge.execute(operator_identity,
                                            "mods reload refrain.test.manager")};
         expect(feedback.handled);
-        expect(feedback.success) << feedback.message;
+        expect(feedback.success) << feedback.message.fallback;
         expect(requests.size() == 1U);
         if (!requests.empty()) {
             expect(requests.front().action ==

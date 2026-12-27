@@ -33,7 +33,7 @@ class source_impl final : public refrain::command::source {
         -> refrain::command::permission_level override {
         return level_;
     }
-    void reply(std::string_view) override {}
+    void reply(const refrain::command::message &) override {}
     [[nodiscard]] auto online_players() const
         -> std::vector<std::string> override {
         return online_;

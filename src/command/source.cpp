@@ -24,9 +24,9 @@ auto console_source::permission() const noexcept -> permission_level {
     return permission_;
 }
 
-void console_source::reply(std::string_view message) {
+void console_source::reply(const message &feedback) {
     if (sink_) {
-        sink_(message);
+        sink_(feedback);
     }
 }
 
@@ -49,9 +49,9 @@ auto player_source::permission() const noexcept -> permission_level {
     return permission_;
 }
 
-void player_source::reply(std::string_view message) {
+void player_source::reply(const message &feedback) {
     if (sink_) {
-        sink_(message);
+        sink_(feedback);
     }
 }
 

@@ -47,7 +47,8 @@ const suite event_hook_tests = [] {
             expect(environment->permission_subscription != 0U);
 
             command::player_source source{
-                "Alice", 42U, command::level::admin, [](std::string_view) {},
+                "Alice", 42U, command::level::admin,
+                [](const command::message &) {},
                 [] -> std::vector<std::string> { return {"Alice"}; }};
 
             // No policy listener: the bound provider decides and sees the same
@@ -143,6 +144,7 @@ const suite event_hook_tests = [] {
         expect(unknown.handled);
         expect(!unknown.success);
         expect(!unknown.message.empty());
+        expect(unknown.message.key.text().empty());
 
         // Around listener: rewrite the command before the terminal execution.
         std::vector<std::string> order{};
@@ -181,7 +183,10 @@ const suite event_hook_tests = [] {
         const auto vetoed{bridge.execute(identity, "veto")};
         expect(vetoed.handled);
         expect(!vetoed.success);
-        expect(vetoed.message == "blocked by middleware");
+        // A listener that replaces the text supplies final content, not a key
+        // this server defined, so it arrives as a keyless message.
+        expect(vetoed.message.key.text().empty()) << vetoed.message.fallback;
+        expect(vetoed.message.fallback == "blocked by middleware");
 
         // A listener may also provide success feedback without running the
         // wrapped command.
@@ -200,7 +205,8 @@ const suite event_hook_tests = [] {
         const auto canned{bridge.execute(identity, "canned")};
         expect(canned.handled);
         expect(canned.success);
-        expect(canned.message == "canned response");
+        expect(canned.message.key.text().empty()) << canned.message.fallback;
+        expect(canned.message.fallback == "canned response");
 
         // Removing the around listeners restores the exact baseline behavior.
         environment->hooks.unsubscribe(rewrite);

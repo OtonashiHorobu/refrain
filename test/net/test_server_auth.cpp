@@ -637,8 +637,12 @@ suite<"net/auth"> server_auth_tests = [] {
             expect(!test.codec->live(connection));
             // A mismatched token is rejected before the session verifier runs.
             expect(calls == 0);
-            expect(test.disconnect_reason(connection) ==
-                   R"({"text":"Protocol error"})");
+            // A protocol failure reaches the client as a translatable reason,
+            // so the English text lives in the fallback beside its key.
+            expect(
+                test.disconnect_reason(connection) ==
+                R"({"translate":"refrain.login.protocol_error","fallback":"Protocol error"})")
+                << test.disconnect_reason(connection);
         };
 
     "net/server sends the same protocol error for every encryption response "
@@ -656,7 +660,7 @@ suite<"net/auth"> server_auth_tests = [] {
             return;
         }
         constexpr std::string_view expected_reason{
-            R"({"text":"Protocol error"})"};
+            R"({"translate":"refrain.login.protocol_error","fallback":"Protocol error"})"};
         std::vector<std::string> reasons{};
         reasons.reserve(5);
         const auto fail_encryption = [&](std::uint64_t connection,

@@ -458,7 +458,7 @@ auto dispatcher::execute(std::string_view input, source &src) const
     outcome.success = !ctx.failed_;
     outcome.consumed_start = 0;
     outcome.consumed_end = input.size();
-    outcome.failure = std::string{ctx.failure_};
+    outcome.failure = std::move(ctx.failure_);
     outcome.feedback = std::move(ctx.feedback_);
     return outcome;
 }

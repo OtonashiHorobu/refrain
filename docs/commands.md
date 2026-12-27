@@ -179,16 +179,60 @@ auto mode = dispatcher.argument("mode", command::gamemode_arg());
 mode.executes([](command::context &ctx) -> refrain::result<int> {
     const auto mode = ctx.gamemode("mode");
     if (!mode.has_value()) {
-        ctx.fail("Unknown game mode");
+        ctx.fail(command_message(net::messages::gamemode_invalid,
+                                 {ctx.string("mode")}));
         return std::unexpected{
             refrain::make_error(refrain::error_code::invalid_argument,
                                 "unknown game mode")};
     }
-    ctx.reply(fmt::format("Set game mode to {}", command::to_string(*mode)));
+    ctx.reply(command_message(net::messages::gamemode_success_self,
+                              {std::string{command::to_string(*mode)}}));
     return 1;
 });
 gamemode.then(mode);
 ```
+
+## Feedback text
+
+An executor reports results through `ctx.reply()` and `ctx.fail()`. Player-facing
+text is a message rather than a finished sentence: a stable key, the English
+template that goes with it, and the dynamic values as arguments. The network
+bridge converts the message into a translatable text component, so a client shows
+it in the recipient's language and the English template carries it when the client
+has no translation for the key. The command layer itself names no protocol type,
+so a console, player, command-block or test source works without one.
+
+```cpp
+ctx.reply(command_message(net::messages::command_list,
+                          {static_cast<std::int64_t>(names.size()), roster}));
+```
+
+`command_message()` pairs a reviewed key with its template and arguments and
+returns the command layer's message value; `net_message()` in the same header
+converts that value into the component the network layer sends. Both live in
+`refrain/server/command_bridge.hpp`, which is the layer that knows a command
+source and a connection at the same time.
+
+Text a player wrote is an argument and never part of a template, so it travels
+unchanged: a chat line, a whisper body or a name a player chose is not something
+the server localizes. `ctx.reply(std::string_view)` wraps text as a message with no
+key, which is right for output this server only passes through, such as the
+message of an error a lower layer produced or a line a mod composed itself. The
+server never reads a language table, so localization cannot affect the simulation.
+
+A reviewed key is either a vanilla key, used only where the vanilla key, template
+and argument order mean exactly the same thing the reference sends, or a
+`refrain.*` key for text this server defines. A mod names its messages after its
+own mod id. The server's reviewed keys and their English templates live in one
+table in `refrain/net/message.hpp`; a command that needs new player-facing text
+adds an entry there instead of spelling a key out at the call site, and the test
+for that table checks that every entry builds, survives the wire codec and
+renders English.
+
+A key that does not follow the dotted `segment.segment` grammar is rejected as a
+value, so text this server did not originate cannot become a message key on the
+way back out. Server logs and `refrain::result` errors stay in English, since
+those reach the operator and the API rather than a player's chat.
 
 A new command needs no protocol, tree or suggestion plumbing: the next snapshot
 contains it, the bridge serializes it and completion for its arguments comes

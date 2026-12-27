@@ -37,8 +37,10 @@ class recording_source final : public refrain::command::source {
         return level_;
     }
 
-    void reply(std::string_view message) override {
-        replies.emplace_back(message);
+    void reply(const refrain::command::message &feedback) override {
+        // A recording sink shows the English text; a transport would instead
+        // read the key and arguments the message carries.
+        replies.emplace_back(feedback.fallback);
     }
 
     std::vector<std::string> replies{};
@@ -440,7 +442,10 @@ class even_parser final : public refrain::command::argument_parser {
         expect(static_cast<bool>(denied));
         if (denied) {
             expect(!denied->success);
-            expect(denied->failure == "not allowed");
+            // A failure carries a message; the executor passed final text, so
+            // it arrives as a message with no key.
+            expect(denied->failure.key.empty());
+            expect(denied->failure.fallback == "not allowed");
             expect(denied->value == 0);
         }
         expect(source.replies.back() == "not allowed");
@@ -480,15 +485,15 @@ class even_parser final : public refrain::command::argument_parser {
         std::vector<std::string> lines;
         refrain::command::player_source player{
             "Steve", 42U, refrain::command::level::gamemode,
-            [&lines](std::string_view message) {
-                lines.emplace_back(message);
+            [&lines](const refrain::command::message &message) {
+                lines.emplace_back(message.fallback);
             }};
         expect(player.name() == "Steve");
         expect(player.identity().key == 42U);
         expect(player.identity().player);
         expect(player.has_permission(refrain::command::level::gamemode));
         expect(!player.has_permission(refrain::command::level::owner));
-        player.reply("hello");
+        player.reply(refrain::command::message::literal("hello"));
         expect(lines.size() == 1U);
         expect(lines.front() == "hello");
 

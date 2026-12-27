@@ -28,6 +28,7 @@ using boost::ut::suite;
 using namespace boost::ut::literals;
 
 namespace command = refrain::command;
+namespace net = refrain::net;
 namespace server = refrain::server;
 
 template <typename TTree>
@@ -119,8 +120,20 @@ const suite command_permission_gate_tests = [] {
                 const auto feedback{bridge.execute(identity, line)};
                 expect(feedback.handled) << line;
                 expect(!feedback.success) << line;
-                expect(feedback.message.find(node) != std::string::npos)
-                    << line << ": " << feedback.message;
+                // The denial is a keyed message naming the command and the
+                // node, so a client localizes the sentence around both values.
+                const auto text{net::render_english(feedback.message)
+                                    .value_or(feedback.message.fallback)};
+                expect(feedback.message.key.text() ==
+                       "refrain.command.permission_denied")
+                    << line << ": " << text;
+                expect(feedback.message.arguments.size() == 2U) << text;
+                expect(std::holds_alternative<std::string>(
+                    feedback.message.arguments[1].value))
+                    << text;
+                expect(std::get<std::string>(
+                           feedback.message.arguments[1].value) == node)
+                    << line << ": " << text;
             };
             denied("gamemode creative", "refrain.command.gamemode");
             denied("give Alice stone 1", "refrain.command.give");
@@ -159,8 +172,9 @@ const suite command_permission_gate_tests = [] {
             const auto feedback{bridge.execute(identity, "mods list")};
             expect(feedback.handled);
             expect(!feedback.success);
-            expect(feedback.message.find("unavailable") != std::string::npos)
-                << feedback.message;
+            const auto text{net::render_english(feedback.message)
+                                .value_or(feedback.message.fallback)};
+            expect(text.find("unavailable") != std::string::npos) << text;
         };
 };
 

@@ -10,6 +10,7 @@
 #include <refrain/net/base.hpp>
 #include <refrain/net/crypto.hpp>
 #include <refrain/net/frame.hpp>
+#include <refrain/net/message.hpp>
 #include <refrain/net/wire.hpp>
 #include <refrain/schema/protocol/777/common.hpp>
 #include <refrain/schema/protocol/777/configuration_clientbound.hpp>
@@ -427,8 +428,15 @@ class bot_session {
                 fail("malformed system_chat");
                 return;
             }
+            // The bot is a diagnostic client: it reports what a player would
+            // read, so a keyed message is flattened to its English fallback
+            // here instead of yielding the empty text field of a translatable
+            // component.
             std::lock_guard lock{mutex_};
-            messages_.push_back(message_packet.content.text);
+            auto rendered{render_english(message_packet.content)};
+            messages_.push_back(rendered
+                                    ? std::move(*rendered)
+                                    : std::move(message_packet.content.text));
             finish_if_ready_locked();
             return;
         }

@@ -546,9 +546,12 @@ struct server::impl {
                    std::span<const std::byte> packet);
     void close(std::uint64_t id);
     void reject(std::uint64_t id, std::string_view reason);
-    void send_login_disconnect(std::uint64_t id, std::string_view text);
+    /// Disconnect one login connection. The reason is a message so a client
+    /// shows it in the recipient's language; the login phase carries the reason
+    /// as a JSON component rather than network NBT.
+    void send_login_disconnect(std::uint64_t id, const player_message &reason);
     /// Disconnect one play connection with a clientbound play `disconnect`.
-    void send_play_disconnect(std::uint64_t id, std::string_view text);
+    void send_play_disconnect(std::uint64_t id, const player_message &reason);
     /// Detach every other connection that owns `profile` or `name` and mark it
     /// closed. The caller must hold `duplicate_login_mutex`; the returned
     /// handles are retired after that mutex is released so a completion
@@ -589,15 +592,15 @@ struct server::impl {
     void send_player_experience(std::uint64_t id, float progress,
                                 std::int32_t level, std::int32_t total);
     void send_player_combat_kill(std::uint64_t id, std::int32_t entity_id,
-                                 std::string_view message);
+                                 const player_message &message);
     void send_entity_event(std::uint64_t id, std::int32_t entity_id,
                            std::uint8_t event);
     void send_block_destroy_stage(std::uint64_t id, std::int32_t entity_id,
                                   std::int32_t x, std::int32_t y,
                                   std::int32_t z, std::int32_t stage);
-    void send_system_chat(std::uint64_t id, std::string_view text);
+    void send_system_chat(std::uint64_t id, const player_message &message);
     void execute_chat_command(std::uint64_t id, std::string_view command);
-    void broadcast_system_chat(std::string_view text);
+    void broadcast_system_chat(const player_message &message);
     void send_initial_chunks(std::uint64_t id);
     void send_keepalive(std::uint64_t id);
     void keepalive_loop();
@@ -1125,9 +1128,10 @@ void server::impl::handle(std::uint64_t id, std::span<const std::byte> body) {
             return;
         }
         if (intention.next == 2) {
-            if (intention.protocol != 777) {
+            constexpr std::uint32_t expected_protocol{777U};
+            if (intention.protocol != expected_protocol) {
                 send_login_disconnect(
-                    id, "Incompatible client: expected protocol 777");
+                    id, static_message(messages::disconnect_protocol_mismatch));
                 reject(id, "malformed or unexpected packet");
             }
             return;
@@ -1203,19 +1207,22 @@ void server::impl::handle(std::uint64_t id, std::span<const std::byte> body) {
             }
             login_sb::hello packet{};
             if (auto decoded{login_sb::decode_hello(in, packet)}; !decoded) {
-                send_login_disconnect(id, "Invalid username");
+                send_login_disconnect(
+                    id, static_message(messages::login_invalid_username));
                 reject(id, "malformed or unexpected packet");
                 return;
             }
             if (!valid_name(packet.name)) {
-                send_login_disconnect(id, "Invalid username");
+                send_login_disconnect(
+                    id, static_message(messages::login_invalid_username));
                 reject(id, "malformed or unexpected packet");
                 return;
             }
             log_net.info("connection {} started login as {}", id, packet.name);
             const auto session{random_uuid()};
             if (!session) {
-                send_login_disconnect(id, "Server entropy is unavailable");
+                send_login_disconnect(
+                    id, static_message(messages::login_entropy_unavailable));
                 reject(id, "malformed or unexpected packet");
                 return;
             }
@@ -1236,7 +1243,9 @@ void server::impl::handle(std::uint64_t id, std::span<const std::byte> body) {
             if (config.online_mode) {
                 std::array<std::byte, 4> token{};
                 if (auto filled{random_bytes(token)}; !filled) {
-                    send_login_disconnect(id, "Server entropy is unavailable");
+                    send_login_disconnect(
+                        id,
+                        static_message(messages::login_entropy_unavailable));
                     reject(id, "malformed or unexpected packet");
                     return;
                 }
@@ -1263,7 +1272,9 @@ void server::impl::handle(std::uint64_t id, std::span<const std::byte> body) {
             }
             auto profile{offline_profile(name)};
             if (!profile) {
-                send_login_disconnect(id, "Authentication is unavailable");
+                send_login_disconnect(
+                    id,
+                    static_message(messages::login_authentication_unavailable));
                 reject(id, "malformed or unexpected packet");
                 return;
             }
@@ -1511,17 +1522,45 @@ void server::impl::handle(std::uint64_t id, std::span<const std::byte> body) {
 }
 
 void server::impl::send_login_disconnect(std::uint64_t id,
-                                         std::string_view text) {
-    login_cb::login_disconnect packet{
-        .reason = fmt::format(R"({{"text":"{}"}})", text)};
+                                         const player_message &reason) {
+    // The login phase carries its component as JSON rather than network NBT, so
+    // the reason is serialized here instead of being written into a JSON
+    // literal: hand-built JSON would let a name or a downstream message close
+    // the string and inject arbitrary component fields into a
+    // pre-authentication packet.
+    std::string encoded{R"({"text":"Disconnected"})"};
+    if (auto json{component_to_json(reason.to_text_component())}; json) {
+        encoded = std::move(*json);
+    } else {
+        log_net.warn(
+            "failed to encode a login disconnect reason for connection "
+            "{}: {}",
+            id, json.error().message);
+    }
+    login_cb::login_disconnect packet{.reason = std::move(encoded)};
     send_packet(id, login_cb::login_disconnect::packet_id, packet,
                 login_cb::encode_login_disconnect);
 }
 
 void server::impl::send_play_disconnect(std::uint64_t id,
-                                        std::string_view text) {
-    play_cb::disconnect packet{.payload =
-                                   text_component{.text = std::string{text}}};
+                                        const player_message &reason) {
+    const auto component{reason.to_text_component()};
+    if (auto valid{component_is_valid(component)}; !valid) {
+        // A reason that cannot be encoded would fail the packet and close the
+        // connection through the error path; send the bounded English text
+        // instead so the client still learns why it was disconnected.
+        log_net.warn("failed to encode a disconnect reason for connection {}, "
+                     "sending the english text: {}",
+                     id, valid.error().message);
+        const auto safe{literal_message(clamp_component_text(
+            format_english(reason.fallback, reason.arguments)))};
+        play_cb::disconnect packet{.payload = safe ? safe->to_text_component()
+                                                   : text_component{}};
+        send_packet(id, play_cb::disconnect::packet_id, packet,
+                    play_cb::encode_disconnect);
+        return;
+    }
+    play_cb::disconnect packet{.payload = component};
     send_packet(id, play_cb::disconnect::packet_id, packet,
                 play_cb::encode_disconnect);
 }
@@ -1628,8 +1667,9 @@ void server::impl::finish_duplicate_sessions(
         const auto &live{pending.live};
         try {
             if (live) {
-                constexpr std::string_view reason{
-                    "You logged in from another location"};
+                const auto reason{
+                    static_message(messages::disconnect_duplicate_login)};
+                const auto component{reason.to_text_component()};
                 const std::lock_guard lock{live->mutex};
                 const auto send_body = [&](auto packet_id, const auto &packet,
                                            auto encoder) {
@@ -1637,29 +1677,27 @@ void server::impl::finish_duplicate_sessions(
                         send_locked(*live, duplicate, *body);
                     }
                 };
+                // The login phase carries the reason as JSON, not network NBT.
+                std::string json{R"({"text":"Disconnected"})"};
+                if (auto encoded{component_to_json(component)}; encoded) {
+                    json = std::move(*encoded);
+                }
                 switch (pending.state) {
                 case connection_state::login:
-                    send_body(login_cb::login_disconnect::packet_id,
-                              login_cb::login_disconnect{
-                                  .reason = fmt::format(R"({{"text":"{}"}})",
-                                                        reason)},
-                              login_cb::encode_login_disconnect);
+                    send_body(
+                        login_cb::login_disconnect::packet_id,
+                        login_cb::login_disconnect{.reason = std::move(json)},
+                        login_cb::encode_login_disconnect);
                     break;
                 case connection_state::configuration:
-                    send_body(
-                        config_cb::disconnect::packet_id,
-                        config_cb::disconnect{
-                            .payload =
-                                text_component{.text = std::string{reason}}},
-                        config_cb::encode_disconnect);
+                    send_body(config_cb::disconnect::packet_id,
+                              config_cb::disconnect{.payload = component},
+                              config_cb::encode_disconnect);
                     break;
                 case connection_state::play:
-                    send_body(
-                        play_cb::disconnect::packet_id,
-                        play_cb::disconnect{
-                            .payload =
-                                text_component{.text = std::string{reason}}},
-                        play_cb::encode_disconnect);
+                    send_body(play_cb::disconnect::packet_id,
+                              play_cb::disconnect{.payload = component},
+                              play_cb::encode_disconnect);
                     break;
                 default:
                     break;
@@ -1706,7 +1744,8 @@ void server::impl::send_login_hello(std::uint64_t id) {
     }
     auto public_key{server_key->public_key_der()};
     if (!public_key) {
-        send_login_disconnect(id, "Server encryption is unavailable");
+        send_login_disconnect(
+            id, static_message(messages::login_encryption_unavailable));
         reject(id, "malformed or unexpected packet");
         return;
     }
@@ -1855,10 +1894,9 @@ void server::impl::handle_login_key(std::uint64_t id, reader &in) {
     // generic protocol error to the client so the disconnect reason cannot be
     // used to tell RSA unpadding, verify-token and shared-secret failures
     // apart. The specific cause stays in the server log through `reject`.
-    constexpr std::string_view protocol_error{"Protocol error"};
-    const auto reject_encryption = [this, id,
-                                    protocol_error](std::string_view cause) {
-        send_login_disconnect(id, protocol_error);
+    const auto reason{static_message(messages::login_protocol_error)};
+    const auto reject_encryption = [this, id, &reason](std::string_view cause) {
+        send_login_disconnect(id, reason);
         reject(id, cause);
     };
     login_sb::key packet{};
@@ -1878,7 +1916,8 @@ void server::impl::handle_login_key(std::uint64_t id, reader &in) {
     // key packet while one is in flight would amplify the session-server
     // request without changing the outcome.
     if (pending) {
-        send_login_disconnect(id, "Login verification is already in progress");
+        send_login_disconnect(
+            id, static_message(messages::login_verification_in_progress));
         reject(id, "malformed or unexpected packet");
         return;
     }
@@ -1886,7 +1925,7 @@ void server::impl::handle_login_key(std::uint64_t id, reader &in) {
         log_net.warn(
             "connection {} exceeded the login attempt budget for its address",
             id);
-        send_login_disconnect(id, "Too many login attempts from your address");
+        send_login_disconnect(id, static_message(messages::login_rate_limited));
         reject(id, "malformed or unexpected packet");
         return;
     }
@@ -1965,7 +2004,8 @@ void server::impl::handle_login_key(std::uint64_t id, reader &in) {
             "rejected the login of connection {}: the verification queue is "
             "full",
             id);
-        send_login_disconnect(id, "Too many logins are being verified");
+        send_login_disconnect(id,
+                              static_message(messages::login_verify_backlog));
         reject(id, "malformed or unexpected packet");
     }
 }
@@ -2052,7 +2092,8 @@ auto server::impl::enqueue_auth(std::uint64_t id, std::string name,
 void server::impl::finish_auth(std::uint64_t id,
                                result<session_profile> verified) {
     if (!verified) {
-        send_login_disconnect(id, "Failed to verify username");
+        send_login_disconnect(
+            id, static_message(messages::disconnect_unverified_username));
         reject(id, "malformed or unexpected packet");
         return;
     }
@@ -2076,7 +2117,8 @@ void server::impl::finish_auth(std::uint64_t id,
         live->tasks.spawn(std::move(work), std::move(completion), 0)};
     if (!submitted) {
         if (submitted.error().code == error_code::limit_exceeded) {
-            send_login_disconnect(id, "Too many pending connection operations");
+            send_login_disconnect(
+                id, static_message(messages::login_connection_backlog));
             reject(id, "connection task limit exceeded");
         }
         return;
@@ -2469,8 +2511,13 @@ void server::impl::send_play_login(std::uint64_t id) {
                     play_cb::encode_player_position);
     };
     const auto send_server_data = [&] {
+        // A configured MOTD is operator text and may hold a character the
+        // component codec cannot carry, which would fail the encode and close
+        // every play connection; sanitize so the MOTD is delivered shortened
+        // rather than dropping all players.
         play_cb::server_data data{
-            .motd = {.text = config.status.description},
+            .motd = {.text =
+                         sanitize_component_text(config.status.description)},
             .icon_bytes = std::nullopt,
         };
         send_packet(id, play_cb::server_data::packet_id, data,
@@ -2671,8 +2718,10 @@ void server::impl::send_tab_list(std::uint64_t id) {
         }
     }
     play_cb::tab_list packet{};
-    packet.header.text = view.header;
-    packet.footer.text = view.footer;
+    // Same rule as the MOTD: session-owned header or footer text must not be
+    // able to fail the encode and close the connection.
+    packet.header.text = sanitize_component_text(view.header);
+    packet.footer.text = sanitize_component_text(view.footer);
     send_packet(id, play_cb::tab_list::packet_id, packet,
                 play_cb::encode_tab_list);
 }
@@ -2800,17 +2849,25 @@ void server::impl::deliver_teleport(const teleport_confirm_event &event) {
     }
 }
 
-void server::impl::send_system_chat(std::uint64_t id, std::string_view text) {
+void server::impl::send_system_chat(std::uint64_t id,
+                                    const player_message &message) {
+    if (message.empty()) {
+        // Nothing to say: sending an empty component would show a blank line.
+        return;
+    }
     play_cb::system_chat packet{};
-    packet.content.text = std::string{text};
+    packet.content = message.to_text_component();
     packet.overlay = false;
     send_packet(id, play_cb::system_chat::packet_id, packet,
                 play_cb::encode_system_chat);
 }
 
-void server::impl::broadcast_system_chat(std::string_view text) {
+void server::impl::broadcast_system_chat(const player_message &message) {
+    if (message.empty()) {
+        return;
+    }
     play_cb::system_chat packet{};
-    packet.content.text = std::string{text};
+    packet.content = message.to_text_component();
     packet.overlay = false;
     std::vector<std::uint64_t> targets{playing_connections()};
     for (const auto target : targets) {
@@ -3133,15 +3190,16 @@ void server::set_hardcore(bool hardcore) {
     impl_->policy.hardcore = hardcore;
 }
 
-void server::send_system_chat(std::uint64_t connection, std::string_view text) {
+void server::send_system_chat(std::uint64_t connection,
+                              const player_message &message) {
     if (impl_) {
-        impl_->send_system_chat(connection, text);
+        impl_->send_system_chat(connection, message);
     }
 }
 
-void server::broadcast_system_chat(std::string_view text) {
+void server::broadcast_system_chat(const player_message &message) {
     if (impl_) {
-        impl_->broadcast_system_chat(text);
+        impl_->broadcast_system_chat(message);
     }
 }
 
@@ -3174,7 +3232,7 @@ void server::send_player_experience(std::uint64_t connection, float progress,
 
 void server::send_player_combat_kill(std::uint64_t connection,
                                      std::int32_t entity_id,
-                                     std::string_view message) {
+                                     const player_message &message) {
     if (impl_) {
         impl_->send_player_combat_kill(connection, entity_id, message);
     }
@@ -3334,10 +3392,10 @@ void server::impl::send_player_experience(std::uint64_t id, float progress,
 
 void server::impl::send_player_combat_kill(std::uint64_t id,
                                            std::int32_t entity_id,
-                                           std::string_view message) {
+                                           const player_message &message) {
     play_cb::player_combat_kill packet{
         .player_id = entity_id,
-        .message = text_component{.text = std::string{message}},
+        .message = message.to_text_component(),
     };
     send_packet(id, play_cb::player_combat_kill::packet_id, packet,
                 play_cb::encode_player_combat_kill);
@@ -3529,7 +3587,8 @@ auto server::impl::handle_play_movement(std::uint64_t id,
                 "refused the teleport confirmation of connection {} because "
                 "it does not name the pending teleport with a valid pose",
                 id);
-            send_play_disconnect(id, "Invalid player movement");
+            send_play_disconnect(
+                id, static_message(messages::disconnect_invalid_movement));
             close(id);
             return true;
         }
@@ -3805,7 +3864,18 @@ auto server::impl::handle_play_chat_and_commands(std::uint64_t id,
             })) {
             return true;
         }
-        broadcast_system_chat(fmt::format("<{}> {}", name, packet.message));
+        // The chat template is a vanilla key; the sender name and the message
+        // text are separate arguments, so the text a player wrote is carried
+        // unchanged and never treated as something to localize.
+        const auto message{make_message(
+            messages::chat_text, {sanitize_component_text(name),
+                                  sanitize_component_text(packet.message)})};
+        if (message) {
+            broadcast_system_chat(*message);
+        } else {
+            log_net.warn("dropped a chat line from connection {}: {}", id,
+                         message.error().message);
+        }
         return true;
     }
     case play_sb::chat_command::packet_id: {
@@ -3867,8 +3937,12 @@ auto server::impl::handle_play_chat_and_commands(std::uint64_t id,
             refrain::protocol::current::wire::wire_entry suggestion{};
             suggestion.text = std::string{entry.text};
             if (!entry.tooltip.empty()) {
-                suggestion.tooltip =
-                    text_component{.text = std::string{entry.tooltip}};
+                // A tooltip is text a command declared, not something a client
+                // localizes, so it stays a literal component. Sanitizing keeps
+                // a tooltip that a command tree declares badly from failing the
+                // encode and closing the connection.
+                suggestion.tooltip = text_component{
+                    .text = sanitize_component_text(entry.tooltip)};
             }
             response.suggestions.push_back(std::move(suggestion));
         }

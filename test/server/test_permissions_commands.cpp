@@ -89,8 +89,10 @@ class recording_source final : public command::source {
         return ladder_;
     }
 
-    void reply(std::string_view message) override {
-        replies_.emplace_back(message);
+    void reply(const refrain::command::message &feedback) override {
+        // A recording sink shows the English text; a transport would instead
+        // read the key and arguments the message carries.
+        replies_.emplace_back(feedback.fallback);
     }
 
     [[nodiscard]] auto online_players() const
