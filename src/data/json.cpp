@@ -222,6 +222,8 @@ void append_path_key(std::string &path, std::string_view key) {
         return "unescaped control character inside a JSON string";
     case simdjson::UNCLOSED_STRING:
         return "unterminated JSON string";
+    case simdjson::UNCLOSED_COMMENT:
+        return "unterminated JSON comment";
     case simdjson::INCOMPLETE_ARRAY_OR_OBJECT:
         return "JSON document ends inside an array or object";
     case simdjson::TRAILING_CONTENT:

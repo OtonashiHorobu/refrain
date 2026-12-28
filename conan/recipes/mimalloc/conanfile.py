@@ -4,8 +4,8 @@
 #
 # In-repo Conan 2 recipe for mimalloc.
 #
-# ConanCenter ships mimalloc/2.1.9 (and up to 3.5.1) while upstream is at
-# v3.6.0. The project pins the upstream v3 line: the C API used by the kernel
+# In-repo recipe pinned to upstream v3.7.2. The project pins the upstream v3
+# line: the C API used by the kernel
 # (`mi_malloc`, `mi_malloc_aligned`, `mi_free`, `mimalloc-new-delete.h`) is
 # unchanged in v3, and the CMake target names are preserved (`mimalloc-static`
 # for the static library, `mimalloc` for shared).
@@ -25,7 +25,7 @@ from conan.tools.files import collect_libs, copy, get, rmdir
 
 class MimallocConan(ConanFile):
     name = "mimalloc"
-    version = "3.6.0"
+    version = "3.7.2"
     description = (
         "mimalloc is a compact general purpose allocator with excellent "
         "performance (upstream v3 line)"
@@ -51,8 +51,8 @@ class MimallocConan(ConanFile):
         "override": False,
     }
 
-    _url = "https://github.com/microsoft/mimalloc/archive/refs/tags/v3.6.0.tar.gz"
-    _sha256 = "c663101ba193b5b823c8541c1b719ab67e3ebf9976e425a02359a5cad5e52990"
+    _url = "https://github.com/microsoft/mimalloc/archive/refs/tags/v3.7.2.tar.gz"
+    _sha256 = "17dc88504eeb6afd06608fb3ee9ded73e1b482a8a606fbccf195a0fd3200b7eb"
 
     def config_options(self):
         if self.settings.os == "Windows":

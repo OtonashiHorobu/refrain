@@ -4,10 +4,9 @@
 #
 # In-repo Conan 2 recipe for BLAKE3.
 #
-# ConanCenter ships blake3/1.8.5 while upstream is at 1.8.7. The project uses
-# BLAKE3 as the content hash for `.rfmod`, the content-addressed store and the
-# builtin RFSI image, so the freshness policy requires vendoring the current
-# upstream release. The build follows the ConanCenter recipe: compile the
+# In-repo recipe pinned to upstream 1.8.9. The project uses BLAKE3 as the
+# content hash for `.rfmod`, the content-addressed store and the builtin RFSI
+# image. The build follows the ConanCenter recipe: compile the
 # official C sources from the `c/` subdirectory (static, no TBB) and expose the
 # upstream `BLAKE3::blake3` CMake target.
 #
@@ -26,7 +25,7 @@ from conan.tools.files import copy, get, rmdir
 
 class Blake3Conan(ConanFile):
     name = "blake3"
-    version = "1.8.7"
+    version = "1.8.9"
     description = (
         "BLAKE3 cryptographic hash function (much faster than MD5/SHA-1/"
         "SHA-2/SHA-3/BLAKE2)"
@@ -51,8 +50,8 @@ class Blake3Conan(ConanFile):
     }
 
     # GitHub-generated source archive for 1.8.7 (stable bytes, sha256-pinned).
-    _url = "https://github.com/BLAKE3-team/BLAKE3/archive/refs/tags/1.8.7.tar.gz"
-    _sha256 = "c6782a28842b1c0478524ac06a4f2ede784038ee298d6e2162c0b089c4306a3c"
+    _url = "https://github.com/BLAKE3-team/BLAKE3/archive/refs/tags/1.8.9.tar.gz"
+    _sha256 = "e5c4e4cc0cf38530aa34ed9db3579e0bcfb8a130029f724196a7e8ec9be69748"
 
     def config_options(self):
         if self.settings.os == "Windows":

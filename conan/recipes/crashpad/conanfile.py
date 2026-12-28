@@ -121,7 +121,7 @@ class CrashpadConan(ConanFile):
                 "build_executable": False,
             }
             libcurl_options["with_libgsasl"] = False
-            self.requires("libcurl/8.23.0", options=libcurl_options)
+            self.requires("libcurl/8.24.0", options=libcurl_options)
 
     def layout(self):
         cmake_layout(self)

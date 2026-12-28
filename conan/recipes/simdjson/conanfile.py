@@ -4,8 +4,8 @@
 #
 # In-repo Conan 2 recipe for simdjson.
 #
-# ConanCenter ships simdjson/5.0.5 while upstream is at v5.1.0. The project
-# uses both the DOM/ondemand parser and the builder; the 5.x API is stable.
+# In-repo recipe pinned to upstream v5.5.0. The project uses both the
+# DOM/ondemand parser and the builder; the 5.x API is stable.
 # Options and CMake/CMakeDeps properties mirror the ConanCenter recipe
 # (`simdjson::simdjson`, pkg-config `simdjson`).
 #
@@ -26,7 +26,7 @@ from conan.tools.microsoft import is_msvc
 
 class SimdjsonConan(ConanFile):
     name = "simdjson"
-    version = "5.1.0"
+    version = "5.5.0"
     description = "Parsing gigabytes of JSON per second"
     license = ("Apache-2.0", "MIT")
     author = "Refrain third-party vendoring"
@@ -47,8 +47,8 @@ class SimdjsonConan(ConanFile):
         "threads": True,
     }
 
-    _url = "https://github.com/simdjson/simdjson/archive/refs/tags/v5.1.0.tar.gz"
-    _sha256 = "f413941e66142ade07adfca7c277f092f020560ea971db33414d95170afe93c4"
+    _url = "https://github.com/simdjson/simdjson/archive/refs/tags/v5.5.0.tar.gz"
+    _sha256 = "303efabe8349b54ff0cb01e2b90d95a5df818680aaa203961d71b0d99a4673ea"
 
     def config_options(self):
         if self.settings.os == "Windows":
