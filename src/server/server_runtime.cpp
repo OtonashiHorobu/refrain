@@ -7,6 +7,7 @@
 #include <refrain/contracts/services/sim.hpp>
 #include <refrain/permissions/client.hpp>
 #include <refrain/protocol/current.hpp>
+#include <refrain/server/resource_pack_delivery.hpp>
 #include <refrain/server/server_runtime.hpp>
 
 #include <refrain/session/chunk_tracker.hpp>
@@ -79,6 +80,7 @@ constexpr refrain::log::logger log_content{"content"};
 constexpr refrain::log::logger log_mods{"mods"};
 constexpr refrain::log::logger log_net{"net"};
 constexpr refrain::log::logger log_permissions{"permissions"};
+constexpr refrain::log::logger log_resource_pack{"resource-pack"};
 constexpr refrain::log::logger log_server{"server"};
 constexpr refrain::log::logger log_sim{"sim"};
 constexpr refrain::log::logger log_world{"world"};
@@ -292,6 +294,9 @@ struct runtime_context {
     std::string lifecycle_unavailable_reason{};
     std::optional<refrain::app::content_reload> content_reload_service{};
     std::string content_reload_unavailable_reason{};
+    /// Built-in plus mod resource-pack delivery. Kept beside the content view
+    /// it composes from, because a reload of one is a reload of the other.
+    std::optional<refrain::server::resource_pack_delivery> resource_pack{};
     std::optional<refrain::app::mod_management> mods_management{};
     std::shared_ptr<refrain::server::command_environment> command_environment{};
     std::uint64_t initial_permission_revision{};
@@ -1916,6 +1921,89 @@ void install_block_callbacks(
     };
 }
 
+void refresh_resource_pack_delivery([[maybe_unused]] runtime_context &rt);
+
+void configure_resource_pack_delivery(
+    [[maybe_unused]] runtime_context &rt,
+    [[maybe_unused]] const server_run_options &options,
+    [[maybe_unused]] const server_service_handles &services,
+    [[maybe_unused]] world_port &world) {
+    // Delivery is configured once, before the listener exists, so the first
+    // announcement can ride in the listener inputs instead of being replayed to
+    // connections that have not been accepted yet.
+    rt.resource_pack.emplace(
+        refrain::server::resource_pack_settings_from_config(options.network));
+    if (options.mod_host != nullptr) {
+        // The built-in content image is a mod bundle, not a mounted content
+        // layer, so its bytes have to be handed over explicitly. A failure here
+        // only costs the built-in baseline: the operator's own layers still
+        // compose, so it is reported and delivery continues.
+        if (auto loaded{rt.resource_pack->set_builtin_image(
+                options.mod_host->builtin_image_bytes())};
+            !loaded) {
+            log_resource_pack.warn("{}", loaded.error().message);
+        }
+    }
+    if (!rt.resource_pack->enabled()) {
+        log_resource_pack.info("{}", rt.resource_pack->unavailable_reason());
+        return;
+    }
+    refresh_resource_pack_delivery(rt);
+}
+
+void refresh_resource_pack_delivery([[maybe_unused]] runtime_context &rt) {
+    if (!rt.resource_pack || !rt.resource_pack->enabled()) {
+        return;
+    }
+    // The live snapshot is taken here, at the tick boundary, so the composed
+    // archive always matches the content the tick is about to run: the pack and
+    // the datapacks a client sees come from one published generation.
+    const auto snapshot{refrain::server::published_content_view()};
+    const data::content_view *view{snapshot.view != nullptr ? &*snapshot.view
+                                                            : nullptr};
+    auto announced{rt.resource_pack->republish(view)};
+    if (!announced) {
+        // The previous pack stays announced; the composition failure names the
+        // layer and path, so the operator can fix the content and reload.
+        log_resource_pack.error("{}", announced.error().message);
+        return;
+    }
+    if (!rt.resource_pack->changed()) {
+        return;
+    }
+    // Announcements are applied where a client will actually see them: the boot
+    // path stores the announcement in the listener inputs before the network
+    // server exists, a reload hands it to the running server, which pops the
+    // replaced pack before pushing the new one.
+    if (rt.active_listener != nullptr) {
+        rt.active_listener->set_resource_pack(*announced);
+    } else {
+        rt.network_inputs.resource_pack = *announced;
+    }
+    if (!announced->has_value()) {
+        log_resource_pack.info(
+            "withdrew the resource pack because no content layer carries a "
+            "client asset");
+        return;
+    }
+    if (const auto &report{rt.resource_pack->report()}; report.has_value()) {
+        std::size_t overridden{};
+        for (const auto &language : report->languages) {
+            overridden += language.overridden;
+        }
+        log_resource_pack.info(
+            "published resource pack {} with {} file{} and {} locale{}, "
+            "excluding {} entries and overriding {} key{}",
+            rt.resource_pack->hash(), report->files.size(),
+            report->files.size() == 1U ? "" : "s", report->languages.size(),
+            report->languages.size() == 1U ? "" : "s", report->excluded,
+            overridden, overridden == 1U ? "" : "s");
+    } else {
+        log_resource_pack.info("published resource pack {}",
+                               rt.resource_pack->hash());
+    }
+}
+
 void start_listener([[maybe_unused]] runtime_context &rt,
                     [[maybe_unused]] const server_run_options &options,
                     [[maybe_unused]] const server_service_handles &services,
@@ -2293,6 +2381,10 @@ commit_tick_boundary([[maybe_unused]] runtime_context &rt,
         if (committed.published) {
             refrain::server::publish_content_view(
                 rt.content_reload_service->snapshot());
+            // The delivered archive follows the content it was composed from,
+            // so a reload that changed a language table is announced at the
+            // same boundary and an identical rebuild is not announced at all.
+            refresh_resource_pack_delivery(rt);
         }
     }
     // The provider ticks its own player table at the end of the loop body,
@@ -2627,6 +2719,7 @@ auto run_server(const server_run_options &options,
     }
     configure_mining_service(rt, options, services, world);
     configure_network_base(rt, options, services, world);
+    configure_resource_pack_delivery(rt, options, services, world);
     install_join_leave_callbacks(rt, options, services, world);
     install_movement_callbacks(rt, options, services, world);
     install_teleport_confirm_callback(rt, options, services, world);

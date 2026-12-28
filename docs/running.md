@@ -425,6 +425,12 @@ spawns_per_tick = 8000
 [chunk_stream]
 max_connection_backlog = 1048576
 max_total_backlog = 67108864
+
+# Built-in plus mod resource pack; delivery is off until an address is set, so
+# an unconfigured server announces nothing. See "Resource pack delivery".
+resource_pack_directory = "resourcepacks"
+resource_pack_base_url = "https://packs.example.com/refrain"
+resource_pack_required = false
 ```
 
 `view_distance` and `simulation_distance` must be between 2 and 32; any other
@@ -490,6 +496,84 @@ stream values, so these two decide when the stream yields first, not when a
 client is dropped. The values shown are the
 defaults, a value below one is raised to one, and the effective values are
 logged at startup.
+
+### Resource pack delivery
+
+Refrain composes the built-in content image and every enabled content layer into
+one Minecraft-compatible resource pack and announces it with
+`resource_pack_push`, so the client fetches server-provided language tables the
+same way it fetches any other pack. Language tables live at
+`assets/<namespace>/lang/<locale>.json` inside the archive; a mod bundle's
+nested `mods/<id>/assets/**` tree is promoted to that root form, `data/**`
+trees and per-layer `pack.mcmeta` files are left out, and a vanilla language
+table never enters the archive: one under a mounted tree is dropped, and one
+inside a mod bundle stops that composition, because those tables are the
+client's own assets and a server that shipped them would shadow the client's
+localisation of vanilla content.
+
+Delivery is configured in `network.toml`. The address a client fetches the
+pack from, set through `resource_pack_base_url` or `resource_pack_host`, decides
+whether a pack is announced at all. `resource_pack_directory` is needed only to
+publish a locally generated archive: with an address and no directory the
+configuration still announces the expected URL and writes nothing.
+
+```toml
+resource_pack_directory = "resourcepacks"
+resource_pack_base_url = "https://packs.example.com/refrain"
+resource_pack_host = "play.example.com"
+resource_pack_required = false
+resource_pack_prompt = "Refrain needs its resources to display this server"
+resource_pack_description = "Refrain server resources"
+resource_pack_format = 97     # Java Edition 26.3 resource pack format
+resource_pack_min_format = 0
+resource_pack_max_format = 0
+resource_pack_max_archive_bytes = 268435456
+resource_pack_max_content_bytes = 268435456
+```
+
+The archive is written to `resource_pack_directory` under its content hash as
+`<hash>.zip` and is announced as `<resource_pack_base_url>/<hash>.zip`. The
+server does not become a file server: serving that directory over HTTP at the
+configured base URL is the operator's job, exactly as it is when a proxy or a
+static host serves a hand-built pack. `resource_pack_base_url` includes the
+scheme and takes precedence; with only `resource_pack_host` set, the URL is
+derived as `https://<host>/<hash>.zip`. With neither set, nothing is announced
+and startup says why, because announcing a pack nobody can download fails every
+join when the pack is required.
+
+`resource_pack_required` decides whether a client may decline: a declined
+required pack ends the session, an optional pack can be skipped.
+`resource_pack_prompt` is the text shown with the download request, and
+`resource_pack_description` is the one-line text shown in the client's pack
+list. `resource_pack_format` selects the pack format written to `pack.mcmeta`;
+zero keeps the format this build writes by default, which is the Java Edition
+26.3 resource pack format.
+`resource_pack_min_format` and `resource_pack_max_format` are emitted as a
+declared usable range only when both are non-zero and ordered, since a client
+that falls outside a declared range refuses the pack outright.
+`resource_pack_max_archive_bytes` and `resource_pack_max_content_bytes` bound
+one composition, so a mistaken or hostile content layer cannot make the server
+build an archive nobody can download; a value of zero keeps the built-in
+ceiling shown above.
+
+The announced identifier is the SHA-1 of the exact archive bytes, and the
+archive is byte-identical across rebuilds of the same content, so a content
+reload that changed no client asset produces no protocol traffic at all. A
+reload that did change one pops the replaced pack before pushing the new one,
+and a reload whose layers no longer carry any client asset withdraws the pack.
+The pack is delivered on entry to configuration and play, so it never affects
+simulation order or state hashes, and no per-player locale is stored: the client
+picks which locale table it reads.
+
+Composition failures name the offending layer and path and leave the previous
+pack in place, so a broken language table cannot tear down working
+localisation. A layer that exceeds a bound, or that carries an unsafe path, an
+invalid namespace or locale, a duplicate entry, or a non-object table, is
+rejected with that message; the server logs it and continues running.
+
+Refrain ships no game assets, so a stock server has no client asset to compose
+and announces nothing. To see delivery work, mount a datapack or a mod that
+carries an `assets/<namespace>/lang/<locale>.json` tree.
 
 ### Chat and reporting policy
 

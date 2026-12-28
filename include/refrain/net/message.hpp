@@ -132,6 +132,12 @@ inline constexpr known_message disconnect_server_full{
 inline constexpr known_message disconnect_invalid_movement{
     .key = "multiplayer.disconnect.invalid_player_movement",
     .fallback = "Invalid move player packet received"};
+/// A client declined a required resource pack, so it cannot render the world
+/// this server delivers. The reference server disconnects on exactly this
+/// condition. Vanilla key.
+inline constexpr known_message disconnect_required_resource_pack{
+    .key = "multiplayer.requiredTexturePrompt.disconnect",
+    .fallback = "Server requires a resource pack you cannot access"};
 /// A reason with no content of its own, used when a reason cannot be encoded.
 /// Vanilla key.
 /// The handshake named a protocol version this server does not speak. No
@@ -493,7 +499,7 @@ struct player_message {
 
 /// Every reviewed message, so a check can walk the whole surface instead of
 /// repeating a list that goes stale when an entry is added.
-inline constexpr std::array<known_message, 72> all_messages{
+inline constexpr std::array<known_message, 73> all_messages{
     messages::login_invalid_username,
     messages::login_entropy_unavailable,
     messages::login_authentication_unavailable,
@@ -503,6 +509,7 @@ inline constexpr std::array<known_message, 72> all_messages{
     messages::login_verify_backlog,
     messages::login_connection_backlog,
     messages::disconnect_unverified_username,
+    messages::disconnect_required_resource_pack,
     messages::login_protocol_error,
     messages::disconnect_duplicate_login,
     messages::disconnect_invalid_movement,
