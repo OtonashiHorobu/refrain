@@ -26,10 +26,12 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -38,6 +40,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -197,9 +200,17 @@ class scripted_codec final : public net::protocol_codec {
                                    std::uint32_t packet_id,
                                    std::span<const std::byte> payload)
         -> refrain::status override {
-        const std::lock_guard lock{mutex_};
-        sent_[connection].emplace_back(
-            packet_id, std::vector<std::byte>{payload.begin(), payload.end()});
+        std::function<void(std::uint64_t, std::uint32_t)> hook{};
+        {
+            const std::lock_guard lock{mutex_};
+            sent_[connection].emplace_back(
+                packet_id,
+                std::vector<std::byte>{payload.begin(), payload.end()});
+            hook = on_send;
+        }
+        if (hook) {
+            hook(connection, packet_id);
+        }
         return refrain::status_ok();
     }
     [[nodiscard]] auto take_outbound(std::uint64_t,
@@ -228,6 +239,9 @@ class scripted_codec final : public net::protocol_codec {
         const std::lock_guard lock{mutex_};
         queues_[connection].emplace_back(packet_id, std::move(payload));
     }
+    /// Optional per-send hook, invoked without the codec mutex so a test can
+    /// coordinate a concurrent publisher while a specific packet is in flight.
+    std::function<void(std::uint64_t, std::uint32_t)> on_send{};
 
     /// Forget the packets recorded for one connection. Packet ids restart per
     /// protocol phase, so a configuration assertion must not see the login
@@ -343,7 +357,8 @@ struct harness {
     std::string error{};
 
     explicit harness(std::optional<net::resource_pack_announcement> pack,
-                     bool with_registries = false) {
+                     bool with_registries = false,
+                     net::join_state_provider join_state = {}) {
         static std::atomic<std::uint64_t> sequence{0};
         dir =
             std::filesystem::temp_directory_path() /
@@ -376,6 +391,7 @@ struct harness {
         net::server_inputs inputs{};
         inputs.protocol = codec;
         inputs.resource_pack = std::move(pack);
+        inputs.join_state = std::move(join_state);
         if (with_registries) {
             inputs.registry_catalog_path = (dir / "registry.json").string();
         }
@@ -1020,9 +1036,71 @@ suite<"net/resource-pack"> net_resource_pack_tests = [] {
                0U);
     };
 
-    "a pack published before selection holds finish until the registries"_test =
+    "a pack published before selection waits for the registries"_test = [] {
+        const auto pack{make_pack("Hello")};
+        expect(static_cast<bool>(pack));
+        if (!pack) {
+            return;
+        }
+        auto descriptor{net::resource_pack_descriptor::describe(*pack)};
+        descriptor.url = "https://cdn.test/" + descriptor.hash + ".zip";
+        descriptor.required = false;
+        const auto announcement{
+            net::make_resource_pack_announcement(descriptor)};
+        expect(static_cast<bool>(announcement));
+        if (!announcement) {
+            return;
+        }
+        harness test{std::nullopt, true};
+        expect(static_cast<bool>(test.running));
+        if (!test.running) {
+            return;
+        }
+        const std::uint64_t id{5107};
+        test.open(id);
+        test.join_configuration(id, 5107);
+        // The client has not selected its known packs yet, so no registry
+        // data was sent. A pack published now may be pushed, but the
+        // finish packet must wait for the registry synchronisation that
+        // the selection step triggers.
+        test.running->set_resource_pack(
+            net::resource_pack_announcement{*announcement});
+        expect(test.codec->count(
+                   id, config_cb::resource_pack_push::packet_id) == 0U);
+        expect(test.codec->count(
+                   id, config_cb::finish_configuration::packet_id) == 0U);
+        test.select_packs(id);
+        expect(test.codec->count(
+                   id, config_cb::resource_pack_push::packet_id) == 1U);
+        expect(test.codec->count(
+                   id, config_cb::finish_configuration::packet_id) == 1U);
+        const auto packets{test.codec->sent(id)};
+        const auto registry{std::find_if(
+            packets.begin(), packets.end(),
+            [](const scripted_codec::packet &entry) {
+                return entry.first == config_cb::registry_data::packet_id;
+            })};
+        const auto finish{
+            std::find_if(packets.begin(), packets.end(),
+                         [](const scripted_codec::packet &entry) {
+                             return entry.first ==
+                                    config_cb::finish_configuration::packet_id;
+                         })};
+        const auto push{std::find_if(
+            packets.begin(), packets.end(),
+            [](const scripted_codec::packet &entry) {
+                return entry.first == config_cb::resource_pack_push::packet_id;
+            })};
+        expect(registry != packets.end());
+        expect(push != packets.end());
+        expect(finish != packets.end());
+        expect(registry < push);
+        expect(push < finish);
+    };
+
+    "a pack published during registry transmission waits until registries finish"_test =
         [] {
-            const auto pack{make_pack("Hello")};
+            const auto pack{make_pack("During registries")};
             expect(static_cast<bool>(pack));
             if (!pack) {
                 return;
@@ -1041,39 +1119,175 @@ suite<"net/resource-pack"> net_resource_pack_tests = [] {
             if (!test.running) {
                 return;
             }
-            const std::uint64_t id{5107};
+            const std::uint64_t id{5110};
             test.open(id);
-            test.join_configuration(id, 5107);
-            // The client has not selected its known packs yet, so no registry
-            // data was sent. A pack published now may be pushed, but the
-            // finish packet must wait for the registry synchronisation that
-            // the selection step triggers.
-            test.running->set_resource_pack(
-                net::resource_pack_announcement{*announcement});
-            expect(test.codec->count(
-                       id, config_cb::resource_pack_push::packet_id) == 1U);
-            expect(test.codec->count(
-                       id, config_cb::finish_configuration::packet_id) == 0U);
-            test.select_packs(id);
-            expect(test.codec->count(
-                       id, config_cb::resource_pack_push::packet_id) == 1U);
-            expect(test.codec->count(
-                       id, config_cb::finish_configuration::packet_id) == 1U);
+            test.join_configuration(id, 5110);
+            std::mutex gate_mutex{};
+            std::condition_variable gate_cv{};
+            bool entered_registry{false};
+            bool release_registry{false};
+            test.codec->on_send = [&](std::uint64_t connection,
+                                      std::uint32_t packet_id) {
+                if (connection != id ||
+                    packet_id != config_cb::registry_data::packet_id) {
+                    return;
+                }
+                std::unique_lock lock{gate_mutex};
+                entered_registry = true;
+                gate_cv.notify_all();
+                gate_cv.wait(lock, [&] { return release_registry; });
+            };
+            std::thread selector{[&] { test.select_packs(id); }};
+            {
+                std::unique_lock lock{gate_mutex};
+                gate_cv.wait(lock, [&] { return entered_registry; });
+            }
+            std::atomic<bool> publisher_started{false};
+            std::thread publisher{[&] {
+                publisher_started.store(true);
+                test.running->set_resource_pack(
+                    net::resource_pack_announcement{*announcement});
+            }};
+            while (!publisher_started.load()) {
+                std::this_thread::yield();
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            {
+                const auto during{test.codec->sent(id)};
+                expect(std::none_of(
+                    during.begin(), during.end(),
+                    [](const scripted_codec::packet &entry) {
+                        return entry.first ==
+                                   config_cb::resource_pack_push::packet_id ||
+                               entry.first ==
+                                   config_cb::finish_configuration::packet_id;
+                    }));
+            }
+            {
+                const std::lock_guard lock{gate_mutex};
+                release_registry = true;
+                gate_cv.notify_all();
+            }
+            selector.join();
+            publisher.join();
             const auto packets{test.codec->sent(id)};
-            const auto registry{std::find_if(
-                packets.begin(), packets.end(),
-                [](const scripted_codec::packet &entry) {
-                    return entry.first == config_cb::registry_data::packet_id;
-                })};
-            const auto finish{std::find_if(
-                packets.begin(), packets.end(),
-                [](const scripted_codec::packet &entry) {
-                    return entry.first ==
-                           config_cb::finish_configuration::packet_id;
-                })};
-            expect(registry != packets.end());
-            expect(finish != packets.end());
-            expect(registry < finish);
+            std::size_t last_registry{0};
+            std::size_t push_index{0};
+            std::size_t finish_index{0};
+            bool saw_registry{false};
+            bool saw_push{false};
+            bool saw_finish{false};
+            for (std::size_t index = 0; index < packets.size(); ++index) {
+                const auto packet_id{packets[index].first};
+                if (packet_id == config_cb::registry_data::packet_id ||
+                    packet_id == config_cb::update_tags::packet_id) {
+                    last_registry = index;
+                    saw_registry = true;
+                } else if (packet_id ==
+                           config_cb::resource_pack_push::packet_id) {
+                    push_index = index;
+                    saw_push = true;
+                } else if (packet_id ==
+                           config_cb::finish_configuration::packet_id) {
+                    finish_index = index;
+                    saw_finish = true;
+                }
+            }
+            expect(saw_registry);
+            expect(saw_push);
+            expect(saw_finish);
+            expect(last_registry < push_index);
+            expect(push_index < finish_index);
+        };
+
+    "a pack published before play login is delivered after the login packet"_test =
+        [] {
+            const auto first{make_pack("Before login")};
+            const auto second{make_pack("Published during login")};
+            expect(first && second);
+            if (!first || !second) {
+                return;
+            }
+            auto a{net::resource_pack_descriptor::describe(*first)};
+            auto b{net::resource_pack_descriptor::describe(*second)};
+            a.url = "https://cdn.test/a.zip";
+            b.url = "https://cdn.test/b.zip";
+            a.required = false;
+            const auto pack_a{net::make_resource_pack_announcement(a)};
+            const auto pack_b{net::make_resource_pack_announcement(b)};
+            expect(pack_a && pack_b);
+            if (!pack_a || !pack_b) {
+                return;
+            }
+            std::mutex gate_mutex{};
+            std::condition_variable gate_cv{};
+            bool entered_login{false};
+            bool release_login{false};
+            auto join_state = [&](const net::player_identity &) {
+                std::unique_lock lock{gate_mutex};
+                entered_login = true;
+                gate_cv.notify_all();
+                gate_cv.wait(lock, [&] { return release_login; });
+                return net::join_state{.mode = net::game_mode::creative};
+            };
+            harness test{net::resource_pack_announcement{*pack_a}, true,
+                         std::move(join_state)};
+            expect(static_cast<bool>(test.running));
+            if (!test.running) {
+                return;
+            }
+            const std::uint64_t id{5111};
+            test.open(id);
+            test.join_configuration(id, 5111);
+            test.select_packs(id);
+            std::thread finisher{[&] {
+                test.feed(id, config_sb::finish_configuration::packet_id, {});
+            }};
+            {
+                std::unique_lock lock{gate_mutex};
+                gate_cv.wait(lock, [&] { return entered_login; });
+            }
+            // The connection is in play and its login burst is paused. A pack
+            // published now must not reach the play stream before the login
+            // packet; it is delivered once the burst completes.
+            test.running->set_resource_pack(
+                net::resource_pack_announcement{*pack_b});
+            expect(test.codec->count(
+                       id, play_cb::resource_pack_push::packet_id) == 0U);
+            expect(test.codec->count(
+                       id, play_cb::resource_pack_pop::packet_id) == 0U);
+            {
+                const std::lock_guard lock{gate_mutex};
+                release_login = true;
+                gate_cv.notify_all();
+            }
+            finisher.join();
+            const auto packets{test.codec->sent(id)};
+            std::size_t login_index{0};
+            std::size_t pop_index{0};
+            std::size_t push_index{0};
+            bool saw_login{false};
+            bool saw_pop{false};
+            bool saw_push{false};
+            for (std::size_t index = 0; index < packets.size(); ++index) {
+                if (packets[index].first == play_cb::login::packet_id) {
+                    login_index = index;
+                    saw_login = true;
+                } else if (packets[index].first ==
+                           play_cb::resource_pack_pop::packet_id) {
+                    pop_index = index;
+                    saw_pop = true;
+                } else if (packets[index].first ==
+                           play_cb::resource_pack_push::packet_id) {
+                    push_index = index;
+                    saw_push = true;
+                }
+            }
+            expect(saw_login);
+            expect(saw_pop);
+            expect(saw_push);
+            expect(login_index < pop_index);
+            expect(pop_index < push_index);
         };
 
     "finish request before the answer emits one finish before play login"_test =

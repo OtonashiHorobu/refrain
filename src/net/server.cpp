@@ -219,7 +219,11 @@ struct server::impl {
         std::uint8_t last_input{0};
         bool client_loaded{false};
         bool knows_core_pack{false};
-        bool registries_sent{false};
+        /// True once the complete registry synchronisation has been handed to
+        /// the codec. It flips only after the last registry packet is sent,
+        /// under the connection mutex, so no configuration resource-pack
+        /// push or finish packet can precede or interleave the registries.
+        bool registries_transmitted{false};
         /// Descriptor of the resource pack last pushed to this connection,
         /// empty while none is delivered. Keeping the pushed descriptor rather
         /// than only an identifier lets the acknowledgement path judge the
@@ -246,6 +250,9 @@ struct server::impl {
         /// transition completes as soon as the answer arrives rather than
         /// waiting for a retry that may never come.
         bool pack_finish_requested{false};
+        /// True after the play login burst has been sent. A play-state pack
+        /// push waits for this flag so the login packet always precedes it.
+        bool play_login_sent{false};
         std::uint32_t held_slot{0};
         /// Challenge sent in `login_hello`; zeroized when it is taken for the
         /// comparison and when the connection dies.
@@ -632,6 +639,14 @@ struct server::impl {
     void handle_login_key(std::uint64_t id, reader &in);
     void send_configuration(std::uint64_t id);
     void send_configuration_registries(std::uint64_t id);
+    /// Apply the current announcement to one connection while its mutex is
+    /// already held. In configuration a pack is delivered only after the
+    /// complete registry synchronisation has been transmitted and before the
+    /// finish packet; in play it waits until the login burst has been sent, so
+    /// a play-state push can never precede the login packet or interleave the
+    /// registry data.
+    void deliver_pack_locked(connection &live, std::uint64_t id,
+                             connection_state_data &data);
     /// Send the resource-pack change to one connection: withdraw the pack it
     /// holds when that pack is not the announcement now delivered, then push
     /// the current announcement. Both bodies are chosen under the connection
@@ -1440,16 +1455,16 @@ void server::impl::handle(std::uint64_t id, std::span<const std::byte> body) {
             }
             // Registry synchronisation precedes the finish packet, so a client
             // that skips pack selection and asks to finish still receives the
-            // registries first. Marking the step done here keeps a later
-            // finish from being sent ahead of them.
+            // registries first. The transmitted flag is only set after the
+            // complete registry burst has gone out; recording the request here
+            // lets the same call path transmit them before deciding finish.
             bool send_registries{false};
             if (!with_connection(
                     id, [&send_registries](connection_state_data &data) {
                         if (data.state != connection_state::configuration ||
-                            data.registries_sent) {
+                            data.registries_transmitted) {
                             return;
                         }
-                        data.registries_sent = true;
                         send_registries = true;
                     })) {
                 return;
@@ -1532,9 +1547,11 @@ void server::impl::handle(std::uint64_t id, std::span<const std::byte> body) {
             bool send_registries{false};
             if (!with_connection(id, [knows_core, &send_registries](
                                          connection_state_data &data) {
-                    if (!data.registries_sent) {
+                    if (data.state != connection_state::configuration) {
+                        return;
+                    }
+                    if (!data.registries_transmitted) {
                         data.knows_core_pack = knows_core;
-                        data.registries_sent = true;
                         send_registries = true;
                     }
                 })) {
@@ -2340,21 +2357,45 @@ void server::impl::send_configuration(std::uint64_t id) {
 }
 
 void server::impl::send_configuration_registries(std::uint64_t id) {
-    for (const auto &packet : configuration_registries) {
-        send(id, packet);
+    const auto live{find_connection(id)};
+    if (!live || live->closed.load(std::memory_order_acquire)) {
+        return;
     }
-    // The reference server queues the resource-pack announcement as a
-    // configuration task that runs after the registry synchronisation and
-    // before the finish packet, so a required pack is answered while the
-    // connection is still in configuration. Pushing after the finish packet
-    // would let the client enter play before it was ever asked.
+    bool in_configuration{false};
+    {
+        const std::lock_guard lock{live->mutex};
+        if (live->closed.load(std::memory_order_relaxed)) {
+            return;
+        }
+        auto &data{live->data};
+        if (data.state != connection_state::configuration ||
+            data.registries_transmitted) {
+            return;
+        }
+        // Hold the connection mutex across the whole registry burst and set
+        // the transmitted flag only after the last registry packet is handed
+        // to the codec. A concurrent resource-pack publication or finish
+        // attempt waits on this mutex, so it can never slip a push or the
+        // finish packet before or between the registries. The pending pack is
+        // delivered in the same critical section immediately after the
+        // registries, keeping the reference server's order: registries, pack
+        // announcement, finish.
+        for (const auto &packet : configuration_registries) {
+            send_locked(*live, id, packet);
+        }
+        data.registries_transmitted = true;
+        in_configuration = true;
+        deliver_pack_locked(*live, id, data);
+    }
     // Delivery also decides the finish packet: while a required pack is
     // unanswered the finish is withheld, so a client never receives the
     // invitation to finish while it still owes an answer, and the wait is
     // bounded by the pre-play deadline so a peer that never answers cannot hold
     // a slot. Making the decision in one place keeps the finish packet singular
     // — sending it here as well would emit it twice.
-    deliver_pack(id);
+    if (in_configuration) {
+        advance_pack_wait(id);
+    }
 }
 
 auto server::impl::pack_wait_open(const connection_state_data &data) -> bool {
@@ -2380,7 +2421,7 @@ auto server::impl::send_configuration_finish(std::uint64_t id) -> bool {
     if (live->data.pack_finish_sent) {
         return true;
     }
-    if (!live->data.registries_sent || pack_wait_open(live->data)) {
+    if (!live->data.registries_transmitted || pack_wait_open(live->data)) {
         return false;
     }
     live->data.pack_finish_sent = true;
@@ -2471,7 +2512,7 @@ void server::impl::advance_pack_wait(std::uint64_t id) {
     static_cast<void>(with_connection(
         id, [this, &send_finish, &complete_now](connection_state_data &data) {
             if (data.state != connection_state::configuration ||
-                !data.registries_sent) {
+                !data.registries_transmitted) {
                 return;
             }
             if (!data.pack_finish_sent) {
@@ -2502,8 +2543,57 @@ void server::impl::advance_pack_wait(std::uint64_t id) {
     }
 }
 
-void server::impl::deliver_pack(std::uint64_t id) {
+void server::impl::deliver_pack_locked(connection &live, std::uint64_t id,
+                                       connection_state_data &data) {
     const auto snapshot{announcement_.load(std::memory_order_acquire)};
+    // A connection that has not reached configuration has no pack context
+    // yet; it receives the announcement when it enters configuration.
+    if (data.state != connection_state::configuration &&
+        data.state != connection_state::play) {
+        return;
+    }
+    const bool in_configuration{data.state == connection_state::configuration};
+    if (in_configuration) {
+        // Registry data is the first state the client can decode; a pack push
+        // or finish before or between those packets names resources the client
+        // does not know yet. Finish is the last configuration packet, so a
+        // change published after it goes out waits for play instead.
+        if (data.pack_finish_sent || (!data.registries_transmitted &&
+                                      !configuration_registries.empty())) {
+            return;
+        }
+    } else if (!data.play_login_sent) {
+        // The join login packet introduces the player; a play-state pack push
+        // emitted before the login burst would reach a client that has not
+        // entered play yet. The burst sets the flag when it is complete and
+        // then delivers the current announcement.
+        return;
+    }
+    const bool same{snapshot && data.delivered_pack &&
+                    data.delivered_pack->id == snapshot->descriptor.id};
+    if (!same) {
+        // Send from the record the client holds, not the announcement being
+        // replaced: after a mid-session reload those can differ, and a
+        // client only ever renders as many packs as it was told to pop.
+        if (data.delivered_pack) {
+            if (auto pop{encode_resource_pack_pop(data.delivered_pack->id)}) {
+                const auto &body{in_configuration ? pop->configuration
+                                                  : pop->play};
+                send_locked(live, id, body);
+            }
+            data.delivered_pack.reset();
+            data.pack_acknowledged = false;
+        }
+        if (snapshot) {
+            const auto &body{in_configuration ? snapshot->push.configuration
+                                              : snapshot->push.play};
+            send_locked(live, id, body);
+            data.delivered_pack = snapshot->descriptor;
+        }
+    }
+}
+
+void server::impl::deliver_pack(std::uint64_t id) {
     const auto live{find_connection(id)};
     if (!live || live->closed.load(std::memory_order_acquire)) {
         return;
@@ -2515,44 +2605,8 @@ void server::impl::deliver_pack(std::uint64_t id) {
             return;
         }
         auto &data{live->data};
-        // A connection that has not reached configuration has no pack context
-        // yet; it receives the announcement when it enters configuration.
-        if (data.state != connection_state::configuration &&
-            data.state != connection_state::play) {
-            return;
-        }
         in_configuration = data.state == connection_state::configuration;
-        // Finish is the last configuration packet: a change published after it
-        // went out is delivered once the connection enters play instead.
-        if (in_configuration && data.pack_finish_sent) {
-            return;
-        }
-        const bool same{snapshot && data.delivered_pack &&
-                        data.delivered_pack->id == snapshot->descriptor.id};
-        if (!same) {
-            // Send from the record the client holds, not the announcement being
-            // replaced: after a mid-session reload those can differ, and a
-            // client only ever renders as many packs as it was told to pop.
-            if (data.delivered_pack) {
-                if (auto pop{
-                        encode_resource_pack_pop(data.delivered_pack->id)}) {
-                    const auto &body{data.state ==
-                                             connection_state::configuration
-                                         ? pop->configuration
-                                         : pop->play};
-                    send_locked(*live, id, body);
-                }
-                data.delivered_pack.reset();
-                data.pack_acknowledged = false;
-            }
-            if (snapshot) {
-                const auto &body{data.state == connection_state::configuration
-                                     ? snapshot->push.configuration
-                                     : snapshot->push.play};
-                send_locked(*live, id, body);
-                data.delivered_pack = snapshot->descriptor;
-            }
-        }
+        deliver_pack_locked(*live, id, data);
     }
     if (in_configuration) {
         // A replacement can close the wait it opened, or the registries may
@@ -3060,7 +3114,12 @@ void server::impl::send_play_login(std::uint64_t id) {
     // a close during the burst must not publish ready after its leave.
     if (const auto live{find_connection(id)}) {
         const std::lock_guard lock{live->mutex};
-        const auto &data{live->data};
+        auto &data{live->data};
+        // Mark the login burst complete only after every login packet has gone
+        // out. A play-state pack publication waits for this flag, so the
+        // post-transition delivery below (or a concurrent publication after
+        // this point) always follows the login packet.
+        data.play_login_sent = true;
         if (!live->closed.load(std::memory_order_relaxed) &&
             data.state == connection_state::play && !data.leave_reported) {
             enqueue_lifecycle(lifecycle_kind::ready, id, profile, name, {});
