@@ -80,6 +80,24 @@ struct resource_pack_pop_packets {
     std::vector<std::byte> play{};
 };
 
+/// The announcement the network server holds and delivers: the descriptor it
+/// derived from the composed archive, plus its already-encoded push bodies for
+/// both protocol states. A host that composes packs builds one of these through
+/// `resource_pack_publisher::publish` and hands it to the server; the server
+/// sends the copy matching each connection's state and pops the pack it
+/// replaces when the announcement changes.
+struct resource_pack_announcement {
+    resource_pack_descriptor descriptor{};
+    resource_pack_push_packets push{};
+};
+
+/// Encode one announcement from a descriptor. Fails for the same reasons as
+/// `encode_resource_pack_push`, so a host can drop the announcement and keep
+/// running rather than deliver a pack no client can fetch.
+[[nodiscard]] auto
+make_resource_pack_announcement(const resource_pack_descriptor &descriptor)
+    -> result<resource_pack_announcement>;
+
 /// Encode `resource_pack_push` for both protocol states. Fails when a field
 /// cannot be represented on the wire, because a client that received a
 /// truncated or malformed announcement reports a failed reload it cannot
@@ -132,6 +150,10 @@ class [[gnu::visibility("default")]] resource_pack_publisher final {
         /// a replacement has to pop the pack it replaces or the client keeps
         /// rendering both.
         std::optional<resource_pack_pop_packets> replaced{};
+        /// The announcement to deliver, when a pack was published. Derived from
+        /// the bytes actually written to the delivery directory, so the digest
+        /// on the wire always matches what a client fetches.
+        std::optional<resource_pack_announcement> announcement{};
         /// Content hash now published, empty when nothing is published.
         std::string hash{};
     };
@@ -150,6 +172,14 @@ class [[gnu::visibility("default")]] resource_pack_publisher final {
     /// Remove the published archive and encode its withdrawal. Safe to call
     /// when nothing is published.
     [[nodiscard]] auto withdraw() -> result<resource_pack_pop_packets>;
+
+    /// Descriptor of the archive currently published, empty when nothing is.
+    /// A host builds the announcement it hands to the network server from this,
+    /// so the wire identity always matches the bytes actually on disk.
+    [[nodiscard]] auto descriptor() const noexcept
+        -> const std::optional<resource_pack_descriptor> & {
+        return descriptor_;
+    }
 
     [[nodiscard]] auto url() const noexcept -> const std::string & {
         return url_;
@@ -171,6 +201,7 @@ class [[gnu::visibility("default")]] resource_pack_publisher final {
     std::optional<text_component> prompt_{};
     std::filesystem::path path_{};
     std::optional<uuid> id_{};
+    std::optional<resource_pack_descriptor> descriptor_{};
 };
 
 /// A serverbound resource-pack acknowledgement, normalised across the two
@@ -182,9 +213,13 @@ struct resource_pack_ack {
     /// True when the client will send nothing further for this pack, so the
     /// server may release whatever it was holding for it.
     bool terminal{false};
-    /// True when the answer means the client will not load the pack, which is
-    /// grounds to disconnect a connection that required it.
-    bool refused{false};
+    /// True when the player actively declined the pack. This is the only
+    /// answer the reference server treats as grounds to disconnect a
+    /// connection that required the pack: a failed download, invalid url or
+    /// failed reload means the client tried and the cause is on the operator's
+    /// side, and a discarded pack means the client dropped it without the
+    /// player refusing, so none of those ends a session.
+    bool declined{false};
 };
 
 /// Interpret a configuration-phase acknowledgement whose action the contract
@@ -202,12 +237,12 @@ struct resource_pack_ack {
     -> resource_pack_ack;
 
 /// True when a connection must be dropped because it refused a required pack.
-/// Only a refusal is grounds to disconnect: a failed download or reload means
+/// Only a decline is grounds to disconnect: a failed download or reload means
 /// the client tried, which is an operator problem rather than the player's.
 [[nodiscard]] constexpr auto
 resource_pack_refusal_disconnects(const resource_pack_descriptor &descriptor,
                                   const resource_pack_ack &ack) -> bool {
-    return descriptor.required && ack.refused;
+    return descriptor.required && ack.declined;
 }
 
 constexpr auto classify_resource_pack_ack(
@@ -221,7 +256,7 @@ constexpr auto classify_resource_pack_ack(
     // reports and follows them with a terminal answer, so only those two keep
     // the server waiting.
     ack.terminal = action != accepted && action != downloaded;
-    ack.refused = action == declined || action == discarded;
+    ack.declined = action == declined;
     return ack;
 }
 

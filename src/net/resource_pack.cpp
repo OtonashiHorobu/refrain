@@ -195,6 +195,18 @@ auto resource_pack_url(std::string_view base_url, std::string_view host,
     return fmt::format("https://{}/{}", host, name);
 }
 
+auto make_resource_pack_announcement(const resource_pack_descriptor &descriptor)
+    -> result<resource_pack_announcement> {
+    auto pushed{encode_resource_pack_push(descriptor)};
+    if (!pushed) {
+        return std::unexpected{std::move(pushed.error())};
+    }
+    return resource_pack_announcement{
+        .descriptor = descriptor,
+        .push = std::move(*pushed),
+    };
+}
+
 resource_pack_publisher::resource_pack_publisher(
     std::filesystem::path directory, std::string url, bool required,
     std::optional<text_component> prompt)
@@ -203,7 +215,7 @@ resource_pack_publisher::resource_pack_publisher(
 
 auto resource_pack_publisher::publish(const data::composed_resource_pack &pack)
     -> result<published> {
-    if (pack.bytes().empty()) {
+    if (pack.empty()) {
         // An archive with no entries is not a download a client can use, so the
         // current pack is withdrawn instead of announced.
         auto popped{withdraw()};
@@ -215,7 +227,17 @@ auto resource_pack_publisher::publish(const data::composed_resource_pack &pack)
     }
 
     auto descriptor{resource_pack_descriptor::describe(pack)};
-    descriptor.url = url_;
+    // The announced address names the archive this publisher writes, so the
+    // bytes a client fetches are the bytes the announced digest describes.
+    // Announcing only the configured base would make every download return a
+    // directory listing or an error page that no client can report usefully.
+    const auto file_name{
+        std::filesystem::path{fmt::format("{}.zip", descriptor.hash)}};
+    auto url{resource_pack_url(url_, {}, file_name)};
+    if (!url) {
+        return std::unexpected{std::move(url.error())};
+    }
+    descriptor.url = std::move(*url);
     descriptor.required = required_;
     descriptor.prompt = prompt_;
 
@@ -243,7 +265,7 @@ auto resource_pack_publisher::publish(const data::composed_resource_pack &pack)
                 fmt::format("resource pack: failed to create {}: {}",
                             directory_.string(), created.error().message))};
         }
-        const auto target{directory_ / fmt::format("{}.zip", descriptor.hash)};
+        const auto target{directory_ / file_name};
         // A file named after the digest already present is the same bytes, so
         // re-writing it is skipped; a write failure leaves the previous archive
         // published rather than announcing bytes no client could fetch.
@@ -260,14 +282,14 @@ auto resource_pack_publisher::publish(const data::composed_resource_pack &pack)
         path_ = target;
     }
 
-    auto pushed{encode_resource_pack_push(descriptor)};
-    if (!pushed) {
+    auto announced{make_resource_pack_announcement(descriptor)};
+    if (!announced) {
         if (!directory_.empty() && path_ != previous_path) {
             std::error_code ignored{};
             static_cast<void>(std::filesystem::remove(path_, ignored));
             path_ = previous_path;
         }
-        return std::unexpected{std::move(pushed.error())};
+        return std::unexpected{std::move(announced.error())};
     }
 
     id_ = descriptor.id;
@@ -279,8 +301,14 @@ auto resource_pack_publisher::publish(const data::composed_resource_pack &pack)
         static_cast<void>(std::filesystem::remove(previous_path, ignored));
     }
 
+    descriptor_ = descriptor;
+
     published out{};
-    out.push = std::move(*pushed);
+    out.announcement = std::move(*announced);
+    // A copy, not a move: the announcement carries the same packets and is what
+    // the caller delivers, so taking the bytes out of it would hand the caller
+    // an announcement whose push packets are empty bodies.
+    out.push = out.announcement->push;
     out.hash = std::move(descriptor.hash);
     if (previous.has_value() && previous != id_) {
         if (auto popped{encode_resource_pack_pop(previous)}; popped) {
@@ -298,6 +326,7 @@ auto resource_pack_publisher::withdraw() -> result<resource_pack_pop_packets> {
         path_.clear();
     }
     id_.reset();
+    descriptor_.reset();
     return encode_resource_pack_pop(previous);
 }
 

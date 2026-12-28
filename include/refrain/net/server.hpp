@@ -10,6 +10,7 @@
 #include <refrain/net/crypto.hpp>
 #include <refrain/net/message.hpp>
 #include <refrain/net/protocol_codec.hpp>
+#include <refrain/net/resource_pack.hpp>
 #include <refrain/net/status.hpp>
 #include <refrain/net/transport.hpp>
 #include <refrain/net/wire.hpp>
@@ -385,6 +386,13 @@ struct server_inputs {
     /// Called on the simulation thread for a block placement.
     std::function<bool(std::uint64_t, std::int32_t, std::int32_t, std::int32_t)>
         place_block{};
+    /// Initial `resource_pack_push` announcement the server delivers, produced
+    /// by the content layer from the composed pack. Empty delivers no pack.
+    /// The network layer publishes it to connections and reacts to
+    /// acknowledgements; only the content layer knows which packs are mounted,
+    /// so it also calls `set_resource_pack` on reload, which is the only moment
+    /// a pack's identity can change.
+    std::optional<resource_pack_announcement> resource_pack{};
     /// Optional online-mode session verifier. When set, the server does not
     /// create the HTTP session client, which makes online login testable
     /// without the Mojang service.
@@ -542,6 +550,18 @@ class server {
     /// Send one system chat message to every play connection, in ascending
     /// connection id order.
     void broadcast_system_chat(const player_message &message);
+
+    /// Change the resource-pack announcement the server delivers. An empty
+    /// announcement withdraws the current pack from every connection that
+    /// received it; a new one replaces it, which pops the previous pack before
+    /// pushing the new one so a client never renders two overlays. A connection
+    /// already past configuration gets the change in the play state, one still
+    /// configuring gets it in configuration, and a connection that has not
+    /// reached configuration yet receives the current announcement as usual.
+    /// Called on the simulation thread by the content layer after it composes a
+    /// pack; delivery order across connections follows ascending connection id,
+    /// so the call is deterministic for a given connection set.
+    void set_resource_pack(std::optional<resource_pack_announcement> pack);
 
     struct player_name {
         std::uint64_t connection{0};
