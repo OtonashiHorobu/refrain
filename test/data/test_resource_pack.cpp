@@ -402,8 +402,7 @@ suite<"data/resource-pack"> resource_pack_tests = [] {
             {language_path("refrain", "en_us"),
              table({{"refrain.a", "A"}, {"refrain.b", "B"}})},
             {language_path("refrain", "es_ar"), table({{"refrain.a", "a"}})},
-            {"assets/refrain/icon.png",
-             std::string{"\x89PNG\r\n\x1a\nfake", 14}},
+            {"assets/refrain/icon.png", std::string{"\x89PNG\r\n\x1a\nfake"}},
             {"pack.mcmeta", R"({"pack":{"pack_format":1}})"},
         };
         map_pack forward{"builtin", files};
