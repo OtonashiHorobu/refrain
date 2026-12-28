@@ -58,7 +58,7 @@ inline constexpr std::size_t max_resource_pack_file_bytes{16U * 1024U * 1024U};
 /// One locale's merged translations, kept in key-byte order so serialising a
 /// table is reproducible. `insert` replaces an existing key rather than
 /// appending, which is what makes merge order irrelevant to the result.
-class [[gnu::visibility("default")]] language_table final {
+class language_table final {
   public:
     struct entry {
         std::string key{};
@@ -124,7 +124,7 @@ struct language_diagnostic {
 
 /// Diagnostics collected while composing, bounded by `max_reported`; `total()`
 /// reports how many problems occurred, including the suppressed tail.
-class [[gnu::visibility("default")]] language_diagnostics final {
+class language_diagnostics final {
   public:
     static inline constexpr std::size_t max_reported{16U};
 
@@ -204,7 +204,7 @@ struct resource_pack_report {
 };
 
 /// One composed pack: the archive bytes plus the identity derived from them.
-class [[gnu::visibility("default")]] composed_resource_pack final {
+class composed_resource_pack final {
   public:
     composed_resource_pack() = default;
 

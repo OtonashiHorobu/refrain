@@ -129,7 +129,7 @@ encode_resource_pack_push(const resource_pack_descriptor &descriptor)
 /// server actually delivers; a host that mirrors archives elsewhere can encode
 /// packets from a `resource_pack_descriptor` directly and never needs this
 /// type.
-class [[gnu::visibility("default")]] resource_pack_publisher final {
+class resource_pack_publisher final {
   public:
     /// `directory` receives the archive under its content-hash name. It must be
     /// reachable at `url`, because a client fetches the pack from that address
