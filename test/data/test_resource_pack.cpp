@@ -33,6 +33,7 @@ namespace {
 // framework defines a type named `override`, which would collide with the
 // virt-specifier in the pack subclass below.
 using boost::ut::expect;
+using boost::ut::operators::operator/;
 using boost::ut::suite;
 using namespace boost::ut::literals;
 
@@ -196,6 +197,9 @@ suite<"data/resource-pack"> resource_pack_tests = [] {
         expect(not rp::is_valid_locale("en"));
         expect(not rp::is_valid_locale("en-US"));
         expect(not rp::is_valid_locale("EN_us"));
+        expect(not rp::is_valid_locale("eN_us"));
+        expect(not rp::is_valid_locale("en_US"));
+        expect(not rp::is_valid_locale("zh_Hant_cn"));
         expect(not rp::is_valid_locale("en_us_extra_long_suffix"));
         expect(not rp::is_valid_locale(""));
         expect(not rp::is_valid_locale("en_"));
@@ -326,6 +330,33 @@ suite<"data/resource-pack"> resource_pack_tests = [] {
         expect(problems.problems().front().layer == "mod-x");
         expect(problems.problems().front().path ==
                "assets/refrain/lang/en_us.json");
+    };
+
+    "language diagnostics cap and sanitize the offending key"_test = [] {
+        rp::language_diagnostics problems{};
+        // A long key is truncated to the message-key cap and control bytes
+        // are replaced, so a diagnostic line cannot be split or flooded by an
+        // untrusted table.
+        const std::string key =
+            std::string{"a.b"} + std::string(rp::max_message_key_bytes, 'k');
+        const auto parsed{rp::parse_language_table("{\"" + key + "\":7}", "p",
+                                                   "layer", &problems)};
+        expect(not parsed.has_value());
+        expect(problems.problems().size() >= 1U);
+        for (const auto &problem : problems.problems()) {
+            expect(problem.key.size() <= rp::max_message_key_bytes);
+        }
+        expect(parsed.error().message.size() < 2U * rp::max_message_key_bytes);
+
+        rp::language_diagnostics control{};
+        const auto parsed_control{rp::parse_language_table(
+            "{\"a.b\\u0007c\":\"x\"}", "p", "layer", &control)};
+        expect(not parsed_control.has_value());
+        expect(control.problems().size() >= 1U);
+        for (const auto &problem : control.problems()) {
+            expect(problem.key.find('\a') == std::string::npos);
+        }
+        expect(parsed_control.error().message.find('\a') == std::string::npos);
     };
 
     "merge is last-layer-wins and counts overrides"_test = [] {
@@ -624,6 +655,8 @@ suite<"data/resource-pack"> resource_pack_tests = [] {
         // pass.
         const std::vector<std::string> bad_locale{
             "assets/refrain/lang/EN_us.json",
+            "assets/refrain/lang/eN_us.json",
+            "assets/refrain/lang/en_US.json",
             "assets/refrain/lang/en-us.json",
             "assets/refrain/lang/en.json",
             "assets/refrain/lang/.json",
@@ -763,6 +796,13 @@ suite<"data/resource-pack"> resource_pack_tests = [] {
         expect(
             not rp::compose_resource_pack(bad_range_missing_max).has_value());
 
+        rp::resource_pack_options bad_range_missing_min{};
+        bad_range_missing_min.layers.push_back(
+            rp::resource_pack_layer{&layer, "a", {}, {}});
+        bad_range_missing_min.max_format = 10;
+        expect(
+            not rp::compose_resource_pack(bad_range_missing_min).has_value());
+
         rp::resource_pack_options long_description{};
         long_description.layers.push_back(
             rp::resource_pack_layer{&layer, "a", {}, {}});
@@ -841,6 +881,55 @@ suite<"data/resource-pack"> resource_pack_tests = [] {
         expect(ca.has_value() && cb.has_value());
         expect(ca->hash() != cb->hash());
         static_cast<void>(compose_two_layers(oa));
+    };
+
+    boost::ut::tag("slow") /
+        "synthesized entries count toward the ZIP file limit"_test = [] {
+        // 65534 layer assets fit the layer-entry check. The merged language
+        // table and the manifest are synthesized afterwards, so the total
+        // would reach 65536 entries and truncate the ZIP central directory
+        // count; composition must reject it.
+        std::vector<std::pair<std::string, std::string>> files;
+        files.reserve(rp::max_resource_pack_files);
+        for (std::size_t index{}; index < rp::max_resource_pack_files - 1U;
+             ++index) {
+            files.emplace_back(
+                "assets/refrain/t/" + std::to_string(index) + ".png", "x");
+        }
+        files.emplace_back(language_path("refrain", "en_us"),
+                           table({{"a.b", "x"}}));
+        map_pack layer{"mod", std::move(files)};
+        rp::resource_pack_options options{};
+        options.layers.push_back(
+            rp::resource_pack_layer{&layer, "mod", {}, {}});
+        const auto composed{rp::compose_resource_pack(options)};
+        expect(not composed.has_value());
+        if (!composed) {
+            expect(composed.error().message.find("file limit") !=
+                   std::string::npos);
+        }
+
+        // One fewer layer asset leaves room for the table and the manifest:
+        // exactly 65535 entries is the format ceiling and must succeed.
+        std::vector<std::pair<std::string, std::string>> fits;
+        fits.reserve(rp::max_resource_pack_files);
+        for (std::size_t index{}; index < rp::max_resource_pack_files - 2U;
+             ++index) {
+            fits.emplace_back(
+                "assets/refrain/t/" + std::to_string(index) + ".png", "x");
+        }
+        fits.emplace_back(language_path("refrain", "en_us"),
+                          table({{"a.b", "x"}}));
+        map_pack roomy_layer{"mod", std::move(fits)};
+        rp::resource_pack_options roomy{};
+        roomy.layers.push_back(
+            rp::resource_pack_layer{&roomy_layer, "mod", {}, {}});
+        const auto fits_composed{rp::compose_resource_pack(roomy)};
+        expect(fits_composed.has_value());
+        if (fits_composed) {
+            expect(fits_composed->report().files.size() ==
+                   rp::max_resource_pack_files);
+        }
     };
 };
 

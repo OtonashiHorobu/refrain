@@ -342,7 +342,8 @@ struct harness {
     std::unique_ptr<net::server> running{};
     std::string error{};
 
-    explicit harness(std::optional<net::resource_pack_announcement> pack) {
+    explicit harness(std::optional<net::resource_pack_announcement> pack,
+                     bool with_registries = false) {
         static std::atomic<std::uint64_t> sequence{0};
         dir =
             std::filesystem::temp_directory_path() /
@@ -357,6 +358,12 @@ struct harness {
             stream
                 << "bind_host = \"127.0.0.1\"\nport = 0\nonline_mode = false\n";
         }
+        if (with_registries) {
+            std::ofstream stream{dir / "registry.json",
+                                 std::ios::binary | std::ios::trunc};
+            stream << R"({"registries":[{"registry":"minecraft:test",)"
+                      R"("entries":[{"name":"minecraft:a","id":0}]}]})";
+        }
         auto store{refrain::core::config::store::empty()};
         static_cast<void>(store.mount(
             {.name = "network", .path = (dir / "network.toml").string()}));
@@ -369,6 +376,9 @@ struct harness {
         net::server_inputs inputs{};
         inputs.protocol = codec;
         inputs.resource_pack = std::move(pack);
+        if (with_registries) {
+            inputs.registry_catalog_path = (dir / "registry.json").string();
+        }
         const auto wire_copy{wire};
         inputs.make_transport = [wire_copy](net::transport_handler handler,
                                             std::size_t) {
@@ -1009,6 +1019,168 @@ suite<"net/resource-pack"> net_resource_pack_tests = [] {
         expect(test.codec->count(id, play_cb::resource_pack_push::packet_id) ==
                0U);
     };
+
+    "a pack published before selection holds finish until the registries"_test =
+        [] {
+            const auto pack{make_pack("Hello")};
+            expect(static_cast<bool>(pack));
+            if (!pack) {
+                return;
+            }
+            auto descriptor{net::resource_pack_descriptor::describe(*pack)};
+            descriptor.url = "https://cdn.test/" + descriptor.hash + ".zip";
+            descriptor.required = false;
+            const auto announcement{
+                net::make_resource_pack_announcement(descriptor)};
+            expect(static_cast<bool>(announcement));
+            if (!announcement) {
+                return;
+            }
+            harness test{std::nullopt, true};
+            expect(static_cast<bool>(test.running));
+            if (!test.running) {
+                return;
+            }
+            const std::uint64_t id{5107};
+            test.open(id);
+            test.join_configuration(id, 5107);
+            // The client has not selected its known packs yet, so no registry
+            // data was sent. A pack published now may be pushed, but the
+            // finish packet must wait for the registry synchronisation that
+            // the selection step triggers.
+            test.running->set_resource_pack(
+                net::resource_pack_announcement{*announcement});
+            expect(test.codec->count(
+                       id, config_cb::resource_pack_push::packet_id) == 1U);
+            expect(test.codec->count(
+                       id, config_cb::finish_configuration::packet_id) == 0U);
+            test.select_packs(id);
+            expect(test.codec->count(
+                       id, config_cb::resource_pack_push::packet_id) == 1U);
+            expect(test.codec->count(
+                       id, config_cb::finish_configuration::packet_id) == 1U);
+            const auto packets{test.codec->sent(id)};
+            const auto registry{std::find_if(
+                packets.begin(), packets.end(),
+                [](const scripted_codec::packet &entry) {
+                    return entry.first == config_cb::registry_data::packet_id;
+                })};
+            const auto finish{std::find_if(
+                packets.begin(), packets.end(),
+                [](const scripted_codec::packet &entry) {
+                    return entry.first ==
+                           config_cb::finish_configuration::packet_id;
+                })};
+            expect(registry != packets.end());
+            expect(finish != packets.end());
+            expect(registry < finish);
+        };
+
+    "finish request before the answer emits one finish before play login"_test =
+        [] {
+            const auto pack{make_pack("Hello")};
+            expect(static_cast<bool>(pack));
+            if (!pack) {
+                return;
+            }
+            auto descriptor{net::resource_pack_descriptor::describe(*pack)};
+            descriptor.url = "https://cdn.test/" + descriptor.hash + ".zip";
+            descriptor.required = true;
+            const auto announcement{
+                net::make_resource_pack_announcement(descriptor)};
+            expect(static_cast<bool>(announcement));
+            if (!announcement) {
+                return;
+            }
+            harness test{net::resource_pack_announcement{*announcement}, true};
+            expect(static_cast<bool>(test.running));
+            if (!test.running) {
+                return;
+            }
+            const std::uint64_t id{5108};
+            test.open(id);
+            test.join_configuration(id, 5108);
+            test.select_packs(id);
+            // The client asks to finish twice while still owing the required
+            // pack answer. Neither request may send a finish or enter play, and
+            // the duplicate request must not cause a second finish later.
+            test.feed(id, config_sb::finish_configuration::packet_id, {});
+            test.feed(id, config_sb::finish_configuration::packet_id, {});
+            expect(test.codec->count(
+                       id, config_cb::finish_configuration::packet_id) == 0U);
+            expect(test.codec->count(id, play_cb::login::packet_id) == 0U);
+            test.ack_configuration(
+                id, descriptor.id,
+                common::resource_pack_action::successfully_loaded);
+            expect(test.codec->count(
+                       id, config_cb::finish_configuration::packet_id) == 1U);
+            expect(test.codec->count(id, play_cb::login::packet_id) == 1U);
+            const auto packets{test.codec->sent(id)};
+            const auto finish{std::find_if(
+                packets.begin(), packets.end(),
+                [](const scripted_codec::packet &entry) {
+                    return entry.first ==
+                           config_cb::finish_configuration::packet_id;
+                })};
+            const auto login{std::find_if(
+                packets.begin(), packets.end(),
+                [](const scripted_codec::packet &entry) {
+                    return entry.first == play_cb::login::packet_id;
+                })};
+            expect(finish != packets.end());
+            expect(login != packets.end());
+            expect(finish < login);
+        };
+
+    "a pack replaced after finish is delivered in play, not after finish"_test =
+        [] {
+            const auto first{make_pack("Hello")};
+            const auto second{make_pack("Changed")};
+            expect(first && second);
+            if (!first || !second) {
+                return;
+            }
+            auto a{net::resource_pack_descriptor::describe(*first)};
+            auto b{net::resource_pack_descriptor::describe(*second)};
+            a.url = "https://cdn.test/a.zip";
+            b.url = "https://cdn.test/b.zip";
+            a.required = true;
+            const auto pack_a{net::make_resource_pack_announcement(a)};
+            const auto pack_b{net::make_resource_pack_announcement(b)};
+            expect(pack_a && pack_b);
+            if (!pack_a || !pack_b) {
+                return;
+            }
+            harness test{net::resource_pack_announcement{*pack_a}, true};
+            expect(static_cast<bool>(test.running));
+            if (!test.running) {
+                return;
+            }
+            const std::uint64_t id{5109};
+            test.open(id);
+            test.join_configuration(id, 5109);
+            test.select_packs(id);
+            test.ack_configuration(
+                id, a.id, common::resource_pack_action::successfully_loaded);
+            expect(test.codec->count(
+                       id, config_cb::finish_configuration::packet_id) == 1U);
+            // The finish packet has gone out. Replacing the pack now must not
+            // emit another configuration packet after it; the client learns
+            // about the replacement once it enters play.
+            test.running->set_resource_pack(
+                net::resource_pack_announcement{*pack_b});
+            expect(test.codec->count(
+                       id, config_cb::resource_pack_push::packet_id) == 1U);
+            expect(test.codec->count(
+                       id, config_cb::resource_pack_pop::packet_id) == 0U);
+            expect(test.codec->count(
+                       id, config_cb::finish_configuration::packet_id) == 1U);
+            test.feed(id, config_sb::finish_configuration::packet_id, {});
+            expect(test.codec->count(
+                       id, play_cb::resource_pack_pop::packet_id) == 1U);
+            expect(test.codec->count(
+                       id, play_cb::resource_pack_push::packet_id) == 1U);
+        };
 };
 
 } // namespace

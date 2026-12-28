@@ -112,6 +112,16 @@ constexpr std::string_view mods_prefix{"mods/"};
            "a published archive would have no address a client could fetch";
 }
 
+/// Read a non-negative count from configuration. A negative value is an
+/// operator typo or an attempt to wrap a size_t; treating it as zero selects
+/// the component's default instead of a huge budget or a rejected range.
+[[nodiscard]] auto configured_count(const core::config::view &network,
+                                    std::string_view key,
+                                    std::int64_t fallback = 0) -> std::int64_t {
+    const auto value{network.get_int64(key, fallback)};
+    return value > 0 ? value : 0;
+}
+
 } // namespace
 
 auto resource_pack_settings_from_config(const core::config::view &network)
@@ -128,16 +138,16 @@ auto resource_pack_settings_from_config(const core::config::view &network)
         network.get_string("resource_pack_prompt", settings.prompt);
     settings.description =
         network.get_string("resource_pack_description", settings.description);
-    settings.pack_format = static_cast<int>(
-        network.get_int64("resource_pack_format", settings.pack_format));
-    settings.min_format = static_cast<int>(
-        network.get_int64("resource_pack_min_format", settings.min_format));
-    settings.max_format = static_cast<int>(
-        network.get_int64("resource_pack_max_format", settings.max_format));
+    settings.pack_format = static_cast<int>(configured_count(
+        network, "resource_pack_format", settings.pack_format));
+    settings.min_format = static_cast<int>(configured_count(
+        network, "resource_pack_min_format", settings.min_format));
+    settings.max_format = static_cast<int>(configured_count(
+        network, "resource_pack_max_format", settings.max_format));
     settings.max_archive_bytes = static_cast<std::size_t>(
-        network.get_int64("resource_pack_max_archive_bytes", 0));
+        configured_count(network, "resource_pack_max_archive_bytes"));
     settings.max_content_bytes = static_cast<std::size_t>(
-        network.get_int64("resource_pack_max_content_bytes", 0));
+        configured_count(network, "resource_pack_max_content_bytes"));
     return settings;
 }
 

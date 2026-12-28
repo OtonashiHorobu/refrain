@@ -42,10 +42,11 @@ inline constexpr std::size_t max_resource_pack_file_bytes{16U * 1024U * 1024U};
 /// no client lookup can ever form.
 [[nodiscard]] auto is_valid_message_key(std::string_view key) noexcept -> bool;
 
-/// Validate a locale tag: two to three underscore-separated segments, the
-/// first lowercase alphanumeric and the rest alphanumeric, each one to eight
-/// characters (`en_us`, `es_ar`, `zh_hant_cn`). Underscores rather than
-/// hyphens match the file names the client actually requests.
+/// Validate a locale tag: two to three underscore-separated lowercase
+/// alphanumeric segments, each one to eight characters (`en_us`, `es_ar`,
+/// `zh_hant_cn`). An uppercase letter anywhere names a table the client never
+/// requests. Underscores rather than hyphens match the file names the client
+/// actually requests.
 [[nodiscard]] auto is_valid_locale(std::string_view locale) noexcept -> bool;
 
 /// Decide whether a virtual path is a language table that composition must

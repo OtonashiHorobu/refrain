@@ -643,7 +643,6 @@ struct server::impl {
     /// configuration phase may finish.
     [[nodiscard]] static auto pack_wait_open(const connection_state_data &data)
         -> bool;
-    [[nodiscard]] auto pack_pending(std::uint64_t id) -> bool;
     /// Let one connection past the point its required-pack wait held it: send
     /// the withheld finish packet, or complete the transition when the client
     /// already asked to finish. No-op while the wait is still open, once the
@@ -651,8 +650,9 @@ struct server::impl {
     void advance_pack_wait(std::uint64_t id);
     /// Send the configuration finish packet and record it as delivered. The
     /// record lets a required-pack wait that ends later know the client has
-    /// already been told to finish.
-    void send_configuration_finish(std::uint64_t id);
+    /// already been told to finish. Returns true when the finish packet is
+    /// delivered (now or earlier) and false when it is still withheld.
+    [[nodiscard]] auto send_configuration_finish(std::uint64_t id) -> bool;
     /// Move one connection from configuration into play: transition its codec,
     /// publish the play state, queue the join event and send the login packets.
     /// `late_completion` marks the path taken from a resource-pack answer after
@@ -1438,6 +1438,25 @@ void server::impl::handle(std::uint64_t id, std::span<const std::byte> body) {
                 reject(id, "malformed or unexpected packet");
                 return;
             }
+            // Registry synchronisation precedes the finish packet, so a client
+            // that skips pack selection and asks to finish still receives the
+            // registries first. Marking the step done here keeps a later
+            // finish from being sent ahead of them.
+            bool send_registries{false};
+            if (!with_connection(
+                    id, [&send_registries](connection_state_data &data) {
+                        if (data.state != connection_state::configuration ||
+                            data.registries_sent) {
+                            return;
+                        }
+                        data.registries_sent = true;
+                        send_registries = true;
+                    })) {
+                return;
+            }
+            if (send_registries) {
+                send_configuration_registries(id);
+            }
             // A client that skips the pack-selection step never reaches the
             // registry task where the announcement is normally queued, so the
             // request to finish is the last point where a pack change can still
@@ -1451,14 +1470,36 @@ void server::impl::handle(std::uint64_t id, std::span<const std::byte> body) {
             // waiting for that packet, so the request is recorded and the
             // join completes when the answer arrives; a client that never
             // answers is dropped by the pre-play deadline.
-            if (pack_pending(id)) {
-                static_cast<void>(
-                    with_connection(id, [](connection_state_data &data) {
-                        data.pack_finish_requested = true;
-                    }));
+            bool complete_now{false};
+            bool trigger_advance{false};
+            if (!with_connection(id, [&complete_now, &trigger_advance](
+                                         connection_state_data &data) {
+                    if (data.state != connection_state::configuration) {
+                        return;
+                    }
+                    if (data.pack_finish_sent) {
+                        complete_now = true;
+                        return;
+                    }
+                    data.pack_finish_requested = true;
+                    trigger_advance = true;
+                })) {
                 return;
             }
-            complete_configuration(id, false);
+            if (trigger_advance) {
+                advance_pack_wait(id);
+            }
+            if (!complete_now) {
+                static_cast<void>(with_connection(
+                    id, [&complete_now](connection_state_data &data) {
+                        complete_now =
+                            data.state == connection_state::configuration &&
+                            data.pack_finish_sent;
+                    }));
+            }
+            if (complete_now) {
+                complete_configuration(id, false);
+            }
             return;
         }
         case config_sb::keep_alive::packet_id: {
@@ -2321,30 +2362,30 @@ auto server::impl::pack_wait_open(const connection_state_data &data) -> bool {
            !data.pack_acknowledged && !data.pack_finish_sent;
 }
 
-auto server::impl::pack_pending(std::uint64_t id) -> bool {
-    bool pending{false};
-    static_cast<void>(with_connection(
-        id, [this, &pending](const connection_state_data &data) {
-            pending = pack_wait_open(data);
-        }));
-    return pending;
-}
-
-void server::impl::send_configuration_finish(std::uint64_t id) {
+auto server::impl::send_configuration_finish(std::uint64_t id) -> bool {
     const auto live{find_connection(id)};
     if (!live || live->closed.load(std::memory_order_acquire)) {
-        return;
+        return false;
     }
-    // Record the delivery and send it under the same connection mutex: a
-    // concurrent pack answer must not observe a finish the client has not
-    // received, and must not send a second one because the record still looked
-    // unsent.
+    // Record the delivery and send it under the same connection mutex: the
+    // check and the record form one atomic step, so two callers can never emit
+    // the finish packet twice. The finish is withheld until the registries have
+    // gone out and while a required pack is unanswered, so it always remains
+    // the last configuration packet the client receives.
     const std::lock_guard lock{live->mutex};
-    if (live->closed.load(std::memory_order_relaxed)) {
-        return;
+    if (live->closed.load(std::memory_order_relaxed) ||
+        live->data.state != connection_state::configuration) {
+        return false;
+    }
+    if (live->data.pack_finish_sent) {
+        return true;
+    }
+    if (!live->data.registries_sent || pack_wait_open(live->data)) {
+        return false;
     }
     live->data.pack_finish_sent = true;
     send_locked(*live, id, finish_packet);
+    return true;
 }
 
 void server::impl::complete_configuration(std::uint64_t id,
@@ -2369,7 +2410,8 @@ void server::impl::complete_configuration(std::uint64_t id,
                                      config.status.max_players};
             const std::lock_guard lock{current->mutex};
             if (!current->closed.load(std::memory_order_relaxed) &&
-                current->data.state == connection_state::configuration) {
+                current->data.state == connection_state::configuration &&
+                current->data.pack_finish_sent) {
                 if (reached_limit) {
                     full = true;
                 } else {
@@ -2417,6 +2459,10 @@ void server::impl::complete_configuration(std::uint64_t id,
         return;
     }
     send_play_login(id);
+    // A pack change published after the finish packet went out was withheld
+    // from the configuration phase to keep finish last; deliver it now that
+    // the connection has entered play.
+    deliver_pack(id);
 }
 
 void server::impl::advance_pack_wait(std::uint64_t id) {
@@ -2425,25 +2471,33 @@ void server::impl::advance_pack_wait(std::uint64_t id) {
     static_cast<void>(with_connection(
         id, [this, &send_finish, &complete_now](connection_state_data &data) {
             if (data.state != connection_state::configuration ||
-                pack_wait_open(data)) {
+                !data.registries_sent) {
                 return;
             }
-            if (data.pack_finish_sent) {
-                return;
+            if (!data.pack_finish_sent) {
+                if (pack_wait_open(data)) {
+                    return;
+                }
+                // The wait has closed, so the connection is entitled to the
+                // finish packet. The registry guard above keeps that packet
+                // after the registry synchronisation.
+                send_finish = true;
             }
-            // The wait has closed, so the connection is entitled to the finish
-            // packet. A client that asked to finish while still owing a
-            // required-pack answer already supplied its half of the handshake,
-            // so the transition completes immediately as well; the packet is
-            // still sent because that client is waiting for it to stop
-            // retransmitting and to confirm the join.
-            send_finish = true;
-            complete_now = data.pack_finish_requested;
+            // A client that asked to finish while still owing a required-pack
+            // answer already supplied its half of the handshake, so the
+            // transition completes as soon as the finish packet is delivered.
+            complete_now = data.pack_finish_requested && !pack_wait_open(data);
         }));
+    bool finish_delivered{false};
     if (send_finish) {
-        send_configuration_finish(id);
+        finish_delivered = send_configuration_finish(id);
+    } else {
+        finish_delivered =
+            with_connection(id, [](const connection_state_data &data) {
+                return data.pack_finish_sent;
+            });
     }
-    if (complete_now) {
+    if (complete_now && finish_delivered) {
         complete_configuration(id, true);
     }
 }
@@ -2468,35 +2522,42 @@ void server::impl::deliver_pack(std::uint64_t id) {
             return;
         }
         in_configuration = data.state == connection_state::configuration;
-        const bool same{snapshot && data.delivered_pack &&
-                        data.delivered_pack->id == snapshot->descriptor.id};
-        if (same) {
+        // Finish is the last configuration packet: a change published after it
+        // went out is delivered once the connection enters play instead.
+        if (in_configuration && data.pack_finish_sent) {
             return;
         }
-        // Send from the record the client holds, not the announcement being
-        // replaced: after a mid-session reload those can differ, and a client
-        // only ever renders as many packs as it was told to pop.
-        if (data.delivered_pack) {
-            if (auto pop{encode_resource_pack_pop(data.delivered_pack->id)}) {
-                const auto &body{data.state == connection_state::configuration
-                                     ? pop->configuration
-                                     : pop->play};
-                send_locked(*live, id, body);
+        const bool same{snapshot && data.delivered_pack &&
+                        data.delivered_pack->id == snapshot->descriptor.id};
+        if (!same) {
+            // Send from the record the client holds, not the announcement being
+            // replaced: after a mid-session reload those can differ, and a
+            // client only ever renders as many packs as it was told to pop.
+            if (data.delivered_pack) {
+                if (auto pop{
+                        encode_resource_pack_pop(data.delivered_pack->id)}) {
+                    const auto &body{data.state ==
+                                             connection_state::configuration
+                                         ? pop->configuration
+                                         : pop->play};
+                    send_locked(*live, id, body);
+                }
+                data.delivered_pack.reset();
+                data.pack_acknowledged = false;
             }
-            data.delivered_pack.reset();
-            data.pack_acknowledged = false;
-        }
-        if (snapshot) {
-            const auto &body{data.state == connection_state::configuration
-                                 ? snapshot->push.configuration
-                                 : snapshot->push.play};
-            send_locked(*live, id, body);
-            data.delivered_pack = snapshot->descriptor;
+            if (snapshot) {
+                const auto &body{data.state == connection_state::configuration
+                                     ? snapshot->push.configuration
+                                     : snapshot->push.play};
+                send_locked(*live, id, body);
+                data.delivered_pack = snapshot->descriptor;
+            }
         }
     }
     if (in_configuration) {
-        // A replacement can close the wait it opened — the new pack may not be
-        // required — so recheck the hold after updating the record.
+        // A replacement can close the wait it opened, or the registries may
+        // have been synchronised since the last attempt, so recheck the hold
+        // after updating the record.
         advance_pack_wait(id);
     }
 }
@@ -2513,7 +2574,8 @@ void server::impl::handle_pack_ack(std::uint64_t id,
             if (!data.delivered_pack) {
                 return;
             }
-            if (resource_pack_refusal_disconnects(*data.delivered_pack, ack)) {
+            if (ack.id == data.delivered_pack->id &&
+                resource_pack_refusal_disconnects(*data.delivered_pack, ack)) {
                 declined_required = true;
                 return;
             }

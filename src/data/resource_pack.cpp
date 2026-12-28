@@ -56,6 +56,21 @@ constexpr std::string_view json_suffix{".json"};
 /// defects.
 constexpr std::size_t max_reported{language_diagnostics::max_reported};
 
+/// Render a key for an error message or diagnostic without letting an
+/// untrusted table smuggle control bytes or an unbounded string into operator
+/// output. The cap matches the message-key limit, so a valid key is unchanged
+/// and an invalid one stays identifiable by its prefix.
+[[nodiscard]] auto diagnostic_key(std::string_view key) -> std::string {
+    const auto capped{key.substr(0, max_message_key_bytes)};
+    std::string out{};
+    out.reserve(capped.size());
+    for (const char character : capped) {
+        const auto byte{static_cast<unsigned char>(character)};
+        out.push_back(byte < 0x20U || byte == 0x7FU ? '?' : character);
+    }
+    return out;
+}
+
 [[nodiscard]] auto fail(std::string_view subject) -> error {
     return make_error(error_code::invalid_argument,
                       fmt::format("resource pack: {}", subject));
@@ -424,7 +439,7 @@ scan_language_object(std::string_view text, std::vector<std::string> &keys,
             problems->add(language_diagnostic{
                 .path = std::string{path},
                 .layer = std::string{layer},
-                .key = key,
+                .key = diagnostic_key(key),
                 .problem = std::string{problem},
             });
         }
@@ -455,9 +470,7 @@ scan_language_object(std::string_view text, std::vector<std::string> &keys,
         }
         if (key.empty() || !is_valid_message_key(key)) {
             record(key, fmt::format("the invalid message key \"{}\"",
-                                    key.size() > max_message_key_bytes
-                                        ? key.substr(0, max_message_key_bytes)
-                                        : key));
+                                    diagnostic_key(key)));
             rejected_key = true;
             if (!skip_ws(text, at)) {
                 return bad(at, "language table is truncated");
@@ -465,7 +478,7 @@ scan_language_object(std::string_view text, std::vector<std::string> &keys,
             if (text[at] != ':') {
                 return bad(at, fmt::format("language table member \"{}\" is "
                                            "not followed by a colon",
-                                           key));
+                                           diagnostic_key(key)));
             }
             ++at;
             if (!skip_ws(text, at)) {
@@ -474,7 +487,7 @@ scan_language_object(std::string_view text, std::vector<std::string> &keys,
             if (!scan_string(text, at, scratch)) {
                 return bad(at, fmt::format("language table member \"{}\" is "
                                            "not a string value",
-                                           key));
+                                           diagnostic_key(key)));
             }
             if (!skip_ws(text, at)) {
                 return bad(at, "language table is truncated");
@@ -495,7 +508,7 @@ scan_language_object(std::string_view text, std::vector<std::string> &keys,
         if (text[at] != ':') {
             return bad(at, fmt::format("language table member \"{}\" is not "
                                        "followed by a colon",
-                                       key));
+                                       diagnostic_key(key)));
         }
         ++at;
         if (!skip_ws(text, at)) {
@@ -506,12 +519,12 @@ scan_language_object(std::string_view text, std::vector<std::string> &keys,
             return bad(value_offset,
                        fmt::format("language table member \"{}\" is not a "
                                    "string value",
-                                   key));
+                                   diagnostic_key(key)));
         }
         if (!seen.insert(key).second) {
             return bad(key_offset, fmt::format("language table repeats the "
                                                "message key \"{}\"",
-                                               key));
+                                               diagnostic_key(key)));
         }
         keys.push_back(std::move(key));
         if (keys.size() > max_language_entries) {
@@ -634,17 +647,17 @@ auto is_valid_locale(std::string_view locale) noexcept -> bool {
         for (std::size_t offset = 0; offset < segment.size(); ++offset) {
             const char character{segment[offset]};
             const bool alnum = (character >= 'a' && character <= 'z') ||
-                               (character >= '0' && character <= '9') ||
-                               (character >= 'A' && character <= 'Z');
+                               (character >= '0' && character <= '9');
             if (!alnum) {
                 return false;
             }
         }
-        // The primary subtag is the language, and the client requests its
-        // tables by the exact file name, so the leading subtag is required to
-        // be lowercase: `En_us.json` would be delivered and never read.
-        if (segments == 0U && segment.front() >= 'A' &&
-            segment.front() <= 'Z') {
+        // The client requests a table by its exact file name and every
+        // locale tag it forms is lowercase, so an uppercase letter anywhere
+        // (`En_us`, `eN_us`) names a table the client never reads.
+        if (std::any_of(segment.begin(), segment.end(), [](char character) {
+                return character >= 'A' && character <= 'Z';
+            })) {
             return false;
         }
         ++segments;
@@ -713,7 +726,7 @@ auto parse_language_table(std::string_view text, std::string_view path,
             problems->add(language_diagnostic{
                 .path = std::string{path},
                 .layer = std::string{layer},
-                .key = std::string{key},
+                .key = diagnostic_key(key),
                 .problem = problem,
             });
         }
@@ -758,14 +771,15 @@ auto parse_language_table(std::string_view text, std::string_view path,
     for (const auto &[key, value] : members->get()) {
         auto text_value{value.as_string()};
         if (!text_value) {
-            return std::unexpected{report(
-                key, fmt::format("message \"{}\" is not a string", key))};
+            return std::unexpected{
+                report(key, fmt::format("message \"{}\" is not a string",
+                                        diagnostic_key(key)))};
         }
         if (!message_text_valid(text_value.value())) {
             return std::unexpected{
                 report(key, fmt::format("message \"{}\" is not usable text "
                                         "(size, encoding, or control bytes)",
-                                        key))};
+                                        diagnostic_key(key)))};
         }
         table.insert(key, std::string{text_value.value()});
     }
@@ -811,8 +825,8 @@ auto compose_resource_pack(const resource_pack_options &options,
     if (options.pack_format <= 0) {
         return std::unexpected{fail("the pack format must be positive")};
     }
-    if (options.min_format != 0 &&
-        (options.max_format == 0 || options.min_format > options.max_format)) {
+    if ((options.min_format != 0 || options.max_format != 0) &&
+        (options.min_format <= 0 || options.max_format < options.min_format)) {
         return std::unexpected{
             fail("the declared pack format range is inconsistent")};
     }
@@ -877,6 +891,22 @@ auto compose_resource_pack(const resource_pack_options &options,
     // order, which is the emission order, so the result cannot depend on how a
     // container enumerated its entries.
     std::map<std::string, std::vector<std::byte>, std::less<>> files{};
+    // Every final archive entry, synthesized language tables and the manifest
+    // included, must stay within the ZIP central directory's 16-bit entry
+    // count. A rejected insertion fails composition instead of letting the
+    // end-of-central-directory record truncate the count.
+    const auto add_file =
+        [&files](std::string path,
+                 std::vector<std::byte> body) -> result<void> {
+        if (files.find(path) == files.end() &&
+            files.size() >= max_resource_pack_files) {
+            return std::unexpected{
+                fail(fmt::format("composed pack exceeds the {} file limit",
+                                 max_resource_pack_files))};
+        }
+        files.insert_or_assign(std::move(path), std::move(body));
+        return {};
+    };
     // (namespace, locale) -> contributing tables in ascending priority.
     struct table_slot {
         std::vector<language_table> tables{};
@@ -1000,15 +1030,12 @@ auto compose_resource_pack(const resource_pack_options &options,
                     fmt::format("composed content exceeds the {} byte limit",
                                 options.max_content_bytes))};
             }
-            if (files.size() >= max_resource_pack_files &&
-                files.find(std::string{path}) == files.end()) {
-                return std::unexpected{
-                    fail(fmt::format("composed pack exceeds the {} file limit",
-                                     max_resource_pack_files))};
-            }
             content_bytes += read->size();
             if (!language) {
-                files.insert_or_assign(std::string{path}, std::move(*read));
+                if (auto added{add_file(std::string{path}, std::move(*read))};
+                    !added) {
+                    return std::unexpected{std::move(added.error())};
+                }
                 continue;
             }
             const auto locale_start{path.rfind('/')};
@@ -1066,7 +1093,9 @@ auto compose_resource_pack(const resource_pack_options &options,
         const auto path{fmt::format("{}{}/{}{}.json", assets_prefix,
                                     language.namespace_part, language_directory,
                                     language.locale)};
-        files.insert_or_assign(path, std::move(body));
+        if (auto added{add_file(path, std::move(body))}; !added) {
+            return std::unexpected{std::move(added.error())};
+        }
     }
 
     {
@@ -1092,8 +1121,11 @@ auto compose_resource_pack(const resource_pack_options &options,
         pack_section.emplace("description", json::value{options.description});
         json::value::object_type meta{};
         meta.emplace("pack", json::value{std::move(pack_section)});
-        files.insert_or_assign("pack.mcmeta",
-                               bytes_of(json::value{std::move(meta)}.dump()));
+        if (auto added{add_file("pack.mcmeta",
+                                bytes_of(json::value{std::move(meta)}.dump()))};
+            !added) {
+            return std::unexpected{std::move(added.error())};
+        }
     }
 
     std::vector<std::byte> archive{};

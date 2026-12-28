@@ -511,9 +511,11 @@ inside a mod bundle stops that composition, because those tables are the
 client's own assets and a server that shipped them would shadow the client's
 localisation of vanilla content.
 
-Delivery is configured in `network.toml`. Two of these keys decide whether a
-pack is announced at all: where the archive is written, and the address a client
-fetches it from.
+Delivery is configured in `network.toml`. The address a client fetches the
+pack from, set through `resource_pack_base_url` or `resource_pack_host`, decides
+whether a pack is announced at all. `resource_pack_directory` is needed only to
+publish a locally generated archive: with an address and no directory the
+configuration still announces the expected URL and writes nothing.
 
 ```toml
 resource_pack_directory = "resourcepacks"
