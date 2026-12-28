@@ -110,7 +110,7 @@ struct resource_pack_layers {
 /// archive it wrote and the identifier it announced, so a refresh that produced
 /// identical bytes changes nothing on the wire. A failure leaves the previous
 /// publication in place rather than silently withdrawing a working pack.
-class [[gnu::visibility("default")]] resource_pack_delivery final {
+class resource_pack_delivery final {
   public:
     /// Delivery for the default settings: disabled, with the reason recorded.
     resource_pack_delivery();
