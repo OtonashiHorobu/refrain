@@ -613,6 +613,7 @@ suite<"net/resource-pack"> net_resource_pack_tests = [] {
         std::ifstream on_disk{publisher.path(), std::ios::binary};
         const std::string raw{std::istreambuf_iterator<char>(on_disk),
                               std::istreambuf_iterator<char>()};
+        on_disk.close();
         const std::span<const std::byte> written{
             std::as_bytes(std::span<const char>{raw.data(), raw.size()})};
         expect(written.size() == first->bytes().size());
