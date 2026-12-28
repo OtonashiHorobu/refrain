@@ -32,8 +32,6 @@
 
 #include <zlib.h>
 
-#include <fmt/format.h>
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -406,9 +404,14 @@ void put_u32(std::vector<std::byte> &out, std::uint32_t value) {
 /// losing a translation, and the delivered pack would not say what its author
 /// wrote. The scan enforces object shape, string members, key syntax, the entry
 /// cap, and uniqueness, and returns the decoded keys in document order.
-[[nodiscard]] auto scan_language_object(std::string_view text,
-                                        std::vector<std::string> &keys)
-    -> result<void> {
+///
+/// A rejected key is recorded in `problems` and scanning continues, because an
+/// author who fixed only the first bad key would otherwise learn about the next
+/// one on each rebuild; the scan still fails, so nothing partial is merged.
+[[nodiscard]] auto
+scan_language_object(std::string_view text, std::vector<std::string> &keys,
+                     std::string_view path, std::string_view layer,
+                     language_diagnostics *problems) -> result<void> {
     std::size_t at{0};
     std::string scratch{};
     auto bad = [&text](std::size_t offset, std::string_view subject) {
@@ -416,6 +419,17 @@ void put_u32(std::vector<std::byte> &out, std::uint32_t value) {
             fail(fmt::format("{} at offset {}", subject,
                              offset < text.size() ? offset : text.size()))};
     };
+    auto record = [&](const std::string &key, std::string_view problem) {
+        if (problems != nullptr) {
+            problems->add(language_diagnostic{
+                .path = std::string{path},
+                .layer = std::string{layer},
+                .key = key,
+                .problem = std::string{problem},
+            });
+        }
+    };
+    bool rejected_key{false};
     if (!skip_ws(text, at)) {
         return bad(at, "language table is empty");
     }
@@ -440,13 +454,40 @@ void put_u32(std::vector<std::byte> &out, std::uint32_t value) {
             return bad(key_offset, "language table member is not a string key");
         }
         if (key.empty() || !is_valid_message_key(key)) {
-            return bad(
-                key_offset,
-                fmt::format("language table contains the invalid message key "
-                            "\"{}\"",
-                            key.size() > max_message_key_bytes
-                                ? key.substr(0, max_message_key_bytes)
-                                : key));
+            record(key, fmt::format("the invalid message key \"{}\"",
+                                    key.size() > max_message_key_bytes
+                                        ? key.substr(0, max_message_key_bytes)
+                                        : key));
+            rejected_key = true;
+            if (!skip_ws(text, at)) {
+                return bad(at, "language table is truncated");
+            }
+            if (text[at] != ':') {
+                return bad(at, fmt::format("language table member \"{}\" is "
+                                           "not followed by a colon",
+                                           key));
+            }
+            ++at;
+            if (!skip_ws(text, at)) {
+                return bad(at, "language table is truncated");
+            }
+            if (!scan_string(text, at, scratch)) {
+                return bad(at, fmt::format("language table member \"{}\" is "
+                                           "not a string value",
+                                           key));
+            }
+            if (!skip_ws(text, at)) {
+                return bad(at, "language table is truncated");
+            }
+            if (text[at] == ',') {
+                ++at;
+                continue;
+            }
+            if (text[at] == '}') {
+                ++at;
+                break;
+            }
+            return bad(at, "language table has unexpected content");
         }
         if (!skip_ws(text, at)) {
             return bad(at, "language table is truncated");
@@ -493,6 +534,10 @@ void put_u32(std::vector<std::byte> &out, std::uint32_t value) {
     }
     if (skip_ws(text, at)) {
         return bad(at, "language table has trailing content");
+    }
+    if (rejected_key) {
+        return std::unexpected{
+            fail("language table contains an invalid message key")};
     }
     return {};
 }
@@ -605,7 +650,7 @@ auto is_valid_locale(std::string_view locale) noexcept -> bool {
         ++segments;
         start = index + 1U;
     }
-    return segments >= 1U && segments <= 3U;
+    return segments >= 2U && segments <= 3U;
 }
 
 auto is_language_table_path(std::string_view path) noexcept -> bool {
@@ -681,7 +726,7 @@ auto parse_language_table(std::string_view text, std::string_view path,
                                    text.size(), max_language_bytes))};
     }
     std::vector<std::string> keys{};
-    auto scanned{scan_language_object(text, keys)};
+    auto scanned{scan_language_object(text, keys, path, layer, problems)};
     if (!scanned) {
         return std::unexpected{report("", scanned.error().message)};
     }
@@ -689,6 +734,11 @@ auto parse_language_table(std::string_view text, std::string_view path,
     // members; the shared DOM then supplies the values and re-checks depth and
     // UTF-8, so a shape the two readers disagree on aborts rather than merging
     // half a table.
+    if (keys.empty()) {
+        return std::unexpected{report(
+            "", "language table has no entries, so it delivers nothing and "
+                "only hides a pack authoring mistake")};
+    }
     auto parsed{json::value::parse(text)};
     if (!parsed) {
         return std::unexpected{
@@ -770,20 +820,57 @@ auto compose_resource_pack(const resource_pack_options &options,
         !message_text_valid(options.description)) {
         return std::unexpected{fail("the pack description is not usable text")};
     }
-    // A repeated or null layer would count content twice and make the priority
-    // order meaningless, so both are rejected before any bytes are read.
-    std::vector<const pack *> seen{};
-    seen.reserve(options.layers.size());
-    for (const auto &layer : options.layers) {
+    // A null layer has nothing to contribute, so it is rejected before any
+    // bytes are read. Layers that share a source are allowed only when their
+    // source subtrees cannot overlap: one pack that nests several independently
+    // prioritised trees (a mod bundle holds every mod under `mods/<id>/`) needs
+    // one layer per subtree, and a layer that overlaps another would count the
+    // same entry twice and make the priority order meaningless. Two prefixes
+    // over one source overlap exactly when one is a prefix of the other, and
+    // the outer layer escapes that only by excluding a prefix that covers the
+    // inner one, so that is the test applied.
+    for (std::size_t index{0}; index < options.layers.size(); ++index) {
+        const auto &layer{options.layers[index]};
         if (layer.source == nullptr) {
             return std::unexpected{
                 fail(layer.label, "the layer has no source pack")};
         }
-        if (std::find(seen.begin(), seen.end(), layer.source) != seen.end()) {
-            return std::unexpected{
-                fail(layer.label, "the layer is mounted twice")};
+        for (std::size_t other{0}; other < index; ++other) {
+            const auto &earlier{options.layers[other]};
+            if (earlier.source != layer.source) {
+                continue;
+            }
+            // The shallower prefix is the outer one; equal prefixes are the
+            // same subtree read twice.
+            const auto &shorter{
+                layer.prefix.size() >= earlier.prefix.size() ? earlier : layer};
+            const auto &longer{
+                layer.prefix.size() >= earlier.prefix.size() ? layer : earlier};
+            if (shorter.prefix == longer.prefix) {
+                return std::unexpected{
+                    fail(layer.label, "the layer is mounted twice")};
+            }
+            if (!longer.prefix.starts_with(shorter.prefix)) {
+                continue;
+            }
+            // Exclusion is matched against the path left after the outer prefix
+            // is stripped, so the inner subtree is skipped only when what
+            // follows the outer prefix inside it matches an exclusion.
+            const bool disjoint{std::any_of(
+                shorter.exclude_prefixes.begin(),
+                shorter.exclude_prefixes.end(),
+                [&shorter, &longer](std::string_view excluded) {
+                    return longer.prefix.substr(shorter.prefix.size())
+                        .starts_with(excluded);
+                })};
+            if (!disjoint) {
+                return std::unexpected{
+                    fail(layer.label,
+                         fmt::format("the source is mounted twice, at prefix "
+                                     "\"{}\" and prefix \"{}\", which overlap",
+                                     shorter.prefix, longer.prefix))};
+            }
         }
-        seen.push_back(layer.source);
     }
 
     // Winner per delivered path. `std::map` with `std::less<>` gives path-byte
@@ -854,6 +941,26 @@ auto compose_resource_pack(const resource_pack_options &options,
                          fmt::format("the asset path \"{}\" has an invalid "
                                      "namespace \"{}\"",
                                      path, namespace_part))};
+            }
+            // A file inside a language directory whose name is not a locale the
+            // client can request is dead weight in every download and almost
+            // always an authoring typo such as `en-us.json`, so it is rejected
+            // rather than delivered.
+            const auto language_slot{fmt::format(
+                "{}{}/{}", assets_prefix, namespace_part, language_directory)};
+            if (path.starts_with(language_slot)) {
+                const auto name{path.substr(language_slot.size())};
+                const bool usable{name.size() > json_suffix.size() &&
+                                  name.ends_with(json_suffix) &&
+                                  is_valid_locale(name.substr(
+                                      0, name.size() - json_suffix.size()))};
+                if (!usable) {
+                    return std::unexpected{fail(
+                        layer.label,
+                        fmt::format("the language entry \"{}\" is not named "
+                                    "after a locale the client can request",
+                                    path))};
+                }
             }
             if (file.size > max_resource_pack_file_bytes) {
                 return std::unexpected{
@@ -956,7 +1063,7 @@ auto compose_resource_pack(const resource_pack_options &options,
                 fail(fmt::format("composed content exceeds the {} byte limit",
                                  options.max_content_bytes))};
         }
-        const auto path{fmt::format("{}{}/{}/{}.json", assets_prefix,
+        const auto path{fmt::format("{}{}/{}{}.json", assets_prefix,
                                     language.namespace_part, language_directory,
                                     language.locale)};
         files.insert_or_assign(path, std::move(body));
@@ -964,6 +1071,13 @@ auto compose_resource_pack(const resource_pack_options &options,
 
     {
         json::value::object_type pack_section{};
+        // A composition whose layers contributed no deliverable asset emits no
+        // archive at all: a manifest-only pack would make every client download
+        // an empty file and revalidate its hash on each reload, so the caller
+        // gets an empty pack and withdraws the announcement instead.
+        if (files.empty()) {
+            return composed_resource_pack{};
+        }
         pack_section.emplace(
             "pack_format",
             json::value{static_cast<std::int64_t>(options.pack_format)});

@@ -97,6 +97,14 @@ class [[gnu::visibility("default")]] language_table final {
 /// tree at the archive-root paths the client reads. An entry outside `prefix`
 /// is counted as ignored; a layer whose whole tree lies outside it contributes
 /// nothing.
+///
+/// One source may back several layers so that a bundle can promote each of its
+/// nested trees separately, but their source subtrees must not overlap: two
+/// prefixes over the same source are accepted only when neither contains the
+/// other, or when the outer layer excludes a prefix that covers the inner one.
+/// Overlapping layers would read the same entry twice and make the priority
+/// order meaningless, and the same prefix twice over one source is always
+/// rejected.
 struct resource_pack_layer {
     const pack *source{nullptr};
     std::string_view label{};
@@ -137,11 +145,16 @@ class [[gnu::visibility("default")]] language_diagnostics final {
 /// rather than silently dropping its translations, because a partially loaded
 /// table shows untranslated text with no way to tell why.
 ///
-/// Rules: the document is a flat JSON object of string values within the
-/// language size and entry caps; a key must be a valid message key, appear at
-/// most once after escape normalisation, and carry valid UTF-8 text within the
-/// text cap; the reserved vanilla language prefix is not rejected here (that
-/// belongs to the layer's exclusion policy).
+/// Composition also rejects any entry inside `assets/<namespace>/lang/` that is
+/// not named after a requestable locale, because such a file is never read by a
+/// client and usually means the author misspelled a locale.
+///
+/// Rules: the document is a non-empty flat JSON object of string values within
+/// the language size and entry caps; a key must be a valid message key, appear
+/// at most once after escape normalisation, and carry valid UTF-8 text within
+/// the text cap; the reserved vanilla language prefix is not rejected here
+/// (that belongs to the layer's exclusion policy). An empty table is rejected
+/// because it delivers nothing and hides an authoring mistake.
 [[nodiscard]] auto parse_language_table(
     std::string_view text, std::string_view path, std::string_view layer,
     language_diagnostics *problems = nullptr) -> result<language_table>;
@@ -197,6 +210,12 @@ class [[gnu::visibility("default")]] composed_resource_pack final {
     [[nodiscard]] auto bytes() const noexcept -> std::span<const std::byte> {
         return std::span<const std::byte>{bytes_};
     }
+    /// True when no layer contributed a deliverable asset. Composition then
+    /// emits no archive at all: a manifest-only pack would make every client
+    /// download an empty file and revalidate its hash on each reload, so a
+    /// caller with an empty pack withdraws any announcement instead of pushing
+    /// one. An empty pack has no hash.
+    [[nodiscard]] auto empty() const noexcept -> bool { return bytes_.empty(); }
     /// Lowercase 40-character SHA-1 of `bytes()`. The client reports this value
     /// back to the server, so it is the pack's identity on the wire.
     [[nodiscard]] auto hash() const noexcept -> const std::string & {
