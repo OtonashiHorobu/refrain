@@ -25,20 +25,20 @@ source files or in the libraries below.
 | Component | Version | License | Used for |
 |---|---|---|---|
 | spdlog | 1.17.0 | MIT | logging sinks and formatting |
-| fmt | 12.2.0 | MIT | project-wide string formatting |
+| fmt | 12.2.1 | MIT | project-wide string formatting |
 | CLI11 | 2.7.2 | BSD-3-Clause | command-line parsing |
 | glaze | 9.1.0 | MIT | TOML DOM for gamepack and mod manifests |
 | xxHash | 0.8.4 | BSD-2-Clause | schema and generated-file drift hashes |
 | Asio | 1.38.2 | BSL-1.0 | asynchronous I/O and network runtime |
-| mimalloc | 3.6.0 | MIT | allocator backend (optional) |
-| simdjson | 5.1.0 | Apache-2.0 | JSON parsing and serialization |
+| mimalloc | 3.7.2 | MIT | allocator backend (optional) |
+| simdjson | 5.5.0 | Apache-2.0 | JSON parsing and serialization |
 | Google Highway | 1.4.0 | Apache-2.0 | portable SIMD kernels for world generation noise |
 | zlib (zlib-ng drop-in) | 1.3.1 | Zlib | deflate for zip and region data |
-| zstd | 1.5.7 | BSD-3-Clause | RWF and content compression |
-| LZ4 | 1.10.0 | BSD-2-Clause | LZ4-compressed Anvil region import and export |
-| BLAKE3 | 1.8.7 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | content addressing |
+| zstd | 1.6.0 | BSD-3-Clause | RWF and content compression |
+| LZ4 | 1.11.1 | BSD-2-Clause | LZ4-compressed Anvil region import and export |
+| BLAKE3 | 1.8.9 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | content addressing |
 | OpenSSL | 3.6.5 | Apache-2.0 | TLS, online-mode crypto and ML-DSA-65 package signatures |
-| libcurl | 8.23.0 | curl | HTTPS transport to the session server |
+| libcurl | 8.24.0 | curl | HTTPS transport to the session server |
 | libzip | 1.12.1 | BSD-3-Clause | jar and zip extraction |
 | libarchive | 3.8.11 | BSD-2-Clause | package tar read side |
 | crc32c | 1.1.2 | BSD-3-Clause | container and record checksums |
@@ -52,7 +52,7 @@ source files or in the libraries below.
 | Boost.Ext.UT | 2.3.1 | BSL-1.0 | unit tests |
 | Google Benchmark | 1.10.0 | Apache-2.0 | benchmarks |
 | refl-cpp | 0.12.4 | MIT | annotation-based reflection |
-| magic_enum | 0.9.8 | MIT | enum names |
+| magic_enum | 0.10.0 | MIT | enum names |
 | EnTT | 4.0.0 | MIT | entity and metadata support |
 
 ## Notes

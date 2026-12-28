@@ -56,7 +56,7 @@ class RefrainConan(ConanFile):
         # which would otherwise force a downgrade of the project's fmt.
         self.requires("spdlog/1.17.0",
                       options={"use_std_fmt": True, "header_only": True})
-        self.requires("fmt/12.2.0")
+        self.requires("fmt/12.2.1")
         self.requires("cli11/2.7.2")
         # TOML 1.1: generic map-root DOM for gamepack/mod manifests and config
         # writes. JSON stays on simdjson.
@@ -75,8 +75,8 @@ class RefrainConan(ConanFile):
         # resources (and optionally the global operator new/delete pair) to
         # mimalloc instead of hand-rolling an allocator.
         if self.options.with_mimalloc:
-            # In-repo recipe: upstream v3.6.0 (ConanCenter lags).
-            self.requires("mimalloc/3.6.0")
+            # In-repo recipe: upstream v3.7.2.
+            self.requires("mimalloc/3.7.2")
         # test-only, header-only (used by refrain-tests); declared as a regular
         # requirement so that CMakeDeps always provides the include dir.
         # Skipped when `-o build_tests=False`; the option reaches both CMake and
@@ -85,7 +85,7 @@ class RefrainConan(ConanFile):
             self.requires("boost-ext-ut/2.3.1")
         # Google Benchmark (MIT) drives the `bench` target.
         if self.options.build_bench:
-            # In-repo recipe: upstream v1.10.0 (ConanCenter lags).
+            # In-repo recipe: upstream v1.10.0.
             self.requires("benchmark/1.10.0")
 
         # EnTT is the simulation's entity storage. The reflection glue also uses
@@ -96,12 +96,12 @@ class RefrainConan(ConanFile):
         # formats are owned by RSC/RIDL/RCD schema codegen.
         if self.options.use_reflection:
             self.requires("refl-cpp/0.12.4")
-            self.requires("magic_enum/0.9.8")
+            self.requires("magic_enum/0.10.0")
         # --- JSON layer (data packs / admin / config; never wire). simdjson
         # owns both directions: DOM/ondemand parsing + builder-based
         # serialization. TOML uses glaze's generic map-root DOM (see above).
-        # In-repo recipe: upstream v5.1.0 (ConanCenter lags).
-        self.requires("simdjson/5.1.0")
+        # In-repo recipe: upstream v5.5.0.
+        self.requires("simdjson/5.5.0")
         # Google Highway (Apache-2.0) is the portable SIMD layer: one source
         # for SSE/AVX2/AVX-512, NEON/SVE and the scalar fallback, with runtime
         # dispatch. Kernels that are already bit-exact per lane stay bit-exact
@@ -120,14 +120,14 @@ class RefrainConan(ConanFile):
         # ConanCenter upstream releases (freshness audited by
         # tools/dep_audit.py); default options keep the static libraries only
         # (no CLI tools).
-        self.requires("zstd/1.5.7")
+        self.requires("zstd/1.6.0")
         # Anvil region compression id 4 (26.3 `region-file-compression=lz4`) is
         # lz4-java's LZ4BlockOutputStream, not the standard LZ4 frame. The C
         # library supplies only the block codec; the 13-byte block header and
         # XXHash32 checksum are handled in src/world/anvil_lz4.cpp. Import-only;
         # export stays zlib (vanilla accepts it). PRIVATE to refrain-world.
-        self.requires("lz4/1.10.0")
-        self.requires("blake3/1.8.7")
+        self.requires("lz4/1.11.1")
+        self.requires("blake3/1.8.9")
         # Online-mode login needs RSA-1024 PKCS#1 v1.5, AES-128-CFB8 and
         # SHA-1/MD5, and the session server is reached over HTTPS. OpenSSL is
         # the vetted primitive provider and also supplies the EVP pure
@@ -136,7 +136,7 @@ class RefrainConan(ConanFile):
         # OpenSSL stays on the 3.x line because the libcurl recipe requires
         # `>=3 <4`.
         self.requires("openssl/3.6.5")
-        self.requires("libcurl/8.23.0", options={"with_ssl": "openssl"})
+        self.requires("libcurl/8.24.0", options={"with_ssl": "openssl"})
         # Zip archive reader/writer for `refrain-tools extract` (jar/asset
         # import into the user-local cooked cache); the archive reader is an
         # implementation detail of refrain-data. ConanCenter has current

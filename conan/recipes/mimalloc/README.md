@@ -1,10 +1,10 @@
 # mimalloc
 
-In-repo Conan recipe for mimalloc 3.6.0.
+In-repo Conan recipe for mimalloc 3.7.2.
 
 | Field | Value |
 |---|---|
-| Package | `mimalloc/3.6.0` |
+| Package | `mimalloc/3.7.2` |
 | License | MIT |
 | Upstream | <https://github.com/microsoft/mimalloc> |
 
