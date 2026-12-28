@@ -1,10 +1,10 @@
 # blake3
 
-In-repo Conan recipe for blake3 1.8.7.
+In-repo Conan recipe for blake3 1.8.9.
 
 | Field | Value |
 |---|---|
-| Package | `blake3/1.8.7` |
+| Package | `blake3/1.8.9` |
 | License | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception |
 | Upstream | <https://github.com/BLAKE3-team/BLAKE3> |
 

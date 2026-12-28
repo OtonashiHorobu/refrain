@@ -1,10 +1,10 @@
 # simdjson
 
-In-repo Conan recipe for simdjson 5.1.0.
+In-repo Conan recipe for simdjson 5.5.0.
 
 | Field | Value |
 |---|---|
-| Package | `simdjson/5.1.0` |
+| Package | `simdjson/5.5.0` |
 | License | Apache-2.0 OR MIT |
 | Upstream | <https://github.com/simdjson/simdjson> |
 

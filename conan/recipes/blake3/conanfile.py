@@ -49,7 +49,7 @@ class Blake3Conan(ConanFile):
         "with_tbb": False,
     }
 
-    # GitHub-generated source archive for 1.8.7 (stable bytes, sha256-pinned).
+    # GitHub-generated source archive for 1.8.9 (stable bytes, sha256-pinned).
     _url = "https://github.com/BLAKE3-team/BLAKE3/archive/refs/tags/1.8.9.tar.gz"
     _sha256 = "e5c4e4cc0cf38530aa34ed9db3579e0bcfb8a130029f724196a7e8ec9be69748"
 
