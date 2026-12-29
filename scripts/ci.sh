@@ -182,7 +182,7 @@ grep -q 'refrain.data.vanilla@1.0.0' "$EXTRACT_DIR/mods-check.txt" \
     -o "$EXTRACT_DIR/builtin-a.image" >"$EXTRACT_DIR/builtin-image.txt"
 "$BIN_DIR/refrain-tools" builtin image --mods "$ROOT/mods" \
     -o "$EXTRACT_DIR/builtin-b.image" >/dev/null
-grep -Eq '^builtin image: 14 file\(s\), [0-9]+ byte\(s\), BLAKE3 [0-9a-f]{64} -> ' \
+grep -Eq '^builtin image: 15 file\(s\), [0-9]+ byte\(s\), BLAKE3 [0-9a-f]{64} -> ' \
     "$EXTRACT_DIR/builtin-image.txt" \
     || die "builtin image: unexpected summary line"
 cmp "$EXTRACT_DIR/builtin-a.image" "$EXTRACT_DIR/builtin-b.image" \
@@ -1040,7 +1040,7 @@ echo "  content: 4 file(s) -> 3 blob(s) (2 in segments), deterministic RFRX, whe
     --dump-gamepack | grep -Eq 'worldgen[[:space:]]*-> refrain.worldgen.flat@1.0.0' \
     || die "server did not resolve the flat-worldgen preset"
 "$BIN_DIR/refrain-server" --gamepack "$ROOT/gamepack/gamepack.toml" \
-    --dump-gamepack 2>&1 | grep -q '\[content\]: loaded 14 content files totaling' \
+    --dump-gamepack 2>&1 | grep -q '\[content\]: loaded 15 content files totaling' \
     || die "server did not load the embedded built-in image"
 "$BIN_DIR/refrain-server" --gamepack "$ROOT/gamepack/gamepack.toml" --check \
     --mods-lock "$EXTRACT_DIR/server-startup.mods.lock" \

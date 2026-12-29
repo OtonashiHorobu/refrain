@@ -722,6 +722,10 @@ auto parse_language_table(std::string_view text, std::string_view path,
                           language_diagnostics *problems)
     -> result<language_table> {
     auto report = [&](std::string_view key, std::string problem) -> error {
+        constexpr std::string_view error_prefix{"resource pack: "};
+        if (std::string_view{problem}.starts_with(error_prefix)) {
+            problem.erase(0, error_prefix.size());
+        }
         if (problems != nullptr) {
             problems->add(language_diagnostic{
                 .path = std::string{path},
@@ -730,7 +734,7 @@ auto parse_language_table(std::string_view text, std::string_view path,
                 .problem = problem,
             });
         }
-        return fail(layer, problem);
+        return fail(layer, fmt::format("\"{}\": {}", path, problem));
     };
     if (text.size() > max_language_bytes) {
         return std::unexpected{

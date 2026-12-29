@@ -269,6 +269,33 @@ suite<"data/resource-pack"> resource_pack_tests = [] {
         expect(not rp::parse_language_table("{}", "p", "layer").has_value());
     };
 
+    "language table rejects duplicate keys after escape normalisation"_test =
+        [] {
+            const auto repeated{rp::parse_language_table(
+                R"({"refrain.a":"one","refrain.a":"two"})", "p", "layer")};
+            expect(not repeated.has_value());
+            if (repeated) {
+                return;
+            }
+            expect(repeated.error().message.find("layer") != std::string::npos);
+            expect(repeated.error().message.find("\"p\"") != std::string::npos);
+            expect(repeated.error().message.find("refrain.a") !=
+                   std::string::npos);
+            expect(repeated.error().message.find("repeats") !=
+                   std::string::npos);
+
+            // Two spellings of one key decode to the same message key.
+            const auto escaped{rp::parse_language_table(
+                R"({"refrain.a":"one","refrain.\u0061":"two"})", "p", "layer")};
+            expect(not escaped.has_value());
+            if (!escaped) {
+                expect(escaped.error().message.find("repeats") !=
+                       std::string::npos);
+                expect(escaped.error().message.find("\"p\"") !=
+                       std::string::npos);
+            }
+        };
+
     "language table bounds size, entries, key and text"_test = [] {
         // Bounds are checked against the caps the header publishes, so a
         // raised cap cannot leave an unchecked path.
@@ -682,8 +709,8 @@ suite<"data/resource-pack"> resource_pack_tests = [] {
     };
 
     "composition rejects a malformed table inside a layer"_test = [] {
-        map_pack layer{"mod",
-                       {{language_path("refrain", "en_us"), "{\"a.b\": "}}};
+        const auto path{language_path("refrain", "en_us")};
+        map_pack layer{"mod", {{path, "{\"a.b\": "}}};
         rp::resource_pack_options options{};
         options.layers.push_back(
             rp::resource_pack_layer{&layer, "mod", {}, {}});
@@ -692,6 +719,24 @@ suite<"data/resource-pack"> resource_pack_tests = [] {
         // tell why, so composition aborts instead of skipping it.
         expect(not composed.has_value());
         expect(composed.error().message.find("mod") != std::string::npos);
+        expect(composed.error().message.find(path) != std::string::npos);
+    };
+
+    "composition rejects duplicate keys naming the layer and path"_test = [] {
+        const auto path{language_path("refrain", "en_us")};
+        map_pack layer{"mod",
+                       {{path, R"({"refrain.a":"one","refrain.a":"two"})"}}};
+        rp::resource_pack_options options{};
+        options.layers.push_back(
+            rp::resource_pack_layer{&layer, "mod", {}, {}});
+        const auto composed{rp::compose_resource_pack(options)};
+        expect(not composed.has_value());
+        if (composed) {
+            return;
+        }
+        expect(composed.error().message.find("mod") != std::string::npos);
+        expect(composed.error().message.find(path) != std::string::npos);
+        expect(composed.error().message.find("repeats") != std::string::npos);
     };
 
     "composition enforces the content and archive budget"_test = [] {
@@ -742,11 +787,10 @@ suite<"data/resource-pack"> resource_pack_tests = [] {
     };
 
     "composition rejects an oversized language table"_test = [] {
+        const auto path{language_path("refrain", "en_us")};
         map_pack layer{"mod",
-                       {{language_path("refrain", "en_us"),
-                         std::string(rp::max_language_bytes + 1U, 'x')}}};
-        layer.declare_size(language_path("refrain", "en_us").c_str(),
-                           rp::max_language_bytes + 1U);
+                       {{path, std::string(rp::max_language_bytes + 1U, 'x')}}};
+        layer.declare_size(path.c_str(), rp::max_language_bytes + 1U);
         rp::resource_pack_options options{};
         options.layers.push_back(
             rp::resource_pack_layer{&layer, "mod", {}, {}});
@@ -754,6 +798,9 @@ suite<"data/resource-pack"> resource_pack_tests = [] {
         expect(not composed.has_value());
         expect(composed.error().message.find("language limit") !=
                std::string::npos);
+        if (!composed) {
+            expect(composed.error().message.find(path) != std::string::npos);
+        }
     };
 
     "composition rejects bad options before reading"_test = [] {

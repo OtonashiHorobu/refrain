@@ -499,7 +499,7 @@ struct player_message {
 
 /// Every reviewed message, so a check can walk the whole surface instead of
 /// repeating a list that goes stale when an entry is added.
-inline constexpr std::array<known_message, 73> all_messages{
+inline constexpr std::array<known_message, 74> all_messages{
     messages::login_invalid_username,
     messages::login_entropy_unavailable,
     messages::login_authentication_unavailable,
@@ -509,6 +509,7 @@ inline constexpr std::array<known_message, 73> all_messages{
     messages::login_verify_backlog,
     messages::login_connection_backlog,
     messages::disconnect_unverified_username,
+    messages::disconnect_server_full,
     messages::disconnect_required_resource_pack,
     messages::login_protocol_error,
     messages::disconnect_duplicate_login,

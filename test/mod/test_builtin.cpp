@@ -70,14 +70,17 @@ const suite builtin_image_tests = [] {
         expect(vfs.exists("mods.index.toml"));
         expect(!vfs.exists("mods/refrain.does.not.exist/manifest.toml"));
 
-        // All first-party internal mod manifests (thirteen mods) live in the
-        // builtin image under mods/refrain.*.
+        // All first-party internal mod files, including the bundled English
+        // message table, live in the builtin image under mods/refrain.*.
         const auto prefixed{vfs.list_prefix("mods/refrain.")};
-        expect(prefixed.size() == 13U);
-        if (prefixed.size() == 13U) {
+        expect(prefixed.size() == 14U);
+        if (prefixed.size() == 14U) {
             expect(prefixed[1].path ==
+                   "mods/refrain.content.vanilla/assets/refrain/lang/"
+                   "en_us.json");
+            expect(prefixed[2].path ==
                    "mods/refrain.content.vanilla/manifest.toml");
-            expect(prefixed[2].path == k_data_manifest_path);
+            expect(prefixed[3].path == k_data_manifest_path);
         }
     };
 

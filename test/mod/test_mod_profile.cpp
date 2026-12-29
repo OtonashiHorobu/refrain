@@ -262,7 +262,9 @@ const suite mod_profile_tests = [] {
                nullptr);
         expect(image->find("mods/refrain.data.vanilla/manifest.toml") ==
                nullptr);
-        expect(image->entries().size() == 2U);
+        expect(image->find("mods/refrain.content.vanilla/assets/refrain/lang/"
+                           "en_us.json") != nullptr);
+        expect(image->entries().size() == 3U);
 
         // The profile-based selection produces the same image as the explicit
         // list with the same ids, which is the consistency contract between
