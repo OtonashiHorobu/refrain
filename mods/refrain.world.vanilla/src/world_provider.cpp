@@ -5,12 +5,14 @@
 // `refrain:world` provider for `refrain.world.vanilla`.
 //
 // The process hosts one world, so the contract is a singleton: the provider
-// borrows the shared `sim::world` the first-party storage handle hosts.
-// `open_world()` and the sim provider each acquire the same process-local
-// world for a storage handle, so block edits, chunk residency and the state
-// hash observe one live view. A world view never opens the level directory
-// itself. Chunk views are borrowed from `sections_` and valid only for the
-// call that produced them.
+// borrows the live aggregate the simulation provider opened for this
+// composition, named in `world_config`. Block edits, chunk residency and the
+// state hash then observe one live view, and the simulation provider alone
+// creates and destroys that object. A world view never opens the level
+// directory itself and never looks the aggregate up in a process-wide table:
+// the contract reference handed to `open_world` is the only route to it. Chunk
+// views are borrowed from `sections_` and valid only for the call that
+// produced them.
 
 #include <refrain/contracts/abi.hpp>
 #include <refrain/contracts/services/world_abi.h>
@@ -19,7 +21,6 @@
 #include <refrain/host/abi_bridge.hpp>
 #include <refrain/mod/host.hpp>
 #include <refrain/mod/static_mod.hpp>
-#include <refrain/server/world_broker.hpp>
 #include <refrain/sim/light.hpp>
 #include <refrain/sim/world.hpp>
 #include <refrain/world/chunk_codec.hpp>
@@ -64,8 +65,10 @@ constexpr auto chunk_of(std::int32_t value) noexcept -> std::int32_t {
 }
 
 struct world_provider {
-    std::shared_ptr<refrain::sim::world> world{};
-    refrain_services_storage_storage_handle storage{};
+    /// Borrowed live aggregate, named by `open_world`. Non-null only while a
+    /// world is open through this provider; the simulation provider owns the
+    /// object and outlives this borrow.
+    refrain::sim::world *world{nullptr};
     std::vector<refrain_core_chunk_section_view> sections{};
     /// Backing storage for the borrowed `refrain_str` a level projection
     /// returns; the value is valid until the next projection call.
@@ -84,8 +87,12 @@ struct world_provider {
     std::vector<refrain::sim::chunk_pos> resident_cache{};
     std::vector<refrain::sim::resident_column> unticketed_cache{};
 
+    /// The aggregate layout this provider accepts. 1 names the
+    /// `refrain::sim::world` object the `refrain:world` contract describes.
+    static constexpr std::uint32_t aggregate_layout_sim_world{1};
+
     [[nodiscard]] auto live() const noexcept -> refrain::sim::world * {
-        return world != nullptr ? world.get() : nullptr;
+        return world;
     }
 
     static auto open_world(void *self,
@@ -99,18 +106,18 @@ struct world_provider {
         if (provider->world != nullptr) {
             return REFRAIN_SERVICES_WORLD_WORLD_ERROR_ALREADY_OPEN;
         }
-        if (config->storage.store == nullptr) {
+        // The aggregate is validated through the contract, not through a
+        // provider id: the runtime named it in a reply from the simulation
+        // provider this composition selected, and the layout stamp says which
+        // object layout it points to.
+        if (config->aggregate.struct_size !=
+                REFRAIN_SERVICES_SIM_SIM_AGGREGATE_SIZE ||
+            config->aggregate.aggregate == nullptr ||
+            config->aggregate.layout != aggregate_layout_sim_world) {
             return REFRAIN_SERVICES_WORLD_WORLD_ERROR_STORAGE_UNAVAILABLE;
         }
-        auto acquired{refrain::server::acquire_shared_sim_world(
-            config->storage, static_cast<std::uint64_t>(config->seed))};
-        if (!acquired) {
-            return acquired.error().code == refrain::error_code::unsupported
-                       ? REFRAIN_SERVICES_WORLD_WORLD_ERROR_STORAGE_UNAVAILABLE
-                       : world_failure(acquired.error());
-        }
-        provider->world = std::move(*acquired);
-        provider->storage = config->storage;
+        provider->world =
+            static_cast<refrain::sim::world *>(config->aggregate.aggregate);
         return REFRAIN_STATUS_OK;
     }
 
@@ -120,9 +127,9 @@ struct world_provider {
             return REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED;
         }
         auto flushed{provider->world->flush()};
-        refrain::server::release_shared_sim_world(provider->storage,
-                                                  provider->world);
-        provider->storage = {};
+        // The borrow ends here: the aggregate belongs to the simulation
+        // provider, which closes it after this call.
+        provider->world = nullptr;
         provider->sections.clear();
         provider->resident_cache.clear();
         provider->unticketed_cache.clear();
@@ -1105,6 +1112,19 @@ struct world_provider {
         return REFRAIN_STATUS_OK;
     }
 
+    /// What this provider declares: its world state is the runtime's own
+    /// aggregate, so the direct path and the contract path observe one object.
+    static auto capabilities(void *self,
+                             refrain_services_world_world_capabilities *out)
+        -> refrain_status {
+        if (self == nullptr || out == nullptr) {
+            return REFRAIN_SERVICES_WORLD_WORLD_ERROR_OPEN_FAILED;
+        }
+        refrain::contracts::init_struct(*out);
+        out->in_process_world = 1;
+        return REFRAIN_STATUS_OK;
+    }
+
     static constexpr std::int32_t world_limit{refrain::world::max_section_y *
                                                   refrain::world::section_edge +
                                               refrain::world::section_edge - 1};
@@ -1116,6 +1136,7 @@ auto world_vtable() -> const refrain_services_world_vtable & {
         .abi_major = REFRAIN_SERVICES_WORLD_ABI_MAJOR,
         .abi_minor = REFRAIN_SERVICES_WORLD_ABI_MINOR,
         .abi_patch = REFRAIN_SERVICES_WORLD_ABI_PATCH,
+        .capabilities = &world_provider::capabilities,
         .open_world = &world_provider::open_world,
         .close_world = &world_provider::close_world,
         .chunk_at = &world_provider::chunk_at,

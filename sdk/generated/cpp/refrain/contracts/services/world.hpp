@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 0fadd0242848d28f
+// Schema hash: 57a47666d9ace106
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_HPP
@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <refrain/contracts/core.hpp>
+#include <refrain/contracts/services/sim.hpp>
 #include <refrain/contracts/services/storage.hpp>
 #include <refrain/core/error.hpp>
 #include <refrain/core/schedule.hpp>
@@ -50,6 +51,14 @@ using world_config = ::refrain_services_world_world_config;
 /// Zero-initialized `world_config` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
 [[nodiscard]] inline auto make_world_config() noexcept -> world_config {
     world_config value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// What the world provider declares about how its state is served.
+using world_capabilities = ::refrain_services_world_world_capabilities;
+/// Zero-initialized `world_capabilities` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_world_capabilities() noexcept -> world_capabilities {
+    world_capabilities value{};
     ::refrain::contracts::init_struct(value);
     return value;
 }
@@ -223,11 +232,16 @@ using palette_maintenance_report = ::refrain_services_world_palette_maintenance_
     return value;
 }
 
-static_assert(sizeof(world_config) == 72);
+static_assert(sizeof(world_config) == 96);
 static_assert(alignof(world_config) == 8);
 static_assert(offsetof(world_config, struct_size) == 0);
 static_assert(offsetof(world_config, storage) == 8);
 static_assert(offsetof(world_config, seed) == 64);
+static_assert(offsetof(world_config, aggregate) == 72);
+static_assert(sizeof(world_capabilities) == 8);
+static_assert(alignof(world_capabilities) == 4);
+static_assert(offsetof(world_capabilities, struct_size) == 0);
+static_assert(offsetof(world_capabilities, in_process_world) == 4);
 static_assert(sizeof(level_info) == 72);
 static_assert(alignof(level_info) == 8);
 static_assert(offsetof(level_info, struct_size) == 0);
@@ -364,7 +378,7 @@ static_assert(offsetof(palette_maintenance_report, recovered) == 56);
 
 inline constexpr std::string_view service_id = "refrain:world";
 inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 5;
+inline constexpr std::uint32_t abi_minor = 6;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::server;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::sim;
@@ -372,7 +386,7 @@ inline constexpr ::refrain::contracts::composition_kind composition = ::refrain:
 inline constexpr std::string_view scope = "per_world";
 inline constexpr bool isolatable = true;
 inline constexpr std::string_view capabilities = "lighting,heightmaps,block_entities";
-inline constexpr std::string_view required_services = "refrain:core>=1.0.0,refrain:data.packs>=1.0.0,refrain:storage>=1.0.0";
+inline constexpr std::string_view required_services = "refrain:core>=1.0.0,refrain:data.packs>=1.0.0,refrain:storage>=2.0.0,refrain:sim>=1.4.0";
 inline constexpr std::string_view service_ids[] = {"refrain:world"};
 
 /// Type-safe wrapper around `refrain_services_world_vtable`. The provider (host) owns the table and `self`; this class is a borrowed call surface.
@@ -391,6 +405,18 @@ class provider final {
 
     [[nodiscard]] auto self() const noexcept -> void * {
         return self_;
+    }
+
+    /// What this provider declares about how its world state is served. The
+    /// runtime asks the provider instead of inferring the answer from a
+    /// provider id; the answer is stable for the provider's lifetime.
+    [[nodiscard]] auto capabilities() const -> std::expected<::refrain::services::world::world_capabilities, ::refrain::services::world::world_error> {
+        ::refrain_services_world_world_capabilities value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->capabilities(self_, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return value;
     }
 
     /// Open the singleton world over the given store. The provider owns the

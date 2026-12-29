@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 0fadd0242848d28f
+// Schema hash: 57a47666d9ace106
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_SIM_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_SIM_ABI_H
@@ -21,6 +21,8 @@ extern "C" {
 #endif
 
 typedef struct refrain_services_sim_sim_config refrain_services_sim_sim_config;
+typedef struct refrain_services_sim_sim_capabilities refrain_services_sim_sim_capabilities;
+typedef struct refrain_services_sim_sim_aggregate refrain_services_sim_sim_aggregate;
 typedef struct refrain_services_sim_player_info refrain_services_sim_player_info;
 typedef struct refrain_services_sim_player_registration refrain_services_sim_player_registration;
 typedef struct refrain_services_sim_item_rule refrain_services_sim_item_rule;
@@ -134,6 +136,41 @@ struct refrain_services_sim_sim_config {
     int64_t seed;
 }; // refrain_services_sim_sim_config size = 72
 #define REFRAIN_SERVICES_SIM_SIM_CONFIG_SIZE ((uint32_t)sizeof(refrain_services_sim_sim_config))
+
+// What the simulation provider declares about the live aggregate it owns.
+struct refrain_services_sim_sim_capabilities {
+    uint32_t struct_size;
+    // True when every open `sim_world` of this provider is backed by one
+    // in-process aggregate object that `acquire_aggregate` can name, so the
+    // world provider of the same composition may borrow it instead of
+    // holding a second copy of the world. A provider that keeps its state
+    // private or out of process reports false and is reached only through
+    // this contract.
+    uint8_t in_process_aggregate;
+    uint8_t reserved_0[3];
+}; // refrain_services_sim_sim_capabilities size = 8
+#define REFRAIN_SERVICES_SIM_SIM_CAPABILITIES_SIZE ((uint32_t)sizeof(refrain_services_sim_sim_capabilities))
+
+// A borrowed reference to the aggregate behind one open sim world.
+// 
+// The simulation provider owns the aggregate: it creates the world object in
+// `open_world` and destroys it in `close_world`. A consumer holds this struct
+// only while the sim world stays open, never frees it, and cannot use it
+// after the provider closed that world.
+struct refrain_services_sim_sim_aggregate {
+    uint32_t struct_size;
+    uint8_t reserved_0[4];
+    // The aggregate object. The contract names the layout it points to, so
+    // this is not an untyped handle into an out-of-band registry.
+    void * aggregate;
+    // Object-layout stamp. `1` names the `refrain::sim::world` layout the
+    // runtime's simulation layer describes; no other value is defined, and a
+    // consumer built against a different layout refuses the aggregate
+    // instead of casting it.
+    uint32_t layout;
+    uint8_t reserved_1[4];
+}; // refrain_services_sim_sim_aggregate size = 24
+#define REFRAIN_SERVICES_SIM_SIM_AGGREGATE_SIZE ((uint32_t)sizeof(refrain_services_sim_sim_aggregate))
 
 // Read-only projection of one player record. A provider fills it from the
 // record it owns; the name and the profile uuid are borrowed for the duration
@@ -321,7 +358,7 @@ struct refrain_services_sim_inventory_item {
 
 #define REFRAIN_SERVICES_SIM_SERVICE_ID "refrain:sim"
 #define REFRAIN_SERVICES_SIM_ABI_MAJOR 1u
-#define REFRAIN_SERVICES_SIM_ABI_MINOR 3u
+#define REFRAIN_SERVICES_SIM_ABI_MINOR 4u
 #define REFRAIN_SERVICES_SIM_ABI_PATCH 0u
 #define REFRAIN_SERVICES_SIM_SIDE REFRAIN_SIDE_SERVER
 #define REFRAIN_SERVICES_SIM_THREAD REFRAIN_THREAD_SIM
@@ -329,7 +366,7 @@ struct refrain_services_sim_inventory_item {
 #define REFRAIN_SERVICES_SIM_SCOPE "global"
 #define REFRAIN_SERVICES_SIM_ISOLATABLE 1u
 #define REFRAIN_SERVICES_SIM_CAPABILITIES "tick,replay,deterministic-rng,block-events,entity-events"
-#define REFRAIN_SERVICES_SIM_REQUIRES "refrain:core>=1.0.0,refrain:world>=1.0.0,refrain:storage>=1.0.0"
+#define REFRAIN_SERVICES_SIM_REQUIRES "refrain:core>=1.0.0,refrain:world>=1.0.0,refrain:storage>=2.0.0"
 #define REFRAIN_SERVICES_SIM_SERVICE_IDS "refrain:sim"
 
 typedef struct refrain_services_sim_vtable {
@@ -507,6 +544,19 @@ typedef struct refrain_services_sim_vtable {
     // listener clears the previous one.
     // attributes: #[thread(sim)] #[can_fail]
     refrain_status (*set_event_listener)(void *self, refrain_services_sim_handle_sim_world world, refrain_services_sim_sim_event_listener listener, void * userdata);
+    // What this provider declares about the live aggregate behind its open
+    // worlds. The runtime asks the provider instead of inferring the answer
+    // from a provider id; the answer is stable for the provider's lifetime.
+    // attributes: #[thread(any)] #[can_fail]
+    refrain_status (*capabilities)(void *self, refrain_services_sim_sim_capabilities *out_value);
+    // Optional. Name the in-process aggregate behind one open world of this
+    // provider. The provider validates the handle against its own instance
+    // and its live worlds: `invalid_handle` for a closed or foreign handle.
+    // The aggregate stays alive until `close_world` returns for that handle,
+    // and the provider keeps sole ownership of it. A provider whose state is
+    // private or out of process leaves this slot empty.
+    // attributes: #[thread(sim)] #[can_fail]
+    refrain_status (*acquire_aggregate)(void *self, refrain_services_sim_handle_sim_world world, refrain_services_sim_sim_aggregate *out_value);
 } refrain_services_sim_vtable; // service refrain:sim
 
 #define REFRAIN_SERVICES_SIM_VTABLE_SIZE ((uint32_t)sizeof(refrain_services_sim_vtable))

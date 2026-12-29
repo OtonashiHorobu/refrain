@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "support/direct_world_handles.hpp"
 #include "support/scratch_directory.hpp"
 
 namespace {
@@ -128,22 +129,10 @@ namespace world = refrain::world;
     return chunk;
 }
 
-struct direct_handles {
-    int dummy{0};
-    server::server_service_handles handles{
-        .world =
-            reinterpret_cast<const refrain_services_world_vtable *>(&dummy),
-        .world_self = &dummy,
-        .sim = reinterpret_cast<const refrain_services_sim_vtable *>(&dummy),
-        .sim_self = &dummy,
-        .storage =
-            reinterpret_cast<const refrain_services_storage_vtable *>(&dummy),
-        .storage_self = &dummy,
-        .world_provider = "refrain.world.vanilla",
-        .sim_provider = "refrain.sim.vanilla",
-        .storage_provider = "refrain.storage.rwf",
-    };
-};
+/// Handles that make the runtime select the direct world port. The selection
+/// comes from what each provider contract declares about its own state, not
+/// from a provider id.
+using refrain::test::direct_handles;
 
 [[nodiscard]] auto content_root() -> std::string {
     if (const auto *value{std::getenv("REFRAIN_CONTENT_DATA_ROOT")};

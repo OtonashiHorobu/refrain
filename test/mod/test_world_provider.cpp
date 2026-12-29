@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
 #include <refrain/builtin/image.hpp>
+#include <refrain/contracts/services/sim.hpp>
 #include <refrain/contracts/services/storage.hpp>
 #include <refrain/contracts/services/world.hpp>
 #include <refrain/mod/discovery.hpp>
@@ -33,6 +34,7 @@ namespace mod = refrain::mod;
 
 namespace storage_service = refrain::services::storage;
 namespace world_service = refrain::services::world;
+namespace sim_service = refrain::services::sim;
 namespace world = refrain::world;
 
 [[nodiscard]] auto builtin_bytes() -> std::span<const std::byte> {
@@ -180,16 +182,64 @@ namespace world = refrain::world;
             std::filesystem::remove_all(directory, error);
             return;
         }
-        // The handle names the store and the provider that owns it, and it
-        // carries the in-process store the world view attaches to.
-        expect(store->store != nullptr);
+        // The handle names the open store and the provider that owns it; the
+        // store object itself comes from that provider's `resolve_store`, so
+        // the binding between handle and object is the contract's, not an
+        // out-of-band registry's.
         expect(store->owner.vtable != nullptr);
         expect(store->owner.self != nullptr);
         expect(store->owner.abi_major == REFRAIN_SERVICES_STORAGE_ABI_MAJOR);
+        const storage_service::provider storage{
+            *static_cast<const refrain_services_storage_vtable *>(
+                store->owner.vtable),
+            store->owner.self};
+        const auto borrowed{storage.resolve_store(*store)};
+        expect(borrowed.has_value());
+        if (borrowed) {
+            expect(borrowed->store != nullptr);
+            expect(borrowed->layout == 1U);
+        }
+
+        // The runtime opens the simulation provider first and hands the world
+        // provider the aggregate the sim provider owns; opening a second world
+        // over the same store is a contract refusal, not a silent fallback, so
+        // the test follows the same order as the runtime.
+        const auto sim_info{host.services().active_provider("refrain:sim")};
+        expect(sim_info.has_value());
+        if (!sim_info || sim_info->instance == nullptr) {
+            std::filesystem::remove_all(directory, error);
+            return;
+        }
+        const auto *sim_api{static_cast<const refrain::mod::provider_api *>(
+            sim_info->instance)};
+        expect(sim_api != nullptr);
+        if (sim_api == nullptr || sim_api->vtable == nullptr) {
+            std::filesystem::remove_all(directory, error);
+            return;
+        }
+        const sim_service::provider sim{
+            *static_cast<const refrain_services_sim_vtable *>(sim_api->vtable),
+            sim_api->self};
+        auto sim_config{sim_service::make_sim_config()};
+        sim_config.storage = *store;
+        sim_config.seed = 7;
+        const auto sim_world{sim.open_world(sim_config)};
+        expect(sim_world.has_value());
+        if (!sim_world) {
+            std::filesystem::remove_all(directory, error);
+            return;
+        }
+        const auto aggregate{sim.acquire_aggregate(*sim_world)};
+        expect(aggregate.has_value());
+        if (!aggregate) {
+            std::filesystem::remove_all(directory, error);
+            return;
+        }
 
         auto config{world_service::make_world_config()};
         config.storage = *store;
         config.seed = 7;
+        config.aggregate = *aggregate;
         expect(provider.open_world(config).has_value());
 
         refrain::core::chunk_pos pos{};
@@ -483,6 +533,7 @@ namespace world = refrain::world;
 
         expect(provider.close_world().has_value());
         expect(!provider.is_chunk_loaded(pos));
+        expect(sim.close_world(*sim_world).has_value());
         expect(close_level(host, store->world));
         std::filesystem::remove_all(directory, error);
     };

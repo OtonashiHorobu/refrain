@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 0fadd0242848d28f
+// Schema hash: 57a47666d9ace106
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_STORAGE_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_STORAGE_ABI_H
@@ -23,6 +23,8 @@ typedef struct refrain_services_storage_world_open_config refrain_services_stora
 typedef struct refrain_services_storage_storage_handle refrain_services_storage_storage_handle;
 typedef struct refrain_services_storage_chunk_key refrain_services_storage_chunk_key;
 typedef struct refrain_services_storage_chunk_read_result refrain_services_storage_chunk_read_result;
+typedef struct refrain_services_storage_in_process_store refrain_services_storage_in_process_store;
+typedef struct refrain_services_storage_storage_capabilities refrain_services_storage_storage_capabilities;
 
 typedef uint32_t refrain_services_storage_storage_error; // enum 'storage_error'
 #define REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED ((refrain_services_storage_storage_error)(1))
@@ -57,11 +59,11 @@ struct refrain_services_storage_storage_handle {
     // handle and this owner back to every storage call, so it resolves no
     // service of its own.
     refrain_host_core_provider_ref owner;
-    // The provider's in-process store object, or null when the provider keeps
-    // its store private. A consumer that links the runtime storage type reads
-    // and writes through it directly instead of marshalling every chunk
-    // through the ABI; the pointer stays valid until the handle is closed.
-    void * store;
+    // Nonce the owning provider minted for this open. `resolve_store` and
+    // every later use succeed only while this handle names a live open of
+    // the owning instance with the same nonce, so a recycled or forged
+    // handle cannot name a different store. Opaque to consumers.
+    uint64_t store_token;
 }; // refrain_services_storage_storage_handle size = 56
 #define REFRAIN_SERVICES_STORAGE_STORAGE_HANDLE_SIZE ((uint32_t)sizeof(refrain_services_storage_storage_handle))
 
@@ -81,9 +83,43 @@ struct refrain_services_storage_chunk_read_result {
 }; // refrain_services_storage_chunk_read_result size = 24
 #define REFRAIN_SERVICES_STORAGE_CHUNK_READ_RESULT_SIZE ((uint32_t)sizeof(refrain_services_storage_chunk_read_result))
 
+// The provider's in-process store object, reached through the contract.
+// 
+// A provider that runs the runtime's storage type in this process answers
+// `resolve_store` for its own open handles; a provider whose store is not an
+// in-process object leaves the `resolve_store` slot empty, and every
+// consumer marshals chunks through `read_chunk`/`write_chunk` instead.
+struct refrain_services_storage_in_process_store {
+    uint32_t struct_size;
+    uint8_t reserved_0[4];
+    // The store object owned by the provider. It stays valid until the
+    // handle's `close_world` returns. The contract, not an out-of-band
+    // registry, is what binds this pointer to the open handle.
+    void * store;
+    // Layout stamp of the pointed-to object. `1` is the `world_store`
+    // layout the runtime's storage layer describes; a consumer built
+    // against a different layout refuses the store instead of casting it.
+    uint32_t layout;
+    uint8_t reserved_1[4];
+}; // refrain_services_storage_in_process_store size = 24
+#define REFRAIN_SERVICES_STORAGE_IN_PROCESS_STORE_SIZE ((uint32_t)sizeof(refrain_services_storage_in_process_store))
+
+// What the provider declares about in-process reachability of its state.
+struct refrain_services_storage_storage_capabilities {
+    uint32_t struct_size;
+    // True when the provider answers `resolve_store` for its own open
+    // handles and returns layout `1`. A runtime that reuses the resolved
+    // store as its own object treats a set of providers as interchangeable
+    // only when every provider of the set declares this; it never infers
+    // the answer from a provider id.
+    uint8_t in_process_store;
+    uint8_t reserved_0[3];
+}; // refrain_services_storage_storage_capabilities size = 8
+#define REFRAIN_SERVICES_STORAGE_STORAGE_CAPABILITIES_SIZE ((uint32_t)sizeof(refrain_services_storage_storage_capabilities))
+
 #define REFRAIN_SERVICES_STORAGE_SERVICE_ID "refrain:storage"
-#define REFRAIN_SERVICES_STORAGE_ABI_MAJOR 1u
-#define REFRAIN_SERVICES_STORAGE_ABI_MINOR 1u
+#define REFRAIN_SERVICES_STORAGE_ABI_MAJOR 2u
+#define REFRAIN_SERVICES_STORAGE_ABI_MINOR 0u
 #define REFRAIN_SERVICES_STORAGE_ABI_PATCH 0u
 #define REFRAIN_SERVICES_STORAGE_SIDE REFRAIN_SIDE_SERVER
 #define REFRAIN_SERVICES_STORAGE_THREAD REFRAIN_THREAD_IO
@@ -127,6 +163,19 @@ typedef struct refrain_services_storage_vtable {
     // `write_chunk`.
     // attributes: #[thread(worker)] #[can_fail]
     refrain_status (*write_chunk_level)(void *self, refrain_core_handle_storage_world world, const refrain_services_storage_chunk_key *key, refrain_bytes payload, int32_t zstd_level);
+    // What the provider declares about in-process reachability of its
+    // stores. Consumers ask the provider instead of inferring it from the
+    // provider id; the answer is stable for the provider's lifetime.
+    // attributes: #[thread(any)] #[can_fail]
+    refrain_status (*capabilities)(void *self, refrain_services_storage_storage_capabilities *out_value);
+    // Optional. Resolve the provider's own open handle to its in-process
+    // store. The provider validates the handle against its own instance,
+    // the live open, and the minted token: a closed handle, a foreign
+    // instance, or a mismatched token fails with `not_found` rather than
+    // naming any store. A provider whose store is not an in-process object
+    // leaves this slot empty.
+    // attributes: #[thread(any)] #[can_fail]
+    refrain_status (*resolve_store)(void *self, const refrain_services_storage_storage_handle *handle, refrain_services_storage_in_process_store *out_value);
 } refrain_services_storage_vtable; // service refrain:storage
 
 #define REFRAIN_SERVICES_STORAGE_VTABLE_SIZE ((uint32_t)sizeof(refrain_services_storage_vtable))

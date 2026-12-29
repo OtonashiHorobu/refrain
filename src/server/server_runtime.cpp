@@ -2684,7 +2684,8 @@ auto run_server(const server_run_options &options,
                 const server_service_handles &services, world_port &world)
     -> int {
     log_server.debug("using the {} world port",
-                     is_first_party_world(services) ? "direct" : "contract");
+                     supports_direct_world_port(services) ? "direct"
+                                                          : "contract");
     runtime_context rt{};
 
     if (auto code{resolve_startup_configuration(rt, options, services, world)};

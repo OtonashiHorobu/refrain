@@ -34,6 +34,7 @@
 
 #include <fmt/format.h>
 
+#include "support/direct_world_handles.hpp"
 #include "support/scratch_directory.hpp"
 
 namespace {
@@ -116,23 +117,10 @@ constexpr std::string_view recipe_beta{
     return true;
 }
 
-/// Handles that select the direct world port (dummy non-null vtables).
-struct direct_handles {
-    int dummy{0};
-    server::server_service_handles handles{
-        .world =
-            reinterpret_cast<const refrain_services_world_vtable *>(&dummy),
-        .world_self = &dummy,
-        .sim = reinterpret_cast<const refrain_services_sim_vtable *>(&dummy),
-        .sim_self = &dummy,
-        .storage =
-            reinterpret_cast<const refrain_services_storage_vtable *>(&dummy),
-        .storage_self = &dummy,
-        .world_provider = "refrain.world.vanilla",
-        .sim_provider = "refrain.sim.vanilla",
-        .storage_provider = "refrain.storage.rwf",
-    };
-};
+/// Handles that make the runtime select the direct world port. The selection
+/// comes from what each provider contract declares about its own state, not
+/// from a provider id.
+using refrain::test::direct_handles;
 
 /// Log fixture: one fresh file log per test.
 struct log_capture {

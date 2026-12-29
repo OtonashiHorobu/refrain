@@ -6,13 +6,14 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 0fadd0242848d28f
+// Schema hash: 57a47666d9ace106
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_WORLD_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_WORLD_ABI_H
 
 #include <refrain/contracts/abi.h>
 #include <refrain/contracts/core_abi.h>
+#include <refrain/contracts/services/sim_abi.h>
 #include <refrain/contracts/services/storage_abi.h>
 
 #ifdef __cplusplus
@@ -20,6 +21,7 @@ extern "C" {
 #endif
 
 typedef struct refrain_services_world_world_config refrain_services_world_world_config;
+typedef struct refrain_services_world_world_capabilities refrain_services_world_world_capabilities;
 typedef struct refrain_services_world_level_info refrain_services_world_level_info;
 typedef struct refrain_services_world_level_projection refrain_services_world_level_projection;
 typedef struct refrain_services_world_zstd_policy refrain_services_world_zstd_policy;
@@ -86,8 +88,32 @@ struct refrain_services_world_world_config {
     refrain_services_storage_storage_handle storage;
     // Deterministic seed for the provider's RNG stream.
     int64_t seed;
-}; // refrain_services_world_world_config size = 72
+    // The live aggregate this provider borrows from the simulation provider
+    // the runtime opened first. The simulation provider owns it: it created
+    // the aggregate for this composition and destroys it when its own world
+    // closes, which the runtime guarantees happens after `close_world` here.
+    // A provider that keeps its own copy of the world ignores this field; a
+    // provider that cannot run on the aggregate it was handed fails
+    // `open_world` with `storage_unavailable` instead of opening a second
+    // world over the same store. Appended at a minor version: a provider
+    // built against the older layout never sees it.
+    refrain_services_sim_sim_aggregate aggregate;
+}; // refrain_services_world_world_config size = 96
 #define REFRAIN_SERVICES_WORLD_WORLD_CONFIG_SIZE ((uint32_t)sizeof(refrain_services_world_world_config))
+
+// What the world provider declares about how its state is served.
+struct refrain_services_world_world_capabilities {
+    uint32_t struct_size;
+    // True when the provider's world state is the runtime's own in-process
+    // aggregate, so the runtime may serve world operations on that object
+    // without marshalling every call through this table. A provider that
+    // keeps state a borrowed aggregate cannot see — its own caches,
+    // per-world overlays, out-of-process storage — must report false, or the
+    // direct path would hide that state.
+    uint8_t in_process_world;
+    uint8_t reserved_0[3];
+}; // refrain_services_world_world_capabilities size = 8
+#define REFRAIN_SERVICES_WORLD_WORLD_CAPABILITIES_SIZE ((uint32_t)sizeof(refrain_services_world_world_capabilities))
 
 // Read-only projection of the world's level record. A provider resolves it
 // from the store it was handed; nothing here lets a provider open the level
@@ -332,7 +358,7 @@ struct refrain_services_world_palette_maintenance_report {
 
 #define REFRAIN_SERVICES_WORLD_SERVICE_ID "refrain:world"
 #define REFRAIN_SERVICES_WORLD_ABI_MAJOR 1u
-#define REFRAIN_SERVICES_WORLD_ABI_MINOR 5u
+#define REFRAIN_SERVICES_WORLD_ABI_MINOR 6u
 #define REFRAIN_SERVICES_WORLD_ABI_PATCH 0u
 #define REFRAIN_SERVICES_WORLD_SIDE REFRAIN_SIDE_SERVER
 #define REFRAIN_SERVICES_WORLD_THREAD REFRAIN_THREAD_SIM
@@ -340,7 +366,7 @@ struct refrain_services_world_palette_maintenance_report {
 #define REFRAIN_SERVICES_WORLD_SCOPE "per_world"
 #define REFRAIN_SERVICES_WORLD_ISOLATABLE 1u
 #define REFRAIN_SERVICES_WORLD_CAPABILITIES "lighting,heightmaps,block_entities"
-#define REFRAIN_SERVICES_WORLD_REQUIRES "refrain:core>=1.0.0,refrain:data.packs>=1.0.0,refrain:storage>=1.0.0"
+#define REFRAIN_SERVICES_WORLD_REQUIRES "refrain:core>=1.0.0,refrain:data.packs>=1.0.0,refrain:storage>=2.0.0,refrain:sim>=1.4.0"
 #define REFRAIN_SERVICES_WORLD_SERVICE_IDS "refrain:world"
 
 typedef struct refrain_services_world_vtable {
@@ -348,6 +374,11 @@ typedef struct refrain_services_world_vtable {
     uint32_t abi_major;
     uint32_t abi_minor;
     uint32_t abi_patch;
+    // What this provider declares about how its world state is served. The
+    // runtime asks the provider instead of inferring the answer from a
+    // provider id; the answer is stable for the provider's lifetime.
+    // attributes: #[thread(any)] #[can_fail]
+    refrain_status (*capabilities)(void *self, refrain_services_world_world_capabilities *out_value);
     // Open the singleton world over the given store. The provider owns the
     // world until `close_world`; the server hosts exactly one world.
     // attributes: #[thread(sim)] #[can_fail]

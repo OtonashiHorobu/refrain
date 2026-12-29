@@ -332,8 +332,13 @@ class contract_world_port final : public world_port {
                             static_cast<std::uint32_t>(sim.error())))};
         }
         sim_world_ = *sim;
-        if (auto opened{
-                world_provider().open_world(make_world_config(*storage))};
+        // The aggregate is handed down through the contract: the simulation
+        // provider owns the world object, the world provider borrows it. With
+        // no aggregate named, the world provider opens its own state, and the
+        // two stay independent views of one store.
+        const auto aggregate{borrow_sim_aggregate()};
+        if (auto opened{world_provider().open_world(
+                make_world_config(*storage, aggregate))};
             !opened) {
             static_cast<void>(sim_provider().close_world(sim_world_));
             sim_world_ = {};
@@ -2582,12 +2587,37 @@ class contract_world_port final : public world_port {
     }
 
     [[nodiscard]] static auto
-    make_world_config(const services::storage::storage_handle &storage)
+    make_world_config(const services::storage::storage_handle &storage,
+                      const services::sim::sim_aggregate &aggregate)
         -> services::world::world_config {
         auto config{services::world::make_world_config()};
         config.storage = storage;
         config.seed = 0;
+        config.aggregate = aggregate;
         return config;
+    }
+
+    /// Ask the selected simulation provider to name its live aggregate. A
+    /// provider without the optional slot, or one whose call fails, yields an
+    /// empty reference: a world provider that needs an aggregate then refuses
+    /// the open instead of running a second world over the same store.
+    [[nodiscard]] auto borrow_sim_aggregate() noexcept
+        -> services::sim::sim_aggregate {
+        if (!offers_aggregate_slot()) {
+            return {};
+        }
+        auto acquired{sim_provider().acquire_aggregate(sim_world_)};
+        if (!acquired ||
+            acquired->struct_size != REFRAIN_SERVICES_SIM_SIM_AGGREGATE_SIZE) {
+            return {};
+        }
+        return *acquired;
+    }
+
+    [[nodiscard]] auto offers_aggregate_slot() const noexcept -> bool {
+        return handles_.sim != nullptr &&
+               handles_.sim->struct_size >= REFRAIN_SERVICES_SIM_VTABLE_SIZE &&
+               handles_.sim->acquire_aggregate != nullptr;
     }
 
     [[nodiscard]] static auto make_storage_config(std::string_view path)

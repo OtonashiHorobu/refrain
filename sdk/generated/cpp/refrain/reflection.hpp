@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 0fadd0242848d28f
+// Schema hash: 57a47666d9ace106
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_REFLECTION_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_REFLECTION_HPP
@@ -3137,6 +3137,21 @@ template <> struct custom_traits<::refrain::services::sim::sim_config> {
         refrain::reflect::custom_field{"seed", &::refrain::services::sim::sim_config::seed});
 };
 
+/// Generated RIDL struct 'refrain::services::sim::sim_capabilities'.
+template <> struct custom_traits<::refrain::services::sim::sim_capabilities> {
+    static constexpr std::string_view type_name = "refrain::services::sim::sim_capabilities";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"in_process_aggregate", &::refrain::services::sim::sim_capabilities::in_process_aggregate});
+};
+
+/// Generated RIDL struct 'refrain::services::sim::sim_aggregate'.
+template <> struct custom_traits<::refrain::services::sim::sim_aggregate> {
+    static constexpr std::string_view type_name = "refrain::services::sim::sim_aggregate";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"aggregate", &::refrain::services::sim::sim_aggregate::aggregate},
+        refrain::reflect::custom_field{"layout", &::refrain::services::sim::sim_aggregate::layout});
+};
+
 /// Generated RIDL struct 'refrain::services::sim::player_info'.
 template <> struct custom_traits<::refrain::services::sim::player_info> {
     static constexpr std::string_view type_name = "refrain::services::sim::player_info";
@@ -3272,7 +3287,7 @@ template <> struct custom_traits<::refrain::services::storage::storage_handle> {
     static constexpr auto fields = std::make_tuple(
         refrain::reflect::custom_field{"world", &::refrain::services::storage::storage_handle::world},
         refrain::reflect::custom_field{"owner", &::refrain::services::storage::storage_handle::owner},
-        refrain::reflect::custom_field{"store", &::refrain::services::storage::storage_handle::store});
+        refrain::reflect::custom_field{"store_token", &::refrain::services::storage::storage_handle::store_token});
 };
 
 /// Generated RIDL struct 'refrain::services::storage::chunk_key'.
@@ -3290,6 +3305,21 @@ template <> struct custom_traits<::refrain::services::storage::chunk_read_result
         refrain::reflect::custom_field{"bytes_read", &::refrain::services::storage::chunk_read_result::bytes_read},
         refrain::reflect::custom_field{"format_version", &::refrain::services::storage::chunk_read_result::format_version},
         refrain::reflect::custom_field{"record_version", &::refrain::services::storage::chunk_read_result::record_version});
+};
+
+/// Generated RIDL struct 'refrain::services::storage::in_process_store'.
+template <> struct custom_traits<::refrain::services::storage::in_process_store> {
+    static constexpr std::string_view type_name = "refrain::services::storage::in_process_store";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"store", &::refrain::services::storage::in_process_store::store},
+        refrain::reflect::custom_field{"layout", &::refrain::services::storage::in_process_store::layout});
+};
+
+/// Generated RIDL struct 'refrain::services::storage::storage_capabilities'.
+template <> struct custom_traits<::refrain::services::storage::storage_capabilities> {
+    static constexpr std::string_view type_name = "refrain::services::storage::storage_capabilities";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"in_process_store", &::refrain::services::storage::storage_capabilities::in_process_store});
 };
 
 /// Generated RIDL struct 'refrain::services::transport::transport_endpoint'.
@@ -3328,7 +3358,15 @@ template <> struct custom_traits<::refrain::services::world::world_config> {
     static constexpr std::string_view type_name = "refrain::services::world::world_config";
     static constexpr auto fields = std::make_tuple(
         refrain::reflect::custom_field{"storage", &::refrain::services::world::world_config::storage},
-        refrain::reflect::custom_field{"seed", &::refrain::services::world::world_config::seed});
+        refrain::reflect::custom_field{"seed", &::refrain::services::world::world_config::seed},
+        refrain::reflect::custom_field{"aggregate", &::refrain::services::world::world_config::aggregate});
+};
+
+/// Generated RIDL struct 'refrain::services::world::world_capabilities'.
+template <> struct custom_traits<::refrain::services::world::world_capabilities> {
+    static constexpr std::string_view type_name = "refrain::services::world::world_capabilities";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"in_process_world", &::refrain::services::world::world_capabilities::in_process_world});
 };
 
 /// Generated RIDL struct 'refrain::services::world::level_info'.

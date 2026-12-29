@@ -263,14 +263,19 @@ inventory state. A tick advances player movement, entities, RNG and timers in a
 fixed order. The tick loop runs at 20 Hz and derives a state hash from the
 world contents and simulation state.
 
-The runtime reaches the world through `world_port`. The bundled provider set
-uses an in-process direct port; any other composition uses the contract port
-over `refrain:world`, `refrain:sim` and `refrain:storage`. The runtime opens one
-store through `refrain:storage` and hands its handle to the world and sim
-providers, so a composition shares one store instead of opening the level
-directory per provider. The bundled world and sim providers share one live
-`sim::world` for each open store: the first provider to open creates and seeds
-it, every later open borrows it, and the last release destroys it.
+The runtime reaches the world through `world_port`. A composition whose three
+providers all declare an in-process object on their contract uses an in-process
+direct port; any other composition uses the contract port over `refrain:world`,
+`refrain:sim` and `refrain:storage`. The selection asks the providers instead of
+matching their identifiers, so a first-party provider that stops declaring an
+in-process object is served by the contract port, and a third-party provider
+that declares one is served directly. The runtime opens one store through
+`refrain:storage` and hands its handle to the world and sim providers, so a
+composition shares one store instead of opening the level directory per
+provider. The bundled world and sim providers share one live `sim::world` for
+each open store: the first provider to open creates and seeds it, every later
+open borrows it through the sim provider's contract, and the last release
+destroys it.
 
 The contract surface covers the level projection, chunk payloads and block-key
 registry, lightweight chunk revisions, tickets and residency, deferred
@@ -281,7 +286,8 @@ block-light rules on both providers, movement-report validation, the
 connection-addressed player, inventory, health, damage, food, experience and
 respawn calls, player lookup by entity id, entity enumeration, clock and
 weather reads and mutations, incremental block-edit and light-section streams,
-and an optional sim event listener. Process-local accessors such as raw player
+an optional sim event listener, and the capability queries plus the in-process
+store and aggregate resolution that the port selection depends on. Process-local accessors such as raw player
 tables, block registries, clocks and entity maps remain direct-port only and
 return null over the contract port. `events()` returns the provider's own
 world bus on the direct port and a port-owned bus fed by the sim event
