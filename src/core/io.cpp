@@ -375,6 +375,62 @@ auto parent_directory(std::string_view path) -> std::string {
     return from_path(parent);
 }
 
+auto candidate_roots(std::string_view working_directory,
+                     std::string_view executable) -> std::vector<std::string> {
+    std::vector<std::string> roots;
+    const auto add = [&roots](std::string path) {
+        if (path.empty()) {
+            return;
+        }
+        if (std::find(roots.begin(), roots.end(), path) == roots.end()) {
+            roots.push_back(std::move(path));
+        }
+    };
+    add(std::string{working_directory});
+    if (executable.empty()) {
+        return roots;
+    }
+    std::string directory{parent_directory(executable)};
+    for (std::size_t depth{0}; depth < 4 && !directory.empty(); ++depth) {
+        add(directory);
+        const auto parent{parent_directory(directory)};
+        if (parent == directory || parent.empty()) {
+            break;
+        }
+        directory = std::move(parent);
+    }
+    return roots;
+}
+
+auto remove_tree(std::string_view path) -> status {
+    const fs::path target = to_path(path);
+    if (target.empty()) {
+        return std::unexpected{empty_path_error()};
+    }
+    std::error_code remove_error;
+    fs::remove_all(target, remove_error);
+    if (remove_error) {
+        return std::unexpected{
+            io_failure("failed to remove path", target, remove_error)};
+    }
+    return status_ok();
+}
+
+auto rename_path(std::string_view from, std::string_view to) -> status {
+    const fs::path source = to_path(from);
+    const fs::path destination = to_path(to);
+    if (source.empty() || destination.empty()) {
+        return std::unexpected{empty_path_error()};
+    }
+    std::error_code rename_error;
+    fs::rename(source, destination, rename_error);
+    if (rename_error) {
+        return std::unexpected{
+            io_failure("failed to rename path", destination, rename_error)};
+    }
+    return status_ok();
+}
+
 auto current_path() -> result<std::string> {
     std::error_code lookup_error;
     const fs::path directory = fs::current_path(lookup_error);

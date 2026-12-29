@@ -1697,4 +1697,69 @@ auto store::impl::save_entry(entry &value) -> status {
     return status_ok();
 }
 
+auto toml_escape(std::string_view text) -> std::string {
+    std::string out;
+    out.reserve(text.size() + 8U);
+    for (const char raw : text) {
+        const auto character{static_cast<unsigned char>(raw)};
+        switch (character) {
+        case '\\':
+            out += "\\\\";
+            break;
+        case '"':
+            out += "\\\"";
+            break;
+        case '\b':
+            out += "\\b";
+            break;
+        case '\t':
+            out += "\\t";
+            break;
+        case '\n':
+            out += "\\n";
+            break;
+        case '\f':
+            out += "\\f";
+            break;
+        case '\r':
+            out += "\\r";
+            break;
+        default:
+            if (character < 0x20U || character == 0x7FU) {
+                out += fmt::format("\\u{:04X}",
+                                   static_cast<unsigned int>(character));
+            } else {
+                out.push_back(raw);
+            }
+            break;
+        }
+    }
+    return out;
+}
+
+auto toml_string(std::string_view text) -> std::string {
+    return fmt::format("\"{}\"", toml_escape(text));
+}
+
+auto comment_text(std::string_view text) -> std::string {
+    std::string out;
+    out.reserve(text.size());
+    for (const char raw : text) {
+        const auto character{static_cast<unsigned char>(raw)};
+        out.push_back(character < 0x20U || character == 0x7FU ? ' ' : raw);
+    }
+    return out;
+}
+
+auto require_string(const document &doc, std::span<const std::string_view> path,
+                    std::string_view context) -> result<std::string> {
+    auto value{doc.get_string_at(path)};
+    if (!value) {
+        return std::unexpected{
+            make_error(error_code::parse_error,
+                       fmt::format("{}: {}", context, value.error().message))};
+    }
+    return value;
+}
+
 } // namespace refrain::core::config

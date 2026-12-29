@@ -27,41 +27,22 @@ struct layout_root {
     std::string label{};
 };
 
-/// Candidate roots in priority order: the working directory first (an operator
-/// running from an instance directory overrides the installation), then the
-/// executable's directory and up to three parents (release archive layout and
-/// build-tree layout).
-[[nodiscard]] auto candidate_roots(std::string_view working,
-                                   std::string_view executable)
+/// Label each shared candidate root for the summary's content source.
+[[nodiscard]] auto layout_candidate_roots(std::string_view working,
+                                          std::string_view executable)
     -> std::vector<layout_root> {
     std::vector<layout_root> roots{};
-    const auto add = [&roots](std::string path, std::string label) {
-        if (path.empty()) {
-            return;
+    for (const auto &path : io::candidate_roots(working, executable)) {
+        std::string label;
+        if (path == working) {
+            label = "working directory";
+        } else if (!executable.empty() &&
+                   path == io::parent_directory(executable)) {
+            label = "next to the executable";
+        } else {
+            label = "above the executable";
         }
-        for (const auto &existing : roots) {
-            if (existing.path == path) {
-                return;
-            }
-        }
-        roots.push_back(
-            layout_root{.path = std::move(path), .label = std::move(label)});
-    };
-
-    add(std::string{working}, "working directory");
-
-    if (executable.empty()) {
-        return roots;
-    }
-    std::string directory{io::parent_directory(executable)};
-    for (std::size_t depth{0}; depth < 4 && !directory.empty(); ++depth) {
-        add(directory,
-            depth == 0 ? "next to the executable" : "above the executable");
-        const auto parent{io::parent_directory(directory)};
-        if (parent == directory) {
-            break;
-        }
-        directory = parent;
+        roots.push_back(layout_root{.path = path, .label = std::move(label)});
     }
     return roots;
 }
@@ -108,7 +89,7 @@ auto discover_install_layout(const install_layout_options &options)
             executable = std::move(*image);
         }
     }
-    const auto roots{candidate_roots(working, executable)};
+    const auto roots{layout_candidate_roots(working, executable)};
 
     install_layout layout{};
     if (!executable.empty()) {

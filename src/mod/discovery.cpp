@@ -40,12 +40,12 @@ namespace data = refrain::data;
 
 using data::digest32;
 
+using config::comment_text;
+using config::toml_escape;
+using config::toml_string;
 using detail::annotate;
-using detail::comment_text;
 using detail::fail;
 using detail::lower_id;
-using detail::toml_escape;
-using detail::toml_string;
 
 [[nodiscard]] auto is_separator(char character) noexcept -> bool {
     return character == '/' || character == '\\';

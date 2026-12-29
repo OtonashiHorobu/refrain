@@ -113,6 +113,20 @@ struct file_status {
 /// `data::parent_path()` (which only splits on '/').
 [[nodiscard]] auto parent_directory(std::string_view path) -> std::string;
 
+/// Candidate roots for installation discovery in priority order: the working
+/// directory first, then the executable's directory and up to three parents.
+/// Empty paths and duplicates are skipped.
+[[nodiscard]] auto candidate_roots(std::string_view working_directory,
+                                   std::string_view executable)
+    -> std::vector<std::string>;
+
+/// Remove `path` and everything below it. A missing path succeeds.
+[[nodiscard]] auto remove_tree(std::string_view path) -> status;
+
+/// Rename `from` to `to`. Fails when `to` already exists.
+[[nodiscard]] auto rename_path(std::string_view from, std::string_view to)
+    -> status;
+
 [[nodiscard]] auto temp_directory() -> std::string;
 
 } // namespace refrain::core::io

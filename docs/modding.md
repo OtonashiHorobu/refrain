@@ -654,7 +654,10 @@ digest is the lock fingerprint and the lock keeps the `mods.lock` format, so no
 second digest or lock format exists. Startup verifies the recorded profile,
 build id, lock profile and lock fingerprint against the running binary and the
 embedded lock, and fails closed on any mismatch. Discovery precedence and the
-bundle layout are documented in the running guide.
+bundle layout are documented in the running guide. Packing refuses symbolic
+links in the inputs, an output directory inside an input tree, and inputs over
+the file, total byte, entry or directory depth limits; a failed pack removes
+its staging directory and leaves no partial bundle.
 
 ```bash
 refrain-tools mods bundle -g gamepack/gamepack.toml \
