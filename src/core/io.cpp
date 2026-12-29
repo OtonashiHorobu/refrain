@@ -469,10 +469,14 @@ auto has_symlink_component(std::string_view path) -> result<bool> {
         return std::unexpected{empty_path_error()};
     }
     std::error_code error;
-    const fs::path absolute{fs::absolute(input, error)};
-    if (error) {
-        return std::unexpected{
-            io_failure("failed to resolve path", input, error)};
+    fs::path absolute{input};
+    if (!absolute.is_absolute()) {
+        const fs::path base{fs::current_path(error)};
+        if (error) {
+            return std::unexpected{
+                io_failure("failed to resolve path", input, error)};
+        }
+        absolute = base / absolute;
     }
     fs::path prefix{};
     for (const auto &component : absolute) {

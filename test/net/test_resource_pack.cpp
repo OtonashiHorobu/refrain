@@ -627,32 +627,35 @@ suite<"net/resource-pack"> net_resource_pack_tests = [] {
         expect(descriptor.has_value() && descriptor->required);
         // The file a client downloads carries both locale tables at the
         // archive root, with the higher-priority layer's value merged in.
-        auto delivered{
-            data::open_zip_pack(publisher.path().string(), "published")};
-        expect(delivered.has_value());
-        if (delivered) {
-            const auto english{
-                (*delivered)->read_text("assets/refrain/lang/en_us.json")};
-            const auto example{
-                (*delivered)->read_text("assets/example/lang/en_us.json")};
-            const auto german{
-                (*delivered)->read_text("assets/example/lang/de_de.json")};
-            expect(english.has_value() && example.has_value() &&
-                   german.has_value());
-            if (english && example && german) {
-                expect(english->find("refrain.test.greet") !=
-                       std::string::npos);
-                expect(english->find("Hello") != std::string::npos);
-                expect(example->find("example.test.hello") !=
-                       std::string::npos);
-                expect(example->find("refrain.test.greet") !=
-                       std::string::npos);
-                expect(example->find("Hello") != std::string::npos);
-                expect(german->find("example.test.hello") != std::string::npos);
-                expect(german->find("Hallo") != std::string::npos);
+        {
+            auto delivered{
+                data::open_zip_pack(publisher.path().string(), "published")};
+            expect(delivered.has_value());
+            if (delivered) {
+                const auto english{
+                    (*delivered)->read_text("assets/refrain/lang/en_us.json")};
+                const auto example{
+                    (*delivered)->read_text("assets/example/lang/en_us.json")};
+                const auto german{
+                    (*delivered)->read_text("assets/example/lang/de_de.json")};
+                expect(english.has_value() && example.has_value() &&
+                       german.has_value());
+                if (english && example && german) {
+                    expect(english->find("refrain.test.greet") !=
+                           std::string::npos);
+                    expect(english->find("Hello") != std::string::npos);
+                    expect(example->find("example.test.hello") !=
+                           std::string::npos);
+                    expect(example->find("refrain.test.greet") !=
+                           std::string::npos);
+                    expect(example->find("Hello") != std::string::npos);
+                    expect(german->find("example.test.hello") !=
+                           std::string::npos);
+                    expect(german->find("Hallo") != std::string::npos);
+                }
+                expect((*delivered)->find("assets/example/lang/en_us.json") !=
+                       nullptr);
             }
-            expect((*delivered)->find("assets/example/lang/en_us.json") !=
-                   nullptr);
         }
 
         // Republishing identical content neither rewrites the file nor
