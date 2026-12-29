@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 57a47666d9ace106
+// Schema hash: eef603e2b331eae8
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_SIM_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_SIM_ABI_H
@@ -365,7 +365,7 @@ struct refrain_services_sim_inventory_item {
 #define REFRAIN_SERVICES_SIM_COMPOSITION REFRAIN_COMPOSITION_EXCLUSIVE
 #define REFRAIN_SERVICES_SIM_SCOPE "global"
 #define REFRAIN_SERVICES_SIM_ISOLATABLE 1u
-#define REFRAIN_SERVICES_SIM_CAPABILITIES "tick,replay,deterministic-rng,block-events,entity-events"
+#define REFRAIN_SERVICES_SIM_CAPABILITIES "tick,replay,deterministic-rng,block-events,entity-events,restart-required"
 #define REFRAIN_SERVICES_SIM_REQUIRES "refrain:core>=1.0.0,refrain:world>=1.0.0,refrain:storage>=2.0.0"
 #define REFRAIN_SERVICES_SIM_SERVICE_IDS "refrain:sim"
 

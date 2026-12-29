@@ -543,7 +543,11 @@ struct cli_options {
     std::string signature_policy{};
     std::vector<std::string> datapack_dirs{};
     std::vector<std::string> dev_dirs{};
+    std::string bundle{};
+    std::optional<refrain::app::composition_bundle> composition_bundle{};
     CLI::Option *seed_option{};
+    CLI::Option *bundle_option{};
+    CLI::Option *gamepack_option{};
     CLI::Option *mods_option{};
     CLI::Option *mods_lock_option{};
     CLI::Option *update_lock_option{};
@@ -607,10 +611,16 @@ struct startup_state {
 
 void define_cli_options([[maybe_unused]] CLI::App &app,
                         [[maybe_unused]] cli_options &o) {
-    app.add_option("-g,--gamepack", o.gamepack,
-                   "Path to gamepack.toml (default: gamepack/gamepack.toml in "
-                   "the working directory, next to the executable or in the "
-                   "checkout root above it)");
+    o.gamepack_option = app.add_option(
+        "-g,--gamepack", o.gamepack,
+        "Path to gamepack.toml (default: gamepack/gamepack.toml in "
+        "the working directory, next to the executable or in the "
+        "checkout root above it)");
+    o.bundle_option = app.add_option(
+        "-b,--bundle", o.bundle,
+        "Composition bundle directory or bundle.toml (default: "
+        "composition.bundle/bundle.toml in the working directory, then next "
+        "to the executable and its parents)");
     o.config_dir = "config";
     app.add_option("--config-dir", o.config_dir,
                    "Directory with per-namespace TOML configuration files, "
@@ -994,6 +1004,16 @@ void define_cli_options([[maybe_unused]] CLI::App &app,
     o.explicit_mod_inputs = o.mods_option->count() > 0 ||
                             o.mods_lock_option->count() > 0 ||
                             o.update_lock_option->count() > 0;
+    if (o.bundle_option->count() > 0) {
+        if (o.gamepack_option->count() > 0 || o.explicit_mod_inputs ||
+            o.no_auto_scan) {
+            fmt::println(stderr,
+                         "refrain-server: --bundle cannot be combined with "
+                         "--gamepack/--mods/--mods-lock/--update-lock/"
+                         "--no-auto-scan");
+            return 2;
+        }
+    }
     if (o.dump_gamepack && o.explicit_mod_inputs) {
         fmt::println(stderr,
                      "refrain-server: --mods/--mods-lock/--update-lock cannot "
@@ -1038,6 +1058,28 @@ void define_cli_options([[maybe_unused]] CLI::App &app,
     // and the tracked game data live next to the executable in a release
     // archive and in the checkout root for a build tree, so a zero-argument
     // start does not depend on the working directory.
+    const bool explicit_non_bundle_inputs{
+        o.gamepack_option->count() > 0 || o.mods_option->count() > 0 ||
+        o.mods_lock_option->count() > 0 || o.update_lock_option->count() > 0 ||
+        o.force_auto_scan || o.no_auto_scan};
+    if (o.bundle_option->count() > 0 || !explicit_non_bundle_inputs) {
+        auto discovered_bundle{refrain::app::discover_composition_bundle(
+            refrain::app::composition_bundle_options{
+                .bundle =
+                    o.bundle_option->count() > 0 ? o.bundle : std::string{}})};
+        if (!discovered_bundle) {
+            fmt::println(stderr, "refrain-server: {}",
+                         discovered_bundle.error().message);
+            return 1;
+        }
+        if (*discovered_bundle) {
+            o.composition_bundle = std::move(**discovered_bundle);
+            o.gamepack = o.composition_bundle->gamepack;
+            o.mods_lock = o.composition_bundle->lock;
+            o.mods_roots = o.composition_bundle->roots;
+            o.force_auto_scan = true;
+        }
+    }
     auto discovered_layout{refrain::server::discover_install_layout(
         refrain::server::install_layout_options{
             .game_version = std::string{refrain::server::game_data_version},
@@ -1048,7 +1090,14 @@ void define_cli_options([[maybe_unused]] CLI::App &app,
         return 1;
     }
     o.layout = std::move(*discovered_layout);
-    if (o.gamepack.empty()) {
+    if (o.composition_bundle) {
+        o.layout->root = o.composition_bundle->root;
+        o.layout->gamepack = o.composition_bundle->gamepack;
+        if (!o.composition_bundle->content_root.empty()) {
+            o.layout->content_root = o.composition_bundle->content_root;
+            o.layout->content_source = "composition bundle";
+        }
+    } else if (o.gamepack.empty()) {
         o.gamepack = o.layout->gamepack;
     }
     return 0;
@@ -1236,6 +1285,13 @@ void init_crash_reporter([[maybe_unused]] CLI::App &app,
 [[nodiscard]] auto load_gamepack([[maybe_unused]] CLI::App &app,
                                  [[maybe_unused]] cli_options &o,
                                  [[maybe_unused]] startup_state &s) -> int {
+    if (o.composition_bundle) {
+        log_host.info("using composition bundle '{}' with profile '{}' build "
+                      "'{}' digest {}",
+                      o.composition_bundle->root, o.composition_bundle->profile,
+                      o.composition_bundle->build_id,
+                      o.composition_bundle->composition_digest);
+    }
     log_host.info("loading gamepack from '{}'", o.gamepack);
 
     s.services.reserve(o.required_services.size());
@@ -1912,11 +1968,19 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
                          selected.id, refrain::mod::to_string(selected.origin));
         }
 
+        const bool bundled{o.composition_bundle.has_value()};
         const auto lock_path{
             o.mods_lock.empty()
                 ? refrain::app::default_mods_lock_path(o.gamepack)
                 : o.mods_lock};
         if (!refrain::core::io::exists(lock_path)) {
+            if (bundled) {
+                return report_fatal(refrain::make_error(
+                    refrain::error_code::not_found,
+                    fmt::format("composition bundle '{}' is missing lockfile "
+                                "'{}'; repack the bundle with its mods.lock",
+                                o.composition_bundle->root, lock_path)));
+            }
             auto written{refrain::mod::write_mod_lock(lock_path, lock)};
             if (!written) {
                 return report_fatal(written.error());
@@ -1956,6 +2020,16 @@ void resolve_world_path([[maybe_unused]] CLI::App &app,
                                stored->fingerprint() != lock.fingerprint()};
             if (!drifted) {
                 log_mods.info("verified lockfile {}", lock_path);
+            } else if (bundled) {
+                return report_fatal(refrain::make_error(
+                    refrain::error_code::version_mismatch,
+                    fmt::format("composition bundle '{}' lockfile '{}' is out "
+                                "of date:\n{}\nrepack the bundle with: "
+                                "refrain-tools mods bundle --gamepack '{}' "
+                                "--lock '{}' --out '<bundle>'",
+                                o.composition_bundle->root, lock_path,
+                                refrain::mod::format_lock_drift(*stored, lock),
+                                o.gamepack, lock_path)));
             } else if (o.update_lock) {
                 if (!verified) {
                     log_mods.warn("failed to verify lockfile {}: {}", lock_path,

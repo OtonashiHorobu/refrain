@@ -68,6 +68,10 @@ say "[2b/12] catch-all exception guard (tools/check_catch_all.py)"
 python3 tools/check_catch_all.py --self-test
 python3 tools/check_catch_all.py
 
+say "[2c/12] include-layer guard (tools/check_include_layers.py)"
+python3 tools/check_include_layers.py --self-test
+python3 tools/check_include_layers.py
+
 if [[ -n "$POLICY_ONLY" ]]; then
     say "policy gates OK (--policy-only: no configure, build or smoke step ran)"
     exit 0
@@ -1037,7 +1041,7 @@ cmp "$EXTRACT_DIR/gc-bad-table-before.idx" \
 echo "  content: 4 file(s) -> 3 blob(s) (2 in segments), deterministic RFRX, where/verify/gc+compact OK"
 "$BIN_DIR/refrain-tools" wasm smoke
 "$BIN_DIR/refrain-server" --gamepack "$ROOT/gamepack/presets/minimal-flat.toml" \
-    --dump-gamepack | grep -Eq 'worldgen[[:space:]]*-> refrain.worldgen.flat@1.0.0' \
+    --dump-gamepack | grep -Eq 'worldgen[[:space:]]*-> refrain\.worldgen\.flat@1\.0\.0 \[fixture\]' \
     || die "server did not resolve the flat-worldgen preset"
 "$BIN_DIR/refrain-server" --gamepack "$ROOT/gamepack/gamepack.toml" \
     --dump-gamepack 2>&1 | grep -q '\[content\]: loaded 15 content files totaling' \
@@ -1055,7 +1059,7 @@ grep -q 'with mod profile vanilla (build ' "$EXTRACT_DIR/server-startup.txt" \
 # line on stdout would corrupt machine-readable output.
 "$BIN_DIR/refrain-server" --gamepack "$ROOT/gamepack/gamepack.toml" \
     --dump-gamepack >"$EXTRACT_DIR/stream-out.txt" 2>"$EXTRACT_DIR/stream-err.txt"
-grep -Eq 'worldgen[[:space:]]*-> ' "$EXTRACT_DIR/stream-out.txt" \
+grep -Eq 'data[[:space:]]*-> refrain.data.vanilla@1.0.0' "$EXTRACT_DIR/stream-out.txt" \
     || die "stream split: dump plan missing from stdout"
 if grep -Eq '\[[^]]*/(info|warn|error|debug|critical)\]' \
     "$EXTRACT_DIR/stream-out.txt"; then

@@ -1707,66 +1707,13 @@ struct level_data {
     return meta;
 }
 
-// --- directory helpers -----------------------------------------------------
-
-[[nodiscard]] auto remove_tree(std::string_view path) -> status {
-    std::error_code error;
-    std::filesystem::remove_all(std::filesystem::path{std::string{path}},
-                                error);
-    if (error) {
-        return fail(error_code::io_error, fmt::format("cannot remove '{}': {}",
-                                                      path, error.message()));
-    }
-    return status_ok();
-}
-
-/// Absolute, symlink-resolved form used only for the source/target overlap
-/// check. Both paths may be missing: `weakly_canonical` resolves the existing
-/// prefix and appends the rest, so a not-yet-created target still compares
-/// correctly against an existing source.
-[[nodiscard]] auto normalized_path(std::string_view path)
-    -> std::filesystem::path {
-    const std::filesystem::path input{std::string{path}};
-    std::error_code error;
-    auto normalized{std::filesystem::weakly_canonical(input, error)};
-    if (error) {
-        error.clear();
-        normalized = std::filesystem::absolute(input, error);
-    }
-    if (error) {
-        normalized = input.lexically_normal();
-    }
-    return normalized;
-}
-
-/// True when the paths are equal or one is an ancestor of the other. A source
-/// nested inside the target (or vice versa) would make `--force` delete the
-/// source before it is read.
-[[nodiscard]] auto paths_overlap(const std::filesystem::path &left,
-                                 const std::filesystem::path &right) -> bool {
-    if (left == right) {
-        return true;
-    }
-    const auto nested = [](const std::filesystem::path &ancestor,
-                           const std::filesystem::path &path) {
-        auto ancestor_part{ancestor.begin()};
-        auto path_part{path.begin()};
-        for (; ancestor_part != ancestor.end(); ++ancestor_part, ++path_part) {
-            if (path_part == path.end() || *ancestor_part != *path_part) {
-                return false;
-            }
-        }
-        return path_part != path.end();
-    };
-    return nested(left, right) || nested(right, left);
-}
-
 /// Guard `world import`/`world export` against source == target and
 /// source/target nesting. `--force` removes the target tree, so overlap must
 /// be rejected before any filesystem mutation.
 [[nodiscard]] auto check_disjoint_paths(std::string_view source,
                                         std::string_view target) -> status {
-    if (paths_overlap(normalized_path(source), normalized_path(target))) {
+    if (core::io::paths_overlap(core::io::normalized_path(source),
+                                core::io::normalized_path(target))) {
         return fail(error_code::invalid_argument,
                     fmt::format("'--to' ('{}') must not be the source, an "
                                 "ancestor or a subdirectory of '--from' ('{}')",
@@ -1786,7 +1733,7 @@ struct level_data {
                                 "replace it)",
                                 target));
     }
-    return remove_tree(target);
+    return core::io::remove_tree(target);
 }
 
 [[nodiscard]] auto

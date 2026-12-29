@@ -8,6 +8,7 @@
 #include <refrain/mod/discovery.hpp>
 
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -157,5 +158,87 @@ struct generated_gamepack {
 
 /// CLI entry point: load the named profile, generate and write `--out`.
 [[nodiscard]] auto run_gamepack_gen(const gamepack_gen_options &options) -> int;
+
+// Self-contained composition bundles.
+//
+// A composition bundle is a directory that packages the gamepack, the
+// existing `mods.lock`, optional installed mod store roots and an optional
+// installed content root together with `bundle.toml`. The manifest records
+// the build profile, build id and composition digest; every packaged
+// composition input is resolved relative to the bundle directory instead of
+// the working directory or the executable location. The composition digest is
+// the lock fingerprint checked by `verify_composition_digest()`; no second
+// lock or digest format exists.
+
+struct composition_bundle {
+    /// Bundle directory (absolute when discovered, as given when explicit).
+    std::string root{};
+    /// Manifest path that was parsed.
+    std::string manifest{};
+    /// Build profile recorded by the manifest and the embedded lock.
+    std::string profile{};
+    /// Build id recorded by the manifest and the embedded lock.
+    std::string build_id{};
+    /// Composition digest (the embedded lock fingerprint).
+    std::string composition_digest{};
+    /// Resolved path of the embedded gamepack.
+    std::string gamepack{};
+    /// Resolved path of the embedded lock.
+    std::string lock{};
+    /// Resolved installed mod store roots, in manifest order.
+    std::vector<std::string> roots{};
+    /// Resolved installed content root, empty when the bundle ships none.
+    std::string content_root{};
+};
+
+struct composition_bundle_options {
+    /// Working directory probed first; empty uses the process cwd.
+    std::string working_directory{};
+    /// Executable probed after the working directory; empty uses the running
+    /// executable. Its directory and up to three parent directories are
+    /// searched for `composition.bundle/bundle.toml`.
+    std::string executable{};
+    /// Explicit bundle directory or `bundle.toml`; overrides discovery.
+    std::string bundle{};
+};
+
+/// Discover and validate a composition bundle. An explicit `options.bundle`
+/// always wins; otherwise `<working>/composition.bundle/bundle.toml` is tried
+/// before the executable directory and its parents. Returns `nullopt` when no
+/// candidate exists; a candidate that fails validation returns its error.
+[[nodiscard]] auto
+discover_composition_bundle(const composition_bundle_options &options)
+    -> result<std::optional<composition_bundle>>;
+
+/// Load and verify a bundle directory or manifest path. Fails closed when the
+/// manifest format is unknown, a path escapes the bundle, or the recorded
+/// profile, build id, lock or composition digest does not match this binary.
+[[nodiscard]] auto load_composition_bundle(std::string_view path)
+    -> result<composition_bundle>;
+
+struct composition_bundle_pack_options {
+    /// Source gamepack path.
+    std::string gamepack{};
+    /// Source lock path; empty uses `mods.lock` next to the gamepack.
+    std::string lock{};
+    /// Installed mod store roots copied into the bundle.
+    std::vector<std::string> roots{};
+    /// Installed content root copied into the bundle; empty omits it.
+    std::string content_root{};
+    /// Destination bundle directory, which must not exist or be empty.
+    std::string out{};
+};
+
+/// Package a validated composition into a new bundle directory. The lock must
+/// match this binary and the gamepack must match the lock; files, roots and
+/// the content root are copied without following symbolic links.
+[[nodiscard]] auto
+pack_composition_bundle(const composition_bundle_pack_options &options)
+    -> result<composition_bundle>;
+
+/// CLI entry point: package a composition bundle and print its identity.
+[[nodiscard]] auto
+run_composition_bundle_pack(const composition_bundle_pack_options &options)
+    -> int;
 
 } // namespace refrain::app

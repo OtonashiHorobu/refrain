@@ -2,7 +2,7 @@
 //
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
-#include <refrain/server/server_properties.hpp>
+#include <refrain/app/server_properties.hpp>
 
 #include <refrain/core/config.hpp>
 #include <refrain/core/io.hpp>
@@ -17,7 +17,7 @@
 #include <system_error>
 #include <utility>
 
-namespace refrain::server {
+namespace refrain::app {
 
 namespace {
 
@@ -260,4 +260,4 @@ auto import_server_properties(std::string_view text,
     return report;
 }
 
-} // namespace refrain::server
+} // namespace refrain::app

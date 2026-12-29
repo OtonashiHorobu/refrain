@@ -22,9 +22,26 @@ definitions and gameplay modules can evolve independently.
 | Application | `include/refrain/app`, `src/app`, `src/main` | composition root, service layer shared by the CLIs, CLI entry points |
 | Tools | `tools`, `src/main/tools.cpp` | schema compiler, world conversion, packaging, diagnostics |
 
-A module may include the public headers of the layers below it. The platform
-layer has no dependency on the kernel; the kernel has no dependency on data,
-world or simulation code.
+A module may include the public headers of the layers below it. Generated
+headers are checked through the public headers they include, so a generated
+header cannot smuggle a lower layer into a higher one. The platform layer has
+no dependency on the kernel; the kernel has no dependency on data, world or
+simulation code. The foundation header `include/refrain/error.hpp` is available
+to every layer, including the platform layer. `include/refrain/reflect.hpp`
+depends on third-party reflection libraries and is not part of the platform
+layer.
+
+Each CMake target declares its include layer through its own module directory
+and the transitive closure of its `refrain-*` link dependencies. The
+`tools/check_include_layers.py` guard checks every hand-written source and
+header, including test support headers, against that declared layer and fails
+offline CI on an undeclared include or a reverse link. First-party mods compile
+against `include/refrain/mod/handoff/` and never
+include `refrain/server/` headers. The server runtime links the application
+services, while the application layer never includes or links the server
+runtime; server-owned declarations that the application layer needs live under
+`include/refrain/app/`, with compatibility forwarding headers in
+`include/refrain/server/`.
 
 ## Contracts
 
@@ -43,12 +60,16 @@ contract. Exceptions never cross a contract boundary.
 
 The composition mode of a service decides how many providers may be active:
 `exclusive` (one), `instanced` (one per instance name), `chain` (wrappers that
-forward selectively) and `registry` (contributions merged into a registry).
-`sealed` is the host-owned mode: the process bootstrap registers the only
-provider before mod loading, and a gamepack or mod cannot select or replace it.
+forward selectively). `sealed` is the host-owned mode: the process bootstrap
+registers the only provider before mod loading, and a gamepack or mod cannot
+select or replace it.
 The sealed host services (`refrain:host.core`, `refrain:host.platform`,
 `refrain:host.kernel` and `refrain:host.metadata`) are the stable runtime API
 offered to mods.
+
+The first-party server does not resolve the `refrain:data.packs` service; it
+reads its configured data roots directly. The contract remains published for
+out-of-tree providers, and new in-tree runtime code must not call it.
 
 ## Composition
 
@@ -171,6 +192,13 @@ The network stack is split along three contracts:
 - `refrain:net.session` resolves offline and online player profiles. Online
   mode uses it for the `hasJoined` check; offline mode does not require a
   provider.
+
+`refrain:net.session` has one ownership boundary: the profile methods own
+authentication identity only, and the menu methods own per-connection
+container-menu state and events. Network login calls the profile methods and
+keeps no menu state; menu callers run on the simulation thread and keep no
+authentication state. The provider keeps the two states under separate locks.
+Neither the admin surface nor the content object model owns either state.
 
 Session presentation and observation are optional feature services, never
 network code:

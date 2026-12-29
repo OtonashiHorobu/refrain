@@ -940,10 +940,16 @@ void initialize_mod_lifecycle(
         }
         lifecycle_options.side = "server";
         // A staged change must keep every provider key the running
-        // composition resolved: the tick loop and the other mods depend on
-        // them, so a catalog that drops one is refused instead of staged.
+        // composition resolved through a service contract: the tick loop and
+        // the other mods depend on them, so a catalog that drops one is
+        // refused instead of staged. Fixture bindings are loaded by version
+        // but never satisfy a required service, so requiring one would make
+        // every catalog change fail on a fixture-only composition.
         for (const auto &provider :
              options.mod_host->active_composition().providers) {
+            if (provider.mode == refrain::mod::provider_mode::fixture) {
+                continue;
+            }
             lifecycle_options.required_services.push_back(provider.service);
         }
         lifecycle_options.discovery =

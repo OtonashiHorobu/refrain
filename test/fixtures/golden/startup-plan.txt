@@ -14,8 +14,7 @@ mods: 13 (load order)
   11. refrain.permissions@1.0.0
   12. refrain.admin.vanilla@1.0.0
   13. refrain.server.vanilla@1.0.0
-providers: 12
-  admin           -> refrain.admin.vanilla@1.0.0
+providers: 10
   data            -> refrain.data.vanilla@1.0.0
   net_session     -> refrain.session.vanilla@1.0.0
   permissions     [chain] base -> refrain.permissions@1.0.0
@@ -26,6 +25,5 @@ providers: 12
   transport       [instanced:asio_tcp] (default) -> refrain.transport.asio.tcp@1.0.0
   world           -> refrain.world.vanilla@1.0.0
   world_migration -> refrain.world.datafix@1.0.0
-  worldgen        -> refrain.worldgen.vanilla@1.0.0
 loaders: 0
 mods_dir: mods

@@ -466,6 +466,11 @@ struct slot_claims {
         if (binding.mode == provider_mode::instanced) {
             continue;
         }
+        // A fixture binding loads its mod for tests or out-of-tree deployments
+        // without claiming the service contract, so it owns no provider slot.
+        if (binding.mode == provider_mode::fixture) {
+            continue;
+        }
         const auto active{binding_provider_ids(binding)};
         slot_claims bound{};
         for (const auto &id : active) {

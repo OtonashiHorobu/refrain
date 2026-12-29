@@ -109,6 +109,19 @@ constexpr std::string_view clean_loader_id{"com.example.clean"};
                        id, provides, clean_loader_id);
 }
 
+/// A fixture-bound mod: loaded and version-checked by the clean loader, but
+/// deliberately without a `[provides]` contract.
+[[nodiscard]] auto fixture_manifest_text(std::string_view id) -> std::string {
+    return fmt::format("[mod]\n"
+                       "id = \"{}\"\n"
+                       "version = \"1.0.0\"\n"
+                       "abi = \"1\"\n"
+                       "side = \"server\"\n"
+                       "\n[entry]\n"
+                       "loader = \"{}\"\n",
+                       id, clean_loader_id);
+}
+
 /// Pack one mod directory into an `.rfmod` archive under the scratch tree.
 [[nodiscard]] auto pack_mod(const scratch_directory &scratch,
                             std::string_view directory,
@@ -198,6 +211,7 @@ struct clean_loader_state {
     std::optional<std::int64_t> load_alpha_config{};
     std::optional<std::int64_t> load_beta_config{};
     bool fail_load{false};
+    bool data_only{false};
 
     [[nodiscard]] auto register_guest() -> bool {
         auto self{std::make_unique<int>(0)};
@@ -258,6 +272,10 @@ auto clean_load(void *self,
         return static_cast<refrain_status>(
             REFRAIN_SERVICES_MOD_LOADER_MOD_LOADER_ERROR_INTERNAL);
     }
+    if (state.data_only) {
+        *out = state.next_handle++;
+        return REFRAIN_STATUS_OK;
+    }
     if (request->manifest.activate_code == 0) {
         return REFRAIN_STATUS_OK;
     }
@@ -280,6 +298,10 @@ auto clean_reload(void *self,
         instance == REFRAIN_SERVICES_MOD_LOADER_HANDLE_MOD_INSTANCE_INVALID) {
         return static_cast<refrain_status>(
             REFRAIN_SERVICES_MOD_LOADER_MOD_LOADER_ERROR_INVALID_ARGUMENT);
+    }
+    if (state.data_only) {
+        *out = state.next_handle++;
+        return REFRAIN_STATUS_OK;
     }
     if (request->manifest.activate_code != 0 && !state.register_guest()) {
         return static_cast<refrain_status>(
@@ -475,6 +497,21 @@ constexpr std::string_view core_id{"refrain.test.wire.core"};
                        "{} = \"{}@^1.0.0\"\n",
                        auto_scan ? "true" : "false", mod_id, provider_key,
                        mod_id);
+}
+
+[[nodiscard]] auto fixture_spec(std::string_view mod_id,
+                                std::string_view provider_key) -> std::string {
+    return fmt::format("[gamepack]\n"
+                       "id = \"refrain.test.wire\"\n"
+                       "version = \"1.0.0\"\n"
+                       "side = \"server\"\n"
+                       "abi = \"1\"\n"
+                       "auto_scan = false\n"
+                       "\n[mods]\n"
+                       "list = [\"{}@1.0.0\"]\n"
+                       "\n[providers]\n"
+                       "{} = {{ fixture = \"{}@^1.0.0\" }}\n",
+                       mod_id, provider_key, mod_id);
 }
 
 constexpr std::string_view empty_spec_text{"[gamepack]\n"
@@ -1431,6 +1468,73 @@ const suite mod_lifecycle_wiring_tests = [] {
         expect(contains(text, "refrain:sim")) << text;
         expect(contains(text, "restart-required")) << text;
         expect(!contains(text, "published composition epoch")) << text;
+    };
+
+    boost::ut::tag("slow") /
+        "mod lifecycle wiring/fixture provider does not become a required "
+        "service"_test = [] {
+        // A fixture binding is loaded and version-checked but never satisfies
+        // a required service. The runtime must therefore not require that
+        // service from the hot lifecycle, or every catalog change would fail
+        // on a composition that binds a fixture.
+        scratch_directory scratch{};
+        constexpr std::string_view fixture_id{"refrain.test.wire.fixture"};
+        auto archive{
+            pack_mod(scratch, "fixture", fixture_manifest_text(fixture_id))};
+        expect(archive.has_value());
+        if (!archive) {
+            return;
+        }
+        auto store_root{install_archive(scratch, *archive, "store")};
+        expect(store_root.has_value());
+        if (!store_root) {
+            return;
+        }
+        const auto config_dir{write_config_dir(scratch, "config", true, true)};
+        auto spec{parse_spec(fixture_spec(fixture_id, "worldgen"))};
+        expect(static_cast<bool>(spec));
+        if (!spec) {
+            return;
+        }
+        const std::vector<std::string> roots{*store_root};
+        wired_host fixture{};
+        fixture.loader.data_only = true;
+        if (!load_host(fixture, *spec, roots)) {
+            return;
+        }
+        expect(fixture.host.epoch() == 1U);
+        expect(fixture.host.find(fixture_id) != nullptr);
+
+        const auto world_path{scratch.path() / "world"};
+        expect(create_flat_world(world_path)) << "flat world creation failed";
+        const auto script{scratch.path() / "commands.txt"};
+        expect(write_text(script,
+                          "0 mods reload " + std::string{fixture_id} + "\n"))
+            << "script write failed";
+        server::server_run_options options{};
+        options.world_path = world_path.string();
+        options.ticks = 2;
+        options.script_file = script.string();
+        options.config_dir = config_dir;
+        options.content_store = *store_root;
+        options.mod_host = &fixture.host;
+        server::publish_mod_lifecycle_inputs(server::mod_lifecycle_inputs{
+            .store_roots = roots, .auto_scan = false});
+        log_capture log{scratch, "console"};
+        direct_handles handles{};
+        auto port{server::make_world_port(handles.handles)};
+        expect(port != nullptr);
+        if (!port) {
+            return;
+        }
+        expect(server::run_server(options, handles.handles, *port) == 0);
+        expect(fixture.host.epoch() == 2U);
+        expect(!fixture.host.staged_change().has_value());
+        expect(fixture.host.find(fixture_id) != nullptr);
+        log.stop();
+        const auto text{log.text()};
+        expect(contains(text, "published composition epoch 2")) << text;
+        expect(!contains(text, "required service 'worldgen'")) << text;
     };
 
     boost::ut::tag("slow") /

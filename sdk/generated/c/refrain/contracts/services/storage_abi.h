@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 57a47666d9ace106
+// Schema hash: eef603e2b331eae8
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_STORAGE_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_STORAGE_ABI_H
@@ -126,7 +126,7 @@ struct refrain_services_storage_storage_capabilities {
 #define REFRAIN_SERVICES_STORAGE_COMPOSITION REFRAIN_COMPOSITION_EXCLUSIVE
 #define REFRAIN_SERVICES_STORAGE_SCOPE "global"
 #define REFRAIN_SERVICES_STORAGE_ISOLATABLE 1u
-#define REFRAIN_SERVICES_STORAGE_CAPABILITIES "transactions,compaction,anvil-import,anvil-export"
+#define REFRAIN_SERVICES_STORAGE_CAPABILITIES "transactions,compaction,anvil-import,anvil-export,restart-required"
 #define REFRAIN_SERVICES_STORAGE_REQUIRES "refrain:core>=1.0.0"
 #define REFRAIN_SERVICES_STORAGE_SERVICE_IDS "refrain:storage"
 

@@ -19,6 +19,7 @@
 #include <refrain/core/io.hpp>
 #include <refrain/core/log.hpp>
 #include <refrain/core/semver.hpp>
+#include <refrain/core/text.hpp>
 #include <refrain/data/builtin_image.hpp>
 #include <refrain/data/checksum.hpp>
 #include <refrain/data/path.hpp>
@@ -183,17 +184,8 @@ using mod::static_mod_registry;
     static const auto capabilities = [] {
         std::set<std::string_view> out;
         const auto add = [&out](std::string_view text) {
-            while (!text.empty()) {
-                const auto comma{text.find(',')};
-                const auto token{text.substr(0, comma)};
-                if (!token.empty()) {
-                    out.insert(token);
-                }
-                if (comma == std::string_view::npos) {
-                    break;
-                }
-                text.remove_prefix(comma + 1);
-            }
+            core::for_each_csv_token(
+                text, [&out](std::string_view token) { out.insert(token); });
         };
         add(REFRAIN_HOST_CORE_CAPABILITIES);
         add(REFRAIN_HOST_PLATFORM_CAPABILITIES);
@@ -466,7 +458,7 @@ sorted_requirement_keys(const std::vector<montage::service_requirement> &values)
                                 "with null data and non-zero length",
                                 symbol_name, parsed.id, req_index))};
             }
-            if (raw.mode > REFRAIN_COMPOSITION_SEALED) {
+            if (raw.mode == 3U || raw.mode > REFRAIN_COMPOSITION_SEALED) {
                 return std::unexpected{fail(
                     error_code::invalid_argument,
                     fmt::format("'{}' submod '{}' requirement {} has "
@@ -3583,35 +3575,38 @@ auto host::plan_providers(const composition &plan)
         // default instance (exclusive provider or chain base), an `instanced`
         // instance name, or one chain wrapper position.
         enum class role { default_instance, instance, chain_wrapper };
-        const auto add_provider_ref{[&planned, &resolved](std::string_view ref,
-                                                          std::string_view slot,
-                                                          role kind) {
-            const auto id{std::string{split_provider_ref(ref).id}};
-            if (id.empty()) {
-                return;
-            }
-            planned.mods.insert(id);
-            if (resolved.service.empty()) {
-                return;
-            }
-            planned.slots[id].insert(resolved.service);
-            switch (kind) {
-            case role::default_instance:
-                planned.default_slots[id].insert(resolved.service);
-                break;
-            case role::instance:
-                planned.instances[id][resolved.service].insert(
-                    std::string{slot});
-                break;
-            case role::chain_wrapper:
-                planned.chain_slots[id][resolved.service].insert(
-                    std::string{slot});
-                break;
-            }
-        }};
-        add_provider_ref(resolved.provider, {}, role::default_instance);
+        const auto add_provider_ref{
+            [&planned, &resolved](std::string_view ref, std::string_view slot,
+                                  role kind, bool fixture) {
+                const auto id{std::string{split_provider_ref(ref).id}};
+                if (id.empty()) {
+                    return;
+                }
+                planned.mods.insert(id);
+                if (fixture || resolved.service.empty()) {
+                    return;
+                }
+                planned.slots[id].insert(resolved.service);
+                switch (kind) {
+                case role::default_instance:
+                    planned.default_slots[id].insert(resolved.service);
+                    break;
+                case role::instance:
+                    planned.instances[id][resolved.service].insert(
+                        std::string{slot});
+                    break;
+                case role::chain_wrapper:
+                    planned.chain_slots[id][resolved.service].insert(
+                        std::string{slot});
+                    break;
+                }
+            }};
+        const auto fixture{resolved.mode == provider_mode::fixture};
+        add_provider_ref(resolved.provider, {}, role::default_instance,
+                         fixture);
         for (const auto &instance : resolved.instances) {
-            add_provider_ref(instance.provider, instance.name, role::instance);
+            add_provider_ref(instance.provider, instance.name, role::instance,
+                             false);
         }
         // A chain wrapper occupies its own slot, one instance per declared
         // wrapper position; the base keeps the reserved default instance.
@@ -3619,7 +3614,7 @@ auto host::plan_providers(const composition &plan)
              ++position) {
             add_provider_ref(resolved.wrappers[position],
                              chain_wrapper_instance(position),
-                             role::chain_wrapper);
+                             role::chain_wrapper, false);
         }
     }
     // Package-provided loaders project onto the loader service the same way a
@@ -3763,7 +3758,7 @@ auto host::verify_plan_activation(const composition &plan, bool staged) const
     const auto verify_active{[this, &find_mod, &active_view](
                                  std::string_view slot, std::string_view ref,
                                  std::string_view instance,
-                                 bool allow_data_only) -> status {
+                                 bool fixture) -> status {
         const auto [id, version] = split_provider_ref(ref);
         if (id.empty()) {
             return status_ok();
@@ -3776,15 +3771,21 @@ auto host::verify_plan_activation(const composition &plan, bool staged) const
                                  "planned mod '{}' was not loaded",
                                  slot, id))};
         }
-        if (mod->provides_summary.empty()) {
-            if (allow_data_only) {
-                // Data-only binding (`content = ...`): the mod declares no
-                // contract, so there is no provider instance to activate.
-                return status_ok();
+        if (fixture) {
+            // An out-of-tree or test fixture binding pins a mod without
+            // claiming the service contract; the loaded mod must still match
+            // the pinned version, but no provider instance is expected.
+            if (!version.empty() && mod->version != version) {
+                return std::unexpected{fail(
+                    error_code::version_mismatch,
+                    fmt::format("fixture activation for service '{}': planned "
+                                "mod '{}' is loaded at version '{}' but the "
+                                "plan pins {}",
+                                slot, id, mod->version, version))};
             }
-            // A chain wrapper is a provider by definition: a data-only package
-            // that cannot fill the slot would silently drop its decisions from
-            // the composed chain.
+            return status_ok();
+        }
+        if (mod->provides_summary.empty()) {
             return std::unexpected{fail(
                 error_code::not_found,
                 fmt::format("provider activation for service '{}' instance "
@@ -3824,16 +3825,17 @@ auto host::verify_plan_activation(const composition &plan, bool staged) const
     // wrapper reload truthful: the staged activation of the wrapper does not
     // shadow the base, and a wrapper that never activated still fails closed.
     for (const auto &resolved : plan.providers) {
+        const auto fixture{resolved.mode == provider_mode::fixture};
         if (!resolved.provider.empty()) {
             if (auto checked{verify_active(resolved.service, resolved.provider,
-                                           {}, true)};
+                                           {}, fixture)};
                 !checked) {
                 return checked;
             }
         }
         for (const auto &instance : resolved.instances) {
             if (auto checked{verify_active(resolved.service, instance.provider,
-                                           instance.name, true)};
+                                           instance.name, false)};
                 !checked) {
                 return checked;
             }

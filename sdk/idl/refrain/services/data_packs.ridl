@@ -5,6 +5,11 @@
 // `refrain:data.packs` service contract v0.
 // Resource pack / data pack discovery and resource resolution. Providers are
 // loaded during pack discovery; reads are borrow-style for the returned bytes.
+//
+// Deprecated as a runtime dependency: the first-party server reads its
+// configured data roots directly and does not resolve this service. The
+// contract remains published for out-of-tree providers; new in-tree runtime
+// code must not call it.
 
 module refrain::services::data_packs;
 version 1.0.0;

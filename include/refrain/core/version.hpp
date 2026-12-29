@@ -10,6 +10,10 @@
 
 namespace refrain::version {
 
+/// Minecraft data version targeted by this build, shared by version reporting
+/// and game-data acquisition so neither layer depends on the other.
+inline constexpr std::string_view game_data_version{"26.3"};
+
 /// Release version injected by CMake (e.g. "0.1.0-alpha").
 extern const char *release_version;
 

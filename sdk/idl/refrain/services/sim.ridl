@@ -273,7 +273,7 @@ service sim : 1.4.0 {
     requires = [ "refrain:core>=1.0.0", "refrain:world>=1.0.0",
                  "refrain:storage>=2.0.0" ];
     capabilities = [ "tick", "replay", "deterministic-rng", "block-events",
-                     "entity-events" ];
+                     "entity-events", "restart-required" ];
 
     /// Open a sim world over the given store. The provider never opens the
     /// level directory itself; the store was opened once by the runtime.

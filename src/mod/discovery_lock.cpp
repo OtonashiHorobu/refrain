@@ -33,30 +33,16 @@ namespace {
 namespace config = core::config;
 namespace data = refrain::data;
 
+using config::comment_text;
+using config::toml_string;
 using detail::annotate;
-using detail::comment_text;
 using detail::fail;
 using detail::lower_id;
-using detail::toml_string;
 
 [[nodiscard]] auto parse_error_context(std::string_view context,
                                        std::string_view message) -> error {
     return make_error(error_code::parse_error,
                       fmt::format("read_mod_lock: {}: {}", context, message));
-}
-
-/// Read a required string field at a literal key path, mapping every failure
-/// to a structural `parse_error`.
-[[nodiscard]] auto require_string(const config::document &doc,
-                                  std::span<const std::string_view> path,
-                                  std::string_view context)
-    -> result<std::string> {
-    auto value{doc.get_string_at(path)};
-    if (!value) {
-        return std::unexpected{
-            parse_error_context(context, value.error().message)};
-    }
-    return value;
 }
 
 [[nodiscard]] auto parse_abi(std::string_view text, std::string_view context)
@@ -133,6 +119,7 @@ using detail::toml_string;
     if (!doc) {
         return std::unexpected{annotate(std::move(doc.error()), path)};
     }
+    const auto lock_context{fmt::format("read_mod_lock: {}", path)};
     constexpr std::array<std::string_view, 2> allowed_root{"lock", "mods"};
     for (const auto &key : doc->keys("")) {
         const auto known{std::any_of(
@@ -173,8 +160,9 @@ using detail::toml_string;
     }
     mod_lock lock{};
     lock.format_version = mod_lock_format_version;
-    auto gamepack_id{require_string(
-        *doc, std::array<std::string_view, 2>{"lock", "gamepack_id"}, path)};
+    auto gamepack_id{config::require_string(
+        *doc, std::array<std::string_view, 2>{"lock", "gamepack_id"},
+        lock_context)};
     if (!gamepack_id) {
         return std::unexpected{std::move(gamepack_id.error())};
     }
@@ -183,9 +171,9 @@ using detail::toml_string;
             path, "lock.gamepack_id is not a valid mod id")};
     }
     lock.gamepack_id = std::move(*gamepack_id);
-    auto gamepack_version{require_string(
+    auto gamepack_version{config::require_string(
         *doc, std::array<std::string_view, 2>{"lock", "gamepack_version"},
-        path)};
+        lock_context)};
     if (!gamepack_version) {
         return std::unexpected{std::move(gamepack_version.error())};
     }
@@ -197,7 +185,7 @@ using detail::toml_string;
           std::pair<std::string_view, std::string *>{"build_id",
                                                      &lock.build_id}}) {
         const std::array<std::string_view, 2> key_path{"lock", key};
-        auto value{require_string(*doc, key_path, path)};
+        auto value{config::require_string(*doc, key_path, lock_context)};
         if (!value) {
             return std::unexpected{std::move(value.error())};
         }
@@ -210,7 +198,7 @@ using detail::toml_string;
     lock.gamepack_version = std::move(*gamepack_version);
     const std::array<std::string_view, 2> overlay_path{"lock", "overlay"};
     if (doc->contains_at(overlay_path)) {
-        auto overlay{require_string(*doc, overlay_path, path)};
+        auto overlay{config::require_string(*doc, overlay_path, lock_context)};
         if (!overlay) {
             return std::unexpected{std::move(overlay.error())};
         }
@@ -222,8 +210,9 @@ using detail::toml_string;
         }
         lock.overlay_digest = std::move(*overlay);
     }
-    auto fingerprint{require_string(
-        *doc, std::array<std::string_view, 2>{"lock", "fingerprint"}, path)};
+    auto fingerprint{config::require_string(
+        *doc, std::array<std::string_view, 2>{"lock", "fingerprint"},
+        lock_context)};
     if (!fingerprint) {
         return std::unexpected{std::move(fingerprint.error())};
     }
@@ -261,9 +250,9 @@ using detail::toml_string;
             }
             locked_mod mod{};
             mod.id = id;
-            auto version{require_string(
+            auto version{config::require_string(
                 *doc, std::array<std::string_view, 3>{"mods", id, "version"},
-                path)};
+                lock_context)};
             if (!version) {
                 return std::unexpected{std::move(version.error())};
             }
@@ -274,9 +263,9 @@ using detail::toml_string;
                                       id, *version))};
             }
             mod.version = std::move(*version);
-            auto abi{require_string(
+            auto abi{config::require_string(
                 *doc, std::array<std::string_view, 3>{"mods", id, "abi"},
-                path)};
+                lock_context)};
             if (!abi) {
                 return std::unexpected{std::move(abi.error())};
             }
@@ -285,9 +274,9 @@ using detail::toml_string;
                 return std::unexpected{std::move(parsed_abi.error())};
             }
             mod.abi = *parsed_abi;
-            auto origin_text{require_string(
+            auto origin_text{config::require_string(
                 *doc, std::array<std::string_view, 3>{"mods", id, "origin"},
-                path)};
+                lock_context)};
             if (!origin_text) {
                 return std::unexpected{std::move(origin_text.error())};
             }
@@ -298,9 +287,9 @@ using detail::toml_string;
                                       *origin_text))};
             }
             mod.origin = *origin;
-            auto manifest_path{require_string(
+            auto manifest_path{config::require_string(
                 *doc, std::array<std::string_view, 3>{"mods", id, "path"},
-                path)};
+                lock_context)};
             if (!manifest_path) {
                 return std::unexpected{std::move(manifest_path.error())};
             }
@@ -309,10 +298,10 @@ using detail::toml_string;
                     path, fmt::format("mod '{}' has an empty path", id))};
             }
             mod.path = std::move(*manifest_path);
-            auto manifest_hash{require_string(
+            auto manifest_hash{config::require_string(
                 *doc,
                 std::array<std::string_view, 3>{"mods", id, "manifest_hash"},
-                path)};
+                lock_context)};
             if (!manifest_hash) {
                 return std::unexpected{std::move(manifest_hash.error())};
             }

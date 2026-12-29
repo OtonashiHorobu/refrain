@@ -6,8 +6,10 @@
 # the default vanilla pack (vanilla-lite worldgen + RWF storage). It shows
 # that the composition root can swap providers purely through [providers];
 # the referenced providers are not part of this tree, so the preset exercises
-# resolution and the loading graph only. The composition is pinned explicitly;
-# discovery stays off.
+# resolution and the loading graph only. Every out-of-tree provider is marked
+# as a fixture binding so no provider contract is claimed; the in-tree data
+# provider stays a normal contract binding. The composition is pinned
+# explicitly; discovery stays off.
 #
 #   refrain-tools gamepack check -f gamepack/presets/minimal-flat.toml
 #   refrain-server --gamepack gamepack/presets/minimal-flat.toml --dump-gamepack
@@ -54,12 +56,11 @@ requires = ["refrain.world.vanilla_lite@^1.0.0"]
 requires = ["refrain.world.vanilla_lite@^1.0.0"]
 
 [providers]
-world = "refrain.world.vanilla_lite@^1.0.0"
-worldgen = ["refrain.worldgen.flat@^1.0.0", "refrain.worldgen.vanilla_lite@^1.0.0"]
-sim = "refrain.sim.noop@^1.0.0"
-storage = "refrain.storage.memory@^1.0.0"
-protocol = "refrain.proto.echo@^1.0.0"
-session = "refrain.session.null@^1.0.0"
-admin = "refrain.admin.null@^1.0.0"
-content = "refrain.content.vanilla@^1.0.0"
+world = { fixture = "refrain.world.vanilla_lite@^1.0.0" }
+worldgen = { fixture = ["refrain.worldgen.flat@^1.0.0", "refrain.worldgen.vanilla_lite@^1.0.0"] }
+sim = { fixture = "refrain.sim.noop@^1.0.0" }
+storage = { fixture = "refrain.storage.memory@^1.0.0" }
+protocol = { fixture = "refrain.proto.echo@^1.0.0" }
+session = { fixture = "refrain.session.null@^1.0.0" }
+admin = { fixture = "refrain.admin.null@^1.0.0" }
 data = "refrain.data.vanilla@^1.0.0"

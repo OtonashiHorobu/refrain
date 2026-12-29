@@ -16,12 +16,15 @@
 #include <refrain/core/config.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/core/log.hpp>
+#include <refrain/core/text.hpp>
 #include <refrain/data/builtin_image.hpp>
 #include <refrain/data/content_store.hpp>
 #include <refrain/host/core_api.hpp>
+#include <refrain/metadata.hpp>
 #include <refrain/mod/discovery.hpp>
 #include <refrain/mod/gamepack.hpp>
 #include <refrain/mod/host.hpp>
+#include <refrain/mod/lifecycle.hpp>
 #include <refrain/mod/manifest.hpp>
 #include <refrain/mod/package.hpp>
 #include <refrain/mod/rfmod.hpp>
@@ -32,6 +35,7 @@
 
 #include <boost/ut.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -39,6 +43,7 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -897,6 +902,171 @@ const suite mod_lifecycle_tests = [] {
             }
             expect(core_host.epoch() == 1U);
         };
+
+    "mod_lifecycle/restart-required metadata matches contract capabilities and "
+    "short keys"_test = [] {
+        std::vector<std::string_view> generated_ids{};
+        for (const auto &contract : refrain::metadata::contracts) {
+            if (!contract.id.starts_with("refrain:host.")) {
+                generated_ids.push_back(contract.id);
+            }
+        }
+        const auto catalog{mod::service_lifecycle_catalog()};
+        expect(generated_ids.size() == catalog.size());
+        expect(std::ranges::is_sorted(generated_ids));
+        if (generated_ids.size() != catalog.size()) {
+            return;
+        }
+        const auto has_restart_required{[](std::string_view capabilities) {
+            bool found{false};
+            refrain::core::for_each_csv_token(
+                capabilities, [&](std::string_view token) {
+                    found = found || token == "restart-required";
+                });
+            return found;
+        }};
+        std::vector<std::string> reasons{};
+        for (std::size_t index{0}; index < catalog.size(); ++index) {
+            const auto &entry{catalog[index]};
+            expect(entry.service_id == generated_ids[index]);
+            expect(!entry.slot_alias.empty());
+            const auto contract_gated{has_restart_required(entry.capabilities)};
+            const auto runtime_gated{
+                mod::is_restart_required_service(entry.service_id) ||
+                mod::is_restart_required_service(entry.slot_alias)};
+            expect(contract_gated == runtime_gated)
+                << std::string{entry.service_id};
+            if (contract_gated) {
+                expect(mod::is_restart_required_service(entry.service_id));
+                expect(mod::is_restart_required_service(entry.slot_alias));
+                auto reason{mod::restart_required_reason(entry.service_id)};
+                expect(reason.find("restart-required") != std::string::npos);
+                expect(reason.find("cannot be replaced") != std::string::npos);
+                reasons.push_back(std::move(reason));
+            }
+        }
+        expect(reasons.size() == 5U);
+        std::sort(reasons.begin(), reasons.end());
+        expect(std::adjacent_find(reasons.begin(), reasons.end()) ==
+               reasons.end());
+        expect(mod::is_restart_required_service("net.protocol"));
+        expect(!mod::is_restart_required_service("refrain:leaf"));
+        expect(!mod::is_restart_required_service(""));
+    };
+
+    "mod_lifecycle/quiesce and resume gate replacement without losing the "
+    "committed generation"_test = [] {
+        mod::static_mod_registry registry{};
+        auto plan{make_gamepack("\"refrain.test.life.leaf@1.0.0\"",
+                                "leaf = \"refrain.test.life.leaf@^1.0.0\"\n")};
+        expect(static_cast<bool>(plan));
+        if (!plan) {
+            return;
+        }
+        image_builder builder{};
+        builder.add("refrain.test.life.leaf",
+                    make_manifest("refrain.test.life.leaf", "1.0.0",
+                                  "refrain:leaf", clean_loader_id));
+        const auto image{builder.build()};
+        clean_loader_state loader{};
+        mod::host host{registry};
+        expect(register_clean_loader(host, loader));
+        expect(static_cast<bool>(host.load(*plan, image)));
+        if (!host.loaded()) {
+            return;
+        }
+
+        // The same quiesce/drain/resume path the host uses when rolling back a
+        // staged reload is exercised at the registry boundary.
+        refrain::kernel::service_registry leases{};
+        const refrain::kernel::provider_info old_provider{
+            .service = "refrain:leaf",
+            .id = "refrain.test.life.leaf@1",
+            .version = "1.0.0",
+            .source = "builtin",
+        };
+        expect(static_cast<bool>(leases.add_provider(old_provider)));
+        expect(static_cast<bool>(leases.select_active(
+            "refrain:leaf", old_provider.id, old_provider.version)));
+        expect(static_cast<bool>(leases.commit_epoch()));
+        const auto epoch_before{leases.epoch()};
+        const auto handle{leases.query("refrain:leaf")};
+        expect(handle.has_value());
+        auto in_flight{leases.acquire("refrain:leaf")};
+        expect(in_flight.has_value());
+
+        expect(static_cast<bool>(leases.quiesce("refrain:leaf")));
+        auto blocked{leases.acquire("refrain:leaf")};
+        expect(!blocked.has_value());
+        if (!blocked) {
+            expect(blocked.error().code == error_code::stale);
+        }
+        expect(!leases.validate(*handle).has_value());
+        auto drain{leases.drain("refrain:leaf", std::chrono::milliseconds{20})};
+        expect(!drain.has_value());
+        if (!drain) {
+            expect(drain.error().code == error_code::timeout);
+        }
+        expect(leases.in_flight("refrain:leaf") == 1U);
+
+        // Rollback resumes the quiesced slot while the old lease is still live.
+        expect(static_cast<bool>(leases.resume("refrain:leaf")));
+        expect(static_cast<bool>(leases.validate(*handle)));
+        expect(static_cast<bool>(leases.acquire("refrain:leaf")));
+        expect(leases.epoch() == epoch_before);
+        if (in_flight) {
+            in_flight->release();
+        }
+
+        // An aborted staged replacement keeps the committed generation; the
+        // retry advances the epoch exactly once and invalidates the old handle.
+        const refrain::kernel::provider_info replacement{
+            .service = "refrain:leaf",
+            .id = "refrain.test.life.leaf@2",
+            .version = "2.0.0",
+            .source = "builtin",
+        };
+        const auto serial{leases.add_staged_provider(replacement)};
+        expect(serial.has_value());
+        if (serial) {
+            expect(static_cast<bool>(
+                leases.stage_active(*serial, "refrain:leaf")));
+            leases.abort_staging();
+            expect(leases.epoch() == epoch_before);
+            expect(static_cast<bool>(leases.validate(*handle)));
+            expect(static_cast<bool>(
+                leases.stage_active(*serial, "refrain:leaf")));
+            const auto committed{leases.commit_epoch()};
+            expect(committed.has_value());
+            if (committed) {
+                expect(*committed == epoch_before + 1);
+            }
+            const auto replaced{leases.query("refrain:leaf")};
+            expect(replaced.has_value());
+            if (replaced) {
+                expect(replaced->provider.id == replacement.id);
+            }
+            expect(!leases.validate(*handle).has_value());
+        }
+
+        const auto host_epoch_before{host.epoch()};
+        const auto digest_before{host.composition_digest()};
+        // The same service then replaces cleanly once its calls drain.
+        auto resolver{make_package_resolver_for(image)};
+        auto staged{host.stage_composition(
+            *plan, resolver,
+            mod::stage_options{.reload = {"refrain.test.life.leaf"}})};
+        expect(static_cast<bool>(staged));
+        if (staged) {
+            auto committed{host.commit_epoch()};
+            expect(static_cast<bool>(committed));
+            expect(host.epoch() == host_epoch_before + 1);
+            expect(loader.unload_calls == 1);
+            auto replaced{host.services().query("refrain:leaf")};
+            expect(replaced.has_value());
+            expect(host.composition_digest() != digest_before);
+        }
+    };
 
     "mod_lifecycle/sealed host services cannot be installed or replaced"_test =
         [] {
@@ -1821,6 +1991,67 @@ const suite mod_lifecycle_native_tests = [] {
             static_cast<void>(refrain::platform::unset_environment_variable(
                 "REFRAIN_TEST_EXTERNAL_MOD_TRACE_FILE"));
         };
+
+    "mod_lifecycle/native retirement retains mappings until host teardown and "
+    "refuses past the cap"_test = [] {
+        expect(mod::default_native_retire_limit == 8U);
+        native_fixture fixture{};
+        expect(boot_native(fixture)) << "native fixture must install";
+        if (fixture.plan.load_order.empty()) {
+            return;
+        }
+        {
+            mod::static_mod_registry registry{};
+            mod::host host{registry};
+            host.set_native_retire_limit(1);
+            refrain::app::host_context context{host};
+            expect(register_host_core(host, context));
+            auto loaded{host.load(fixture.plan, std::span<const std::byte>{})};
+            expect(static_cast<bool>(loaded));
+            if (!loaded) {
+                return;
+            }
+            auto resolver{make_package_resolver_for({})};
+            auto staged{host.stage_composition(
+                fixture.plan, resolver,
+                mod::stage_options{.reload = {"refrain.test.life.native"}})};
+            expect(static_cast<bool>(staged))
+                << (staged ? std::string{"staged"} : staged.error().message);
+            if (!staged) {
+                return;
+            }
+            expect(static_cast<bool>(host.commit_epoch()));
+            expect(host.retired_native_generations(
+                       "refrain.test.life.native") == 1U);
+            const auto epoch_before{host.epoch()};
+            const auto digest_before{host.composition_digest()};
+
+            // At the boundary the old mapping stays mapped and the next reload
+            // is refused without disturbing the committed composition.
+            auto capped{host.stage_composition(
+                fixture.plan, resolver,
+                mod::stage_options{.reload = {"refrain.test.life.native"}})};
+            expect(!capped.has_value());
+            if (!capped) {
+                expect(capped.error().code == error_code::unsupported);
+                expect(capped.error().message.find(
+                           "retired native generation") != std::string::npos);
+                expect(capped.error().message.find("restart") !=
+                       std::string::npos);
+            }
+            expect(host.epoch() == epoch_before);
+            expect(host.composition_digest() == digest_before);
+            expect(!host.staged_change().has_value());
+            expect(host.native_scope_count() == 1U);
+            expect(host.services()
+                       .active_provider("refrain:data.packs")
+                       .has_value());
+        }
+        // Destroying the host releases the retained retired-library list.
+        mod::static_mod_registry registry{};
+        mod::host host{registry};
+        expect(host.retired_native_generations() == 0U);
+    };
 
     "mod_lifecycle/native provider submod rebuilds with its dependents on reload"_test =
         [] {

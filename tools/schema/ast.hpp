@@ -89,8 +89,7 @@ struct service_decl {
     std::string version{"1.0.0"};
     std::string side{"both"};
     std::string thread{"any"};
-    /// Contract composition mode: exclusive | instanced | chain | registry |
-    /// sealed.
+    /// Contract composition mode: exclusive | instanced | chain | sealed.
     /// Defaults to `exclusive` (one active provider per service).
     std::string composition{"exclusive"};
     /// Contract binding scope: global | instanced | per_world | per_session.

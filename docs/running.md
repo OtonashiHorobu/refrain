@@ -179,6 +179,53 @@ own notice, and embedding them would duplicate several MiB per binary. A
 build-tree or installed start therefore needs those directories next to the
 binary; `--gamepack` and `--data-dir` override the search.
 
+## Composition bundles
+
+A composition bundle packages one verified composition into a directory so the
+server can start from it without relying on the working directory or the
+executable location. Create it with `refrain-tools mods bundle`; the artifact
+contains the gamepack, its `mods.lock`, optional installed mod store roots and
+an optional content root, plus `bundle.toml` recording the build profile, build
+id and composition digest. The composition digest is the lock fingerprint and
+the embedded lock keeps the existing `mods.lock` format; there is no second
+digest or lock format.
+
+Composition discovery uses the first existing candidate in this order:
+
+1. an explicit `--bundle <directory-or-bundle.toml>`;
+2. `composition.bundle/bundle.toml` in the working directory;
+3. `composition.bundle/bundle.toml` in the executable's directory or up to
+   three parent directories;
+4. `gamepack/gamepack.toml` in the working directory, the executable's
+   directory or up to three parent directories, and explicit `--gamepack`.
+
+`--bundle` cannot be combined with `--gamepack`, `--mods`, `--mods-lock`,
+`--update-lock` or `--no-auto-scan`. A candidate that exists but fails
+validation stops startup instead of falling through to the next path; a
+dangling symbolic link at a candidate path fails closed instead of being
+treated as absent. A bundle
+records the build profile and build id of the binary that packed it and verifies
+them against the running binary, verifies the embedded lock against the binary's
+build profile and build id, and verifies the recorded composition digest
+against the lock fingerprint. Any mismatch fails closed before the server opens
+a world or port. The bundle root and every path component inside it must not be
+a symbolic link, including intermediate directories. A bundled start never
+rewrites `mods.lock`; refresh the composition and repack the bundle instead.
+
+```bash
+refrain-tools mods bundle -g gamepack/gamepack.toml \
+    --lock gamepack/mods.lock \
+    --out /srv/refrain/composition.bundle
+refrain-server --bundle /srv/refrain/composition.bundle --check
+```
+
+`refrain-tools mods bundle` refuses symbolic links anywhere in the gamepack,
+lock, store root, content root or output path, including parent directories. It
+normalizes trailing directory separators, `.`/`..` elements and repeated
+separators on `--out` lexically without following symbolic links, replaces an
+existing empty output directory, and removes its staging directory and any
+partial output when packing fails.
+
 ## Defaults
 
 Every default is printed at startup and can be overridden by the matching flag
@@ -190,7 +237,7 @@ or TOML file:
 | Configuration directory | `./config` | `--config-dir` |
 | Game data directory | `./data`, or the installed content snapshot when it already holds the datapack | `--data-dir` |
 | Server archive for generation | none; a first-run download feeds it | `--server-jar` |
-| Composition | `gamepack/gamepack.toml` in the working directory, next to the executable or in the checkout root above it | `--gamepack` |
+| Composition | `composition.bundle/bundle.toml` or `gamepack/gamepack.toml` in the working directory, next to the executable or in the checkout root above it | `--bundle`, `--gamepack` |
 | Listening address | `0.0.0.0:25565` | `--bind`, `--port`, `bind_host` and `port` in `network.toml` |
 | Online mode | on | `online_mode` in `network.toml` |
 | View distance | 10 | `view_distance` in `network.toml` |
@@ -239,6 +286,7 @@ only ends console input and does not stop the tick loop.
 
 | Option | Meaning |
 |---|---|
+| `--bundle <path>` | composition bundle directory or `bundle.toml`; takes precedence over working-directory and executable-relative discovery |
 | `--gamepack <file>` | composition file; by default discovered under `gamepack/gamepack.toml` |
 | `--config-dir <dir>` | host config directory, created with the defaults on first start; each `*.toml` becomes a read-only runtime namespace (`refrain.toml` is `host`, `mods/*.toml` is `mod/<id>`); empty disables |
 | `--world <dir>` | RWF world directory (default `world`, or `world.path`) |

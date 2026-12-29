@@ -655,9 +655,6 @@ struct ridl_context {
     if (composition == "chain") {
         return "REFRAIN_COMPOSITION_CHAIN";
     }
-    if (composition == "registry") {
-        return "REFRAIN_COMPOSITION_REGISTRY";
-    }
     if (composition == "sealed") {
         return "REFRAIN_COMPOSITION_SEALED";
     }
@@ -671,9 +668,6 @@ struct ridl_context {
     }
     if (composition == "chain") {
         return "chain";
-    }
-    if (composition == "registry") {
-        return "registry";
     }
     if (composition == "sealed") {
         return "sealed";

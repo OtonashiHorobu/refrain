@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
 
 #include <cstddef>
 #include <cstdint>

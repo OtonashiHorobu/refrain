@@ -250,7 +250,8 @@ service world : 1.6.0 {
     provides = [ "refrain:world" ];
     requires = [ "refrain:core>=1.0.0", "refrain:data.packs>=1.0.0",
                  "refrain:storage>=2.0.0", "refrain:sim>=1.4.0" ];
-    capabilities = [ "lighting", "heightmaps", "block_entities" ];
+    capabilities = [ "lighting", "heightmaps", "block_entities",
+                     "restart-required" ];
 
     /// What this provider declares about how its world state is served. The
     /// runtime asks the provider instead of inferring the answer from a
