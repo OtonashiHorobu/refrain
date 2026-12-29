@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -65,9 +66,10 @@ enum class unload_reason : std::uint8_t {
 inline constexpr std::chrono::milliseconds default_drain_timeout{5000};
 
 /// Default number of retired native generations a single mod may accumulate.
-/// Every native reload keeps the old shared library mapped for the process
-/// lifetime (dlclose is never called); after this many generations a reload is
-/// refused and the operator must restart the server.
+/// Every native reload keeps the old shared library mapped until the host is
+/// destroyed (dlclose is never called during live replacement); after this many
+/// retired generations a reload is refused and the operator must restart the
+/// server. Failed reloads also retire a mapping and consume one generation.
 inline constexpr std::size_t default_native_retire_limit{8};
 
 /// One mod's lifecycle record as reported to the composition root and audit
@@ -89,16 +91,35 @@ struct mod_lifecycle_record {
     std::string quarantine_reason{};
 };
 
-/// Services that cannot be replaced while the server runs. The tick loop binds
-/// the world/simulation/storage objects directly and the protocol codec owns
-/// the connection framing; a different implementation would have to take over
-/// live state that has no hand-over contract yet. A mod that provides any of
+/// One service's declarative lifecycle policy, bound to the generated RIDL
+/// contract identity and capability list. `slot_alias` is the short form used
+/// by gamepack `[providers]` keys and manifest `[provides]` entries.
+/// `restart_blocker` names the live state that prevents replacement when the
+/// `restart-required` capability is present; it is empty for hot-swappable
+/// services.
+struct service_lifecycle_metadata {
+    std::string_view service_id{};
+    std::string_view capabilities{};
+    std::string_view slot_alias{};
+    std::string_view restart_blocker{};
+};
+
+/// Stable, sorted catalog of every service contract that declares capabilities.
+/// Restart-required membership is derived from the `restart-required`
+/// capability token in the generated contract metadata, never from a separate
+/// name list.
+[[nodiscard]] auto service_lifecycle_catalog() noexcept
+    -> std::span<const service_lifecycle_metadata>;
+
+/// True when `service` names a service whose contract declares the
+/// `restart-required` capability. Both the canonical contract id and the
+/// gamepack/manifest short slot form are accepted. A mod that provides any of
 /// them is restart-required for reload and uninstall.
 [[nodiscard]] auto
 is_restart_required_service(std::string_view service) noexcept -> bool;
 
-/// Short reason text for a restart-required refusal, naming the matched
-/// service (for example "service 'refrain:sim' requires a restart").
+/// Reason for a restart-required refusal, naming the matched service and its
+/// documented blocker. Services absent from the catalog get a generic reason.
 [[nodiscard]] auto restart_required_reason(std::string_view service)
     -> std::string;
 

@@ -4,13 +4,158 @@
 
 #include <refrain/mod/lifecycle.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
+#include <span>
 #include <string>
 #include <string_view>
 
 #include <fmt/format.h>
 
+#include <refrain/contracts/services/data_packs.hpp>
+#include <refrain/contracts/services/mod_loader.hpp>
+#include <refrain/contracts/services/net_protocol.hpp>
+#include <refrain/contracts/services/net_session.hpp>
+#include <refrain/contracts/services/net_translator.hpp>
+#include <refrain/contracts/services/permissions.hpp>
+#include <refrain/contracts/services/runtime.hpp>
+#include <refrain/contracts/services/script_host.hpp>
+#include <refrain/contracts/services/session_lifecycle.hpp>
+#include <refrain/contracts/services/session_status.hpp>
+#include <refrain/contracts/services/session_tab.hpp>
+#include <refrain/contracts/services/sim.hpp>
+#include <refrain/contracts/services/storage.hpp>
+#include <refrain/contracts/services/transport.hpp>
+#include <refrain/contracts/services/world.hpp>
+#include <refrain/contracts/services/world_migration.hpp>
+#include <refrain/contracts/services/worldgen.hpp>
+#include <refrain/mod/gamepack.hpp>
+
 namespace refrain::mod {
+
+namespace {
+
+/// Capability token declared by contract RIDL files for services whose live
+/// state has no hand-over contract during a running tick.
+constexpr std::string_view restart_required_capability{"restart-required"};
+
+/// Deterministic, sorted by canonical service id. The capability string comes
+/// directly from the generated contract header so contract declarations and
+/// runtime lifecycle checks cannot drift apart.
+constexpr std::array<service_lifecycle_metadata, 17> service_catalog{{
+    {services::data_packs::service_id,
+     services::data_packs::capabilities,
+     "data",
+     {}},
+    {services::mod_loader::service_id,
+     services::mod_loader::capabilities,
+     "mod_loader",
+     {}},
+    {services::net_protocol::service_id, services::net_protocol::capabilities,
+     "protocol",
+     "open connections hold protocol framing and packet codec state with no "
+     "hand-over contract"},
+    {services::net_session::service_id,
+     services::net_session::capabilities,
+     "net_session",
+     {}},
+    {services::net_translator::service_id,
+     services::net_translator::capabilities,
+     "net_translator",
+     {}},
+    {services::permissions::service_id,
+     services::permissions::capabilities,
+     "permissions",
+     {}},
+    {services::runtime::service_id, services::runtime::capabilities, "runtime",
+     "the runtime provider owns the tick loop, console and maintenance "
+     "workers"},
+    {services::script_host::service_id,
+     services::script_host::capabilities,
+     "script_host",
+     {}},
+    {services::session_lifecycle::service_id,
+     services::session_lifecycle::capabilities,
+     "session_lifecycle",
+     {}},
+    {services::session_status::service_id,
+     services::session_status::capabilities,
+     "session_status",
+     {}},
+    {services::session_tab::service_id,
+     services::session_tab::capabilities,
+     "session_tab",
+     {}},
+    {services::sim::service_id, services::sim::capabilities, "sim",
+     "the tick loop holds live simulation state and the replay cursor"},
+    {services::storage::service_id, services::storage::capabilities, "storage",
+     "open region files and the write-ahead queue hold uncommitted world "
+     "edits"},
+    {services::transport::service_id,
+     services::transport::capabilities,
+     "transport",
+     {}},
+    {services::world::service_id, services::world::capabilities, "world",
+     "the tick loop holds live chunk, entity and block-entity objects"},
+    {services::world_migration::service_id,
+     services::world_migration::capabilities,
+     "world_migration",
+     {}},
+    {services::worldgen::service_id,
+     services::worldgen::capabilities,
+     "worldgen",
+     {}},
+}};
+
+static_assert(std::is_sorted(service_catalog.begin(), service_catalog.end(),
+                             [](const auto &left, const auto &right) {
+                                 return left.service_id < right.service_id;
+                             }));
+
+[[nodiscard]] auto has_capability(std::string_view capabilities,
+                                  std::string_view token) noexcept -> bool {
+    for (std::size_t start{0}; start < capabilities.size();) {
+        const auto comma{capabilities.find(',', start)};
+        const auto end{comma == std::string_view::npos ? capabilities.size()
+                                                       : comma};
+        std::string_view part{capabilities.substr(start, end - start)};
+        while (!part.empty() && (part.front() == ' ' || part.front() == '\t')) {
+            part.remove_prefix(1);
+        }
+        while (!part.empty() && (part.back() == ' ' || part.back() == '\t')) {
+            part.remove_suffix(1);
+        }
+        if (part == token) {
+            return true;
+        }
+        if (comma == std::string_view::npos) {
+            break;
+        }
+        start = comma + 1;
+    }
+    return false;
+}
+
+[[nodiscard]] auto find_catalog_entry(std::string_view service) noexcept
+    -> const service_lifecycle_metadata * {
+    if (service.empty()) {
+        return nullptr;
+    }
+    for (const auto &entry : service_catalog) {
+        if (matches_slot(entry.service_id, service)) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+auto service_lifecycle_catalog() noexcept
+    -> std::span<const service_lifecycle_metadata> {
+    return service_catalog;
+}
 
 auto to_string(mod_lifecycle_state state) noexcept -> std::string_view {
     switch (state) {
@@ -41,32 +186,25 @@ auto to_string(unload_reason reason) noexcept -> std::string_view {
 }
 
 auto is_restart_required_service(std::string_view service) noexcept -> bool {
-    // The running tick loop owns a live world/sim/storage object graph; the
-    // protocol codec owns framing state for open connections. None of them has
-    // a hand-over contract, so replacing the implementation in place would
-    // silently drop the live state. A gamepack `[providers]` key addresses the
-    // same surface through the short form ("sim", "protocol"), so compare on
-    // the name after the `refrain:` namespace.
-    constexpr std::array<std::string_view, 5> restart_required{
-        "sim", "world", "storage", "net.protocol", "runtime"};
-    std::string_view name{service};
-    constexpr std::string_view namespace_prefix{"refrain:"};
-    if (name.starts_with(namespace_prefix)) {
-        name.remove_prefix(namespace_prefix.size());
-    }
-    for (const auto blocked : restart_required) {
-        if (name == blocked) {
-            return true;
-        }
-    }
-    return false;
+    const auto *entry{find_catalog_entry(service)};
+    return entry != nullptr &&
+           has_capability(entry->capabilities, restart_required_capability);
 }
 
 auto restart_required_reason(std::string_view service) -> std::string {
+    const auto *entry{find_catalog_entry(service)};
+    if (entry != nullptr &&
+        has_capability(entry->capabilities, restart_required_capability) &&
+        !entry->restart_blocker.empty()) {
+        return fmt::format(
+            "service '{}' is restart-required: {}; the provider cannot be "
+            "replaced while the server runs",
+            service, entry->restart_blocker);
+    }
     return fmt::format(
-        "service '{}' is restart-required: the running tick loop holds its "
-        "live state and has no hand-over contract, so the provider cannot be "
-        "replaced while the server runs",
+        "service '{}' is restart-required: it holds live state with no "
+        "hand-over contract, so the provider cannot be replaced while the "
+        "server runs",
         service);
 }
 

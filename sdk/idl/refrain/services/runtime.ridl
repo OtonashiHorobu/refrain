@@ -73,7 +73,7 @@ service runtime : 2.1.0 {
     thread = main;
     provides = [ "refrain:runtime" ];
     requires = [ "refrain:core>=1.0.0" ];
-    capabilities = [ "tick", "console" ];
+    capabilities = [ "tick", "console", "restart-required" ];
 
     /// Start the headless server runtime and block until it stops (console
     /// `stop`, the tick limit, EOF, or a fatal runtime error). Returns the

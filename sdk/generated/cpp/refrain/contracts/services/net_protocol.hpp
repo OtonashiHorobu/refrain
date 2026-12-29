@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 0fadd0242848d28f
+// Schema hash: ab1d8bef256166b2
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_NET_PROTOCOL_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_NET_PROTOCOL_HPP
@@ -274,7 +274,7 @@ inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts
 inline constexpr ::refrain::contracts::composition_kind composition = ::refrain::contracts::composition_kind::instanced;
 inline constexpr std::string_view scope = "instanced";
 inline constexpr bool isolatable = true;
-inline constexpr std::string_view capabilities = "frame-compression,registry-sync";
+inline constexpr std::string_view capabilities = "frame-compression,registry-sync,restart-required";
 inline constexpr std::string_view required_services = "refrain:core>=1.0.0";
 inline constexpr std::string_view service_ids[] = {"refrain:net.protocol"};
 inline constexpr std::string_view extension_ids[] = {
