@@ -4,8 +4,8 @@
 
 #pragma once
 
+#include <refrain/net/java777_codec.hpp>
 #include <refrain/net/protocol_codec.hpp>
-#include <refrain/protocol/java777_codec.hpp>
 
 #include <memory>
 

@@ -68,6 +68,10 @@ say "[2b/12] catch-all exception guard (tools/check_catch_all.py)"
 python3 tools/check_catch_all.py --self-test
 python3 tools/check_catch_all.py
 
+say "[2c/12] include-layer guard (tools/check_include_layers.py)"
+python3 tools/check_include_layers.py --self-test
+python3 tools/check_include_layers.py
+
 if [[ -n "$POLICY_ONLY" ]]; then
     say "policy gates OK (--policy-only: no configure, build or smoke step ran)"
     exit 0

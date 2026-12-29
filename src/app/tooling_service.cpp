@@ -2,6 +2,7 @@
 //
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
+#include <refrain/app/server_properties.hpp>
 #include <refrain/app/services.hpp>
 
 #include <algorithm>
@@ -55,7 +56,6 @@
 #include <refrain/net/bot.hpp>
 #include <refrain/net/bot_pool.hpp>
 #include <refrain/script/wasm.hpp>
-#include <refrain/server/server_properties.hpp>
 #include <schema/schema.hpp>
 #include <set>
 #include <span>
@@ -85,7 +85,6 @@ namespace kernel = refrain::kernel;
 namespace log = refrain::log;
 namespace mod = refrain::mod;
 namespace schema = refrain::schema;
-namespace server = refrain::server;
 namespace script = refrain::script;
 
 // --- vanilla ---------------------------------------------------------------
@@ -515,11 +514,10 @@ auto run_config_import_properties(const config_import_options &options) -> int {
     if (!text) {
         return report_error(text.error());
     }
-    const auto mode{options.force
-                        ? server::server_properties_import_mode::force
-                        : server::server_properties_import_mode::merge};
-    auto report{server::import_server_properties(*text, options.config_dir,
-                                                 mode, options.strict)};
+    const auto mode{options.force ? app::server_properties_import_mode::force
+                                  : app::server_properties_import_mode::merge};
+    auto report{app::import_server_properties(*text, options.config_dir, mode,
+                                              options.strict)};
     if (!report) {
         return report_error(report.error());
     }

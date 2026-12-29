@@ -2,7 +2,7 @@
 //
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
-#include <refrain/protocol/java777_codec.hpp>
+#include <refrain/net/java777_codec.hpp>
 
 #include <refrain/net/base.hpp>
 #include <refrain/net/crypto.hpp>

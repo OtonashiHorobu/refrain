@@ -7,8 +7,8 @@
 
 #include <refrain/net/base.hpp>
 #include <refrain/net/frame.hpp>
+#include <refrain/net/protocol_current.hpp>
 #include <refrain/net/wire.hpp>
-#include <refrain/protocol/current.hpp>
 
 #include <algorithm>
 #include <atomic>

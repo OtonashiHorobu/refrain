@@ -365,7 +365,11 @@ target_include_directories(refrain-kernel PUBLIC
 # spdlog and glaze stay implementation details of src/core/log.cpp and
 # src/core/config.cpp; on a static library CMake still propagates them to the
 # link line as $<LINK_ONLY:...>, so consumers link without seeing their headers.
-target_link_libraries(refrain-kernel PUBLIC fmt::fmt)
+# Platform headers are part of the kernel's public surface
+# (`include/refrain/core/jobs.hpp`, `include/refrain/app/host_context.hpp`).
+# The platform layer has no kernel dependency, so this link stays one-way.
+target_link_libraries(refrain-kernel PUBLIC fmt::fmt refrain-contracts
+                                            refrain-platform)
 target_link_libraries(refrain-kernel PRIVATE spdlog::spdlog_header_only
                                              glaze::glaze)
 target_compile_definitions(
@@ -380,7 +384,6 @@ endif()
 if(REFRAIN_WITH_CRASHPAD)
     target_link_libraries(refrain-kernel PRIVATE crashpad::client)
 endif()
-target_link_libraries(refrain-kernel PRIVATE refrain-platform)
 
 # Asio is PRIVATE to the kernel; include/refrain/core/async.hpp and
 # include/montage/task_group.hpp expose PIMPL handles only. The CCI asio target
@@ -436,7 +439,7 @@ refrain_add_library(
 target_include_directories(refrain-schema PUBLIC
                            $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/tools>
                            $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>)
-target_link_libraries(refrain-schema PRIVATE xxHash::xxhash)
+target_link_libraries(refrain-schema PRIVATE refrain-kernel xxHash::xxhash)
 add_library(Refrain::Schema ALIAS refrain-schema)
 
 # --- archive (zip reader + data manifest) ----------------------------------
@@ -444,8 +447,8 @@ refrain_add_library(refrain-archive
     src/archive/zip.cpp
     src/archive/manifest.cpp
     src/archive/game_jar.cpp)
-target_link_libraries(refrain-archive PRIVATE refrain-kernel libzip::zip
-                                            simdjson::simdjson)
+target_link_libraries(refrain-archive PUBLIC refrain-kernel
+                                          PRIVATE libzip::zip simdjson::simdjson)
 add_library(Refrain::Archive ALIAS refrain-archive)
 
 # --- data layer: pack containers, VFS, JSON/NBT codecs, registry, cook ------
@@ -455,8 +458,8 @@ add_library(Refrain::Archive ALIAS refrain-archive)
 file(GLOB_RECURSE REFRAIN_DATA_SOURCES CONFIGURE_DEPENDS
      "${PROJECT_SOURCE_DIR}/src/data/*.cpp")
 refrain_add_library(refrain-data ${REFRAIN_DATA_SOURCES})
-target_link_libraries(refrain-data PRIVATE refrain-kernel refrain-platform
-                                              refrain-archive
+target_link_libraries(refrain-data PUBLIC refrain-kernel
+                                       PRIVATE refrain-archive
                                               simdjson::simdjson
                                               zstd::libzstd_static
                                               BLAKE3::blake3 ZLIB::ZLIB
@@ -480,10 +483,12 @@ file(GLOB_RECURSE REFRAIN_WORLD_SOURCES CONFIGURE_DEPENDS
      "${PROJECT_SOURCE_DIR}/src/world/*.cpp")
 refrain_add_library(refrain-world ${REFRAIN_WORLD_SOURCES})
 # refrain-contracts carries the generated storage model (schema/storage/chunk.rsc)
-# that include/refrain/world/model.hpp exposes; zstd/lz4/xxhash/crc32c/zlib stay
-# PRIVATE so their headers never leak into the public API.
+# that include/refrain/world/model.hpp exposes; that generated header uses net
+# wire primitives, so refrain-net is a public dependency too. Compression
+# libraries stay PRIVATE so their headers never leak into the public API.
 target_link_libraries(refrain-world PUBLIC refrain-kernel refrain-contracts
-                                       PRIVATE refrain-data
+                                        refrain-net refrain-worldgen
+                                        PRIVATE refrain-data
                                                zstd::libzstd_static
                                                LZ4::lz4_static
                                                xxHash::xxhash
@@ -497,7 +502,8 @@ add_library(Refrain::World ALIAS refrain-world)
 file(GLOB_RECURSE REFRAIN_WORLDGEN_SOURCES CONFIGURE_DEPENDS
      "${PROJECT_SOURCE_DIR}/src/worldgen/*.cpp")
 refrain_add_library(refrain-worldgen ${REFRAIN_WORLDGEN_SOURCES})
-target_link_libraries(refrain-worldgen PUBLIC refrain-kernel highway::highway)
+target_link_libraries(refrain-worldgen PUBLIC refrain-kernel refrain-data
+                                             refrain-archive highway::highway)
 if(REFRAIN_CLIMATE_TIE_STATS)
     # PUBLIC so the benchmark that reports the counters is compiled against the
     # same instrumentation. The macro is off by default and the counters do not
@@ -510,12 +516,14 @@ add_library(Refrain::WorldGen ALIAS refrain-worldgen)
 # --- command dispatch: flat graph, parsers, immutable snapshots ------------
 # Gameplay code registers literals/arguments here; the network adapter converts
 # command::tree into its own packet representation. This target intentionally
-# has no net/world/server dependency. New src/command/*.cpp files are picked up
-# without editing this file.
+# has no net/world/server dependency; the data layer supplies shared resource
+# identifiers used by argument parsers. New src/command/*.cpp files are picked
+# up without editing this file.
 file(GLOB_RECURSE REFRAIN_COMMAND_SOURCES CONFIGURE_DEPENDS
      "${PROJECT_SOURCE_DIR}/src/command/*.cpp")
 refrain_add_library(refrain-command ${REFRAIN_COMMAND_SOURCES})
-target_link_libraries(refrain-command PUBLIC refrain-kernel PRIVATE fmt::fmt)
+target_link_libraries(refrain-command PUBLIC refrain-kernel refrain-data
+                                           PRIVATE fmt::fmt)
 add_library(Refrain::Command ALIAS refrain-command)
 
 # --- permissions: default resolver policy and consumer helper --------------
@@ -543,14 +551,12 @@ target_link_libraries(refrain-sim PUBLIC refrain-kernel refrain-world
                                        PRIVATE EnTT::EnTT)
 add_library(Refrain::Sim ALIAS refrain-sim)
 
-# --- protocol codecs: versioned connection framing --------------------------
-# New src/protocol files are picked up without editing this file. The library
-# depends on the wire primitives in refrain-net and is consumed by protocol
-# providers.
-file(GLOB_RECURSE REFRAIN_PROTOCOL_SOURCES CONFIGURE_DEPENDS
-     "${PROJECT_SOURCE_DIR}/src/protocol/*.cpp")
-refrain_add_library(refrain-protocol ${REFRAIN_PROTOCOL_SOURCES})
-target_link_libraries(refrain-protocol PUBLIC refrain-kernel refrain-net)
+# --- protocol facade: versioned generated message schemas -------------------
+# Header-only facade over the generated protocol version. Generated schemas
+# depend on net wire primitives, so the facade links net and net never links
+# back into protocol.
+add_library(refrain-protocol INTERFACE)
+target_link_libraries(refrain-protocol INTERFACE refrain-net refrain-contracts)
 add_library(Refrain::Protocol ALIAS refrain-protocol)
 
 # --- network protocol: wire codec, frame, transport, sessions --------------
@@ -562,8 +568,8 @@ refrain_add_library(refrain-net ${REFRAIN_NET_SOURCES})
 target_include_directories(refrain-net PUBLIC
                            $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/sdk/generated/cpp>)
 target_link_libraries(refrain-net PUBLIC refrain-kernel refrain-data
-                                       refrain-contracts
-                                       PRIVATE ZLIB::ZLIB asio::asio
+                                         refrain-contracts
+                                        PRIVATE ZLIB::ZLIB asio::asio
                                                Threads::Threads openssl::openssl
                                                CURL::libcurl)
 target_compile_definitions(refrain-net PRIVATE ASIO_NO_DEPRECATED=1
@@ -603,8 +609,8 @@ refrain_add_library(refrain-mod-host ${REFRAIN_MOD_HOST_SOURCES})
 # package is built with every compression filter off, so zstd decompression
 # stays in our own bounded streaming stage. PRIVATE keeps <archive.h> out of
 # the public headers.
-target_link_libraries(refrain-mod-host PUBLIC refrain-kernel
-                                             PRIVATE refrain-data refrain-contracts
+target_link_libraries(refrain-mod-host PUBLIC refrain-kernel refrain-data
+                                             PRIVATE refrain-contracts
                                                      zstd::libzstd_static
                                                      LibArchive::LibArchive)
 # MinGW's libarchive uses BCryptGenRandom (Windows CNG); MSVC's import library
@@ -726,8 +732,10 @@ target_include_directories(refrain-script-wasm PUBLIC
                            $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>)
 target_compile_definitions(refrain-script-wasm PUBLIC
                            REFRAIN_WITH_WASM=$<BOOL:${REFRAIN_WITH_WASM}>)
+target_link_libraries(refrain-script-wasm PUBLIC refrain-kernel)
 if(REFRAIN_WITH_WASM)
-    target_link_libraries(refrain-script-wasm PRIVATE wasmtime::wasmtime)
+target_link_libraries(refrain-script-wasm PRIVATE refrain-data
+                                                  wasmtime::wasmtime)
 endif()
 add_library(Refrain::ScriptWasm ALIAS refrain-script-wasm)
 
@@ -742,7 +750,8 @@ refrain_add_library(refrain-script-loaders
     src/script/wasm_loader.cpp
     src/script/lua_loader.cpp)
 target_link_libraries(refrain-script-loaders
-    PRIVATE refrain-script-wasm refrain-mod-host refrain-contracts)
+    PUBLIC refrain-kernel refrain-script-wasm
+    PRIVATE refrain-mod-host refrain-contracts)
 add_library(Refrain::ScriptLoaders ALIAS refrain-script-loaders)
 
 # --- application service layer ---------------------------------------------
@@ -755,6 +764,7 @@ target_link_libraries(refrain-app PUBLIC refrain-kernel refrain-data
                                              refrain-world refrain-sim
                                              refrain-mod-host refrain-host
                                              refrain-schema refrain-archive
+                                             refrain-net
                                              refrain-script-wasm
                                              refrain-script-loaders)
 add_library(Refrain::App ALIAS refrain-app)
@@ -769,9 +779,9 @@ refrain_add_library(refrain-server-runtime ${REFRAIN_SERVER_RUNTIME_SOURCES})
 # host-side `permissions::admin` interface and its policy helpers; the runtime
 # still receives the provider itself from the composition root.
 target_link_libraries(refrain-server-runtime PUBLIC refrain-app refrain-net
+                                       refrain-protocol
                                        refrain-session refrain-worldgen
-                                               refrain-command
-                                       PRIVATE refrain-permissions)
+                                       refrain-command refrain-permissions)
 add_library(Refrain::ServerRuntime ALIAS refrain-server-runtime)
 
 # --- tools -----------------------------------------------------------------
@@ -909,12 +919,7 @@ if(REFRAIN_BUILD_TESTS)
         "${PROJECT_SOURCE_DIR}/test"
         "${PROJECT_SOURCE_DIR}/src")
     set(REFRAIN_TEST_COMMON_LIBS
-        refrain-app refrain-kernel refrain-schema refrain-contracts
-        refrain-archive refrain-data refrain-world refrain-sim
-        refrain-command refrain-permissions refrain-net refrain-protocol
-        refrain-session refrain-worldgen refrain-builtin refrain-mod-host
-        refrain-host refrain-first-party-mods refrain-script-wasm
-        refrain-script-loaders libzip::zip LZ4::lz4_static xxHash::xxhash
+        libzip::zip LZ4::lz4_static xxHash::xxhash
         Boost::ut glaze::glaze EnTT::EnTT zstd::libzstd_static
         # the vendored-package test calls <zlib.h> directly
         ZLIB::ZLIB
@@ -929,6 +934,27 @@ if(REFRAIN_BUILD_TESTS)
     endif()
     set(REFRAIN_TEST_COMMON_DEFS
         REFRAIN_MOD_HAS_DYNAMIC=$<BOOL:${REFRAIN_MOD_HAS_DYNAMIC}>)
+    # Minimal project link surface for each test group. Every entry is the
+    # smallest set of direct targets whose public dependency closure covers
+    # the group's declared includes and runtime symbols; the include-layer
+    # guard rejects both missing and undeclared extra project targets.
+    set(REFRAIN_TEST_GROUP_LIBS_main refrain-kernel)
+    set(REFRAIN_TEST_GROUP_LIBS_data refrain-sim)
+    set(REFRAIN_TEST_GROUP_LIBS_misc refrain-builtin refrain-server-runtime
+                                     refrain-first-party-mods)
+    set(REFRAIN_TEST_GROUP_LIBS_mod refrain-builtin refrain-server-runtime
+                                    refrain-first-party-mods)
+    set(REFRAIN_TEST_GROUP_LIBS_net refrain-server-runtime)
+    set(REFRAIN_TEST_GROUP_LIBS_server refrain-builtin refrain-server-runtime
+                                       refrain-first-party-mods)
+    set(REFRAIN_TEST_GROUP_LIBS_server-reload-chunk refrain-server-runtime)
+    set(REFRAIN_TEST_GROUP_LIBS_server-reload-spawn refrain-server-runtime)
+    set(REFRAIN_TEST_GROUP_LIBS_sim-core refrain-server-runtime)
+    set(REFRAIN_TEST_GROUP_LIBS_world refrain-app)
+    set(REFRAIN_TEST_GROUP_LIBS_worldgen-generator refrain-world)
+    set(REFRAIN_TEST_GROUP_LIBS_worldgen-parallel refrain-worldgen)
+    set(REFRAIN_TEST_GROUP_LIBS_worldgen-rest refrain-world)
+    set(REFRAIN_TEST_GROUP_LIBS_worldgen-tile refrain-worldgen)
     # Pass the same roots through CTest's environment instead of quoting them
     # into compile definitions, so test objects are ccache-reusable across
     # linked worktrees. Direct binary runs derive the roots at runtime.
@@ -937,10 +963,11 @@ if(REFRAIN_BUILD_TESTS)
         "REFRAIN_BUILD_DIR=${CMAKE_BINARY_DIR}"
         "REFRAIN_TEST_EXTERNAL_MOD=$<TARGET_FILE:refrain-test-external-mod>"
         "REFRAIN_TEST_DYNAMIC_MOD=$<TARGET_FILE:refrain-test-dynamic-mod>")
-    function(refrain_configure_test_target target)
+    function(refrain_configure_test_target target group)
         target_include_directories(${target} PRIVATE ${REFRAIN_TEST_COMMON_INCLUDES})
         target_compile_definitions(${target} PRIVATE ${REFRAIN_TEST_COMMON_DEFS})
-        target_link_libraries(${target} PRIVATE ${REFRAIN_TEST_COMMON_LIBS})
+        target_link_libraries(${target} PRIVATE ${REFRAIN_TEST_COMMON_LIBS}
+                              ${REFRAIN_TEST_GROUP_LIBS_${group}})
         refrain_apply_warnings(${target})
     endfunction()
     function(refrain_test_sources_in_dir out_var dir)
@@ -957,7 +984,7 @@ if(REFRAIN_BUILD_TESTS)
         endif()
         set(object_target "refrain-test-objects-${name}")
         add_library(${object_target} OBJECT ${ARGN})
-        refrain_configure_test_target(${object_target})
+        refrain_configure_test_target(${object_target} ${name})
         # Every test translation unit must see the same Boost.UT runner
         # specialization and the runtime path macros before any suite
         # registers itself.
@@ -1051,7 +1078,7 @@ if(REFRAIN_BUILD_TESTS)
         add_executable(refrain-tests-${group}
                        $<TARGET_OBJECTS:refrain-test-objects-${group}>
                        $<TARGET_OBJECTS:refrain-test-objects-main>)
-        refrain_configure_test_target(refrain-tests-${group})
+        refrain_configure_test_target(refrain-tests-${group} ${group})
         add_dependencies(refrain-tests-${group} refrain-test-external-mod
                          refrain-test-dynamic-mod)
         add_test(NAME refrain-tests-${group} COMMAND refrain-tests-${group})
@@ -1063,7 +1090,13 @@ if(REFRAIN_BUILD_TESTS)
     # Keep the historical single-process binary for direct invocations,
     # coverage, repeat runs and debug configurations.
     add_executable(refrain-tests ${REFRAIN_TEST_ALL_OBJECTS})
-    refrain_configure_test_target(refrain-tests)
+    set(REFRAIN_TEST_MONOLITHIC_LIBS ${REFRAIN_TEST_GROUP_LIBS_main})
+    foreach(group IN LISTS REFRAIN_TEST_GROUP_NAMES)
+        list(APPEND REFRAIN_TEST_MONOLITHIC_LIBS ${REFRAIN_TEST_GROUP_LIBS_${group}})
+    endforeach()
+    list(REMOVE_DUPLICATES REFRAIN_TEST_MONOLITHIC_LIBS)
+    set(REFRAIN_TEST_GROUP_LIBS_all ${REFRAIN_TEST_MONOLITHIC_LIBS})
+    refrain_configure_test_target(refrain-tests all)
     add_dependencies(refrain-tests refrain-test-external-mod
                      refrain-test-dynamic-mod)
 endif()

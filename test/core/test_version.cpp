@@ -23,9 +23,11 @@ using namespace boost::ut;
 
     "version string carries release and target game version"_test = [] {
         const std::string_view text{refrain::version::string()};
+        expect(refrain::server::game_data_version ==
+               refrain::version::game_data_version);
         expect(text.starts_with(
             fmt::format("Refrain {} [mc {}]", refrain::version::release_version,
-                        refrain::server::game_data_version)));
+                        refrain::version::game_data_version)));
     };
 
     "git segment is complete or omitted"_test = [] {

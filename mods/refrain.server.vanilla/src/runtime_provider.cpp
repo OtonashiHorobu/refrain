@@ -32,14 +32,14 @@
 #include <refrain/core/config.hpp>
 #include <refrain/core/log.hpp>
 #include <refrain/host/abi_bridge.hpp>
+#include <refrain/mod/handoff/game_data.hpp>
+#include <refrain/mod/handoff/provider_protocol.hpp>
+#include <refrain/mod/handoff/provider_transport.hpp>
+#include <refrain/mod/handoff/server_runtime.hpp>
 #include <refrain/mod/host.hpp>
 #include <refrain/mod/provider_cache.hpp>
 #include <refrain/mod/static_mod.hpp>
 #include <refrain/permissions/admin.hpp>
-#include <refrain/server/game_data.hpp>
-#include <refrain/server/provider_protocol.hpp>
-#include <refrain/server/provider_transport.hpp>
-#include <refrain/server/server_runtime.hpp>
 
 #include <cstdint>
 #include <functional>
