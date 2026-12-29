@@ -135,7 +135,6 @@ enum class composition_kind : std::uint32_t {
     exclusive = REFRAIN_COMPOSITION_EXCLUSIVE,
     instanced = REFRAIN_COMPOSITION_INSTANCED,
     chain = REFRAIN_COMPOSITION_CHAIN,
-    registry = REFRAIN_COMPOSITION_REGISTRY,
     sealed = REFRAIN_COMPOSITION_SEALED,
 };
 

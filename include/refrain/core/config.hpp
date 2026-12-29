@@ -371,4 +371,22 @@ class store {
     std::unique_ptr<impl> impl_;
 };
 
+/// Escape `text` for use inside a TOML basic string (without the quotes).
+[[nodiscard]] auto toml_escape(std::string_view text) -> std::string;
+
+/// Quote `text` as a TOML basic string, escaping quotes, backslashes and
+/// control characters.
+[[nodiscard]] auto toml_string(std::string_view text) -> std::string;
+
+/// Replace control characters with spaces so `text` can be emitted as a
+/// single-line TOML comment.
+[[nodiscard]] auto comment_text(std::string_view text) -> std::string;
+
+/// Read a required string at a literal key path, mapping every failure to a
+/// structural `parse_error` prefixed with `context`.
+[[nodiscard]] auto require_string(const document &doc,
+                                  std::span<const std::string_view> path,
+                                  std::string_view context)
+    -> result<std::string>;
+
 } // namespace refrain::core::config

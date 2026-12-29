@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
 # Custom provider binding inspected by the CLI contract check: the bound mod
-# does not declare `example:shop` in `[provides]`.
+# does not declare `example:shop` in `[provides]`, so `mods check` rejects it.
 [gamepack]
 id = "example.shop.check"
 version = "1.0.0"

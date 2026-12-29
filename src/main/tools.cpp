@@ -347,6 +347,25 @@ int main(int argc, char **argv) {
         "Write the lock when it is missing or drifted instead of only "
         "reporting it");
 
+    composition_bundle_pack_options mods_bundle{};
+    auto *mods_bundle_cmd = mods_cmd->add_subcommand(
+        "bundle", "Package a composition into a self-contained directory "
+                  "with a verified profile, build id and composition digest");
+    mods_bundle_cmd->add_option("-g,--gamepack", mods_bundle.gamepack,
+                                "gamepack.toml path");
+    mods_bundle_cmd->add_option(
+        "--lock", mods_bundle.lock,
+        "mods.lock path (default: <gamepack directory>/mods.lock)");
+    mods_bundle_cmd->add_option(
+        "--mods", mods_bundle.roots,
+        "Installed mod store root copied into the bundle (repeatable)");
+    mods_bundle_cmd->add_option(
+        "--content-root", mods_bundle.content_root,
+        "Installed content root copied into the bundle");
+    mods_bundle_cmd->add_option(
+        "-o,--out", mods_bundle.out,
+        "Destination bundle directory (must be absent or empty)");
+
     mods_load_options mods_load{};
     auto *mods_load_cmd = mods_cmd->add_subcommand(
         "load", "Load a resolved gamepack's internal mods against a builtin "
@@ -967,6 +986,9 @@ int main(int argc, char **argv) {
     }
     if (mods_lock_cmd->parsed()) {
         return app_services::run_mods_lock(mods_lock);
+    }
+    if (mods_bundle_cmd->parsed()) {
+        return refrain::app::run_composition_bundle_pack(mods_bundle);
     }
     if (mods_load_cmd->parsed()) {
         return app_services::run_mods_load(mods_load);

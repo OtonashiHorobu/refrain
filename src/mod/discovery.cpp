@@ -40,12 +40,12 @@ namespace data = refrain::data;
 
 using data::digest32;
 
+using config::comment_text;
+using config::toml_escape;
+using config::toml_string;
 using detail::annotate;
-using detail::comment_text;
 using detail::fail;
 using detail::lower_id;
-using detail::toml_escape;
-using detail::toml_string;
 
 [[nodiscard]] auto is_separator(char character) noexcept -> bool {
     return character == '/' || character == '\\';
@@ -905,6 +905,14 @@ auto composition::format() const -> std::string {
             for (const auto &wrapper : entry.wrappers) {
                 out += fmt::format("  {:<{}} [chain] wrap -> {}\n", "", width,
                                    wrapper);
+            }
+            break;
+        case mod::provider_mode::fixture:
+            out += fmt::format("  {:<{}} -> {} [fixture]\n", entry.service,
+                               width, entry.provider);
+            for (const auto &skipped : entry.skipped) {
+                out += fmt::format("  {:<{}}    skipped: {}\n", "", width,
+                                   skipped);
             }
             break;
         }

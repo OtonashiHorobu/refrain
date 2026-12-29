@@ -573,6 +573,22 @@ that provides it, using a version range; it cannot bind the loader service
 declares the package-provided loader instances a composition trusts, keyed by
 loader id and pointing at the providing mod. Both are optional.
 
+An out-of-tree or test mod can be bound without a provider contract through a
+fixture binding:
+
+```toml
+[providers]
+worldgen = { fixture = "com.example.worldgen.flat@^1.0.0" }
+```
+
+The value is one requirement or an ordered array of requirements. The selected
+mod is loaded and version-checked, but it need not declare a provider contract,
+does not occupy a provider slot, and does not satisfy a required service. A
+normal binding fails closed when the selected mod declares no contract or no
+active provider. `refrain-tools mods check` rejects a normal binding whose
+selected mod declares no matching contract, so the preflight reports the same
+failure that host activation would.
+
 Discovery is on in the shipped gamepack (`auto_scan = true`). A mod installed
 into a content store (`--content-store`, plus any `--mods` store roots) joins
 the composition on the next start without editing the gamepack; the gamepack
@@ -645,6 +661,30 @@ describes. Like the server, the CLI rejects `--mods`, `--lock` and
 otherwise be ignored. Explicit `--mods` roots must contain a `mods/`
 directory, matching the server's check, while a fresh `--content-store` root
 without `mods/` is accepted by the resolver as an empty catalog.
+
+A composition bundle packages the gamepack, `mods.lock`, optional installed mod
+store roots and an optional content root into one directory that the server
+can start from with `--bundle`. `refrain-tools mods bundle` writes
+`bundle.toml` recording the build profile, build id and composition digest; the
+digest is the lock fingerprint and the lock keeps the `mods.lock` format, so no
+second digest or lock format exists. Startup verifies the recorded profile,
+build id, lock profile and lock fingerprint against the running binary and the
+embedded lock, and fails closed on any mismatch. Discovery precedence and the
+bundle layout are documented in the running guide. Packing refuses symbolic
+links anywhere in the inputs or their parent directories, an output directory
+that overlaps an input tree, and inputs over the file, total byte, entry or
+directory depth limits. Trailing separators on `--out` are normalized, an
+existing empty output directory is replaced, and a failed pack removes its
+staging directory and leaves no partial bundle. Output normalization removes
+`.` and `..` elements lexically, while symbolic links in both the original and
+normalized output path are refused before packing starts.
+
+```bash
+refrain-tools mods bundle -g gamepack/gamepack.toml \
+    --lock gamepack/mods.lock \
+    --mods /srv/refrain/store \
+    --out /srv/refrain/composition.bundle
+```
 
 A missing lock is written once on the first start that resolves a composition;
 after that startup never rewrites it. A lock written by a different build
@@ -730,9 +770,10 @@ gamepacks are a starting point for that workflow, not a replacement for it.
 A provider implements a RIDL service and registers its service key. The
 composition mode of the service decides whether one provider is active
 (`exclusive`), one per instance name (`instanced`), a chain of wrappers
-(`chain`) or merged contributions (`registry`). The provider receives calls
-through a generated C++ wrapper; every struct carries its size and the ABI
-version is checked on load. A mod can also define its own contract
+(`chain`). The provider receives calls through a generated C++ wrapper; every
+struct carries its size and the ABI version is checked on load. A gamepack
+binding marked as a fixture is exempt from the provider contract check. A mod
+can also define its own contract
 instead of implementing a RIDL contract; [Mod-defined
 contracts](#mod-defined-contracts) covers that path.
 

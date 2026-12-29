@@ -113,6 +113,39 @@ struct file_status {
 /// `data::parent_path()` (which only splits on '/').
 [[nodiscard]] auto parent_directory(std::string_view path) -> std::string;
 
+/// Candidate roots for installation discovery in priority order: the working
+/// directory first, then the executable's directory and up to three parents.
+/// Empty paths and duplicates are skipped.
+[[nodiscard]] auto candidate_roots(std::string_view working_directory,
+                                   std::string_view executable)
+    -> std::vector<std::string>;
+
+/// Absolute, symlink-resolved form of `path` with the existing prefix
+/// canonicalized and missing trailing components preserved. Falls back to a
+/// lexical absolute path when the filesystem cannot resolve the prefix.
+[[nodiscard]] auto normalized_path(std::string_view path) -> std::string;
+
+/// Like `normalized_path`, but reports resolution failures and names `label`
+/// in the diagnostic.
+[[nodiscard]] auto canonical_path(std::string_view path, std::string_view label)
+    -> result<std::string>;
+
+/// True when the paths are equal or one is an ancestor of the other.
+[[nodiscard]] auto paths_overlap(std::string_view left, std::string_view right)
+    -> bool;
+
+/// True when any existing component of `path`, including the filesystem root
+/// and intermediate directories, is a symbolic link. Missing trailing
+/// components are not links; filesystem errors are returned.
+[[nodiscard]] auto has_symlink_component(std::string_view path) -> result<bool>;
+
+/// Remove `path` and everything below it. A missing path succeeds.
+[[nodiscard]] auto remove_tree(std::string_view path) -> status;
+
+/// Rename `from` to `to`. Fails when `to` already exists.
+[[nodiscard]] auto rename_path(std::string_view from, std::string_view to)
+    -> status;
+
 [[nodiscard]] auto temp_directory() -> std::string;
 
 } // namespace refrain::core::io
