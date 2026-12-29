@@ -571,9 +571,14 @@ localisation. A layer that exceeds a bound, or that carries an unsafe path, an
 invalid namespace or locale, a duplicate entry, or a non-object table, is
 rejected with that message; the server logs it and continues running.
 
-Refrain ships no game assets, so a stock server has no client asset to compose
-and announces nothing. To see delivery work, mount a datapack or a mod that
-carries an `assets/<namespace>/lang/<locale>.json` tree.
+The built-in content image includes the first-party English table
+`assets/refrain/lang/en_us.json`, which translates every reviewed `refrain.*`
+message key using the same text as the message's fallback; vanilla
+`minecraft` tables are never included because they belong to the client. A
+stock server therefore composes and announces a pack when a base URL or host is
+configured. Mounted mods and datapacks can add or override tables under
+`assets/<namespace>/lang/<locale>.json`; see [the modding guide](modding.md#language-tables)
+for the table format and validation rules.
 
 ### Chat and reporting policy
 

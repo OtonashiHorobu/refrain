@@ -84,6 +84,49 @@ loader when the build links the WebAssembly runtime; [WASM mods](#wasm-mods)
 describes the guest ABI, the budgets and the build switch. [Mod
 loaders](#mod-loaders) describes the contract and the dispatch rules.
 
+## Language tables
+
+A mod ships client translations as source files under
+`assets/<namespace>/lang/<locale>.json`. `refrain-tools mods pack` includes
+the `assets/**` tree like `data/**`; at runtime a bundle's nested
+`mods/<id>/assets/**` tree is promoted to the archive root, so the client reads
+the table at `assets/<namespace>/lang/<locale>.json` exactly as it reads a
+vanilla resource pack.
+
+```json
+{
+  "example.content.welcome": "Welcome to %s",
+  "example.content.saved": "Saved %s"
+}
+```
+
+The file is a flat JSON object mapping message keys to translated text. A key
+follows the dotted message-key grammar, and a mod conventionally uses its
+manifest id as the key prefix (`example.content.welcome` for mod
+`example.content`); first-party messages use the `refrain.*` namespace and ship
+in `mods/refrain.content.vanilla/assets/refrain/lang/en_us.json`. The source
+message always carries an English fallback, so a client whose locale table
+lacks a key still shows readable text instead of a raw key. The server never
+formats a translation itself and stores no per-player locale: it composes the
+tables and delivers the archive, and the client selects the locale it reads.
+
+The table is bounded and strict: at most 4 MiB per file, 65536 entries per
+table, 512 bytes per key, 16 KiB per text value and 262144 merged entries per
+locale. Keys must be valid message keys and appear once after JSON escape
+normalisation; values must be valid UTF-8 text. The locale in the file name is
+two to three underscore-separated lowercase segments of one to eight
+alphanumeric characters (`en_us`, `zh_hant_cn`), and a file inside
+`assets/<namespace>/lang/` with any other name is rejected because the client
+never requests it. A malformed, oversized, duplicate-key or wrong-locale table
+fails composition with an error naming the layer and path and leaves the
+previously delivered pack in place.
+
+Tables for the `minecraft` namespace are the client's own game assets and
+must not be shipped in a server pack: root asset trees exclude vanilla language
+tables, while a mod bundle that ships one under its promoted tree is rejected
+so it cannot shadow the client's localisation. Use a mod's own key namespace
+and resource namespace for its translations.
+
 ## Mod loaders
 
 A loader is the execution environment a mod package is loaded through. Every

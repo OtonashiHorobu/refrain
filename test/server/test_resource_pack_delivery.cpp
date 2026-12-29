@@ -12,12 +12,14 @@
 // reaches the path the client reads, and that a failed composition keeps the
 // working pack instead of withdrawing it.
 
+#include <refrain/builtin/image.hpp>
 #include <refrain/core/config.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/data/builtin_image.hpp>
 #include <refrain/data/content_view.hpp>
 #include <refrain/data/resource_pack.hpp>
 #include <refrain/data/vfs.hpp>
+#include <refrain/net/message.hpp>
 #include <refrain/server/resource_pack_delivery.hpp>
 
 #include <boost/ut.hpp>
@@ -952,5 +954,193 @@ suite<"server/resource-pack-delivery"> resource_pack_delivery_tests = [] {
             std::span<const char>{advertised.data(), advertised.size()})};
         expect(std::search(push.begin(), push.end(), hash.begin(),
                            hash.end()) != push.end());
+    };
+
+    "the built-in image delivers the first-party message table"_test = [] {
+        const scratch_directory scratch{};
+        resource_pack_delivery delivery{usable_settings(scratch)};
+        const std::span<const std::byte> image{refrain::builtin::image_data(),
+                                               refrain::builtin::image_size()};
+        const auto attached{delivery.set_builtin_image(image)};
+        expect(attached.has_value());
+        if (!attached) {
+            return;
+        }
+        const auto announced{delivery.republish(nullptr)};
+        expect(announced.has_value() && announced->has_value())
+            << std::string{delivery.last_error()};
+        if (!announced || !announced->has_value()) {
+            return;
+        }
+        const fs::path archive{delivery.path()};
+        expect(delivered_entry_count(archive, root_table) == 1U);
+        const auto text{delivered_text(archive, root_table)};
+        const auto parsed{
+            refrain::data::parse_language_table(text, root_table, "builtin")};
+        expect(parsed.has_value())
+            << (parsed ? std::string{} : parsed.error().message);
+        if (!parsed) {
+            return;
+        }
+        std::size_t expected{};
+        for (const auto &entry : refrain::net::all_messages) {
+            if (!entry.key.starts_with("refrain.")) {
+                continue;
+            }
+            ++expected;
+            const auto *translated{parsed->find(entry.key)};
+            expect(translated != nullptr) << entry.key;
+            if (translated != nullptr) {
+                expect(std::string_view{translated->text} == entry.fallback)
+                    << entry.key;
+            }
+        }
+        expect(expected == 42U);
+        expect(parsed->size() == expected);
+        for (const auto &entry : parsed->entries()) {
+            expect(entry.key.starts_with("refrain.")) << entry.key;
+        }
+        // The vanilla namespace belongs to the client and must never ride in
+        // a server resource pack.
+        auto opened{open_zip_pack(archive.string(), "published")};
+        expect(opened.has_value());
+        if (opened) {
+            for (const auto &file : (*opened)->entries()) {
+                expect(!file.path.starts_with(
+                    refrain::data::vanilla_language_prefix))
+                    << file.path;
+            }
+        }
+        expect(delivery.report().has_value());
+        if (delivery.report()) {
+            expect(delivery.report()->languages.size() == 1U);
+            if (!delivery.report()->languages.empty()) {
+                expect(delivery.report()->languages.front().namespace_part ==
+                       "refrain");
+                expect(delivery.report()->languages.front().locale == "en_us");
+            }
+        }
+    };
+
+    "a mounted mod bundle promotes its language table"_test = [] {
+        const scratch_directory scratch{};
+        const auto layer{directory_layer(scratch.path(), "mounted")};
+        constexpr std::string_view bundle_table_path{
+            "mods/refrain.demo/assets/demo/lang/en_us.json"};
+        const bool written{
+            write_file(scratch.path(), bundle_table_path,
+                       table("refrain.demo.hello", "Hello from the mod"))};
+        expect(written);
+        auto mounted{view_of({layer})};
+        expect(mounted.has_value());
+        if (!mounted) {
+            return;
+        }
+        const auto content{
+            resource_pack_delivery::layers_for(&*mounted, nullptr)};
+        expect(!content.options.layers.empty());
+        resource_pack_delivery delivery{usable_settings(scratch)};
+        const auto announced{delivery.republish(&*mounted)};
+        expect(announced.has_value() && announced->has_value())
+            << std::string{delivery.last_error()};
+        if (!announced || !announced->has_value()) {
+            return;
+        }
+        constexpr std::string_view promoted{"assets/demo/lang/en_us.json"};
+        expect(delivered_entry_count(delivery.path(), promoted) == 1U);
+        expect(delivered_entry_count(delivery.path(), bundle_table_path) == 0U);
+        const auto text{delivered_text(delivery.path(), promoted)};
+        expect(text.find("refrain.demo.hello") != std::string::npos);
+        expect(text.find("Hello from the mod") != std::string::npos);
+        expect(delivery.report().has_value());
+        if (delivery.report()) {
+            expect(delivery.report()->languages.size() == 1U);
+            if (!delivery.report()->languages.empty()) {
+                expect(delivery.report()->languages.front().namespace_part ==
+                       "demo");
+                expect(delivery.report()->languages.front().locale == "en_us");
+            }
+        }
+    };
+
+    "language table failures keep the announced pack"_test = [] {
+        const scratch_directory scratch{};
+        const auto good_layer{directory_layer(scratch.path() / "good", "good")};
+        const bool good{write_file(scratch.path() / "good", root_table,
+                                   table("refrain.a", "first"))};
+        expect(good);
+        auto good_view{view_of({good_layer})};
+        expect(good_view.has_value());
+        if (!good_view) {
+            return;
+        }
+        resource_pack_delivery delivery{usable_settings(scratch)};
+        const auto announced{delivery.republish(&*good_view)};
+        expect(announced.has_value() && announced->has_value());
+        if (!announced || !announced->has_value()) {
+            return;
+        }
+        const std::string working_hash{delivery.hash()};
+        const fs::path working_archive{delivery.path()};
+        expect(file_exists(working_archive));
+
+        struct bad_case {
+            std::string_view directory;
+            std::string_view path;
+            std::string_view reported;
+            std::string content;
+            std::string_view reason;
+        };
+        const std::vector<bad_case> cases{
+            {"malformed", "mods/demo/assets/demo/lang/en_us.json",
+             "assets/demo/lang/en_us.json", R"({"refrain.a": )",
+             "language table"},
+            {"duplicate", "mods/demo/assets/demo/lang/en_us.json",
+             "assets/demo/lang/en_us.json",
+             R"({"refrain.a":"one","refrain.a":"two"})", "repeats"},
+            {"locale", "mods/demo/assets/demo/lang/en-us.json",
+             "assets/demo/lang/en-us.json", table("refrain.a", "wrong locale"),
+             "locale"},
+            {"oversized", "mods/demo/assets/demo/lang/en_us.json",
+             "assets/demo/lang/en_us.json",
+             table("refrain.a",
+                   std::string(refrain::data::max_language_bytes + 1U, 'x')),
+             "language limit"},
+            {"vanilla", "mods/demo/assets/minecraft/lang/en_us.json",
+             "assets/minecraft/lang/en_us.json",
+             table("menu.singleplayer", "taken over"), "vanilla"},
+        };
+        for (const auto &bad : cases) {
+            const auto root{scratch.path() / bad.directory};
+            const auto layer{directory_layer(root, "bad")};
+            const bool written{write_file(root, bad.path, bad.content)};
+            expect(written) << bad.directory;
+            auto view{view_of({layer})};
+            expect(view.has_value()) << bad.directory;
+            if (!view) {
+                continue;
+            }
+            const auto rejected{delivery.republish(&*view)};
+            expect(not rejected.has_value()) << bad.directory;
+            if (!rejected) {
+                const auto &message{delivery.last_error()};
+                expect(message.find("bad") != std::string_view::npos)
+                    << bad.directory << ": " << message;
+                expect(message.find(bad.reported) != std::string_view::npos)
+                    << bad.directory << ": " << message;
+                expect(message.find(bad.reason) != std::string_view::npos)
+                    << bad.directory << ": " << message;
+                expect(message.find("resource pack: resource pack:") ==
+                       std::string_view::npos)
+                    << bad.directory << ": " << message;
+            }
+            expect(delivery.hash() == working_hash) << bad.directory;
+            expect(delivery.announcement().has_value()) << bad.directory;
+            expect(not delivery.changed()) << bad.directory;
+            expect(file_exists(working_archive)) << bad.directory;
+        }
+        const auto reloaded{delivery.republish(&*good_view)};
+        expect(reloaded.has_value() && reloaded->has_value());
+        expect(delivery.hash() == working_hash);
     };
 };
