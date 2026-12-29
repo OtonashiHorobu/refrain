@@ -201,7 +201,9 @@ Composition discovery uses the first existing candidate in this order:
 
 `--bundle` cannot be combined with `--gamepack`, `--mods`, `--mods-lock`,
 `--update-lock` or `--no-auto-scan`. A candidate that exists but fails
-validation stops startup instead of falling through to the next path. A bundle
+validation stops startup instead of falling through to the next path; a
+dangling symbolic link at a candidate path fails closed instead of being
+treated as absent. A bundle
 records the build profile and build id of the binary that packed it and verifies
 them against the running binary, verifies the embedded lock against the binary's
 build profile and build id, and verifies the recorded composition digest
@@ -219,9 +221,10 @@ refrain-server --bundle /srv/refrain/composition.bundle --check
 
 `refrain-tools mods bundle` refuses symbolic links anywhere in the gamepack,
 lock, store root, content root or output path, including parent directories. It
-normalizes trailing directory separators on `--out`, replaces an existing empty
-output directory, and removes its staging directory and any partial output when
-packing fails.
+normalizes trailing directory separators, `.`/`..` elements and repeated
+separators on `--out` lexically without following symbolic links, replaces an
+existing empty output directory, and removes its staging directory and any
+partial output when packing fails.
 
 ## Defaults
 

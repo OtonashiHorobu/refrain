@@ -659,7 +659,9 @@ links anywhere in the inputs or their parent directories, an output directory
 that overlaps an input tree, and inputs over the file, total byte, entry or
 directory depth limits. Trailing separators on `--out` are normalized, an
 existing empty output directory is replaced, and a failed pack removes its
-staging directory and leaves no partial bundle.
+staging directory and leaves no partial bundle. Output normalization removes
+`.` and `..` elements lexically, while symbolic links in both the original and
+normalized output path are refused before packing starts.
 
 ```bash
 refrain-tools mods bundle -g gamepack/gamepack.toml \

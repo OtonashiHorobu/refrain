@@ -538,6 +538,21 @@ const suite composition_bundle_tests = [] {
                 expect(linked.error().message.find("symbolic link") !=
                        std::string::npos);
             }
+            fs::remove(working_bundle / "bundle.toml", error);
+            expect(!error);
+            fs::create_symlink(scratch.path() / "missing.toml",
+                               working_bundle / "bundle.toml", error);
+            expect(!error);
+            auto dangling{app::discover_composition_bundle(
+                {.working_directory = working.string(),
+                 .executable = (install / "bin" / "refrain-server").string()})};
+            expect(!dangling.has_value());
+            if (!dangling) {
+                expect(dangling.error().code ==
+                       refrain::error_code::permission_denied);
+                expect(dangling.error().message.find("symbolic link") !=
+                       std::string::npos);
+            }
         };
 
     "bundle/manifest gamepack that disagrees with the lock fails closed"_test =
@@ -711,11 +726,41 @@ const suite composition_bundle_tests = [] {
                 expect(fs::exists(empty_out / "bundle.toml"));
             }
 
+            const auto dot_out{scratch.path() / "dot-bundle"};
+            expect(fs::create_directories(dot_out, error));
+            expect(!error);
+            auto dot_packed{app::pack_composition_bundle(
+                {.gamepack = gamepack,
+                 .lock = lock_path,
+                 .out = (dot_out / ".").string()})};
+            expect(dot_packed.has_value())
+                << (dot_packed ? "" : dot_packed.error().message);
+            if (dot_packed) {
+                expect(dot_packed->root == dot_out.string());
+                expect(fs::exists(dot_out / "bundle.toml"));
+            }
+
+            const auto dotdot_parent{scratch.path() / "dotdot-bundle"};
+            expect(fs::create_directories(dotdot_parent, error));
+            expect(!error);
+            auto dotdot_packed{app::pack_composition_bundle(
+                {.gamepack = gamepack,
+                 .lock = lock_path,
+                 .out = (dotdot_parent / "missing" / "..").string()})};
+            expect(dotdot_packed.has_value())
+                << (dotdot_packed ? "" : dotdot_packed.error().message);
+            if (dotdot_packed) {
+                expect(dotdot_packed->root == dotdot_parent.string());
+                expect(fs::exists(dotdot_parent / "bundle.toml"));
+            }
+
             bool stale_staging{false};
             for (const auto &entry : fs::directory_iterator(scratch.path())) {
                 const auto name{entry.path().filename().string()};
                 if (name.starts_with("slash-bundle.staging-") ||
-                    name.starts_with("empty-bundle.staging-")) {
+                    name.starts_with("empty-bundle.staging-") ||
+                    name.starts_with("dot-bundle.staging-") ||
+                    name.starts_with("dotdot-bundle.staging-")) {
                     stale_staging = true;
                 }
             }
@@ -788,6 +833,21 @@ const suite composition_bundle_tests = [] {
                        std::string::npos);
             }
             expect(!fs::exists(linked_root_out));
+
+            const auto linked_escape_out{scratch.path() / "out-linked-escape"};
+            auto via_linked_escape{app::pack_composition_bundle(
+                {.gamepack = gamepack,
+                 .lock = lock_path,
+                 .out =
+                     (linked_source / ".." / "out-linked-escape").string()})};
+            expect(!via_linked_escape.has_value());
+            if (!via_linked_escape) {
+                expect(via_linked_escape.error().code ==
+                       refrain::error_code::permission_denied);
+                expect(via_linked_escape.error().message.find(
+                           "symbolic link") != std::string::npos);
+            }
+            expect(!fs::exists(linked_escape_out));
 
             const auto bundle{scratch.path() / "bundle"};
             expect(app::pack_composition_bundle({.gamepack = gamepack,

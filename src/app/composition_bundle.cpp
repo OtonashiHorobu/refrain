@@ -23,6 +23,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -549,7 +550,11 @@ struct copy_budget {
 }
 
 [[nodiscard]] auto normalize_output_path(std::string_view path) -> std::string {
-    std::string normalized{path};
+    if (path.empty()) {
+        return {};
+    }
+    std::string normalized{
+        std::filesystem::path{std::string{path}}.lexically_normal().string()};
     while (normalized.size() > 1 &&
            (normalized.back() == '/' || normalized.back() == '\\')) {
         if (normalized.size() == 3 && normalized[1] == ':') {
@@ -709,12 +714,12 @@ auto discover_composition_bundle(const composition_bundle_options &options)
                             "'{}': {}",
                             candidate, status.error().message))};
         }
-        if (!status->exists) {
-            continue;
-        }
         auto linked{reject_symlink_path(candidate, "composition bundle")};
         if (!linked) {
             return std::unexpected{std::move(linked.error())};
+        }
+        if (!status->exists) {
+            continue;
         }
         if (!status->regular) {
             return std::unexpected{make_error(
@@ -744,7 +749,17 @@ auto pack_composition_bundle(const composition_bundle_pack_options &options)
             make_error(error_code::invalid_argument,
                        "mods bundle: --out <directory> is required")};
     }
+    auto raw_out_link{reject_symlink_path(options.out, "mods bundle: output")};
+    if (!raw_out_link) {
+        return std::unexpected{std::move(raw_out_link.error())};
+    }
     const auto out{normalize_output_path(options.out)};
+    if (out.empty() || out == "." || out == "..") {
+        return std::unexpected{make_error(
+            error_code::invalid_argument,
+            fmt::format("mods bundle: output '{}' must name a directory",
+                        options.out))};
+    }
     const auto lock_path{
         options.lock.empty()
             ? data::join_path(io::parent_directory(options.gamepack),
