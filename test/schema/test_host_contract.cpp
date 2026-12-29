@@ -9,6 +9,9 @@
 
 #include <boost/ut.hpp>
 
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <string_view>
 
@@ -35,6 +38,40 @@ namespace schema = refrain::schema;
 }
 
 const suite host_contract_schema_tests = [] {
+    "schema/registry composition is retired"_test = [] {
+        const auto retired{compile_ridl(R"(module refrain::demo;
+version 1.0.0;
+
+service demo : 1.0.0 {
+    side = both;
+    thread = any;
+    composition = registry;
+    provides = [ "refrain:demo" ];
+}
+)")};
+        expect(!retired.has_value());
+        if (!retired) {
+            expect(retired.error().message.find(
+                       "invalid service composition") != std::string::npos);
+            expect(retired.error().message.find("registry") !=
+                   std::string::npos);
+        }
+        const auto idl_dir{std::filesystem::path{REFRAIN_SOURCE_DIR} /
+                           "sdk/idl/refrain/services"};
+        for (const auto &entry : std::filesystem::directory_iterator{idl_dir}) {
+            if (!entry.is_regular_file() ||
+                entry.path().extension() != ".ridl") {
+                continue;
+            }
+            std::ifstream stream{entry.path()};
+            std::stringstream buffer;
+            buffer << stream.rdbuf();
+            const auto text{buffer.str()};
+            expect(text.find("composition = registry") == std::string::npos)
+                << entry.path().string();
+        }
+    };
+
     "schema/sealed composition generates the sealed ABI constant"_test = [] {
         const auto generated{compile_ridl(R"(module refrain::demo;
 version 1.0.0;

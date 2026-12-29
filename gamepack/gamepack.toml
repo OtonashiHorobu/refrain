@@ -51,14 +51,12 @@ world = "refrain.world.vanilla@^1.0.0"
 # The `world_migration` key maps to the `refrain:world.migration` service; a
 # composition that omits it refuses older worlds instead of upgrading them.
 world_migration = "refrain.world.datafix@^1.0.0"
-worldgen = "refrain.worldgen.vanilla@^1.0.0"
 sim = "refrain.sim.vanilla@^1.0.0"
 storage = "refrain.storage.rwf@^1.0.0"
 protocol = { default = "java_777", instances = { java_777 = "refrain.proto.vanilla@^1.0.0" } }
 transport = { default = "asio_tcp", instances = { "asio_tcp" = "refrain.transport.asio.tcp@^1.0.0" } }
 runtime = "refrain.server.vanilla@^1.0.0"
 net_session = "refrain.session.vanilla@^1.0.0"
-admin = "refrain.admin.vanilla@^1.0.0"
 data = "refrain.data.vanilla@^1.0.0"
 # The permission service is a chain: the built-in default resolver is the base.
 # A deployment that adds an external provider lists it under `wrappers`; the

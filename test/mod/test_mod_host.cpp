@@ -282,6 +282,86 @@ const suite mod_host_metadata_tests = [] {
 };
 
 const suite mod_host_provider_activation_tests = [] {
+    "mod_host/ordinary binding requires a provider contract"_test = [] {
+        mod::static_mod_registry registry{};
+        expect(static_cast<bool>(registry.add(
+            mod::static_mod_descriptor{.id = "refrain.test.nocontract",
+                                       .version = "1.0.0",
+                                       .abi = 1,
+                                       .factory = &noop_factory})));
+        auto plan{make_gamepack("\"refrain.test.nocontract@1.0.0\"",
+                                "data = \"refrain.test.nocontract@^1.0.0\"\n")};
+        expect(static_cast<bool>(plan));
+        if (!plan) {
+            return;
+        }
+        const auto image{
+            build_image({{"refrain.test.nocontract",
+                          make_manifest("refrain.test.nocontract")}})};
+        refrain::mod::host host{registry};
+        auto loaded{host.load(*plan, image)};
+        expect(!loaded);
+        if (!loaded) {
+            expect(loaded.error().code == error_code::not_found);
+            expect(loaded.error().message.find(
+                       "declares no provider contract") != std::string::npos);
+        }
+        expect(!host.loaded());
+        expect(host.services().provider_count() == 0U);
+    };
+
+    "mod_host/fixture binding loads a mod without a provider contract"_test =
+        [] {
+            mod::static_mod_registry registry{};
+            expect(static_cast<bool>(registry.add(
+                mod::static_mod_descriptor{.id = "refrain.test.fixture",
+                                           .version = "1.0.0",
+                                           .abi = 1,
+                                           .factory = &noop_factory})));
+            g_factory_calls = 0;
+            auto plan{make_gamepack(
+                "\"refrain.test.fixture@1.0.0\"",
+                "data = { fixture = \"refrain.test.fixture@^1.0.0\" }\n")};
+            expect(static_cast<bool>(plan));
+            if (!plan) {
+                return;
+            }
+            const auto image{
+                build_image({{"refrain.test.fixture",
+                              make_manifest("refrain.test.fixture")}})};
+            refrain::mod::host host{registry};
+            auto loaded{host.load(*plan, image)};
+            expect(static_cast<bool>(loaded))
+                << (loaded ? std::string{"load ok"} : loaded.error().message);
+            if (!loaded) {
+                return;
+            }
+            expect(g_factory_calls == 1);
+            const auto *fixture{host.find("refrain.test.fixture")};
+            expect(fixture != nullptr);
+            if (fixture != nullptr) {
+                expect(fixture->has_code);
+            }
+            expect(!host.services()
+                        .active_provider("refrain:data.packs")
+                        .has_value());
+
+            auto mismatch_plan{*plan};
+            for (auto &binding : mismatch_plan.providers) {
+                if (binding.service == "data") {
+                    binding.provider = "refrain.test.fixture@2.0.0";
+                }
+            }
+            refrain::mod::host mismatch_host{registry};
+            auto mismatch{mismatch_host.load(mismatch_plan, image)};
+            expect(!mismatch);
+            if (!mismatch) {
+                expect(mismatch.error().code == error_code::version_mismatch);
+                expect(mismatch.error().message.find("fixture activation") !=
+                       std::string::npos);
+            }
+        };
+
     "mod_host/activates only the provider the plan selected"_test = [] {
         mod::static_mod_registry registry{};
         expect(static_cast<bool>(registry.add(

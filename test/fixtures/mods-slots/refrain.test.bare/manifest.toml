@@ -3,7 +3,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 #
 # Synthetic provider mod used by the CLI contract: bound to the `worldgen`
-# slot but declares no [provides] entry, so `mods check` must keep warning.
+# slot as a fixture, so it declares no [provides] entry and is exempt from the
+# provider contract warning.
 
 [mod]
 id = "refrain.test.bare"

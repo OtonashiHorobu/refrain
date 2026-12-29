@@ -27,4 +27,4 @@ list = [
 [providers]
 net_session = "refrain.test.session@^1.0.0"
 world_migration = "refrain.test.migration@^1.0.0"
-worldgen = "refrain.test.bare@^1.0.0"
+worldgen = { fixture = "refrain.test.bare@^1.0.0" }

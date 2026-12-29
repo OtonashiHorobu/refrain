@@ -188,7 +188,7 @@ service svc : 2.0.0 {
             }
 
             const std::array<std::string, 4> modes{"exclusive", "instanced",
-                                                   "chain", "registry"};
+                                                   "chain", "sealed"};
             for (const auto &mode : modes) {
                 std::string composition_line{"    composition = "};
                 composition_line += mode;
@@ -208,6 +208,13 @@ service svc : 2.0.0 {
             expect(invalid.diagnostics.find("invalid service composition") !=
                    std::string::npos);
             expect(invalid.diagnostics.find("shared") != std::string::npos);
+
+            const auto retired{
+                compile_service("1.0.0", "    composition = registry;\n")};
+            expect(!retired.program.has_value());
+            expect(retired.diagnostics.find("invalid service composition") !=
+                   std::string::npos);
+            expect(retired.diagnostics.find("registry") != std::string::npos);
         };
 };
 

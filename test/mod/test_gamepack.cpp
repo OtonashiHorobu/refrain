@@ -619,6 +619,51 @@ worldgen = { base = "vanilla.worldgen@^1.0.0", wrappers = ["tweaks.mod@^1.0.0", 
         expect(plan->format().find("[chain]") != std::string::npos);
     };
 
+    "gamepack/fixture providers load without claiming a contract"_test = [] {
+        constexpr std::string_view manifest{R"([gamepack]
+id = "refrain.fixture"
+version = "1.0.0"
+side = "server"
+abi = 1
+auto_scan = false
+[mods]
+list = ["flat.mod@1.0.0", "other.mod@1.0.0"]
+[providers]
+worldgen = { fixture = ["missing.mod@^1.0.0", "flat.mod@^1.0.0"] }
+)"};
+        auto spec{parse_spec(manifest)};
+        expect(static_cast<bool>(spec));
+        if (!spec) {
+            return;
+        }
+        const auto plan{mod::preview_composition(*spec)};
+        expect(static_cast<bool>(plan));
+        if (!plan) {
+            return;
+        }
+        const auto *worldgen{plan->provider("worldgen")};
+        expect(worldgen != nullptr);
+        if (worldgen != nullptr) {
+            expect(worldgen->mode == provider_mode::fixture);
+            expect(worldgen->provider == "flat.mod@1.0.0");
+            expect(worldgen->skipped.size() == 1U);
+            if (!worldgen->skipped.empty()) {
+                expect(worldgen->skipped[0] ==
+                       "missing.mod@^1.0.0 (not listed)");
+            }
+        }
+        const auto formatted{plan->format()};
+        expect(formatted.find("-> flat.mod@1.0.0 [fixture]") !=
+               std::string::npos);
+
+        const std::array<std::string_view, 1> required{"worldgen"};
+        const auto failed{mod::preview_composition(*spec, required)};
+        expect(!failed);
+        if (!failed) {
+            expect(failed.error().code == refrain::error_code::not_found);
+        }
+    };
+
     "gamepack/invalid provider tables are rejected"_test = [] {
         for (const std::string_view providers : {R"([providers]
 script = { instances = {} }
@@ -634,6 +679,18 @@ script = { }
 )",
                                                  R"([providers]
 script = "@auto"
+)",
+                                                 R"([providers]
+script = { fixture = [] }
+)",
+                                                 R"([providers]
+script = { fixture = 42 }
+)",
+                                                 R"([providers]
+script = { fixture = ["a.mod@^1.0.0", "a.mod@^1.0.0"] }
+)",
+                                                 R"([providers]
+script = { fixture = "a.mod@^1.0.0", base = "b.mod@^1.0.0" }
 )"}) {
             auto text{std::string{R"([gamepack]
 id = "refrain.providers"
@@ -1034,6 +1091,72 @@ const suite shipped_gamepack_tests = [] {
             expect(!spec->auto_scan) << name;
             const auto plan{mod::preview_composition(*spec)};
             expect(static_cast<bool>(plan)) << name;
+        }
+    };
+
+    "gamepack/shipped bindings declare contracts or fixtures"_test = [] {
+        const auto catalog{
+            mod::scan_mods_tree(std::string{REFRAIN_SOURCE_DIR} + "/mods")};
+        expect(static_cast<bool>(catalog));
+        if (!catalog) {
+            return;
+        }
+        const auto provides_for{
+            [&catalog](std::string_view id) -> const mod::candidate * {
+                const auto match{
+                    std::find_if(catalog->begin(), catalog->end(),
+                                 [id](const mod::candidate &entry) {
+                                     return entry.id == id;
+                                 })};
+                return match == catalog->end() ? nullptr : &*match;
+            }};
+        for (const auto *path :
+             {"gamepack/gamepack.toml", "gamepack/presets/data-only.toml",
+              "gamepack/presets/minimal-flat.toml"}) {
+            const auto full{
+                (std::filesystem::path{REFRAIN_SOURCE_DIR} / path).string()};
+            auto spec{mod::load_gamepack_spec(full, "server")};
+            expect(static_cast<bool>(spec)) << path;
+            if (!spec) {
+                continue;
+            }
+            const auto plan{mod::preview_composition(*spec)};
+            expect(static_cast<bool>(plan)) << path;
+            if (!plan) {
+                continue;
+            }
+            const auto check_ref = [&provides_for, path](std::string_view slot,
+                                                         std::string_view ref) {
+                const auto parsed{parse_mod_ref(ref)};
+                expect(static_cast<bool>(parsed)) << ref;
+                if (!parsed) {
+                    return;
+                }
+                const auto id{parsed->id};
+                const auto *entry{provides_for(id)};
+                expect(entry != nullptr) << path << " " << slot << " " << id;
+                if (entry != nullptr) {
+                    const auto declares{std::ranges::any_of(
+                        entry->provides, [slot](const std::string &declared) {
+                            return mod::matches_slot(declared, slot);
+                        })};
+                    expect(declares) << path << " " << slot << " -> " << id;
+                }
+            };
+            for (const auto &binding : plan->providers) {
+                if (binding.mode == mod::provider_mode::fixture) {
+                    continue;
+                }
+                if (!binding.provider.empty()) {
+                    check_ref(binding.service, binding.provider);
+                }
+                for (const auto &instance : binding.instances) {
+                    check_ref(binding.service, instance.provider);
+                }
+                for (const auto &wrapper : binding.wrappers) {
+                    check_ref(binding.service, wrapper);
+                }
+            }
         }
     };
 };

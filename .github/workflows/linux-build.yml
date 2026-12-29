@@ -291,7 +291,7 @@ jobs:
           ./build/Release/bin/refrain-tools gamepack check -f gamepack/presets/minimal-flat.toml
           ./build/Release/bin/refrain-tools gamepack dump -f gamepack/gamepack.toml >/dev/null
           ./build/Release/bin/refrain-tools wasm smoke
-          ./build/Release/bin/refrain-server --gamepack gamepack/presets/minimal-flat.toml --dump-gamepack | grep -q 'worldgen -> refrain.worldgen.flat@1.0.0'
+          ./build/Release/bin/refrain-server --gamepack gamepack/presets/minimal-flat.toml --dump-gamepack | grep -q 'worldgen -> refrain\.worldgen\.flat@1\.0\.0 \[fixture\]'
           # Console diagnostics are stderr; stdout carries only the plan/data.
           # Scripts redirect `dump > out.txt`, so a log line on stdout would
           # corrupt the machine-readable stream.
@@ -299,7 +299,7 @@ jobs:
           trap 'rm -rf "$stream_work"' EXIT
           ./build/Release/bin/refrain-server --gamepack gamepack/gamepack.toml \
             --dump-gamepack >"$stream_work/out.txt" 2>"$stream_work/err.txt"
-          grep -Eq 'worldgen[[:space:]]*-> ' "$stream_work/out.txt" \
+          grep -Eq 'data[[:space:]]*-> refrain\.data\.vanilla@1\.0\.0' "$stream_work/out.txt" \
             || { echo "stream split: dump plan missing from stdout" >&2; exit 1; }
           if grep -Eq '\[[^]]*/(info|warn|error|debug|critical)\]' "$stream_work/out.txt"; then
             echo "stream split: console log leaked into stdout" >&2; exit 1

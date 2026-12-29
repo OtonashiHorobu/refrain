@@ -119,7 +119,7 @@ class provider_lease {
 /// *instance*.
 ///
 /// Composition modes: a contract declares `composition = exclusive | instanced
-/// | chain | registry`. The registry is mode-agnostic runtime bookkeeping; the
+/// | chain | sealed`. The registry is mode-agnostic runtime bookkeeping; the
 /// upper resolver (gamepack plan) picks the composition semantics and then
 /// activates the resolved providers here:
 ///  - `exclusive`: exactly one provider is active for the service, addressed as
@@ -129,8 +129,8 @@ class provider_lease {
 ///    each is addressed by a caller-chosen instance name (`"primary"`,
 ///    `"debug"`, ...); the same provider may even be active under several
 ///    instances;
-///  - `chain`/`registry`: ordered/list composition stays an upper-layer
-///    concern; each link/entry is just another active instance here.
+///  - `chain`: ordered composition stays an upper-layer concern; each link is
+///    just another active instance here.
 ///
 /// Instances: `select_active(service, provider_id, version)` (empty `instance`)
 /// targets the reserved default instance `default_instance` ("default"). A
