@@ -1354,21 +1354,44 @@ happens inside the tick.
 
 ### Restart-required mods
 
-Not every mod can be hot-switched. A change is refused with a message naming the
-reason when the mod
+Not every mod can be hot-switched. A contract declares the `restart-required`
+capability in its RIDL metadata when its live state has no hand-over path. The
+runtime lifecycle catalog binds each generated service capability string to a
+short key and a blocker explanation; the host refuses a change before staging
+when a retiring or added slot matches a restart-required contract by canonical
+id or gamepack short key, and names the service and its blocker. Gamepack
+manifests name services by id or short key rather than carrying capability
+metadata. Adding a service still requires a catalog row, and a compile-time
+check rejects generated service contracts missing from the catalog.
+
+The contracts that declare `restart-required`, with the live state that blocks
+replacement:
+
+| Service | Short key | Blocker |
+| --- | --- | --- |
+| `refrain:sim` | `sim` | The tick loop holds live simulation state and the replay cursor |
+| `refrain:world` | `world` | The tick loop holds live chunk, entity and block-entity objects |
+| `refrain:storage` | `storage` | Open region files and the write-ahead queue hold uncommitted world edits |
+| `refrain:net.protocol` | `protocol` | Open connections hold protocol framing and packet codec state with no hand-over contract |
+| `refrain:runtime` | `runtime` | The runtime provider owns the tick loop, console and maintenance workers |
+
+A change is also refused when the mod
 
 - runs statically linked code (the `builtin` loader declares
   `restart_required`), or
-- provides a core service the running process owns: `refrain:sim`,
-  `refrain:world`, `refrain:storage`, `refrain:net.protocol` or
-  `refrain:runtime`, or
 - provides a package-provided loader declared in `[loaders]`: the loader
   provider is part of the bootstrap composition and cannot be unloaded or
   reloaded while the process runs, whether or not it has live guests.
 
 Leaf services, data-only mods and providers behind a `clean` or `retire` loader
-are hot-swappable. A mod that other active mods still require cannot be
-uninstalled; uninstall or reload the dependency first.
+are hot-swappable: staging builds the replacement, `commit_epoch` quiesces the
+retiring slots and drains in-flight leases, and the atomic registry switch
+publishes the new generation. A failed quiesce or commit resumes the quiesced
+slots and aborts the staged change, leaving the previous provider active at the
+same epoch; a drain timeout is not a rollback, it quarantines the retiring mod
+and advances the epoch with stale handles for its old generation. A mod that
+other active mods still require cannot be uninstalled; uninstall or reload the
+dependency first.
 
 ### Data-only content reload
 
@@ -1421,13 +1444,24 @@ the provider composition are the other half of a reload and go through
 
 ### Native retire and quarantine
 
-A shared library is never `dlclose`d while the server runs: a call that started
+A shared library is never `dlclose`d during live replacement: a call that started
 before the epoch switch may still be inside the old mapping. A reload
 materialises the replacement `.so` from its install receipt into a new unique
 path, opens it, and retires the old mapping after the commit. Retired
-generations stay mapped and are counted per mod; after eight generations a
-further reload is refused and the operator must restart the server. The limit
-is configurable by the embedding (`host::set_native_retire_limit`).
+`dlopen` handles are kept in the host's retired-library list until the host is
+destroyed, when the vector's destructor releases the retained handles; no live
+replacement calls `dlclose`. Each retired generation counts toward the per-mod
+retirement cap, including a library retired by a failed reload or quarantine.
+
+The default cap is eight retired native generations per mod, configurable by the
+embedding with `host::set_native_retire_limit`. A reload or uninstall is refused
+with `unsupported` when retirement would exceed the cap, naming the retired
+generation count and that a server restart is needed; the active provider and
+the composition epoch are unchanged. With a limit of two, for example, two
+successful reloads retire two generations and the third reload is refused; a
+failed reload also consumes one generation, so two failed reloads at the same
+cap leave only one further attempt. Restarting the process rebuilds the host
+with an empty retired-library list and a zero generation count.
 
 A mod whose effect disposal reports a failure, or whose in-flight calls do not
 drain within the bounded wait, is **quarantined**: the host records the
@@ -1447,12 +1481,17 @@ runtime ships with the server.
 
 The service registry keeps `(service, instance) -> provider generation`.
 Sealed host services stay frozen forever; ordinary services accept a staged
-activation, a staged retirement or a replacement candidate. Callers read a
-handle with its generation and re-check it (`service_registry::validate`) when
-crossing a composition boundary; a handle from a retired generation returns
-`stale` instead of reaching freed code. Normal tick-path calls are direct
-vtable calls; the generation check is a per-boundary check, not a per-call
-lookup. The sealed host core ABI exposes the same state to mods:
+activation, a staged retirement or a replacement candidate. `quiesce` marks a
+slot so `acquire` and `query` fail with `stale` for new calls while existing
+leases continue; `resume` reverses it on rollback. `drain` waits up to the
+configured bound for the outstanding leases to finish, and a timeout leaves
+the retiring mod quarantined rather than calling an implementation whose
+lifetime can no longer be proven. Callers read a handle with its generation and
+re-check it (`service_registry::validate`) when crossing a composition
+boundary; a handle from a retired generation returns `stale` instead of
+reaching freed code. Normal tick-path calls are direct vtable calls; the
+generation check is a per-boundary check, not a per-call lookup. The sealed
+host core ABI exposes the same state to mods:
 `query_service_handle` returns the table with its generation and
 `validate_handle` answers `stale` when the cached generation was replaced, so
 a mod does not need in-process registry access to detect a hot reload. An

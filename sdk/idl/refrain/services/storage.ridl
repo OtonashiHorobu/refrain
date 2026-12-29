@@ -63,7 +63,8 @@ service storage : 1.1.0 {
     thread = io;
     provides = [ "refrain:storage" ];
     requires = [ "refrain:core>=1.0.0" ];
-    capabilities = [ "transactions", "compaction", "anvil-import", "anvil-export" ];
+    capabilities = [ "transactions", "compaction", "anvil-import",
+                     "anvil-export", "restart-required" ];
 
     /// Open (or create) a world store. The returned handle is owned by the
     /// caller and released with close_world. A level directory is opened at
