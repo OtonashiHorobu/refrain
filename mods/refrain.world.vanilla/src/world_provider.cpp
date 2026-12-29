@@ -17,9 +17,9 @@
 
 #include <refrain/core/error.hpp>
 #include <refrain/host/abi_bridge.hpp>
+#include <refrain/mod/handoff/world_broker.hpp>
 #include <refrain/mod/host.hpp>
 #include <refrain/mod/static_mod.hpp>
-#include <refrain/server/world_broker.hpp>
 #include <refrain/sim/light.hpp>
 #include <refrain/sim/world.hpp>
 #include <refrain/world/chunk_codec.hpp>

@@ -4,8 +4,8 @@
 
 #include <refrain/net/crypto.hpp>
 #include <refrain/net/frame.hpp>
+#include <refrain/net/java777_codec.hpp>
 #include <refrain/protocol/current.hpp>
-#include <refrain/protocol/java777_codec.hpp>
 
 #include <boost/ut.hpp>
 

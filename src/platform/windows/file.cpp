@@ -8,7 +8,7 @@
 
 #if defined(_WIN32)
 
-#include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
 
 #include <windows.h>
 

@@ -9,7 +9,7 @@
 
 #include <refrain/contracts/abi.hpp>
 #include <refrain/contracts/services/net_protocol_abi.h>
-#include <refrain/protocol/java777_codec.hpp>
+#include <refrain/net/java777_codec.hpp>
 #include <refrain/server/provider_protocol.hpp>
 
 #include <boost/ut.hpp>

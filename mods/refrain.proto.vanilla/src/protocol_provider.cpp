@@ -12,8 +12,8 @@
 #include <refrain/mod/host.hpp>
 #include <refrain/mod/static_mod.hpp>
 #include <refrain/net/base.hpp>
+#include <refrain/net/java777_codec.hpp>
 #include <refrain/protocol/current.hpp>
-#include <refrain/protocol/java777_codec.hpp>
 
 #include <cstddef>
 #include <cstdint>

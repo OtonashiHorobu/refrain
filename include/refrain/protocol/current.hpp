@@ -4,39 +4,7 @@
 
 #pragma once
 
-// Stable facade for the protocol version this build serves. Hand-written code
-// outside the protocol provider should include this header instead of a
-// versioned generated tree. Adding a protocol version updates only this alias
-// and the version-specific provider.
-
-#include <refrain/schema/protocol/777/configuration_clientbound.hpp>
-#include <refrain/schema/protocol/777/configuration_serverbound.hpp>
-#include <refrain/schema/protocol/777/handshake_serverbound.hpp>
-#include <refrain/schema/protocol/777/login_clientbound.hpp>
-#include <refrain/schema/protocol/777/login_serverbound.hpp>
-#include <refrain/schema/protocol/777/play_clientbound.hpp>
-#include <refrain/schema/protocol/777/play_serverbound.hpp>
-#include <refrain/schema/protocol/777/status_clientbound.hpp>
-#include <refrain/schema/protocol/777/status_serverbound.hpp>
-
-#include <cstdint>
-#include <string_view>
-
-namespace refrain::protocol {
-
-namespace current = v777;
-
-/// The protocol number of this facade's version. Client tooling and identity
-/// declarations read this constant, so a literal protocol number appears only
-/// here and inside the matching versioned provider — never in acceptance or
-/// status control flow.
-inline constexpr std::uint32_t protocol_number{777U};
-
-/// The declared acceptance window for this facade's protocol, in version-window
-/// grammar: one inclusive range `lo-hi`, or a comma-separated version list.
-inline constexpr std::string_view protocol_window{"777"};
-
-/// The game release this facade's wire format belongs to.
-inline constexpr std::string_view game_release{"26.3"};
-
-} // namespace refrain::protocol
+// Compatibility forwarding header for the stable protocol version facade.
+// Generated packet schemas depend on net wire primitives, so the version alias
+// and its generated includes live under the net layer.
+#include <refrain/net/protocol_current.hpp>

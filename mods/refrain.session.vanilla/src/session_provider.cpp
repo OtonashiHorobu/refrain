@@ -11,10 +11,10 @@
 #include <refrain/contracts/host/kernel.hpp>
 #include <refrain/contracts/services/net_session.hpp>
 #include <refrain/contracts/services/net_session_abi.h>
+#include <refrain/mod/handoff/inventory_menu.hpp>
 #include <refrain/mod/host.hpp>
 #include <refrain/mod/static_mod.hpp>
 #include <refrain/net/auth.hpp>
-#include <refrain/server/inventory_menu.hpp>
 #include <refrain/sim/player.hpp>
 
 #include <cstdint>

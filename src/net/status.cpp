@@ -2,8 +2,8 @@
 //
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
+#include <refrain/net/protocol_current.hpp>
 #include <refrain/net/status.hpp>
-#include <refrain/protocol/current.hpp>
 
 #include <refrain/data/json.hpp>
 
