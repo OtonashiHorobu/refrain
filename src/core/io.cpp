@@ -402,6 +402,98 @@ auto candidate_roots(std::string_view working_directory,
     return roots;
 }
 
+namespace {
+
+[[nodiscard]] auto resolve_fs_path(const fs::path &input, bool allow_fallback,
+                                   std::error_code &error) -> fs::path {
+    error.clear();
+    auto canonical{fs::weakly_canonical(input, error)};
+    if (!error) {
+        return canonical.lexically_normal();
+    }
+    if (!allow_fallback) {
+        return {};
+    }
+    error.clear();
+    auto absolute{fs::absolute(input, error)};
+    if (!error) {
+        return absolute.lexically_normal();
+    }
+    error.clear();
+    return input.lexically_normal();
+}
+
+} // namespace
+
+auto normalized_path(std::string_view path) -> std::string {
+    const fs::path input = to_path(path);
+    std::error_code error;
+    return from_path(resolve_fs_path(input, true, error));
+}
+
+auto canonical_path(std::string_view path, std::string_view label)
+    -> result<std::string> {
+    const fs::path input = to_path(path);
+    std::error_code error;
+    auto resolved{resolve_fs_path(input, false, error)};
+    if (error) {
+        return std::unexpected{make_error(
+            error_code::io_error, fmt::format("failed to resolve {} '{}': {}",
+                                              label, path, error.message()))};
+    }
+    return from_path(resolved);
+}
+
+auto paths_overlap(std::string_view left, std::string_view right) -> bool {
+    const fs::path left_path{to_path(left).lexically_normal()};
+    const fs::path right_path{to_path(right).lexically_normal()};
+    if (left_path == right_path) {
+        return true;
+    }
+    const auto nested = [](const fs::path &ancestor, const fs::path &path) {
+        auto ancestor_part{ancestor.begin()};
+        auto path_part{path.begin()};
+        for (; ancestor_part != ancestor.end(); ++ancestor_part, ++path_part) {
+            if (path_part == path.end() || *ancestor_part != *path_part) {
+                return false;
+            }
+        }
+        return path_part != path.end();
+    };
+    return nested(left_path, right_path) || nested(right_path, left_path);
+}
+
+auto has_symlink_component(std::string_view path) -> result<bool> {
+    const fs::path input = to_path(path);
+    if (input.empty()) {
+        return std::unexpected{empty_path_error()};
+    }
+    std::error_code error;
+    const fs::path absolute{fs::absolute(input, error)};
+    if (error) {
+        return std::unexpected{
+            io_failure("failed to resolve path", input, error)};
+    }
+    fs::path prefix{};
+    for (const auto &component : absolute) {
+        prefix /= component;
+        if (prefix.empty()) {
+            continue;
+        }
+        auto status{status_at(from_path(prefix))};
+        if (!status) {
+            return std::unexpected{std::move(status.error())};
+        }
+        if (status->symlink) {
+            return true;
+        }
+        if (!status->exists) {
+            break;
+        }
+    }
+    return false;
+}
+
 auto remove_tree(std::string_view path) -> status {
     const fs::path target = to_path(path);
     if (target.empty()) {

@@ -206,8 +206,9 @@ records the build profile and build id of the binary that packed it and verifies
 them against the running binary, verifies the embedded lock against the binary's
 build profile and build id, and verifies the recorded composition digest
 against the lock fingerprint. Any mismatch fails closed before the server opens
-a world or port. A bundled start never rewrites `mods.lock`; refresh the
-composition and repack the bundle instead.
+a world or port. The bundle root and every path component inside it must not be
+a symbolic link, including intermediate directories. A bundled start never
+rewrites `mods.lock`; refresh the composition and repack the bundle instead.
 
 ```bash
 refrain-tools mods bundle -g gamepack/gamepack.toml \
@@ -215,6 +216,12 @@ refrain-tools mods bundle -g gamepack/gamepack.toml \
     --out /srv/refrain/composition.bundle
 refrain-server --bundle /srv/refrain/composition.bundle --check
 ```
+
+`refrain-tools mods bundle` refuses symbolic links anywhere in the gamepack,
+lock, store root, content root or output path, including parent directories. It
+normalizes trailing directory separators on `--out`, replaces an existing empty
+output directory, and removes its staging directory and any partial output when
+packing fails.
 
 ## Defaults
 

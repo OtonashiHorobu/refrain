@@ -605,6 +605,19 @@ const suite composition_bundle_tests = [] {
                            "must not be inside") != std::string::npos);
             }
             expect(!fs::exists(content / "nested-bundle"));
+            auto contains_root{
+                app::pack_composition_bundle({.gamepack = gamepack,
+                                              .lock = lock_path,
+                                              .roots = {root.string()},
+                                              .content_root = content.string(),
+                                              .out = scratch.path().string()})};
+            expect(!contains_root.has_value());
+            if (!contains_root) {
+                expect(contains_root.error().code ==
+                       refrain::error_code::invalid_argument);
+                expect(contains_root.error().message.find(
+                           "must not be inside") != std::string::npos);
+            }
 
             std::error_code error;
             const auto link_root{scratch.path() / "linked-root"};
@@ -612,11 +625,11 @@ const suite composition_bundle_tests = [] {
             fs::create_symlink(root / "mods", link_root / "linked", error);
             expect(!error);
             const auto failed_out{scratch.path() / "failed-bundle"};
-            auto failed{
-                app::pack_composition_bundle({.gamepack = gamepack,
-                                              .lock = lock_path,
-                                              .roots = {link_root.string()},
-                                              .out = failed_out.string()})};
+            auto failed{app::pack_composition_bundle(
+                {.gamepack = gamepack,
+                 .lock = lock_path,
+                 .roots = {link_root.string()},
+                 .out = failed_out.string() + "/"})};
             expect(!failed.has_value());
             if (!failed) {
                 expect(failed.error().code ==
@@ -656,6 +669,152 @@ const suite composition_bundle_tests = [] {
                        std::string::npos);
             }
             expect(!fs::exists(deep_out));
+        };
+
+    "bundle/pack normalizes trailing output separators and replaces empty output"_test =
+        [] {
+            refrain::test_support::scratch_directory scratch{};
+            const auto source{scratch.path() / "source"};
+            const auto gamepack{
+                make_gamepack(source / "gamepack" / "gamepack.toml")};
+            const auto lock_path{(source / "gamepack" / "mods.lock").string()};
+            expect(make_lock(lock_path, gamepack_id, gamepack_version,
+                             refrain::version::mod_profile,
+                             refrain::version::mod_build_id)
+                       .fingerprint()
+                       .size() == 64);
+
+            const auto slash_out{scratch.path() / "slash-bundle"};
+            auto packed{app::pack_composition_bundle(
+                {.gamepack = gamepack,
+                 .lock = lock_path,
+                 .out = slash_out.string() + "/"})};
+            expect(packed.has_value())
+                << (packed ? "" : packed.error().message);
+            if (packed) {
+                expect(packed->root == slash_out.string());
+                expect(fs::exists(slash_out / "bundle.toml"));
+            }
+
+            const auto empty_out{scratch.path() / "empty-bundle"};
+            std::error_code error;
+            expect(fs::create_directories(empty_out, error));
+            expect(!error);
+            auto replaced{app::pack_composition_bundle(
+                {.gamepack = gamepack,
+                 .lock = lock_path,
+                 .out = empty_out.string() + "/"})};
+            expect(replaced.has_value())
+                << (replaced ? "" : replaced.error().message);
+            if (replaced) {
+                expect(replaced->root == empty_out.string());
+                expect(fs::exists(empty_out / "bundle.toml"));
+            }
+
+            bool stale_staging{false};
+            for (const auto &entry : fs::directory_iterator(scratch.path())) {
+                const auto name{entry.path().filename().string()};
+                if (name.starts_with("slash-bundle.staging-") ||
+                    name.starts_with("empty-bundle.staging-")) {
+                    stale_staging = true;
+                }
+            }
+            expect(!stale_staging);
+        };
+
+    "bundle/symlinked parent directories fail closed for inputs and bundle roots"_test =
+        [] {
+            refrain::test_support::scratch_directory scratch{};
+            const auto source{scratch.path() / "source"};
+            const auto gamepack{
+                make_gamepack(source / "gamepack" / "gamepack.toml")};
+            const auto lock_path{(source / "gamepack" / "mods.lock").string()};
+            expect(make_lock(lock_path, gamepack_id, gamepack_version,
+                             refrain::version::mod_profile,
+                             refrain::version::mod_build_id)
+                       .fingerprint()
+                       .size() == 64);
+            const auto root{scratch.path() / "store"};
+            write_file(root / "mods" / "example.mod" / "1.0.0.json", "{}");
+
+            std::error_code error;
+            const auto linked_source{scratch.path() / "linked-source"};
+            fs::create_directory_symlink(source, linked_source, error);
+            expect(!error);
+            const auto linked_root{scratch.path() / "linked-store"};
+            fs::create_directory_symlink(root, linked_root, error);
+            expect(!error);
+
+            const auto linked_gamepack_out{scratch.path() / "out-gamepack"};
+            auto via_gamepack{app::pack_composition_bundle(
+                {.gamepack =
+                     (linked_source / "gamepack" / "gamepack.toml").string(),
+                 .lock = lock_path,
+                 .out = linked_gamepack_out.string()})};
+            expect(!via_gamepack.has_value());
+            if (!via_gamepack) {
+                expect(via_gamepack.error().code ==
+                       refrain::error_code::permission_denied);
+                expect(via_gamepack.error().message.find("symbolic link") !=
+                       std::string::npos);
+            }
+            expect(!fs::exists(linked_gamepack_out));
+
+            const auto linked_lock_out{scratch.path() / "out-lock"};
+            auto via_lock{app::pack_composition_bundle(
+                {.gamepack = gamepack,
+                 .lock = (linked_source / "gamepack" / "mods.lock").string(),
+                 .out = linked_lock_out.string()})};
+            expect(!via_lock.has_value());
+            if (!via_lock) {
+                expect(via_lock.error().code ==
+                       refrain::error_code::permission_denied);
+                expect(via_lock.error().message.find("symbolic link") !=
+                       std::string::npos);
+            }
+            expect(!fs::exists(linked_lock_out));
+
+            const auto linked_root_out{scratch.path() / "out-root"};
+            auto via_root{app::pack_composition_bundle(
+                {.gamepack = gamepack,
+                 .lock = lock_path,
+                 .roots = {linked_root.string()},
+                 .out = linked_root_out.string()})};
+            expect(!via_root.has_value());
+            if (!via_root) {
+                expect(via_root.error().code ==
+                       refrain::error_code::permission_denied);
+                expect(via_root.error().message.find("symbolic link") !=
+                       std::string::npos);
+            }
+            expect(!fs::exists(linked_root_out));
+
+            const auto bundle{scratch.path() / "bundle"};
+            expect(app::pack_composition_bundle({.gamepack = gamepack,
+                                                 .lock = lock_path,
+                                                 .out = bundle.string()})
+                       .has_value());
+            const auto linked_bundle{scratch.path() / "linked-bundle"};
+            fs::create_directory_symlink(bundle, linked_bundle, error);
+            expect(!error);
+            auto via_linked_manifest{app::load_composition_bundle(
+                (linked_bundle / "bundle.toml").string())};
+            expect(!via_linked_manifest.has_value());
+            if (!via_linked_manifest) {
+                expect(via_linked_manifest.error().code ==
+                       refrain::error_code::permission_denied);
+                expect(via_linked_manifest.error().message.find(
+                           "symbolic link") != std::string::npos);
+            }
+            auto via_linked_directory{
+                app::load_composition_bundle(linked_bundle.string())};
+            expect(!via_linked_directory.has_value());
+            if (!via_linked_directory) {
+                expect(via_linked_directory.error().code ==
+                       refrain::error_code::permission_denied);
+                expect(via_linked_directory.error().message.find(
+                           "symbolic link") != std::string::npos);
+            }
         };
 
     "bundle/CLI packs and starts a composition from one artifact"_test = [] {

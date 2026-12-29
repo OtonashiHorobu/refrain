@@ -23,11 +23,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -52,6 +50,19 @@ enum class bundle_entry_kind { regular_file, directory };
     if (path.empty()) {
         return std::unexpected{make_error(error_code::invalid_argument,
                                           "composition bundle path is empty")};
+    }
+    auto linked{io::has_symlink_component(path)};
+    if (!linked) {
+        return std::unexpected{make_error(
+            linked.error().code, fmt::format("composition bundle '{}': {}",
+                                             path, linked.error().message))};
+    }
+    if (*linked) {
+        return std::unexpected{make_error(
+            error_code::permission_denied,
+            fmt::format("composition bundle '{}' must not contain a symbolic "
+                        "link",
+                        path))};
     }
     auto status{io::status_at(path)};
     if (!status) {
@@ -88,6 +99,20 @@ resolve_relative(std::string_view root, std::string_view relative,
             fmt::format("composition bundle '{}': {} '{}' must be a safe "
                         "relative path",
                         manifest, label, relative))};
+    }
+    auto linked{io::has_symlink_component(root)};
+    if (!linked) {
+        return std::unexpected{
+            make_error(linked.error().code,
+                       fmt::format("composition bundle '{}': root '{}': {}",
+                                   manifest, root, linked.error().message))};
+    }
+    if (*linked) {
+        return std::unexpected{make_error(
+            error_code::permission_denied,
+            fmt::format("composition bundle '{}': root '{}' must not contain "
+                        "a symbolic link",
+                        manifest, root))};
     }
     auto root_status{io::status_at(root)};
     if (!root_status) {
@@ -523,49 +548,67 @@ struct copy_budget {
     return status_ok();
 }
 
-[[nodiscard]] auto canonical_path(std::string_view path, std::string_view label)
-    -> result<std::filesystem::path> {
-    std::error_code error;
-    const std::filesystem::path absolute{std::filesystem::absolute(
-        std::filesystem::path{std::string{path}}, error)};
-    if (error) {
-        return std::unexpected{
-            make_error(error_code::io_error,
-                       fmt::format("mods bundle: failed to resolve {} '{}': {}",
-                                   label, path, error.message()))};
+[[nodiscard]] auto normalize_output_path(std::string_view path) -> std::string {
+    std::string normalized{path};
+    while (normalized.size() > 1 &&
+           (normalized.back() == '/' || normalized.back() == '\\')) {
+        if (normalized.size() == 3 && normalized[1] == ':') {
+            break;
+        }
+        normalized.pop_back();
     }
-    const auto canonical{std::filesystem::weakly_canonical(absolute, error)};
-    if (error) {
-        return std::unexpected{
-            make_error(error_code::io_error,
-                       fmt::format("mods bundle: failed to resolve {} '{}': {}",
-                                   label, path, error.message()))};
-    }
-    return canonical.lexically_normal();
+    return normalized;
 }
 
-[[nodiscard]] auto path_is_within(std::string_view child,
-                                  std::string_view parent) -> result<bool> {
-    auto child_path{canonical_path(child, "output")};
-    if (!child_path) {
-        return std::unexpected{std::move(child_path.error())};
+[[nodiscard]] auto reject_symlink_path(std::string_view path,
+                                       std::string_view subject) -> status {
+    auto linked{io::has_symlink_component(path)};
+    if (!linked) {
+        return std::unexpected{make_error(
+            linked.error().code,
+            fmt::format("{} '{}': {}", subject, path, linked.error().message))};
     }
-    auto parent_path{canonical_path(parent, "input tree")};
-    if (!parent_path) {
-        return std::unexpected{std::move(parent_path.error())};
+    if (*linked) {
+        return std::unexpected{
+            make_error(error_code::permission_denied,
+                       fmt::format("{} '{}' must not contain a symbolic link",
+                                   subject, path))};
     }
-    auto child_it{child_path->begin()};
-    for (auto parent_it{parent_path->begin()}; parent_it != parent_path->end();
-         ++parent_it, ++child_it) {
-        if (child_it == child_path->end() || *child_it != *parent_it) {
-            return false;
-        }
+    return status_ok();
+}
+
+[[nodiscard]] auto check_disjoint_output(std::string_view out,
+                                         std::string_view input,
+                                         std::string_view label) -> status {
+    auto out_path{io::canonical_path(out, "output")};
+    if (!out_path) {
+        return std::unexpected{make_error(
+            out_path.error().code,
+            fmt::format("mods bundle: {}", out_path.error().message))};
     }
-    return true;
+    auto input_path{io::canonical_path(input, label)};
+    if (!input_path) {
+        return std::unexpected{make_error(
+            input_path.error().code,
+            fmt::format("mods bundle: {}", input_path.error().message))};
+    }
+    if (io::paths_overlap(*out_path, *input_path)) {
+        return std::unexpected{make_error(
+            error_code::invalid_argument,
+            fmt::format("mods bundle: output '{}' must not be inside or "
+                        "contain input tree '{}'",
+                        out, input))};
+    }
+    return status_ok();
 }
 
 [[nodiscard]] auto check_source_directory(std::string_view path,
                                           std::string_view label) -> status {
+    auto linked{
+        reject_symlink_path(path, fmt::format("mods bundle: {}", label))};
+    if (!linked) {
+        return std::unexpected{std::move(linked.error())};
+    }
     auto status{io::status_at(path)};
     if (!status) {
         return std::unexpected{std::move(status.error())};
@@ -586,6 +629,7 @@ struct copy_budget {
 
 struct staging_guard {
     std::string path{};
+    std::string final_path{};
     bool active{true};
 
     explicit staging_guard(std::string_view directory) : path{directory} {}
@@ -594,6 +638,9 @@ struct staging_guard {
     ~staging_guard() {
         if (active && !path.empty()) {
             (void)io::remove_tree(path);
+        }
+        if (active && !final_path.empty()) {
+            (void)io::remove_tree(final_path);
         }
     }
 };
@@ -665,12 +712,9 @@ auto discover_composition_bundle(const composition_bundle_options &options)
         if (!status->exists) {
             continue;
         }
-        if (status->symlink) {
-            return std::unexpected{make_error(
-                error_code::permission_denied,
-                fmt::format("composition bundle '{}' must not be a symbolic "
-                            "link",
-                            candidate))};
+        auto linked{reject_symlink_path(candidate, "composition bundle")};
+        if (!linked) {
+            return std::unexpected{std::move(linked.error())};
         }
         if (!status->regular) {
             return std::unexpected{make_error(
@@ -700,11 +744,21 @@ auto pack_composition_bundle(const composition_bundle_pack_options &options)
             make_error(error_code::invalid_argument,
                        "mods bundle: --out <directory> is required")};
     }
+    const auto out{normalize_output_path(options.out)};
     const auto lock_path{
         options.lock.empty()
             ? data::join_path(io::parent_directory(options.gamepack),
                               "mods.lock")
             : options.lock};
+    auto gamepack_link{
+        reject_symlink_path(options.gamepack, "mods bundle: gamepack")};
+    if (!gamepack_link) {
+        return std::unexpected{std::move(gamepack_link.error())};
+    }
+    auto lock_link{reject_symlink_path(lock_path, "mods bundle: lock")};
+    if (!lock_link) {
+        return std::unexpected{std::move(lock_link.error())};
+    }
     auto lock{mod::read_mod_lock(lock_path)};
     if (!lock) {
         return std::unexpected{std::move(lock.error())};
@@ -731,16 +785,9 @@ auto pack_composition_bundle(const composition_bundle_pack_options &options)
         if (!valid) {
             return std::unexpected{std::move(valid.error())};
         }
-        auto within{path_is_within(options.out, root)};
-        if (!within) {
-            return std::unexpected{std::move(within.error())};
-        }
-        if (*within) {
-            return std::unexpected{make_error(
-                error_code::invalid_argument,
-                fmt::format("mods bundle: output '{}' must not be inside "
-                            "input tree '{}'",
-                            options.out, root))};
+        auto disjoint{check_disjoint_output(out, root, "input tree")};
+        if (!disjoint) {
+            return std::unexpected{std::move(disjoint.error())};
         }
     }
     if (!options.content_root.empty()) {
@@ -749,19 +796,17 @@ auto pack_composition_bundle(const composition_bundle_pack_options &options)
         if (!valid) {
             return std::unexpected{std::move(valid.error())};
         }
-        auto within{path_is_within(options.out, options.content_root)};
-        if (!within) {
-            return std::unexpected{std::move(within.error())};
-        }
-        if (*within) {
-            return std::unexpected{make_error(
-                error_code::invalid_argument,
-                fmt::format("mods bundle: output '{}' must not be inside "
-                            "input tree '{}'",
-                            options.out, options.content_root))};
+        auto disjoint{
+            check_disjoint_output(out, options.content_root, "input tree")};
+        if (!disjoint) {
+            return std::unexpected{std::move(disjoint.error())};
         }
     }
-    auto out_status{io::status_at(options.out)};
+    auto out_link{reject_symlink_path(out, "mods bundle: output")};
+    if (!out_link) {
+        return std::unexpected{std::move(out_link.error())};
+    }
+    auto out_status{io::status_at(out)};
     if (!out_status) {
         return std::unexpected{std::move(out_status.error())};
     }
@@ -770,10 +815,9 @@ auto pack_composition_bundle(const composition_bundle_pack_options &options)
         if (!out_status->directory || out_status->symlink) {
             return std::unexpected{make_error(
                 error_code::already_exists,
-                fmt::format("mods bundle: output '{}' already exists",
-                            options.out))};
+                fmt::format("mods bundle: output '{}' already exists", out))};
         }
-        auto entries{io::list_directory(options.out)};
+        auto entries{io::list_directory(out)};
         if (!entries) {
             return std::unexpected{std::move(entries.error())};
         }
@@ -781,13 +825,13 @@ auto pack_composition_bundle(const composition_bundle_pack_options &options)
             return std::unexpected{make_error(
                 error_code::already_exists,
                 fmt::format("mods bundle: output directory '{}' is not empty",
-                            options.out))};
+                            out))};
         }
         out_exists_empty = true;
     }
 
     const auto staging{
-        fmt::format("{}.staging-{}", options.out, platform::process_id())};
+        fmt::format("{}.staging-{}", out, platform::process_id())};
     auto staging_status{io::status_at(staging)};
     if (!staging_status) {
         return std::unexpected{std::move(staging_status.error())};
@@ -878,17 +922,21 @@ auto pack_composition_bundle(const composition_bundle_pack_options &options)
         return std::unexpected{std::move(staged.error())};
     }
     if (out_exists_empty) {
-        auto removed{io::remove_tree(options.out)};
+        auto removed{io::remove_tree(out)};
         if (!removed) {
             return std::unexpected{std::move(removed.error())};
         }
     }
-    auto renamed{io::rename_path(staging, options.out)};
+    auto renamed{io::rename_path(staging, out)};
     if (!renamed) {
         return std::unexpected{std::move(renamed.error())};
     }
-    cleanup.active = false;
-    return load_composition_bundle(options.out);
+    cleanup.final_path = out;
+    auto result{load_composition_bundle(out)};
+    if (result) {
+        cleanup.active = false;
+    }
+    return result;
 }
 
 auto run_composition_bundle_pack(const composition_bundle_pack_options &options)
