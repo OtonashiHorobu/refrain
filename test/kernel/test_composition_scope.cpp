@@ -787,7 +787,7 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
                     "provides = [\"com.example:commands\"]\n"
                     "[submods.commands.requires.\"refrain:commands\"]\n"
                     "version = \"^1.0.0\"\n"
-                    "mode = \"registry\"\n"))};
+                    "mode = \"chain\"\n"))};
             expect(declared.has_value());
             if (declared) {
                 expect(declared->submods.size() == 1U);
@@ -803,9 +803,17 @@ suite<"montage/composition-scope"> composition_scope_tests = [] {
                     expect(submod.required[0].service == "refrain:commands");
                     expect(submod.required[0].version_range == "^1.0.0");
                     expect(submod.required[0].mode ==
-                           contracts::composition_kind::registry);
+                           contracts::composition_kind::chain);
                 }
             }
+            const auto retired_mode{
+                mod::parse_mod_manifest(*core::config::document::parse_text(
+                    "[mod]\nid = \"com.example.demo\"\nversion = \"1.0.0\"\n"
+                    "abi = 1\n\n"
+                    "[submods.commands.requires.\"refrain:commands\"]\n"
+                    "version = \"^1.0.0\"\n"
+                    "mode = \"registry\"\n"))};
+            expect(!retired_mode.has_value());
             const auto bad{
                 mod::parse_mod_manifest(*core::config::document::parse_text(
                     "[mod]\nid = \"com.example.demo\"\nversion = \"1.0.0\"\n"

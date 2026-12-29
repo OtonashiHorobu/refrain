@@ -1927,7 +1927,7 @@ class analyzer {
         static constexpr std::array threads{"main",   "sim", "render", "any",
                                             "worker", "io",  "net"};
         static constexpr std::array compositions{"exclusive", "instanced",
-                                                 "chain", "registry", "sealed"};
+                                                 "chain", "sealed"};
         static constexpr std::array scopes{"global", "instanced", "per_world",
                                            "per_session"};
         if (std::ranges::find(sides, decl.service.side) == sides.end()) {
@@ -1942,8 +1942,7 @@ class analyzer {
             compositions.end()) {
             error(decl.location,
                   std::format("invalid service composition '{}' (expected "
-                              "'exclusive', 'instanced', 'chain', 'registry' "
-                              "or 'sealed')",
+                              "'exclusive', 'instanced', 'chain' or 'sealed')",
                               decl.service.composition));
         }
         if (std::ranges::find(scopes, decl.service.scope) == scopes.end()) {

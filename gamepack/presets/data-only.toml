@@ -31,5 +31,4 @@ list = [
 requires = ["refrain.content.vanilla@^1.0.0"]
 
 [providers]
-content = "refrain.content.vanilla@^1.0.0"
 data = "refrain.data.vanilla@^1.0.0"

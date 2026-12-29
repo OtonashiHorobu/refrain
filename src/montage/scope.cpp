@@ -143,8 +143,6 @@ auto to_string(refrain::contracts::composition_kind mode) noexcept
         return "instanced";
     case refrain::contracts::composition_kind::chain:
         return "chain";
-    case refrain::contracts::composition_kind::registry:
-        return "registry";
     case refrain::contracts::composition_kind::sealed:
         return "sealed";
     }
@@ -162,9 +160,6 @@ auto parse_composition_mode(std::string_view text)
     }
     if (text == "chain") {
         return mode::chain;
-    }
-    if (text == "registry") {
-        return mode::registry;
     }
     if (text == "sealed") {
         return mode::sealed;

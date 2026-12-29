@@ -96,7 +96,7 @@ typedef struct refrain_allocator {
 #define REFRAIN_THREAD_NET 6u
 
 /// Contract composition modes. A RIDL service declares its mode in
-/// the contract (`composition = exclusive|instanced|chain|registry;`);
+/// the contract (`composition = exclusive|instanced|chain|sealed;`);
 /// generated headers expose it as `<PREFIX>_COMPOSITION` and C++ consumers as
 /// the typed `refrain::contracts::composition_kind`. The value is part of the
 /// contract metadata, not of the vtable layout.
@@ -107,14 +107,12 @@ typedef struct refrain_allocator {
 ///   instance name.
 /// * chain: providers wrap a base implementation (`attach(base)`) and
 ///   selectively override slots.
-/// * registry: providers extend a registry-style service (many registered
-///   entries under one service).
 /// * sealed: the process owns the only provider; it is registered by the host
 ///   bootstrap and cannot be selected or replaced by a gamepack/mod.
+/// Value 3 is unassigned: it formerly named the retired registry composition.
 #define REFRAIN_COMPOSITION_EXCLUSIVE 0u
 #define REFRAIN_COMPOSITION_INSTANCED 1u
 #define REFRAIN_COMPOSITION_CHAIN 2u
-#define REFRAIN_COMPOSITION_REGISTRY 3u
 /// The provider is owned by the process itself, not by a mod. A sealed
 /// service is registered by the host bootstrap before mod loading; a gamepack
 /// must not select it and a mod must not claim it in `[provides]`. Used for

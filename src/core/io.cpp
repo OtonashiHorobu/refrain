@@ -375,6 +375,154 @@ auto parent_directory(std::string_view path) -> std::string {
     return from_path(parent);
 }
 
+auto candidate_roots(std::string_view working_directory,
+                     std::string_view executable) -> std::vector<std::string> {
+    std::vector<std::string> roots;
+    const auto add = [&roots](std::string path) {
+        if (path.empty()) {
+            return;
+        }
+        if (std::find(roots.begin(), roots.end(), path) == roots.end()) {
+            roots.push_back(std::move(path));
+        }
+    };
+    add(std::string{working_directory});
+    if (executable.empty()) {
+        return roots;
+    }
+    std::string directory{parent_directory(executable)};
+    for (std::size_t depth{0}; depth < 4 && !directory.empty(); ++depth) {
+        add(directory);
+        const auto parent{parent_directory(directory)};
+        if (parent == directory || parent.empty()) {
+            break;
+        }
+        directory = std::move(parent);
+    }
+    return roots;
+}
+
+namespace {
+
+[[nodiscard]] auto resolve_fs_path(const fs::path &input, bool allow_fallback,
+                                   std::error_code &error) -> fs::path {
+    error.clear();
+    auto canonical{fs::weakly_canonical(input, error)};
+    if (!error) {
+        return canonical.lexically_normal();
+    }
+    if (!allow_fallback) {
+        return {};
+    }
+    error.clear();
+    auto absolute{fs::absolute(input, error)};
+    if (!error) {
+        return absolute.lexically_normal();
+    }
+    error.clear();
+    return input.lexically_normal();
+}
+
+} // namespace
+
+auto normalized_path(std::string_view path) -> std::string {
+    const fs::path input = to_path(path);
+    std::error_code error;
+    return from_path(resolve_fs_path(input, true, error));
+}
+
+auto canonical_path(std::string_view path, std::string_view label)
+    -> result<std::string> {
+    const fs::path input = to_path(path);
+    std::error_code error;
+    auto resolved{resolve_fs_path(input, false, error)};
+    if (error) {
+        return std::unexpected{make_error(
+            error_code::io_error, fmt::format("failed to resolve {} '{}': {}",
+                                              label, path, error.message()))};
+    }
+    return from_path(resolved);
+}
+
+auto paths_overlap(std::string_view left, std::string_view right) -> bool {
+    const fs::path left_path{to_path(left).lexically_normal()};
+    const fs::path right_path{to_path(right).lexically_normal()};
+    if (left_path == right_path) {
+        return true;
+    }
+    const auto nested = [](const fs::path &ancestor, const fs::path &path) {
+        auto ancestor_part{ancestor.begin()};
+        auto path_part{path.begin()};
+        for (; ancestor_part != ancestor.end(); ++ancestor_part, ++path_part) {
+            if (path_part == path.end() || *ancestor_part != *path_part) {
+                return false;
+            }
+        }
+        return path_part != path.end();
+    };
+    return nested(left_path, right_path) || nested(right_path, left_path);
+}
+
+auto has_symlink_component(std::string_view path) -> result<bool> {
+    const fs::path input = to_path(path);
+    if (input.empty()) {
+        return std::unexpected{empty_path_error()};
+    }
+    std::error_code error;
+    const fs::path absolute{fs::absolute(input, error)};
+    if (error) {
+        return std::unexpected{
+            io_failure("failed to resolve path", input, error)};
+    }
+    fs::path prefix{};
+    for (const auto &component : absolute) {
+        prefix /= component;
+        if (prefix.empty()) {
+            continue;
+        }
+        auto status{status_at(from_path(prefix))};
+        if (!status) {
+            return std::unexpected{std::move(status.error())};
+        }
+        if (status->symlink) {
+            return true;
+        }
+        if (!status->exists) {
+            break;
+        }
+    }
+    return false;
+}
+
+auto remove_tree(std::string_view path) -> status {
+    const fs::path target = to_path(path);
+    if (target.empty()) {
+        return std::unexpected{empty_path_error()};
+    }
+    std::error_code remove_error;
+    fs::remove_all(target, remove_error);
+    if (remove_error) {
+        return std::unexpected{
+            io_failure("failed to remove path", target, remove_error)};
+    }
+    return status_ok();
+}
+
+auto rename_path(std::string_view from, std::string_view to) -> status {
+    const fs::path source = to_path(from);
+    const fs::path destination = to_path(to);
+    if (source.empty() || destination.empty()) {
+        return std::unexpected{empty_path_error()};
+    }
+    std::error_code rename_error;
+    fs::rename(source, destination, rename_error);
+    if (rename_error) {
+        return std::unexpected{
+            io_failure("failed to rename path", destination, rename_error)};
+    }
+    return status_ok();
+}
+
 auto current_path() -> result<std::string> {
     std::error_code lookup_error;
     const fs::path directory = fs::current_path(lookup_error);

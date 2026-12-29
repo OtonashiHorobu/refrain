@@ -54,6 +54,7 @@ enum class provider_mode : std::uint8_t {
     exclusive = 0, ///< exactly one active provider (default)
     instanced = 1, ///< several active providers addressed by instance name
     chain = 2,     ///< one base provider wrapped by ordered wrappers
+    fixture = 3,   ///< out-of-tree or test fixture without a provider contract
 };
 
 [[nodiscard]] auto to_string(provider_mode mode) noexcept -> std::string_view;
@@ -68,7 +69,9 @@ struct provider_instance {
 ///
 /// * exclusive: ordered fallback candidates (first resolvable wins);
 /// * instanced: named instances that are all activated simultaneously;
-/// * chain: a base provider plus ordered wrappers (outermost last).
+/// * chain: a base provider plus ordered wrappers (outermost last);
+/// * fixture: ordered fallback candidates whose mod is loaded and version
+///   checked but which is not required to register the service contract.
 struct provider_binding {
     std::string service{};
     provider_mode mode{provider_mode::exclusive};
@@ -233,7 +236,7 @@ struct resolved_instance {
 struct resolved_provider {
     std::string service{};
     provider_mode mode{provider_mode::exclusive};
-    /// exclusive or chain base: canonical `id@version`.
+    /// exclusive, chain base or fixture: canonical `id@version`.
     std::string provider{};
     /// instanced: all active instances, sorted by instance name.
     std::vector<resolved_instance> instances{};
@@ -242,8 +245,8 @@ struct resolved_provider {
     std::string default_instance{};
     /// chain: wrappers, outermost last (same order as the manifest).
     std::vector<std::string> wrappers{};
-    /// exclusive: earlier candidates that did not resolve, in declaration
-    /// order.
+    /// exclusive or fixture: earlier candidates that did not resolve, in
+    /// declaration order.
     std::vector<std::string> skipped{};
 };
 
@@ -271,7 +274,9 @@ struct resolved_mod_view {
 ///  * exclusive: the first candidate that is resolved and satisfies its range
 ///    wins; earlier candidates are recorded in `skipped`;
 ///  * instanced: every named instance must resolve and satisfy its range;
-///  * chain: base plus ordered wrappers, all strictly resolved.
+///  * chain: base plus ordered wrappers, all strictly resolved;
+///  * fixture: like exclusive, but the selected mod is not required to
+///    register a provider contract and does not satisfy `required_services`.
 /// `required_services` lists `[providers]` keys the host cannot start without.
 ///
 /// Errors: `not_found` (no exclusive candidate resolves / an instanced or

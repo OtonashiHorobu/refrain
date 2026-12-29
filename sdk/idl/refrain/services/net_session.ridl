@@ -9,6 +9,12 @@
 // which menu a connection has open, the slot contents, and the result of a
 // click. The four mutations (open, close, slot change, click) each publish an
 // event, so a subscriber can mirror the menu without polling.
+//
+// Ownership boundary: the profile methods own authentication identity only
+// and are called by network login; the menu methods own per-connection menu
+// state and events and run on the simulation thread. Menu callers hold no
+// authentication state and login holds no menu state; the provider keeps the
+// two states under separate locks.
 
 module refrain::services::net_session;
 version 1.0.0;

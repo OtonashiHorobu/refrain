@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
 # A gamepack may bind a custom service to this package; it does not declare
-# the contract provider role, so `mods check` must warn about the binding.
+# the contract provider role, so `mods check` must reject the binding.
 [mod]
 id = "example.shop.undeclared"
 version = "1.0.0"

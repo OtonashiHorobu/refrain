@@ -43,12 +43,16 @@ contract. Exceptions never cross a contract boundary.
 
 The composition mode of a service decides how many providers may be active:
 `exclusive` (one), `instanced` (one per instance name), `chain` (wrappers that
-forward selectively) and `registry` (contributions merged into a registry).
-`sealed` is the host-owned mode: the process bootstrap registers the only
-provider before mod loading, and a gamepack or mod cannot select or replace it.
+forward selectively). `sealed` is the host-owned mode: the process bootstrap
+registers the only provider before mod loading, and a gamepack or mod cannot
+select or replace it.
 The sealed host services (`refrain:host.core`, `refrain:host.platform`,
 `refrain:host.kernel` and `refrain:host.metadata`) are the stable runtime API
 offered to mods.
+
+The first-party server does not resolve the `refrain:data.packs` service; it
+reads its configured data roots directly. The contract remains published for
+out-of-tree providers, and new in-tree runtime code must not call it.
 
 ## Composition
 
@@ -171,6 +175,13 @@ The network stack is split along three contracts:
 - `refrain:net.session` resolves offline and online player profiles. Online
   mode uses it for the `hasJoined` check; offline mode does not require a
   provider.
+
+`refrain:net.session` has one ownership boundary: the profile methods own
+authentication identity only, and the menu methods own per-connection
+container-menu state and events. Network login calls the profile methods and
+keeps no menu state; menu callers run on the simulation thread and keep no
+authentication state. The provider keeps the two states under separate locks.
+Neither the admin surface nor the content object model owns either state.
 
 Session presentation and observation are optional feature services, never
 network code:

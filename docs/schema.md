@@ -54,7 +54,7 @@ by the consumer. The `refrain:world` level projection uses this for
 
 A service block declares its version, side, thread affinity, composition mode,
 provided and required services, and capabilities. Composition modes are
-`exclusive` (the default), `instanced`, `chain`, `registry` and `sealed`.
+`exclusive` (the default), `instanced`, `chain` and `sealed`.
 A `sealed` service is a process-owned host runtime API: the host bootstrap
 registers its only provider, and a gamepack or mod cannot select or replace it
 (for example `refrain:host.core`).
@@ -446,6 +446,11 @@ version produced.
 | `refrain:host.kernel` | 1.2.0 | sealed |
 | `refrain:host.metadata` | 1.1.0 | sealed |
 | `refrain:host.platform` | 1.1.0 | sealed |
+
+`refrain:data.packs` is deprecated as a runtime dependency. The first-party
+server reads its configured data roots directly and does not resolve the
+service; the contract remains published for out-of-tree providers, and new
+in-tree code must not call it.
 
 The shared primitives module `refrain:core` is at 1.0.0; it declares no
 service, so it has no composition mode.
