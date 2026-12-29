@@ -188,6 +188,25 @@ The stable C++ facade for the current wire version is
 `include/refrain/protocol/current.hpp`. Session and server code include this
 facade; only protocol providers and client tooling name a concrete version.
 
+Version acceptance is contract data at every hop. A codec states a canonical
+protocol number, an accepted-version range and its game release; the handshake,
+the status reply and the client tools read those three values instead of
+comparing against a number of their own. The range grammar is a
+comma-separated list of decimal versions and inclusive `low-high` spans, shared
+with the world-data migration window, and an empty or unparsable declaration
+accepts nothing, so an incomplete provider cannot admit a client on an unknown
+wire format. The status reply carries the same range as its `protocol_window`
+field, which keeps the server list and the handshake in agreement.
+
+One protocol provider instance serves a listener, so a server speaks exactly one
+version range. Cross-version play is a translation capability rather than a
+negotiation the session shell can perform: a translator needs the packet
+identity of both editions, and a provider advertises only the range it can
+encode. A future multi-version server therefore registers one provider per
+supported range and selects by the version the client states in its handshake;
+the accepted-version predicate and the advertised window are the hooks such a
+composition supplies, and no change to the session shell is needed to feed one.
+
 ### Session layer
 
 `refrain::session` owns gameplay-side player and entity state:

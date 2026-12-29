@@ -25,8 +25,16 @@ struct status_sample {
 /// text until the component encoder lands.
 struct status_info {
     std::string description{"A Refrain Server"};
+    /// Version identity defaults below are the shape of a status document, not
+    /// the negotiation source: a running server overwrites them from the
+    /// protocol codec's declared identity before replying, and an empty
+    /// `accepted_versions` means the server advertises no window.
     std::string version_name{"26.3"};
     std::int32_t protocol{777};
+    /// The accepted protocol versions in version-window grammar (`777`,
+    /// `762-777`), advertised so a client can tell which releases a server
+    /// speaks instead of probing one number. Empty means no window declared.
+    std::string accepted_versions{};
     std::int32_t max_players{20};
     std::int32_t online_players{0};
     std::vector<status_sample> sample{};

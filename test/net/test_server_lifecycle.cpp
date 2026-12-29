@@ -47,6 +47,23 @@ namespace login_sb = refrain::protocol::current::login::serverbound;
 /// Hands the server the packets a client would send next and records the
 /// sessions it creates and releases.
 class scripted_codec final : public net::protocol_codec {
+    // The codec owns version identity: a scripted stub declares the same
+    // window the real 777 codec publishes so the handshake admits its
+    // simulated clients instead of relying on the base default, which
+    // accepts nothing.
+    [[nodiscard]] auto canonical_protocol() const noexcept
+        -> std::uint32_t override {
+        return refrain::protocol::protocol_number;
+    }
+    [[nodiscard]] auto accepts_protocol(std::uint32_t protocol) const
+        -> bool override {
+        return protocol == refrain::protocol::protocol_number;
+    }
+    [[nodiscard]] auto accepted_versions() const noexcept
+        -> std::string_view override {
+        return refrain::protocol::protocol_window;
+    }
+
   public:
     using packet = std::pair<std::uint32_t, std::vector<std::byte>>;
 

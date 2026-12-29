@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 0fadd0242848d28f
+// Schema hash: 28ece0e3bc373926
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_NET_PROTOCOL_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_NET_PROTOCOL_ABI_H
@@ -105,6 +105,12 @@ struct refrain_services_net_protocol_protocol_descriptor {
     refrain_str family;
     uint32_t canonical_version;
     uint8_t reserved_0[4];
+    // Versions this provider will serve, in window grammar: a comma-separated
+    // list of decimal versions or inclusive `low-high` spans, for example
+    // `777` or `764-777,780`. An empty or unparsable declaration accepts
+    // nothing, so an incomplete provider cannot admit a client on an unknown
+    // wire format. Status replies advertise this same text, which keeps the
+    // server list and the handshake in agreement.
     refrain_str accepted_versions;
     uint32_t transport_protocol;
     uint8_t requires_stream;
@@ -231,6 +237,9 @@ typedef struct refrain_services_net_protocol_vtable {
     // Protocol number implemented by this provider (777 for vanilla 26.3).
     // attributes: #[thread(any)]
     uint32_t (*protocol_id)(void *self);
+    // Whether this provider serves the stated version. Acceptance must agree
+    // with `accepted_versions`; a caller that only asks this predicate cannot
+    // disagree with the advertised window.
     // attributes: #[thread(any)]
     uint8_t (*accepts_version)(void *self, uint32_t protocol);
     // Create/close the framing, compression and cipher state for one

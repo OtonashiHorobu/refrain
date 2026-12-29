@@ -347,7 +347,8 @@ auto bot_slot::error() const -> std::string {
 
 void bot_slot::send_intention() {
     hs_sb::intention packet{};
-    packet.protocol = 777;
+    packet.protocol =
+        static_cast<std::int32_t>(::refrain::protocol::protocol_number);
     packet.host = target_.host;
     packet.port = target_.port;
     packet.next = 2;

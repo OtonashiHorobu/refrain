@@ -1676,9 +1676,9 @@ struct level_data {
         return fail(
             plan.error().code,
             fmt::format("level.dat records data version {}, outside the "
-                        "supported import window [{}, {}]; open the world in "
+                        "supported import window {}; open the world in "
                         "Minecraft 26.3 and save it once before importing",
-                        *version, oldest_migratable_data_version, target));
+                        *version, datafix_window_text()));
     }
     auto fixed{fix_document(data, datafix_type::level, *version, target)};
     if (!fixed) {

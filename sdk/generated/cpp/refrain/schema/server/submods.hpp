@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 0fadd0242848d28f
+// Schema hash: 28ece0e3bc373926
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_SCHEMA_SERVER_SUBMODS_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_SCHEMA_SERVER_SUBMODS_HPP

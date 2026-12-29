@@ -4,6 +4,7 @@
 
 #include <refrain/net/crypto.hpp>
 #include <refrain/net/frame.hpp>
+#include <refrain/protocol/current.hpp>
 #include <refrain/protocol/java777_codec.hpp>
 
 #include <boost/ut.hpp>
@@ -320,6 +321,30 @@ suite java777_codec_tests = [] {
             auto packet_id{reader.read_varint()};
             expect(packet_id.has_value() && *packet_id == 0x42U);
         }
+    };
+
+    "protocol/777 codec states its identity from the facade constants"_test =
+        [] {
+            const protocol::java777_codec codec{};
+            // The declarations a handshake and a status reply read: they must
+            // name the facade's protocol number, window and release, not a
+            // separate copy that can drift from the wire format implemented
+            // here.
+            expect(codec.canonical_protocol() == protocol::protocol_number);
+            expect(codec.accepted_versions() == protocol::protocol_window);
+            expect(codec.game_version() == protocol::game_release);
+        };
+
+    "protocol/777 codec admits only its declared window"_test = [] {
+        const protocol::java777_codec codec{};
+        expect(codec.accepts_protocol(protocol::protocol_number));
+        // Adjacent versions and the sentinel zero are outside the declared
+        // window, so a client that would break on the wire is rejected at the
+        // handshake instead of mid-session.
+        expect(!codec.accepts_protocol(776U));
+        expect(!codec.accepts_protocol(778U));
+        expect(!codec.accepts_protocol(47U));
+        expect(!codec.accepts_protocol(0U));
     };
 };
 

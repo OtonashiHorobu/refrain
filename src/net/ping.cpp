@@ -6,6 +6,7 @@
 
 #include <refrain/net/base.hpp>
 #include <refrain/net/frame.hpp>
+#include <refrain/protocol/current.hpp>
 
 #include <chrono>
 #include <condition_variable>
@@ -141,7 +142,11 @@ auto ping(const endpoint &target, std::chrono::milliseconds timeout)
     }
 
     const auto handshake{encode_handshake(handshake_intention{
-        .protocol = 777, .host = target.host, .port = target.port, .next = 1})};
+        .protocol =
+            static_cast<std::int32_t>(::refrain::protocol::protocol_number),
+        .host = target.host,
+        .port = target.port,
+        .next = 1})};
     if (!handshake) {
         (*socket)->stop();
         return std::unexpected{std::move(handshake.error())};

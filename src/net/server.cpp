@@ -1231,8 +1231,11 @@ void server::impl::handle(std::uint64_t id, std::span<const std::byte> body) {
             return;
         }
         if (intention.next == 2) {
-            constexpr std::uint32_t expected_protocol{777U};
-            if (intention.protocol != expected_protocol) {
+            // Acceptance is the codec's declared window, never a literal
+            // target version compared here: a handshake number outside the
+            // window (including the sentinel `0`) is rejected fail-closed.
+            if (!protocol->accepts_protocol(
+                    static_cast<std::uint32_t>(intention.protocol))) {
                 send_login_disconnect(
                     id, static_message(messages::disconnect_protocol_mismatch));
                 reject(id, "malformed or unexpected packet");
@@ -1271,6 +1274,21 @@ void server::impl::handle(std::uint64_t id, std::span<const std::byte> body) {
             // chat signatures are never validated and player chat stays
             // unsigned.
             info.enforces_secure_chat = false;
+            // Version identity is taken from the protocol codec's declared
+            // contract, not from configuration or a literal: a reply naming a
+            // version the server would reject in its handshake would advertise
+            // a lie and send clients into a disconnect. A codec that declares
+            // no identity leaves the configured document untouched.
+            if (const auto canonical{protocol->canonical_protocol()};
+                canonical != 0U) {
+                info.protocol = static_cast<std::int32_t>(canonical);
+                if (const auto release{protocol->game_version()};
+                    !release.empty()) {
+                    info.version_name = std::string{release};
+                }
+                info.accepted_versions =
+                    std::string{protocol->accepted_versions()};
+            }
             auto response{encode_status_response(build_status_json(info))};
             if (!response) {
                 reject(id, "malformed or unexpected packet");

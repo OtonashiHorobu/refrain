@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -31,6 +32,23 @@ provider_protocol::provider_protocol(
     : provider_{std::move(provider)} {
     if (!provider_) {
         return;
+    }
+    // Version identity is read from the provider once, at binding time: its
+    // descriptor window and canonical number. A provider that leaves the
+    // descriptor slot empty declares no identity, which the handshake treats
+    // as accepting nothing.
+    const auto &table{provider_->table()};
+    if (table.struct_size >= REFRAIN_SERVICES_NET_PROTOCOL_VTABLE_SIZE &&
+        table.descriptor != nullptr) {
+        auto descriptor{services::net_protocol::make_protocol_descriptor()};
+        provider_->descriptor(descriptor);
+        canonical_ = descriptor.canonical_version;
+        window_ = std::string(
+            contracts::as_string_view(descriptor.accepted_versions));
+        // Parsed once so acceptance reads contract data, not a literal, and a
+        // malformed window yields the empty window, which accepts nothing.
+        window_parsed_ = core::parse_version_window(std::string_view{window_})
+                             .value_or(core::version_window{});
     }
     // The extension is optional: a provider that does not expose a broadcast
     // encoder keeps the per-recipient fallback of `send_shared_packet`.
@@ -172,6 +190,32 @@ auto provider_protocol::transition(std::uint64_t connection,
     return static_cast<net::connection_state>(provider_->transition(
         connection,
         static_cast<services::net_protocol::protocol_event>(event)));
+}
+
+auto provider_protocol::canonical_protocol() const noexcept -> std::uint32_t {
+    return canonical_;
+}
+
+auto provider_protocol::accepts_protocol(std::uint32_t protocol) const -> bool {
+    if (!provider_ || protocol == 0U) {
+        return false;
+    }
+    const auto &table{provider_->table()};
+    if (table.struct_size >= REFRAIN_SERVICES_NET_PROTOCOL_VTABLE_SIZE &&
+        table.accepts_version != nullptr) {
+        return provider_->accepts_version(protocol);
+    }
+    // Without the predicate slot the advertised window decides; without a
+    // window the canonical number does; with neither the provider declares no
+    // identity and nothing is accepted.
+    if (!window_.empty()) {
+        return window_parsed_.accepts(static_cast<std::int64_t>(protocol));
+    }
+    return canonical_ != 0U && protocol == canonical_;
+}
+
+auto provider_protocol::accepted_versions() const noexcept -> std::string_view {
+    return window_;
 }
 
 auto make_provider_protocol(

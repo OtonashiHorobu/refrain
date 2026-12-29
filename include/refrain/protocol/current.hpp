@@ -19,8 +19,24 @@
 #include <refrain/schema/protocol/777/status_clientbound.hpp>
 #include <refrain/schema/protocol/777/status_serverbound.hpp>
 
+#include <cstdint>
+#include <string_view>
+
 namespace refrain::protocol {
 
 namespace current = v777;
+
+/// The protocol number of this facade's version. Client tooling and identity
+/// declarations read this constant, so a literal protocol number appears only
+/// here and inside the matching versioned provider — never in acceptance or
+/// status control flow.
+inline constexpr std::uint32_t protocol_number{777U};
+
+/// The declared acceptance window for this facade's protocol, in version-window
+/// grammar: one inclusive range `lo-hi`, or a comma-separated version list.
+inline constexpr std::string_view protocol_window{"777"};
+
+/// The game release this facade's wire format belongs to.
+inline constexpr std::string_view game_release{"26.3"};
 
 } // namespace refrain::protocol

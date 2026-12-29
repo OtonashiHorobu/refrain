@@ -58,6 +58,23 @@ template <typename Packet, typename Encoder>
 /// Payload-only codec: the frame handed to the transport is exactly the
 /// payload the caller sent, so the recorder sees that payload unchanged.
 class passthrough_codec final : public net::protocol_codec {
+    // The codec owns version identity: a scripted stub declares the same
+    // window the real 777 codec publishes so the handshake admits its
+    // simulated clients instead of relying on the base default, which
+    // accepts nothing.
+    [[nodiscard]] auto canonical_protocol() const noexcept
+        -> std::uint32_t override {
+        return refrain::protocol::protocol_number;
+    }
+    [[nodiscard]] auto accepts_protocol(std::uint32_t protocol) const
+        -> bool override {
+        return protocol == refrain::protocol::protocol_number;
+    }
+    [[nodiscard]] auto accepted_versions() const noexcept
+        -> std::string_view override {
+        return refrain::protocol::protocol_window;
+    }
+
   public:
     void create_connection(std::uint64_t connection) override {
         const std::lock_guard lock{mutex_};

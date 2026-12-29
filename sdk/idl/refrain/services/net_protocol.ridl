@@ -49,6 +49,12 @@ struct protocol_descriptor {
     protocol_edition edition;
     string family;
     u32 canonical_version;
+    /// Versions this provider will serve, in window grammar: a comma-separated
+    /// list of decimal versions or inclusive `low-high` spans, for example
+    /// `777` or `764-777,780`. An empty or unparsable declaration accepts
+    /// nothing, so an incomplete provider cannot admit a client on an unknown
+    /// wire format. Status replies advertise this same text, which keeps the
+    /// server list and the handshake in agreement.
     string accepted_versions;
     u32 transport_protocol;
     bool requires_stream;
@@ -137,6 +143,9 @@ service net_protocol : 2.2.0 {
     #[thread(any)]
     fn protocol_id() -> u32;
 
+    /// Whether this provider serves the stated version. Acceptance must agree
+    /// with `accepted_versions`; a caller that only asks this predicate cannot
+    /// disagree with the advertised window.
     #[thread(any)]
     fn accepts_version(u32 protocol) -> bool;
 

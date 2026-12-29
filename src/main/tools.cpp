@@ -30,6 +30,7 @@
 #include <refrain/mod/mod_ref.hpp>
 #include <refrain/mod/rfmod.hpp>
 #include <refrain/net/ping.hpp>
+#include <refrain/protocol/current.hpp>
 #include <refrain/script/wasm.hpp>
 
 #include <schema/schema.hpp>
@@ -633,8 +634,11 @@ int main(int argc, char **argv) {
     protocol_pool_load_options protocol_pool_load{};
     protocol_capture_options protocol_capture{};
     protocol_diff_options protocol_diff{};
-    auto *protocol_cmd =
-        app.add_subcommand("protocol", "Protocol 777 client tools");
+    // The version number in help text is read from the protocol facade so a
+    // published CLI description cannot contradict the protocol the tool speaks.
+    static const std::string protocol_help{fmt::format(
+        "Protocol {} client tools", ::refrain::protocol::protocol_number)};
+    auto *protocol_cmd = app.add_subcommand("protocol", protocol_help.c_str());
     auto *protocol_ping_cmd = protocol_cmd->add_subcommand(
         "ping", "Status-list ping (handshake, status, pong)");
     protocol_ping_cmd

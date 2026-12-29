@@ -1,8 +1,8 @@
 # Running a server
 
 `refrain-server` runs a world headless for a fixed number of ticks or until the
-console receives `stop`. It listens for protocol 777 clients using the
-`network.toml` settings.
+console receives `stop`. It listens for the protocol versions its selected
+protocol provider declares, using the `network.toml` settings.
 
 ## First run
 

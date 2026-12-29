@@ -10,6 +10,7 @@
 #include <refrain/net/protocol_codec.hpp>
 #include <refrain/net/server.hpp>
 #include <refrain/net/transport.hpp>
+#include <refrain/protocol/current.hpp>
 
 #include <boost/ut.hpp>
 
@@ -40,6 +41,23 @@ namespace net = refrain::net;
 /// Records the sessions the server creates and releases. `close_connection` is
 /// the release the provider is owed exactly once per connection.
 class session_codec final : public net::protocol_codec {
+    // The codec owns version identity: a scripted stub declares the same
+    // window the real 777 codec publishes so the handshake admits its
+    // simulated clients instead of relying on the base default, which
+    // accepts nothing.
+    [[nodiscard]] auto canonical_protocol() const noexcept
+        -> std::uint32_t override {
+        return refrain::protocol::protocol_number;
+    }
+    [[nodiscard]] auto accepts_protocol(std::uint32_t protocol) const
+        -> bool override {
+        return protocol == refrain::protocol::protocol_number;
+    }
+    [[nodiscard]] auto accepted_versions() const noexcept
+        -> std::string_view override {
+        return refrain::protocol::protocol_window;
+    }
+
   public:
     void create_connection(std::uint64_t connection) override {
         const std::lock_guard lock{mutex_};

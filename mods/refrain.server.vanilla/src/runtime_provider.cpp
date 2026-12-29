@@ -36,6 +36,7 @@
 #include <refrain/mod/provider_cache.hpp>
 #include <refrain/mod/static_mod.hpp>
 #include <refrain/permissions/admin.hpp>
+#include <refrain/protocol/current.hpp>
 #include <refrain/server/game_data.hpp>
 #include <refrain/server/provider_protocol.hpp>
 #include <refrain/server/provider_transport.hpp>
@@ -410,8 +411,16 @@ struct runtime_provider {
                             bytes.size()};
                 };
             }
-            if (descriptor.canonical_version != 777U ||
-                descriptor.transport_protocol != 0U ||
+            // The shell serves the protocol named by the facade constant; the
+            // provider decides acceptance through its contract predicate, so
+            // no version literal appears in this control flow. A provider
+            // whose declared window excludes the served version fails closed
+            // here rather than after clients connect.
+            if (!protocol_service.accepts_version(
+                    refrain::protocol::protocol_number) ||
+                descriptor.transport_protocol !=
+                    static_cast<std::uint32_t>(refrain::services::transport::
+                                                   transport_protocol::tcp) ||
                 descriptor.requires_stream == 0) {
                 return REFRAIN_SERVICES_RUNTIME_RUNTIME_ERROR_INVALID_CONFIG;
             }

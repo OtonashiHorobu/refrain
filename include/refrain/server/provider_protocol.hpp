@@ -5,12 +5,15 @@
 #pragma once
 
 #include <refrain/contracts/services/net_protocol.hpp>
+#include <refrain/core/version_window.hpp>
 #include <refrain/net/protocol_codec.hpp>
 
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace refrain::server {
@@ -58,12 +61,34 @@ class provider_protocol final : public net::protocol_codec {
                                   net::protocol_event event)
         -> net::connection_state override;
 
+    /// Version identity comes from the provider's own contract data: the
+    /// descriptor and the `accepts_version` predicate, read once here. An
+    /// adapter without a provider, or a provider that does not fill a slot,
+    /// declares no identity and accepts nothing, so a version-less provider
+    /// fails closed at the handshake instead of inheriting some default.
+    /// @{
+    [[nodiscard]] auto canonical_protocol() const noexcept
+        -> std::uint32_t override;
+    [[nodiscard]] auto accepts_protocol(std::uint32_t protocol) const
+        -> bool override;
+    [[nodiscard]] auto accepted_versions() const noexcept
+        -> std::string_view override;
+    /// @}
+
   private:
     std::unique_ptr<services::net_protocol::provider> provider_;
     /// Bound once in the constructor; the reference is owned by the provider.
     std::optional<services::net_protocol::broadcast_codec> broadcast_{};
     /// Reused cohort scratch so a shared send does not allocate per call.
     std::vector<services::net_protocol::connection_ref> cohort_{};
+    /// Cached contract identity: the provider's canonical protocol number and
+    /// its advertised accepted-versions window, copied out of the borrowed
+    /// descriptor. `0` and empty mean "no identity declared".
+    std::uint32_t canonical_{0U};
+    std::string window_{};
+    /// The parsed `window_`, filled once in the constructor; the empty window
+    /// accepts nothing.
+    core::version_window window_parsed_{};
 };
 
 [[nodiscard]] auto make_provider_protocol(

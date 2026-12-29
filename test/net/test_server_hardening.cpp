@@ -10,6 +10,7 @@
 // deadlines without sleeping.
 
 #include <refrain/core/config.hpp>
+#include <refrain/core/version_window.hpp>
 #include <refrain/net/auth.hpp>
 #include <refrain/net/protocol_codec.hpp>
 #include <refrain/net/server.hpp>
@@ -81,6 +82,51 @@ class scripted_codec final : public net::protocol_codec {
   public:
     using packet = std::pair<std::uint32_t, std::vector<std::byte>>;
 
+    // The codec owns version identity: a scripted stub declares the same
+    // window the real 777 codec publishes so the handshake admits its
+    // simulated clients instead of relying on the base default, which accepts
+    // nothing. `advertise` models a provider that publishes a wider or narrower
+    // window, and `declare_no_identity` models an older provider that states
+    // nothing at all.
+    [[nodiscard]] auto canonical_protocol() const noexcept
+        -> std::uint32_t override {
+        return declares_identity_ ? refrain::protocol::protocol_number : 0U;
+    }
+    [[nodiscard]] auto accepts_protocol(std::uint32_t protocol) const
+        -> bool override {
+        if (!declares_identity_) {
+            return false;
+        }
+        if (!window_.empty()) {
+            const auto parsed{refrain::core::parse_version_window(window_)};
+            return static_cast<bool>(parsed) &&
+                   parsed->accepts(static_cast<std::int64_t>(protocol));
+        }
+        return protocol == refrain::protocol::protocol_number;
+    }
+    [[nodiscard]] auto accepted_versions() const noexcept
+        -> std::string_view override {
+        if (!declares_identity_) {
+            return {};
+        }
+        return window_.empty() ? refrain::protocol::protocol_window
+                               : std::string_view{window_};
+    }
+
+    /// Advertise and honour `text` as the accepted window instead of the
+    /// facade's single version. An unparsable text accepts nothing, the same
+    /// way the production adapter fails closed.
+    void advertise(std::string text) { window_ = std::move(text); }
+
+    /// State no version identity at all, as a provider without the descriptor
+    /// slots does.
+    void declare_no_identity() noexcept { declares_identity_ = false; }
+
+  private:
+    std::string window_{};
+    bool declares_identity_{true};
+
+  public:
     void create_connection(std::uint64_t connection) override {
         const std::lock_guard lock{mutex_};
         live_.insert(connection);
@@ -1106,6 +1152,201 @@ suite<"net/hardening"> server_hardening_tests = [] {
         expect(first_profile == expected->id);
         expect(second_profile == expected->id);
         expect(!(first_session == second_session));
+    };
+
+    "net/server admits a handshake inside the codec's wider window"_test = [] {
+        // The declared window, not the canonical number, decides acceptance: a
+        // codec that advertises 764-777 must let a 770 client proceed to login.
+        fixture test{};
+        expect(static_cast<bool>(test.running));
+        if (!test.running) {
+            return;
+        }
+        test.codec->advertise("764-777");
+        constexpr std::uint64_t connection{140};
+        test.open(connection);
+        handshake_sb::intention intention{};
+        intention.protocol = 770;
+        intention.host = "localhost";
+        intention.port = 25565;
+        intention.next = 2;
+        test.feed(connection, handshake_sb::intention::packet_id,
+                  encode_payload(intention, handshake_sb::encode_intention));
+        expect(test.codec->live(connection));
+        expect(!test.codec->has_sent(connection,
+                                     login_cb::login_disconnect::packet_id));
+        // The admitted session completes login, so acceptance was real and not
+        // a refusal that only arrives later. The login steps are driven here
+        // rather than through join_play, which restates the handshake with the
+        // canonical version.
+        login_sb::hello hello{};
+        hello.name = "Windowed";
+        test.feed(connection, login_sb::hello::packet_id,
+                  encode_payload(hello, login_sb::encode_hello));
+        test.feed(connection, login_sb::login_acknowledged::packet_id, {});
+        expect(test.codec->has_sent(connection,
+                                    login_cb::login_finished::packet_id));
+    };
+
+    "net/server rejects a handshake outside the codec's window"_test = [] {
+        fixture test{};
+        expect(static_cast<bool>(test.running));
+        if (!test.running) {
+            return;
+        }
+        test.codec->advertise("770-777");
+        constexpr std::uint64_t connection{141};
+        test.open(connection);
+        handshake_sb::intention intention{};
+        intention.protocol = 764;
+        intention.host = "localhost";
+        intention.port = 25565;
+        intention.next = 2;
+        test.feed(connection, handshake_sb::intention::packet_id,
+                  encode_payload(intention, handshake_sb::encode_intention));
+        const auto packets{test.codec->sent(connection)};
+        const auto found{std::ranges::find_if(packets, [](const auto &packet) {
+            return packet.first == login_cb::login_disconnect::packet_id;
+        })};
+        expect(found != packets.end());
+        if (found == packets.end()) {
+            return;
+        }
+        net::reader in{found->second};
+        login_cb::login_disconnect decoded{};
+        expect(
+            static_cast<bool>(login_cb::decode_login_disconnect(in, decoded)));
+        // The client learns which server-side key explained the refusal, so a
+        // localized client can say the version was unsupported.
+        expect(decoded.reason.find("refrain.login.protocol_mismatch") !=
+               std::string::npos);
+        expect(wait_until([&] { return !test.codec->live(connection); }));
+        expect(test.codec->released(connection) >= 1);
+    };
+
+    "net/server rejects the sentinel handshake version"_test = [] {
+        // Zero is what an unset field looks like on the wire, and a codec that
+        // implements 777 must not treat it as a negotiable version.
+        fixture test{};
+        expect(static_cast<bool>(test.running));
+        if (!test.running) {
+            return;
+        }
+        constexpr std::uint64_t connection{142};
+        test.open(connection);
+        handshake_sb::intention intention{};
+        intention.protocol = 0;
+        intention.host = "localhost";
+        intention.port = 25565;
+        intention.next = 2;
+        test.feed(connection, handshake_sb::intention::packet_id,
+                  encode_payload(intention, handshake_sb::encode_intention));
+        expect(!test.codec->has_sent(connection,
+                                     login_cb::login_finished::packet_id));
+        expect(test.codec->has_sent(connection,
+                                    login_cb::login_disconnect::packet_id));
+    };
+
+    "net/server rejects every handshake from a codec with no identity"_test =
+        [] {
+            // A provider that states no version identity accepts nothing, so an
+            // incomplete composition cannot let clients in on an unknown wire
+            // format; the refusal must be explicit rather than a silent
+            // timeout.
+            fixture test{};
+            expect(static_cast<bool>(test.running));
+            if (!test.running) {
+                return;
+            }
+            test.codec->declare_no_identity();
+            constexpr std::uint64_t connection{143};
+            test.open(connection);
+            handshake_sb::intention intention{};
+            intention.protocol = 777;
+            intention.host = "localhost";
+            intention.port = 25565;
+            intention.next = 2;
+            test.feed(
+                connection, handshake_sb::intention::packet_id,
+                encode_payload(intention, handshake_sb::encode_intention));
+            expect(test.codec->has_sent(connection,
+                                        login_cb::login_disconnect::packet_id));
+            expect(!test.codec->has_sent(connection,
+                                         login_cb::login_finished::packet_id));
+        };
+
+    "net/status advertises the codec's declared window"_test = [] {
+        fixture test{};
+        expect(static_cast<bool>(test.running));
+        if (!test.running) {
+            return;
+        }
+        test.codec->advertise("762-777");
+        constexpr std::uint64_t connection{144};
+        test.open(connection);
+        handshake_sb::intention intention{};
+        intention.protocol = 777;
+        intention.host = "localhost";
+        intention.port = 25565;
+        intention.next = 1;
+        test.feed(connection, handshake_sb::intention::packet_id,
+                  encode_payload(intention, handshake_sb::encode_intention));
+        status_sb::status_request request{};
+        test.feed(connection, status_sb::status_request::packet_id,
+                  encode_payload(request, status_sb::encode_status_request));
+        const auto packets{test.codec->sent(connection)};
+        const auto found{std::ranges::find_if(packets, [](const auto &packet) {
+            return packet.first == status_cb::status_response::packet_id;
+        })};
+        expect(found != packets.end());
+        if (found == packets.end()) {
+            return;
+        }
+        net::reader in{found->second};
+        status_cb::status_response decoded{};
+        expect(
+            static_cast<bool>(status_cb::decode_status_response(in, decoded)));
+        // The advertised window is the handshake's own, so a client picking a
+        // release from the server list is not sent into a disconnect.
+        expect(decoded.json.find("\"protocol_window\":\"762-777\"") !=
+               std::string::npos);
+        expect(decoded.json.find("\"protocol\":777") != std::string::npos);
+    };
+
+    "net/status omits a window the codec never declared"_test = [] {
+        fixture test{};
+        expect(static_cast<bool>(test.running));
+        if (!test.running) {
+            return;
+        }
+        test.codec->declare_no_identity();
+        constexpr std::uint64_t connection{145};
+        test.open(connection);
+        handshake_sb::intention intention{};
+        intention.protocol = 777;
+        intention.host = "localhost";
+        intention.port = 25565;
+        intention.next = 1;
+        test.feed(connection, handshake_sb::intention::packet_id,
+                  encode_payload(intention, handshake_sb::encode_intention));
+        status_sb::status_request request{};
+        test.feed(connection, status_sb::status_request::packet_id,
+                  encode_payload(request, status_sb::encode_status_request));
+        const auto packets{test.codec->sent(connection)};
+        const auto found{std::ranges::find_if(packets, [](const auto &packet) {
+            return packet.first == status_cb::status_response::packet_id;
+        })};
+        expect(found != packets.end());
+        if (found == packets.end()) {
+            return;
+        }
+        net::reader in{found->second};
+        status_cb::status_response decoded{};
+        expect(
+            static_cast<bool>(status_cb::decode_status_response(in, decoded)));
+        // No declared identity means the configured document stands and no
+        // range is claimed that the handshake would not honour.
+        expect(decoded.json.find("protocol_window") == std::string::npos);
     };
 };
 
