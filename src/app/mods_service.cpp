@@ -88,10 +88,6 @@ namespace script = refrain::script;
 /// lists contract ids (`refrain:net.session`). The slot matcher is shared with
 /// the host resolver, so this check accepts exactly the declarations that let
 /// the host activate the planned provider.
-// TODO: an unsatisfied gamepack provider slot only produces a warning, because
-// the first-party provider implementations are absent. The correct behavior is
-// to fail `mods check` and refuse a composition that binds the slot when no
-// loaded mod declares the required contract.
 [[nodiscard]] auto declares_provider_service(const mod::candidate &mod,
                                              std::string_view service) -> bool {
     return std::ranges::any_of(mod.provides,
@@ -279,6 +275,12 @@ auto run_mods_check(const mods_check_options &options) -> int {
         ++provider_warnings;
     };
     for (const auto &provider : plan->providers) {
+        // A fixture binding is an explicit out-of-tree or test dependency, so
+        // it does not claim the service contract. Ordinary bindings remain
+        // diagnostic warnings here; the host refuses their activation.
+        if (provider.mode == mod::provider_mode::fixture) {
+            continue;
+        }
         if (!provider.provider.empty()) {
             check_provider(provider.service, provider.provider);
         }

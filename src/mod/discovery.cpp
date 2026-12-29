@@ -907,6 +907,14 @@ auto composition::format() const -> std::string {
                                    wrapper);
             }
             break;
+        case mod::provider_mode::fixture:
+            out += fmt::format("  {:<{}} -> {} [fixture]\n", entry.service,
+                               width, entry.provider);
+            for (const auto &skipped : entry.skipped) {
+                out += fmt::format("  {:<{}}    skipped: {}\n", "", width,
+                                   skipped);
+            }
+            break;
         }
     }
 

@@ -521,8 +521,8 @@ constexpr std::size_t k_max_mod_count{4096};
                         service))};
     }
 
-    constexpr std::array<std::string_view, 4> provider_keys{
-        "instances", "default", "base", "wrappers"};
+    constexpr std::array<std::string_view, 5> provider_keys{
+        "instances", "default", "base", "wrappers", "fixture"};
     const auto provider_table{fmt::format("providers.{}", service)};
     for (const auto &key : doc.keys(provider_table)) {
         const auto known = std::any_of(
@@ -540,6 +540,81 @@ constexpr std::size_t k_max_mod_count{4096};
                                                          "instances"};
     const std::array<std::string_view, 3> base_path{"providers", service,
                                                     "base"};
+    const std::array<std::string_view, 3> fixture_path{"providers", service,
+                                                       "fixture"};
+    if (doc.contains_at(fixture_path)) {
+        constexpr std::array<std::string_view, 4> other_keys{
+            "instances", "default", "base", "wrappers"};
+        for (const auto &key : other_keys) {
+            if (doc.contains_at(std::array<std::string_view, 3>{
+                    "providers", service, key})) {
+                return std::unexpected{fail(
+                    error_code::invalid_argument,
+                    fmt::format("gamepack: {} declares 'fixture' with '{}' "
+                                "(ambiguous composition mode)",
+                                provider_table, key))};
+            }
+        }
+        binding.mode = provider_mode::fixture;
+        const auto fixture_kind{doc.kind_at(fixture_path)};
+        if (fixture_kind == config::value_kind::string) {
+            auto text{doc.get_string_at(fixture_path)};
+            if (!text) {
+                return std::unexpected{text.error()};
+            }
+            auto requirement{parse_mod_requirement(*text)};
+            if (!requirement) {
+                return std::unexpected{
+                    fail(error_code::invalid_argument,
+                         fmt::format("gamepack: providers.{}.fixture: {}",
+                                     service, requirement.error().message))};
+            }
+            binding.candidates.push_back(std::move(*requirement));
+            return status_ok();
+        }
+        if (fixture_kind != config::value_kind::array) {
+            return std::unexpected{
+                fail(error_code::parse_error,
+                     fmt::format(
+                         "gamepack: providers.{}.fixture must be a string or "
+                         "an array of strings",
+                         service))};
+        }
+        auto values{doc.get_strings_at(fixture_path)};
+        if (!values) {
+            return std::unexpected{values.error()};
+        }
+        if (values->empty()) {
+            return std::unexpected{fail(
+                error_code::invalid_argument,
+                fmt::format("gamepack: providers.{}.fixture has no candidates",
+                            service))};
+        }
+        for (const auto &candidate_text : *values) {
+            auto requirement{parse_mod_requirement(candidate_text)};
+            if (!requirement) {
+                return std::unexpected{
+                    fail(error_code::invalid_argument,
+                         fmt::format("gamepack: providers.{}.fixture: {}",
+                                     service, requirement.error().message))};
+            }
+            const auto duplicate = std::find_if(
+                binding.candidates.begin(), binding.candidates.end(),
+                [&requirement](const mod_requirement &existing) {
+                    return existing.id == requirement->id &&
+                           existing.range == requirement->range;
+                });
+            if (duplicate != binding.candidates.end()) {
+                return std::unexpected{fail(
+                    error_code::already_exists,
+                    fmt::format("gamepack: providers.{}.fixture lists '{}' "
+                                "twice",
+                                service, requirement->text()))};
+            }
+            binding.candidates.push_back(std::move(*requirement));
+        }
+        return status_ok();
+    }
     if (doc.contains_at(instances_path) && doc.contains_at(base_path)) {
         return std::unexpected{fail(
             error_code::invalid_argument,
@@ -654,8 +729,8 @@ constexpr std::size_t k_max_mod_count{4096};
 
     return std::unexpected{fail(
         error_code::parse_error,
-        fmt::format("gamepack: providers.{} table must define 'instances' or "
-                    "'base'",
+        fmt::format("gamepack: providers.{} table must define 'instances', "
+                    "'base' or 'fixture'",
                     service))};
 }
 
@@ -811,6 +886,8 @@ auto to_string(provider_mode mode) noexcept -> std::string_view {
         return "instanced";
     case provider_mode::chain:
         return "chain";
+    case provider_mode::fixture:
+        return "fixture";
     }
     return "unknown";
 }
@@ -948,7 +1025,8 @@ auto select_providers(const gamepack_spec &spec,
         selected.mode = binding.mode;
 
         switch (binding.mode) {
-        case provider_mode::exclusive: {
+        case provider_mode::exclusive:
+        case provider_mode::fixture: {
             bool found_provider{false};
             for (const auto &candidate : binding.candidates) {
                 const auto listed{index.find(candidate.id)};
@@ -1047,6 +1125,9 @@ auto select_providers(const gamepack_spec &spec,
             providers.begin(), providers.end(),
             [required](const resolved_provider &entry) {
                 if (entry.service != required) {
+                    return false;
+                }
+                if (entry.mode == provider_mode::fixture) {
                     return false;
                 }
                 return !entry.provider.empty() || !entry.instances.empty();

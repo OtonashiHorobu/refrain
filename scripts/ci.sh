@@ -1055,7 +1055,7 @@ grep -q 'with mod profile vanilla (build ' "$EXTRACT_DIR/server-startup.txt" \
 # line on stdout would corrupt machine-readable output.
 "$BIN_DIR/refrain-server" --gamepack "$ROOT/gamepack/gamepack.toml" \
     --dump-gamepack >"$EXTRACT_DIR/stream-out.txt" 2>"$EXTRACT_DIR/stream-err.txt"
-grep -Eq 'worldgen[[:space:]]*-> ' "$EXTRACT_DIR/stream-out.txt" \
+grep -Eq 'data[[:space:]]*-> refrain.data.vanilla@1.0.0' "$EXTRACT_DIR/stream-out.txt" \
     || die "stream split: dump plan missing from stdout"
 if grep -Eq '\[[^]]*/(info|warn|error|debug|critical)\]' \
     "$EXTRACT_DIR/stream-out.txt"; then

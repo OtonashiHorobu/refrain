@@ -573,6 +573,20 @@ that provides it, using a version range; it cannot bind the loader service
 declares the package-provided loader instances a composition trusts, keyed by
 loader id and pointing at the providing mod. Both are optional.
 
+An out-of-tree or test mod can be bound without a provider contract through a
+fixture binding:
+
+```toml
+[providers]
+worldgen = { fixture = "com.example.worldgen.flat@^1.0.0" }
+```
+
+The value is one requirement or an ordered array of requirements. The selected
+mod is loaded and version-checked, but it need not declare a provider contract,
+does not occupy a provider slot, and does not satisfy a required service. A
+normal binding fails closed when the selected mod declares no contract or no
+active provider.
+
 Discovery is on in the shipped gamepack (`auto_scan = true`). A mod installed
 into a content store (`--content-store`, plus any `--mods` store roots) joins
 the composition on the next start without editing the gamepack; the gamepack
@@ -730,9 +744,10 @@ gamepacks are a starting point for that workflow, not a replacement for it.
 A provider implements a RIDL service and registers its service key. The
 composition mode of the service decides whether one provider is active
 (`exclusive`), one per instance name (`instanced`), a chain of wrappers
-(`chain`) or merged contributions (`registry`). The provider receives calls
-through a generated C++ wrapper; every struct carries its size and the ABI
-version is checked on load. A mod can also define its own contract
+(`chain`). The provider receives calls through a generated C++ wrapper; every
+struct carries its size and the ABI version is checked on load. A gamepack
+binding marked as a fixture is exempt from the provider contract check. A mod
+can also define its own contract
 instead of implementing a RIDL contract; [Mod-defined
 contracts](#mod-defined-contracts) covers that path.
 
