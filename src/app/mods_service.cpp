@@ -250,10 +250,10 @@ auto run_mods_check(const mods_check_options &options) -> int {
                   << mismatched << " version mismatch(es); not an error "
                   << "without --strict (mods may be installed incrementally)\n";
     }
-    // A resolved provider whose mod does not declare the matching
-    // `[provides]` contract still binds. Warn on stdout without failing:
+    // A resolved ordinary provider whose mod does not declare the matching
+    // `[provides]` contract fails the preflight, matching host activation.
     // --strict keeps its manifest-only meaning.
-    std::size_t provider_warnings{0};
+    std::size_t provider_errors{0};
     const auto check_provider = [&](std::string_view service,
                                     std::string_view reference) {
         const auto at{reference.find('@')};
@@ -269,15 +269,14 @@ auto run_mods_check(const mods_check_options &options) -> int {
                                 ? std::string{service}
                                 : fmt::format("refrain:{}", service)};
         std::cout << fmt::format(
-            "warning: provider '{}' -> '{}' does not declare [provides] "
+            "error: provider '{}' -> '{}' does not declare [provides] "
             "'{}'\n",
             service, reference, expected);
-        ++provider_warnings;
+        ++provider_errors;
     };
     for (const auto &provider : plan->providers) {
         // A fixture binding is an explicit out-of-tree or test dependency, so
-        // it does not claim the service contract. Ordinary bindings remain
-        // diagnostic warnings here; the host refuses their activation.
+        // it does not claim the service contract.
         if (provider.mode == mod::provider_mode::fixture) {
             continue;
         }
@@ -291,13 +290,13 @@ auto run_mods_check(const mods_check_options &options) -> int {
             check_provider(provider.service, wrapper);
         }
     }
-    std::cout << "mods check: OK (" << plan->spec.mods.size()
-              << " declared by gamepack " << plan->spec.id;
-    if (provider_warnings != 0) {
-        std::cout << ", " << provider_warnings
-                  << " undeclared provider warning(s)";
+    if (provider_errors != 0) {
+        log_mods.error("failed with {} undeclared provider binding(s)",
+                       provider_errors);
+        return 1;
     }
-    std::cout << ")\n";
+    std::cout << "mods check: OK (" << plan->spec.mods.size()
+              << " declared by gamepack " << plan->spec.id << ")\n";
     return 0;
 }
 

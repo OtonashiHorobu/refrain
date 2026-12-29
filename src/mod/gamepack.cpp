@@ -442,6 +442,35 @@ constexpr std::size_t k_max_mod_count{4096};
     return status_ok();
 }
 
+[[nodiscard]] auto
+append_provider_candidates(std::vector<mod_requirement> &candidates,
+                           std::string_view what,
+                           const std::vector<std::string> &texts) -> status {
+    for (const auto &candidate_text : texts) {
+        auto requirement{parse_mod_requirement(candidate_text)};
+        if (!requirement) {
+            return std::unexpected{
+                fail(error_code::invalid_argument,
+                     fmt::format("gamepack: {}: {}", what,
+                                 requirement.error().message))};
+        }
+        const auto duplicate =
+            std::find_if(candidates.begin(), candidates.end(),
+                         [&requirement](const mod_requirement &existing) {
+                             return existing.id == requirement->id &&
+                                    existing.range == requirement->range;
+                         });
+        if (duplicate != candidates.end()) {
+            return std::unexpected{
+                fail(error_code::already_exists,
+                     fmt::format("gamepack: {} lists '{}' twice", what,
+                                 requirement->text()))};
+        }
+        candidates.push_back(std::move(*requirement));
+    }
+    return status_ok();
+}
+
 [[nodiscard]] auto parse_provider_value(const config::document &doc,
                                         std::string_view service,
                                         provider_binding &binding) -> status {
@@ -487,27 +516,10 @@ constexpr std::size_t k_max_mod_count{4096};
         // different ranges (e.g. prefer ^2.0.0, fall back to ^1.0.0), so
         // only exact id@range duplicates are rejected here.
         binding.mode = provider_mode::exclusive;
-        for (const auto &candidate_text : *values) {
-            auto requirement{parse_mod_requirement(candidate_text)};
-            if (!requirement) {
-                return std::unexpected{
-                    fail(error_code::invalid_argument,
-                         fmt::format("gamepack: providers.{}: {}", service,
-                                     requirement.error().message))};
-            }
-            const auto duplicate = std::find_if(
-                binding.candidates.begin(), binding.candidates.end(),
-                [&requirement](const mod_requirement &existing) {
-                    return existing.id == requirement->id &&
-                           existing.range == requirement->range;
-                });
-            if (duplicate != binding.candidates.end()) {
-                return std::unexpected{
-                    fail(error_code::already_exists,
-                         fmt::format("gamepack: providers.{} lists '{}' twice",
-                                     service, requirement->text()))};
-            }
-            binding.candidates.push_back(std::move(*requirement));
+        auto appended{append_provider_candidates(
+            binding.candidates, fmt::format("providers.{}", service), *values)};
+        if (!appended) {
+            return std::unexpected{appended.error()};
         }
         return status_ok();
     }
@@ -590,28 +602,11 @@ constexpr std::size_t k_max_mod_count{4096};
                 fmt::format("gamepack: providers.{}.fixture has no candidates",
                             service))};
         }
-        for (const auto &candidate_text : *values) {
-            auto requirement{parse_mod_requirement(candidate_text)};
-            if (!requirement) {
-                return std::unexpected{
-                    fail(error_code::invalid_argument,
-                         fmt::format("gamepack: providers.{}.fixture: {}",
-                                     service, requirement.error().message))};
-            }
-            const auto duplicate = std::find_if(
-                binding.candidates.begin(), binding.candidates.end(),
-                [&requirement](const mod_requirement &existing) {
-                    return existing.id == requirement->id &&
-                           existing.range == requirement->range;
-                });
-            if (duplicate != binding.candidates.end()) {
-                return std::unexpected{fail(
-                    error_code::already_exists,
-                    fmt::format("gamepack: providers.{}.fixture lists '{}' "
-                                "twice",
-                                service, requirement->text()))};
-            }
-            binding.candidates.push_back(std::move(*requirement));
+        auto appended{append_provider_candidates(
+            binding.candidates, fmt::format("providers.{}.fixture", service),
+            *values)};
+        if (!appended) {
+            return std::unexpected{appended.error()};
         }
         return status_ok();
     }

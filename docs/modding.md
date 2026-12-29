@@ -585,7 +585,9 @@ The value is one requirement or an ordered array of requirements. The selected
 mod is loaded and version-checked, but it need not declare a provider contract,
 does not occupy a provider slot, and does not satisfy a required service. A
 normal binding fails closed when the selected mod declares no contract or no
-active provider.
+active provider. `refrain-tools mods check` rejects a normal binding whose
+selected mod declares no matching contract, so the preflight reports the same
+failure that host activation would.
 
 Discovery is on in the shipped gamepack (`auto_scan = true`). A mod installed
 into a content store (`--content-store`, plus any `--mods` store roots) joins

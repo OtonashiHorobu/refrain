@@ -1037,7 +1037,7 @@ cmp "$EXTRACT_DIR/gc-bad-table-before.idx" \
 echo "  content: 4 file(s) -> 3 blob(s) (2 in segments), deterministic RFRX, where/verify/gc+compact OK"
 "$BIN_DIR/refrain-tools" wasm smoke
 "$BIN_DIR/refrain-server" --gamepack "$ROOT/gamepack/presets/minimal-flat.toml" \
-    --dump-gamepack | grep -Eq 'worldgen[[:space:]]*-> refrain.worldgen.flat@1.0.0' \
+    --dump-gamepack | grep -Eq 'worldgen[[:space:]]*-> refrain\.worldgen\.flat@1\.0\.0 \[fixture\]' \
     || die "server did not resolve the flat-worldgen preset"
 "$BIN_DIR/refrain-server" --gamepack "$ROOT/gamepack/gamepack.toml" \
     --dump-gamepack 2>&1 | grep -q '\[content\]: loaded 15 content files totaling' \
