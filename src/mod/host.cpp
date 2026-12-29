@@ -19,6 +19,7 @@
 #include <refrain/core/io.hpp>
 #include <refrain/core/log.hpp>
 #include <refrain/core/semver.hpp>
+#include <refrain/core/text.hpp>
 #include <refrain/data/builtin_image.hpp>
 #include <refrain/data/checksum.hpp>
 #include <refrain/data/path.hpp>
@@ -183,17 +184,8 @@ using mod::static_mod_registry;
     static const auto capabilities = [] {
         std::set<std::string_view> out;
         const auto add = [&out](std::string_view text) {
-            while (!text.empty()) {
-                const auto comma{text.find(',')};
-                const auto token{text.substr(0, comma)};
-                if (!token.empty()) {
-                    out.insert(token);
-                }
-                if (comma == std::string_view::npos) {
-                    break;
-                }
-                text.remove_prefix(comma + 1);
-            }
+            core::for_each_csv_token(
+                text, [&out](std::string_view token) { out.insert(token); });
         };
         add(REFRAIN_HOST_CORE_CAPABILITIES);
         add(REFRAIN_HOST_PLATFORM_CAPABILITIES);

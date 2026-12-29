@@ -38,6 +38,13 @@ namespace fs = std::filesystem;
 constexpr std::string_view gamepack_id{"example.bundle"};
 constexpr std::string_view gamepack_version{"1.0.0"};
 
+[[nodiscard]] auto same_file(const fs::path &left, const fs::path &right)
+    -> bool {
+    std::error_code error;
+    const auto equivalent{fs::equivalent(left, right, error)};
+    return !error && equivalent;
+}
+
 void write_file(const fs::path &path, std::string_view text) {
     std::error_code error;
     fs::create_directories(path.parent_path(), error);
@@ -114,8 +121,8 @@ const suite composition_bundle_tests = [] {
         if (!loaded) {
             return;
         }
-        expect(loaded->root == out.string());
-        expect(loaded->manifest == (out / "bundle.toml").string());
+        expect(same_file(loaded->root, out));
+        expect(same_file(loaded->manifest, out / "bundle.toml"));
         expect(loaded->profile == refrain::version::mod_profile);
         expect(loaded->build_id == refrain::version::mod_build_id);
         expect(loaded->composition_digest == packed->composition_digest);
@@ -158,7 +165,7 @@ const suite composition_bundle_tests = [] {
                  .bundle = explicit_bundle.string()})};
             expect(explicit_found.has_value() && explicit_found->has_value());
             if (explicit_found && explicit_found->has_value()) {
-                expect((*explicit_found)->root == explicit_bundle.string());
+                expect(same_file((*explicit_found)->root, explicit_bundle));
             }
 
             auto cwd_found{app::discover_composition_bundle(
@@ -166,7 +173,7 @@ const suite composition_bundle_tests = [] {
                  .executable = (install / "bin" / "refrain-server").string()})};
             expect(cwd_found.has_value() && cwd_found->has_value());
             if (cwd_found && cwd_found->has_value()) {
-                expect((*cwd_found)->root == cwd_bundle.string());
+                expect(same_file((*cwd_found)->root, cwd_bundle));
             }
 
             const auto empty_working{scratch.path() / "empty"};
@@ -177,7 +184,7 @@ const suite composition_bundle_tests = [] {
                  .executable = (install / "bin" / "refrain-server").string()})};
             expect(exe_found.has_value() && exe_found->has_value());
             if (exe_found && exe_found->has_value()) {
-                expect((*exe_found)->root == exe_bundle.string());
+                expect(same_file((*exe_found)->root, exe_bundle));
             }
 
             auto none_found{app::discover_composition_bundle(
@@ -662,15 +669,20 @@ const suite composition_bundle_tests = [] {
             }
             expect(!stale_staging);
 
-            const auto deep_root{scratch.path() / "deep-root"};
+            const auto short_scratch{
+                fs::temp_directory_path() /
+                fmt::format("rd{}", refrain::platform::process_id())};
+            expect(fs::create_directories(short_scratch, error));
+            expect(!error);
+            const auto deep_root{short_scratch / "r"};
             fs::path nested{deep_root};
             for (int index = 0; index < 66; ++index) {
-                nested /= fmt::format("d{}", index);
+                nested /= "d";
             }
             expect(fs::create_directories(nested, error));
             expect(!error);
             write_file(nested / "entry.txt", "deep");
-            const auto deep_out{scratch.path() / "deep-bundle"};
+            const auto deep_out{short_scratch / "o"};
             auto too_deep{
                 app::pack_composition_bundle({.gamepack = gamepack,
                                               .lock = lock_path,
@@ -684,6 +696,7 @@ const suite composition_bundle_tests = [] {
                        std::string::npos);
             }
             expect(!fs::exists(deep_out));
+            fs::remove_all(short_scratch, error);
         };
 
     "bundle/pack normalizes trailing output separators and replaces empty output"_test =

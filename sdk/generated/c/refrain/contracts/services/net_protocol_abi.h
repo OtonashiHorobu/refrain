@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: d30cc718c0564c5b
+// Schema hash: 303dab94b4087f8d
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_NET_PROTOCOL_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_NET_PROTOCOL_ABI_H
@@ -222,7 +222,7 @@ typedef struct refrain_services_net_protocol_broadcast_codec_vtable {
 #define REFRAIN_SERVICES_NET_PROTOCOL_COMPOSITION REFRAIN_COMPOSITION_INSTANCED
 #define REFRAIN_SERVICES_NET_PROTOCOL_SCOPE "instanced"
 #define REFRAIN_SERVICES_NET_PROTOCOL_ISOLATABLE 1u
-#define REFRAIN_SERVICES_NET_PROTOCOL_CAPABILITIES "frame-compression,registry-sync"
+#define REFRAIN_SERVICES_NET_PROTOCOL_CAPABILITIES "frame-compression,registry-sync,restart-required"
 #define REFRAIN_SERVICES_NET_PROTOCOL_REQUIRES "refrain:core>=1.0.0"
 #define REFRAIN_SERVICES_NET_PROTOCOL_SERVICE_IDS "refrain:net.protocol"
 #define REFRAIN_SERVICES_NET_PROTOCOL_EXTENSION_IDS "refrain:net.protocol/tab_codec,refrain:net.protocol/broadcast_codec"
