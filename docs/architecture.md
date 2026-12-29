@@ -22,9 +22,26 @@ definitions and gameplay modules can evolve independently.
 | Application | `include/refrain/app`, `src/app`, `src/main` | composition root, service layer shared by the CLIs, CLI entry points |
 | Tools | `tools`, `src/main/tools.cpp` | schema compiler, world conversion, packaging, diagnostics |
 
-A module may include the public headers of the layers below it. The platform
-layer has no dependency on the kernel; the kernel has no dependency on data,
-world or simulation code.
+A module may include the public headers of the layers below it. Generated
+headers are checked through the public headers they include, so a generated
+header cannot smuggle a lower layer into a higher one. The platform layer has
+no dependency on the kernel; the kernel has no dependency on data, world or
+simulation code. The foundation header `include/refrain/error.hpp` is available
+to every layer, including the platform layer. `include/refrain/reflect.hpp`
+depends on third-party reflection libraries and is not part of the platform
+layer.
+
+Each CMake target declares its include layer through its own module directory
+and the transitive closure of its `refrain-*` link dependencies. The
+`tools/check_include_layers.py` guard checks every hand-written source and
+header, including test support headers, against that declared layer and fails
+offline CI on an undeclared include or a reverse link. First-party mods compile
+against `include/refrain/mod/handoff/` and never
+include `refrain/server/` headers. The server runtime links the application
+services, while the application layer never includes or links the server
+runtime; server-owned declarations that the application layer needs live under
+`include/refrain/app/`, with compatibility forwarding headers in
+`include/refrain/server/`.
 
 ## Contracts
 

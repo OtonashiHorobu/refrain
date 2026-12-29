@@ -2,7 +2,7 @@
 //
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
-#include <refrain/server/server_properties.hpp>
+#include <refrain/app/server_properties.hpp>
 
 #include <refrain/core/text.hpp>
 
@@ -16,7 +16,7 @@
 #include <string_view>
 #include <system_error>
 
-namespace refrain::server {
+namespace refrain::app {
 namespace {
 
 constexpr std::size_t max_lines = 4096;
@@ -245,4 +245,4 @@ auto parse_server_properties(std::string_view text,
     return properties;
 }
 
-} // namespace refrain::server
+} // namespace refrain::app

@@ -15,10 +15,10 @@
 #include <refrain/net/crypto.hpp>
 #include <refrain/net/frame.hpp>
 #include <refrain/net/primitives.hpp>
+#include <refrain/net/protocol_current.hpp>
 #include <refrain/net/rate_limit.hpp>
 #include <refrain/net/registry.hpp>
 #include <refrain/net/resource_pack.hpp>
-#include <refrain/protocol/current.hpp>
 
 #include <algorithm>
 #include <array>
