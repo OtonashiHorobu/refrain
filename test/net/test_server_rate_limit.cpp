@@ -17,6 +17,7 @@
 
 #include <boost/ut.hpp>
 
+#include "support/protocol_codec_identity.hpp"
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -70,23 +71,9 @@ class fake_clock {
 /// Records the sessions the server creates and releases, and hands the server
 /// the packets a client would send next. `close_connection` is the release the
 /// provider is owed exactly once per connection.
-class scripted_codec final : public net::protocol_codec {
-    // The codec owns version identity: a scripted stub declares the same
-    // window the real 777 codec publishes so the handshake admits its
-    // simulated clients instead of relying on the base default, which
-    // accepts nothing.
-    [[nodiscard]] auto canonical_protocol() const noexcept
-        -> std::uint32_t override {
-        return refrain::protocol::protocol_number;
-    }
-    [[nodiscard]] auto accepts_protocol(std::uint32_t protocol) const
-        -> bool override {
-        return protocol == refrain::protocol::protocol_number;
-    }
-    [[nodiscard]] auto accepted_versions() const noexcept
-        -> std::string_view override {
-        return refrain::protocol::protocol_window;
-    }
+class scripted_codec final : public refrain::test::codec_identity {
+    // Version identity comes from the shared test mixin, which states the
+    // facade's protocol number, window and release once.
 
   public:
     using packet = std::pair<std::uint32_t, std::vector<std::byte>>;

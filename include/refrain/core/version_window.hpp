@@ -7,12 +7,15 @@
 #include <refrain/core/error.hpp>
 #include <refrain/core/text.hpp>
 
+#include <algorithm>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <fmt/format.h>
@@ -46,6 +49,90 @@ struct version_window {
     }
 
     [[nodiscard]] auto empty() const noexcept -> bool { return spans.empty(); }
+
+    /// Admits exactly the versions of `span`, merged into the spans already
+    /// held. Adjacent and overlapping spans collapse into one, and inverted
+    /// bounds are normalised so a caller that derived a span from two
+    /// independently computed limits cannot silently add an entry that admits
+    /// nothing. The result stays sorted by lower bound, so a window built
+    /// version by version renders as the same compact text as one declared as a
+    /// range: the advertised form states the admitted set, not the order it was
+    /// assembled in.
+    void add(version_span span) {
+        if (span.second < span.first) {
+            std::swap(span.first, span.second);
+        }
+        std::vector<version_span> held{};
+        held.reserve(spans.size() + 1U);
+        auto first{span.first};
+        auto last{span.second};
+        for (const auto &other : spans) {
+            // Touching or overlapping spans join the new one; anything else
+            // stays as it was.
+            if (other.second + 1 >= first && other.first <= last + 1) {
+                first = std::min(first, other.first);
+                last = std::max(last, other.second);
+            } else {
+                held.push_back(other);
+            }
+        }
+        held.push_back(version_span{first, last});
+        std::ranges::sort(held, {}, &version_span::first);
+        spans = std::move(held);
+    }
+
+    /// True when every version this window admits is also admitted by `other`,
+    /// so `other` is a safe bound for it. A containment test, not a subset test
+    /// on the span list: adjacent spans of `other` cover a span of this one
+    /// even when no single span does.
+    [[nodiscard]] auto contained_by(const version_window &other) const -> bool {
+        for (const auto &span : spans) {
+            auto covered{span.first};
+            while (covered <= span.second) {
+                auto widest{std::optional<std::int64_t>{}};
+                for (const auto &bound : other.spans) {
+                    if (covered >= bound.first && covered <= bound.second &&
+                        (!widest || bound.second > *widest)) {
+                        widest = bound.second;
+                    }
+                }
+                if (!widest) {
+                    return false;
+                }
+                if (*widest >= span.second) {
+                    break;
+                }
+                covered = *widest + 1;
+            }
+        }
+        return true;
+    }
+
+    /// Replace this window with the versions it shares with `other`, which is
+    /// how a composition bounds a declared window by what it can actually
+    /// serve. An empty result means the windows share nothing, so the bounded
+    /// window accepts nothing rather than everything.
+    void intersect(const version_window &other) {
+        auto shared{version_window{}};
+        for (const auto &span : spans) {
+            for (const auto &bound : other.spans) {
+                const auto first{span.first > bound.first ? span.first
+                                                          : bound.first};
+                const auto second{span.second < bound.second ? span.second
+                                                             : bound.second};
+                if (first <= second) {
+                    shared.add(version_span{first, second});
+                }
+            }
+        }
+        spans = std::move(shared.spans);
+    }
+
+    /// True when both windows admit exactly the same version set.
+    [[nodiscard]] auto equivalent_to(const version_window &other) const
+        -> bool {
+        return contained_by(other) && other.contained_by(*this);
+    }
 
     /// The smallest accepted version, absent when the window is empty.
     [[nodiscard]] auto lowest() const noexcept -> std::optional<std::int64_t> {
@@ -133,7 +220,14 @@ struct version_window {
         }
         start = comma + 1;
     }
-    return window;
+    // Declaration order carries no meaning, so the parsed window is merged and
+    // sorted: an out-of-order or duplicated declaration admits exactly what it
+    // states and re-renders as the same compact text.
+    auto ordered{version_window{}};
+    for (const auto &span : window.spans) {
+        ordered.add(span);
+    }
+    return ordered;
 }
 
 /// Renders a window back to its declaration grammar, so a window advertised in

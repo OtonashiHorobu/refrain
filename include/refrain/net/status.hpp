@@ -25,12 +25,14 @@ struct status_sample {
 /// text until the component encoder lands.
 struct status_info {
     std::string description{"A Refrain Server"};
-    /// Version identity defaults below are the shape of a status document, not
-    /// the negotiation source: a running server overwrites them from the
-    /// protocol codec's declared identity before replying, and an empty
-    /// `accepted_versions` means the server advertises no window.
-    std::string version_name{"26.3"};
-    std::int32_t protocol{777};
+    /// Version identity is empty by default: a status document states no
+    /// version until the protocol codec declares one. The network server
+    /// overwrites these three fields from the codec's contract data before
+    /// replying, so a number or release name here would only ever be a value
+    /// nobody negotiated; an empty `accepted_versions` means no window is
+    /// advertised.
+    std::string version_name{};
+    std::int32_t protocol{0};
     /// The accepted protocol versions in version-window grammar (`777`,
     /// `762-777`), advertised so a client can tell which releases a server
     /// speaks instead of probing one number. Empty means no window declared.
@@ -55,8 +57,12 @@ struct status_info {
     -> result<status_info>;
 
 /// Handshake `intention` packet body (packet id excluded).
+///
+/// `protocol` is the version the caller speaks and is deliberately unset: a
+/// default here would be a second place a target version lives, and a client
+/// that omits it must be refused rather than silently negotiating a number.
 struct handshake_intention {
-    std::int32_t protocol{777};
+    std::int32_t protocol{0};
     std::string host{};
     std::uint16_t port{0};
     std::int32_t next{0};

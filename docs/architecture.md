@@ -223,8 +223,14 @@ comparing against a number of their own. The range grammar is a
 comma-separated list of decimal versions and inclusive `low-high` spans, shared
 with the world-data migration window, and an empty or unparsable declaration
 accepts nothing, so an incomplete provider cannot admit a client on an unknown
-wire format. The status reply carries the same range as its `protocol_window`
-field, which keeps the server list and the handshake in agreement.
+wire format. A provider-backed codec derives its advertised range from what this
+build can actually serve: a provider whose descriptor extends past the facade's
+range is bounded by it unless the descriptor declares a translation capability,
+and each candidate version is put to the provider's own predicate, so identity
+is either complete or absent rather than half-kept. The status reply carries the
+resulting range as its `protocol_window` field and the same numbers the
+handshake consults, which keeps the server list and the handshake in agreement:
+a client never invites itself to a version the reply promised.
 
 One protocol provider instance serves a listener, so a server speaks exactly one
 version range. Cross-version play is a translation capability rather than a

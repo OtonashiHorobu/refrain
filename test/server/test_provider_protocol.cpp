@@ -9,7 +9,9 @@
 
 #include <refrain/contracts/abi.hpp>
 #include <refrain/contracts/services/net_protocol_abi.h>
+#include <refrain/core/version_window.hpp>
 #include <refrain/net/java777_codec.hpp>
+#include <refrain/net/protocol_current.hpp>
 #include <refrain/server/provider_protocol.hpp>
 
 #include <boost/ut.hpp>
@@ -243,14 +245,16 @@ refrain_status query_codec_broadcast(void *self, refrain_str id,
 }
 
 /// A provider that declares version identity: a descriptor with a canonical
-/// number and an advertised window, plus a predicate that decides acceptance.
-/// The predicate refuses the low part of the window (and optionally everything)
-/// so the tests can observe which mechanism the adapter follows.
+/// number, an advertised window and a capability list, plus a predicate that
+/// decides acceptance. The predicate refuses the low part of the window (and
+/// optionally everything) so the tests can observe which part of the
+/// declaration survives the adapter's derivation.
 struct identity_state {
     std::uint32_t canonical{777U};
     std::string window{"762-777"};
-    std::string game{"26.3"};
+    std::string capabilities{"frame-compression,registry-sync"};
     std::size_t predicate_calls{0};
+    std::uint32_t predicate_low{770U};
     bool refuse_everything{false};
 };
 
@@ -261,13 +265,14 @@ void identity_descriptor(
     }
     auto &state{*static_cast<identity_state *>(self)};
     *out = net_protocol::make_protocol_descriptor();
-    static constexpr std::string_view edition{"minecraft-java"};
     static constexpr std::string_view family{"minecraft-java"};
     out->edition = REFRAIN_SERVICES_NET_PROTOCOL_PROTOCOL_EDITION_JAVA;
     out->family = refrain::contracts::to_borrowed(family);
     out->canonical_version = state.canonical;
     out->accepted_versions = refrain::contracts::to_borrowed(
         std::string_view{state.window.data(), state.window.size()});
+    out->capabilities = refrain::contracts::to_borrowed(
+        std::string_view{state.capabilities.data(), state.capabilities.size()});
     out->transport_protocol = 0U;
     out->requires_stream = 1;
 }
@@ -282,9 +287,9 @@ std::uint8_t identity_accepts_version(void *self, std::uint32_t protocol) {
     if (state.refuse_everything) {
         return 0U;
     }
-    // Deliberately narrower than the advertised window: 762-769 is refused even
-    // though the window lists it.
-    return protocol >= 770U && protocol <= 777U ? 1U : 0U;
+    // Deliberately narrower than the advertised window: versions below
+    // `predicate_low` are refused even though the window lists them.
+    return protocol >= state.predicate_low && protocol <= 777U ? 1U : 0U;
 }
 
 refrain_status
@@ -425,78 +430,112 @@ suite<"server/provider-protocol"> provider_protocol_tests = [] {
         expect(!adapter.accepts_protocol(0U));
     };
 
-    "version identity comes from the provider descriptor"_test = [] {
+    "version identity is derived from the provider descriptor"_test = [] {
         identity_state state{};
         refrain::server::provider_protocol adapter{
             make_identity_provider(state)};
-        // The strings and numbers the handshake and a status reply read are the
-        // ones the provider declared, copied at binding time. A provider
-        // descriptor carries no game-release field, so the adapter declares no
-        // release and a status reply keeps its configured version name rather
-        // than inventing one.
+        // The descriptor declares 762-777, but this build's session shell
+        // encodes only the facade's wire format, and the provider declares no
+        // translation capability, so the admitted set is the part of that
+        // declaration the shell can actually serve. The release name comes from
+        // the facade mapping of the canonical number, not from the descriptor,
+        // which has no release field.
         expect(adapter.canonical_protocol() == 777U);
-        expect(adapter.accepted_versions() == std::string_view{"762-777"});
-        expect(adapter.game_version().empty());
+        expect(adapter.accepted_versions() == std::string_view{"777"});
+        expect(adapter.game_version() ==
+               std::string_view{refrain::protocol::game_release});
     };
 
-    "acceptance calls the provider predicate for every version"_test = [] {
+    "the provider predicate narrows the advertised window"_test = [] {
+        identity_state state{};
+        state.capabilities = "frame-compression,protocol-translation";
+        state.predicate_low = 776U;
+        refrain::server::provider_protocol adapter{
+            make_identity_provider(state)};
+        // A translation-capable provider is not bound to the shell's format, so
+        // its full declared window is considered; each candidate is then put to
+        // the provider's own predicate, and only what it serves is advertised.
+        expect(adapter.canonical_protocol() == 777U);
+        // The kept versions are adjacent, so the advertised text is the range
+        // that states them, not one entry per confirmed version.
+        expect(adapter.accepted_versions() == std::string_view{"776-777"});
+        expect(adapter.accepts_protocol(776U));
+        expect(adapter.accepts_protocol(777U));
+        expect(!adapter.accepts_protocol(775U));
+        expect(!adapter.accepts_protocol(778U));
+        expect(state.predicate_calls == 16U);
+    };
+
+    "the advertised text and the handshake share one decision"_test = [] {
         identity_state state{};
         refrain::server::provider_protocol adapter{
             make_identity_provider(state)};
-        // The declared window says 762-777; the predicate additionally refuses
-        // 762-769. The adapter must defer to the provider, because a window the
-        // provider advertises but does not honour would advertise a lie.
-        expect(!adapter.accepts_protocol(762U));
-        expect(!adapter.accepts_protocol(769U));
-        expect(adapter.accepts_protocol(770U));
-        expect(adapter.accepts_protocol(777U));
-        expect(!adapter.accepts_protocol(778U));
-        expect(state.predicate_calls == 5U);
+        // Whatever the window text says is exactly what acceptance does, so a
+        // status reply cannot invite a client the handshake would disconnect.
+        const auto advertised{std::string{adapter.accepted_versions()}};
+        for (const auto candidate : {762U, 770U, 776U, 777U, 778U}) {
+            const auto admitted{
+                refrain::core::parse_version_window(advertised)
+                    .value_or(refrain::core::version_window{})
+                    .accepts(static_cast<std::int64_t>(candidate))};
+            expect(adapter.accepts_protocol(candidate) == admitted);
+        }
     };
 
-    "a rejected version never reaches the handshake"_test = [] {
+    "a predicate refusing the canonical version yields no identity"_test = [] {
         identity_state state{};
         state.refuse_everything = true;
         refrain::server::provider_protocol adapter{
             make_identity_provider(state)};
-        // A provider whose predicate refuses the canonical number still
-        // advertises it, so the shell-side startup check is what stops this
-        // composition; the adapter itself must not second-guess the refusal.
-        expect(adapter.canonical_protocol() == 777U);
+        // The descriptor declares a canonical number the predicate then
+        // refuses: the two contract sources contradict each other, so nothing
+        // is advertised or accepted rather than half of a promise kept.
+        expect(adapter.canonical_protocol() == 0U);
+        expect(adapter.accepted_versions().empty());
+        expect(adapter.game_version().empty());
         expect(!adapter.accepts_protocol(777U));
         expect(!adapter.accepts_protocol(762U));
     };
 
-    "the sentinel version zero is refused before the predicate"_test = [] {
-        identity_state state{};
-        refrain::server::provider_protocol adapter{
-            make_identity_provider(state)};
-        expect(!adapter.accepts_protocol(0U));
-        expect(state.predicate_calls == 0U);
-    };
+    "the sentinel version zero is refused without consulting the window"_test =
+        [] {
+            identity_state state{};
+            refrain::server::provider_protocol adapter{
+                make_identity_provider(state)};
+            // Zero is a caller's missing version, never a real one, so it is
+            // refused before the derived window is consulted. The single probe
+            // counted here is the binding-time verification of the canonical
+            // version, not this call.
+            expect(!adapter.accepts_protocol(0U));
+            expect(state.predicate_calls == 1U);
+        };
 
     "a declared window decides when the provider has no predicate"_test = [] {
         identity_state state{};
-        state.window = "770-777";
+        state.window = "776-777";
+        state.capabilities = "protocol-translation";
         refrain::server::provider_protocol adapter{
             make_identity_provider(state, false)};
-        // Without a predicate slot the advertised window is the whole contract,
-        // parsed once at binding time.
-        expect(adapter.accepted_versions() == std::string_view{"770-777"});
-        expect(adapter.accepts_protocol(770U));
+        // Without a predicate slot the declared window is the whole contract,
+        // parsed once at binding time; it is not silently narrowed to the
+        // canonical number.
+        expect(adapter.accepted_versions() == std::string_view{"776-777"});
+        expect(adapter.accepts_protocol(776U));
         expect(adapter.accepts_protocol(777U));
-        expect(!adapter.accepts_protocol(769U));
+        expect(!adapter.accepts_protocol(775U));
         expect(!adapter.accepts_protocol(778U));
     };
 
-    "an unparsable window declaration accepts nothing"_test = [] {
+    "an unparsable window declaration yields no identity"_test = [] {
         identity_state state{};
         state.window = "777-770";
         refrain::server::provider_protocol adapter{
             make_identity_provider(state, false)};
         // Fail closed: a malformed declaration must not be read as an empty
-        // window that accepts everything, nor as the canonical number alone.
-        expect(adapter.accepted_versions() == std::string_view{"777-770"});
+        // window that accepts everything, nor quietly replaced by the canonical
+        // number alone, because the provider meant to serve a range.
+        expect(adapter.canonical_protocol() == 0U);
+        expect(adapter.accepted_versions().empty());
         expect(!adapter.accepts_protocol(777U));
         expect(!adapter.accepts_protocol(770U));
     };
@@ -507,26 +546,82 @@ suite<"server/provider-protocol"> provider_protocol_tests = [] {
         refrain::server::provider_protocol adapter{
             make_identity_provider(state, false)};
         // A provider that names a canonical version but declares no window
-        // accepts exactly that version; the window stays empty so status
-        // advertises no range it cannot keep.
+        // means exactly that version, and the derivation makes it explicit so
+        // status advertises the single number it will honour.
         expect(adapter.canonical_protocol() == 777U);
-        expect(adapter.accepted_versions().empty());
+        expect(adapter.accepted_versions() == std::string_view{"777"});
         expect(adapter.accepts_protocol(777U));
         expect(!adapter.accepts_protocol(776U));
     };
 
-    "a descriptor naming no canonical version accepts nothing"_test = [] {
+    "a descriptor naming no canonical version yields no identity"_test = [] {
         identity_state state{};
         state.canonical = 0U;
         state.window = "770-777";
         refrain::server::provider_protocol adapter{
             make_identity_provider(state)};
+        // A provider that declares no canonical protocol has no identity to
+        // negotiate; the adapter does not invent one from the window or from
+        // the predicate, so the composition fails at startup instead of after
+        // clients connect.
         expect(adapter.canonical_protocol() == 0U);
-        // The predicate is still the authority: an adapter must not invent a
-        // canonical number, but it must also not ignore what the provider says
-        // it accepts.
-        expect(adapter.accepts_protocol(772U));
-        expect(!adapter.accepts_protocol(778U));
+        expect(adapter.accepted_versions().empty());
+        expect(!adapter.accepts_protocol(777U));
+        expect(!adapter.accepts_protocol(772U));
+    };
+
+    "a foreign protocol without translation capability yields no identity"_test =
+        [] {
+            // The shell encodes one wire format. A provider for a different
+            // protocol that does not say it translates packets cannot be served
+            // by this build, so the adapter claims nothing rather than
+            // negotiating a version whose bytes it cannot produce.
+            identity_state state{};
+            state.canonical = 764U;
+            state.window = "764";
+            state.predicate_low = 764U;
+            refrain::server::provider_protocol adapter{
+                make_identity_provider(state)};
+            expect(adapter.canonical_protocol() == 0U);
+            expect(adapter.accepted_versions().empty());
+            expect(adapter.game_version().empty());
+            expect(!adapter.accepts_protocol(764U));
+        };
+
+    "a translation-capable provider keeps its own window"_test = [] {
+        // Declaring `protocol-translation` means the provider converts between
+        // versions, so the shell's format is no longer a bound on what it can
+        // serve and the declared window survives untouched.
+        identity_state state{};
+        state.canonical = 764U;
+        state.window = "762-777";
+        state.capabilities = "protocol-translation,registry-sync";
+        state.predicate_low = 762U;
+        refrain::server::provider_protocol adapter{
+            make_identity_provider(state)};
+        expect(adapter.canonical_protocol() == 764U);
+        expect(adapter.accepted_versions() == std::string_view{"762-777"});
+        expect(adapter.accepts_protocol(762U));
+        expect(adapter.accepts_protocol(777U));
+        expect(!adapter.accepts_protocol(761U));
+        // A release name this build does not map stays unclaimed rather than
+        // guessed from a neighbouring version.
+        expect(adapter.game_version().empty());
+    };
+
+    "a window wider than the verification bound yields no identity"_test = [] {
+        // Every candidate has to be put to the provider's predicate, so a
+        // declaration beyond the bound is unverified rather than advertised on
+        // trust.
+        identity_state state{};
+        state.window = "1-100000";
+        state.capabilities = "protocol-translation";
+        refrain::server::provider_protocol adapter{
+            make_identity_provider(state)};
+        expect(adapter.canonical_protocol() == 0U);
+        expect(adapter.accepted_versions().empty());
+        expect(!adapter.accepts_protocol(777U));
+        expect(state.predicate_calls == 0U);
     };
 
     "a truncated vtable declares no identity"_test = [] {

@@ -374,7 +374,12 @@ auto make_protocol(refrain::mod::host &host) -> refrain::status {
         .self = &state,
         .abi_major = REFRAIN_SERVICES_NET_PROTOCOL_ABI_MAJOR,
     };
-    return host.register_provider("refrain:net.protocol", "java_777", api,
+    // The instance name states which protocol this provider serves, derived
+    // from the same contract constants the descriptor publishes so the two
+    // cannot drift apart when the facade moves to another version.
+    static const auto instance{
+        fmt::format("java_{}", refrain::protocol::protocol_number)};
+    return host.register_provider("refrain:net.protocol", instance, api,
                                   "1.0.0");
 }
 

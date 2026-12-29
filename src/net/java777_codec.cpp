@@ -8,7 +8,7 @@
 #include <refrain/net/base.hpp>
 #include <refrain/net/crypto.hpp>
 #include <refrain/net/frame.hpp>
-#include <refrain/protocol/current.hpp>
+#include <refrain/net/protocol_current.hpp>
 
 #include <algorithm>
 #include <array>

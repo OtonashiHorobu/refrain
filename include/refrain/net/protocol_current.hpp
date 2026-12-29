@@ -10,6 +10,7 @@
 // Adding a protocol version updates only this alias and the version-specific
 // provider.
 
+#include <refrain/core/version.hpp>
 #include <refrain/schema/protocol/777/configuration_clientbound.hpp>
 #include <refrain/schema/protocol/777/configuration_serverbound.hpp>
 #include <refrain/schema/protocol/777/handshake_serverbound.hpp>
@@ -40,7 +41,10 @@ inline constexpr std::uint32_t protocol_number{777U};
 /// be admitted.
 inline constexpr std::string_view protocol_window{"777"};
 
-/// The game release this facade's wire format belongs to.
-inline constexpr std::string_view game_release{"26.3"};
+/// The game release this facade's wire format belongs to. The release name has
+/// one shared declaration so version reporting, game-data acquisition and the
+/// protocol facade cannot name different releases.
+inline constexpr std::string_view game_release{
+    refrain::version::game_data_version};
 
 } // namespace refrain::protocol

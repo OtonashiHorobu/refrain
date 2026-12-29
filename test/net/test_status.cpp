@@ -11,6 +11,8 @@
 
 #include "test_protocol.hpp"
 
+#include "support/protocol_codec_identity.hpp"
+
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -59,8 +61,11 @@ const suite tests = [] {
         expect(parsed->sample.size() == 1U);
         expect(parsed->sample.front().name == "Dev");
         expect(parsed->enforces_secure_chat);
-        expect(parsed->protocol == 777);
-        expect(parsed->version_name == "26.3");
+        // A status document built without a codec's identity states no version:
+        // protocol 0 and an empty release name are the fail-closed defaults, so
+        // a static document cannot claim a version nobody negotiated.
+        expect(parsed->protocol == 0);
+        expect(parsed->version_name.empty());
     };
 
     "net/handshake intention round trips"_test = [] {
@@ -251,6 +256,36 @@ const suite tests = [] {
                    std::string{::refrain::protocol::game_release});
         }
         (*running)->stop();
+        std::error_code error;
+        std::filesystem::remove_all(dir, error);
+    };
+
+    "net/status refuses to start a codec that declares no version"_test = [] {
+        // A codec with no identity would reject every client after connecting
+        // and advertise a server that answers nothing, so the misconfiguration
+        // fails at start rather than as a live port refusing everyone.
+        const auto dir{make_temp_dir()};
+        {
+            std::ofstream stream{dir / "network.toml",
+                                 std::ios::binary | std::ios::trunc};
+            stream << "bind_host = \"127.0.0.1\"\nport = 0\n";
+        }
+        auto store{refrain::core::config::store::empty()};
+        expect(static_cast<bool>(store.mount(
+            {.name = "network", .path = (dir / "network.toml").string()})));
+        expect(static_cast<bool>(store.load_all()));
+        auto view{store.module("network")};
+        expect(static_cast<bool>(view));
+        if (!view) {
+            std::error_code error;
+            std::filesystem::remove_all(dir, error);
+            return;
+        }
+        net::server_inputs inputs{};
+        inputs.protocol =
+            std::make_shared<refrain::test::identity_free_codec>();
+        auto running{net::server::start(std::move(inputs), *view)};
+        expect(!running.has_value());
         std::error_code error;
         std::filesystem::remove_all(dir, error);
     };

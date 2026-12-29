@@ -31,6 +31,7 @@
 
 #include <boost/ut.hpp>
 
+#include "support/protocol_codec_identity.hpp"
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -200,23 +201,9 @@ struct direct_handles {
 /// Test double for the protocol provider: the test queues the packets a client
 /// would send and records the packets the server sends, without framing or
 /// sockets.
-class scripted_codec final : public net::protocol_codec {
-    // The codec owns version identity: a scripted stub declares the same
-    // window the real 777 codec publishes so the handshake admits its
-    // simulated clients instead of relying on the base default, which
-    // accepts nothing.
-    [[nodiscard]] auto canonical_protocol() const noexcept
-        -> std::uint32_t override {
-        return refrain::protocol::protocol_number;
-    }
-    [[nodiscard]] auto accepts_protocol(std::uint32_t protocol) const
-        -> bool override {
-        return protocol == refrain::protocol::protocol_number;
-    }
-    [[nodiscard]] auto accepted_versions() const noexcept
-        -> std::string_view override {
-        return refrain::protocol::protocol_window;
-    }
+class scripted_codec final : public refrain::test::codec_identity {
+    // Version identity comes from the shared test mixin, which states the
+    // facade's protocol number, window and release once.
 
   public:
     using packet = std::pair<std::uint32_t, std::vector<std::byte>>;

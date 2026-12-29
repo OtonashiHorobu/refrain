@@ -14,6 +14,7 @@
 
 #include <boost/ut.hpp>
 
+#include "support/protocol_codec_identity.hpp"
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -40,23 +41,9 @@ namespace net = refrain::net;
 
 /// Records the sessions the server creates and releases. `close_connection` is
 /// the release the provider is owed exactly once per connection.
-class session_codec final : public net::protocol_codec {
-    // The codec owns version identity: a scripted stub declares the same
-    // window the real 777 codec publishes so the handshake admits its
-    // simulated clients instead of relying on the base default, which
-    // accepts nothing.
-    [[nodiscard]] auto canonical_protocol() const noexcept
-        -> std::uint32_t override {
-        return refrain::protocol::protocol_number;
-    }
-    [[nodiscard]] auto accepts_protocol(std::uint32_t protocol) const
-        -> bool override {
-        return protocol == refrain::protocol::protocol_number;
-    }
-    [[nodiscard]] auto accepted_versions() const noexcept
-        -> std::string_view override {
-        return refrain::protocol::protocol_window;
-    }
+class session_codec final : public refrain::test::codec_identity {
+    // Version identity comes from the shared test mixin, which states the
+    // facade's protocol number, window and release once.
 
   public:
     void create_connection(std::uint64_t connection) override {

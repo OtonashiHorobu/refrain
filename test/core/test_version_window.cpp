@@ -188,6 +188,47 @@ const suite tests = [] {
             expect(!normal->accepts(0));
         }
     };
+
+    "core/adjacent spans collapse into one entry"_test = [] {
+        // A composition that confirms admitted versions one at a time must
+        // advertise the same compact range as a hand-written declaration, so
+        // the advertised text states the admitted set rather than the order it
+        // was assembled in.
+        auto window{core::version_window{}};
+        for (std::int64_t version{762}; version <= 777; ++version) {
+            window.add(core::version_span{version, version});
+        }
+        expect(window.spans.size() == 1U);
+        expect(core::format_version_window(window) == "762-777");
+        expect(window.equivalent_to(*core::parse_version_window("762-777")));
+        // A gap keeps the entries separate, and an out-of-order add is sorted
+        // so a later render is still canonical.
+        window.add(core::version_span{700, 701});
+        expect(window.spans.size() == 2U);
+        expect(core::format_version_window(window) == "700-701, 762-777");
+    };
+
+    "core/declaration order does not change the admitted set"_test = [] {
+        // Listing the same versions in a different order, or twice, admits
+        // exactly what the declaration states.
+        const auto forward{core::parse_version_window("770-772,764,765")};
+        const auto reverse{core::parse_version_window("765,764,770-772")};
+        const auto repeated{
+            core::parse_version_window("764,764-765,770-771,772")};
+        expect(forward.has_value());
+        expect(reverse.has_value());
+        expect(repeated.has_value());
+        if (!forward || !reverse || !repeated) {
+            return;
+        }
+        expect(forward->equivalent_to(*reverse));
+        expect(forward->equivalent_to(*repeated));
+        expect(core::format_version_window(*forward) ==
+               core::format_version_window(*reverse));
+        expect(core::format_version_window(*forward) == "764-765, 770-772");
+        expect(!forward->accepts(766));
+        expect(forward->accepts(772));
+    };
 };
 
 } // namespace

@@ -1277,18 +1277,15 @@ void server::impl::handle(std::uint64_t id, std::span<const std::byte> body) {
             // Version identity is taken from the protocol codec's declared
             // contract, not from configuration or a literal: a reply naming a
             // version the server would reject in its handshake would advertise
-            // a lie and send clients into a disconnect. A codec that declares
-            // no identity leaves the configured document untouched.
-            if (const auto canonical{protocol->canonical_protocol()};
-                canonical != 0U) {
-                info.protocol = static_cast<std::int32_t>(canonical);
-                if (const auto release{protocol->game_version()};
-                    !release.empty()) {
-                    info.version_name = std::string{release};
-                }
-                info.accepted_versions =
-                    std::string{protocol->accepted_versions()};
-            }
+            // a lie and send clients into a disconnect. The three fields come
+            // from the same derivation the handshake gate consults, so they
+            // cannot disagree. A codec with no identity yields protocol 0, no
+            // release name and no window, which is an honest "nothing
+            // negotiated" document; `start` refuses to run such a codec.
+            info.protocol =
+                static_cast<std::int32_t>(protocol->canonical_protocol());
+            info.version_name = std::string{protocol->game_version()};
+            info.accepted_versions = std::string{protocol->accepted_versions()};
             auto response{encode_status_response(build_status_json(info))};
             if (!response) {
                 reject(id, "malformed or unexpected packet");
@@ -2729,7 +2726,10 @@ auto server::impl::build_configuration() -> status {
         packet.packs.push_back(::refrain::protocol::current::common::known_pack{
             .pack_namespace = "minecraft",
             .id = "core",
-            .version = "26.3",
+            // Vanilla names the current version identity here, so the pack
+            // version is the release the facade's wire format belongs to; a
+            // literal release name here would survive a version bump unnoticed.
+            .version = std::string{::refrain::protocol::game_release},
         });
         auto built{encode_packet(config_cb::select_known_packs::packet_id,
                                  packet, config_cb::encode_select_known_packs)};
@@ -5554,6 +5554,17 @@ auto server::start(server_inputs inputs, core::config::view view)
         return std::unexpected{
             make_error(error_code::invalid_argument,
                        "network server requires a protocol codec")};
+    }
+    // A codec that declares no version identity cannot serve a handshake: every
+    // client would be rejected after connecting, and status would advertise a
+    // server that answers nothing. Failing at start names the misconfiguration
+    // where an operator can fix it instead of presenting a live port that
+    // refuses everyone.
+    if (inputs.protocol->canonical_protocol() == 0U) {
+        return std::unexpected{
+            make_error(error_code::invalid_argument,
+                       "network server requires a protocol codec that declares "
+                       "its protocol version")};
     }
     auto state{std::make_unique<impl>()};
     if (inputs.now_ns) {

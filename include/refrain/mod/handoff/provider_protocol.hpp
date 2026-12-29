@@ -63,11 +63,19 @@ class provider_protocol final : public net::protocol_codec {
                                   net::protocol_event event)
         -> net::connection_state override;
 
-    /// Version identity comes from the provider's own contract data: the
-    /// descriptor and the `accepts_version` predicate, read once here. An
-    /// adapter without a provider, or a provider that does not fill a slot,
-    /// declares no identity and accepts nothing, so a version-less provider
-    /// fails closed at the handshake instead of inheriting some default.
+    /// Version identity is derived once, at binding, from the provider's
+    /// descriptor, its `accepts_version` predicate, and the wire format the
+    /// shell actually encodes, and is complete or absent. A provider that
+    /// declares no version, whose predicate disagrees with its declared window,
+    /// or whose window extends past the shell's own format leaves this adapter
+    /// with no identity: `canonical_protocol` is `0`, `accepted_versions` is
+    /// empty, and `accepts_protocol` admits nothing. The handshake gate and the
+    /// status advertisement therefore always read the same set, so a reply can
+    /// never name a version the handshake would reject. A provider that can
+    /// translate between versions advertises `protocol-translation` in its
+    /// capabilities and serves versions the shell's facade window does not
+    /// name; until such a provider exists, admitting one would put clients on a
+    /// wire format the shell cannot encode.
     /// @{
     [[nodiscard]] auto canonical_protocol() const noexcept
         -> std::uint32_t override;
@@ -75,9 +83,23 @@ class provider_protocol final : public net::protocol_codec {
         -> bool override;
     [[nodiscard]] auto accepted_versions() const noexcept
         -> std::string_view override;
+    /// The game release the provider's canonical version belongs to, from the
+    /// shell's facade constants: the descriptor names a protocol number, and
+    /// the facade maps that number to its release.
+    [[nodiscard]] auto game_version() const noexcept
+        -> std::string_view override;
     /// @}
 
   private:
+    /// Derive the accepted version set once from the provider's contract data
+    /// and the shell's wire format. Any contradiction between the descriptor,
+    /// the predicate and the shell's format leaves the adapter with no
+    /// identity, so the first handshake fails instead of negotiating an
+    /// unverified version.
+    void bind_identity();
+    /// Clear the cached identity and record why the declaration was rejected.
+    void reject_identity(std::string_view reason, std::string_view detail);
+
     std::unique_ptr<services::net_protocol::provider> provider_;
     /// Bound once in the constructor; the reference is owned by the provider.
     std::optional<services::net_protocol::broadcast_codec> broadcast_{};

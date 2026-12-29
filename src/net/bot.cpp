@@ -11,8 +11,8 @@
 #include <refrain/net/crypto.hpp>
 #include <refrain/net/frame.hpp>
 #include <refrain/net/message.hpp>
+#include <refrain/net/protocol_current.hpp>
 #include <refrain/net/wire.hpp>
-#include <refrain/protocol/current.hpp>
 #include <refrain/schema/protocol/777/common.hpp>
 #include <refrain/schema/protocol/777/configuration_clientbound.hpp>
 #include <refrain/schema/protocol/777/configuration_serverbound.hpp>
