@@ -1354,13 +1354,15 @@ happens inside the tick.
 
 ### Restart-required mods
 
-Not every mod can be hot-switched. Restart-required membership comes from the
-service contracts themselves: a contract declares the `restart-required`
-capability in its RIDL metadata, and the host refuses a change before staging
-when a retiring or added slot matches one of those contracts by canonical id or
-gamepack short key. The refusal names the service and its documented blocker.
-The same metadata drives contract declarations, gamepack manifests and runtime
-checks, so adding a service does not require updating a second hardcoded list.
+Not every mod can be hot-switched. A contract declares the `restart-required`
+capability in its RIDL metadata when its live state has no hand-over path. The
+runtime lifecycle catalog binds each generated service capability string to a
+short key and a blocker explanation; the host refuses a change before staging
+when a retiring or added slot matches a restart-required contract by canonical
+id or gamepack short key, and names the service and its blocker. Gamepack
+manifests name services by id or short key rather than carrying capability
+metadata. Adding a service still requires a catalog row, and a compile-time
+check rejects generated service contracts missing from the catalog.
 
 The contracts that declare `restart-required`, with the live state that blocks
 replacement:

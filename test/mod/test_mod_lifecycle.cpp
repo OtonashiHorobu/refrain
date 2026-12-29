@@ -12,30 +12,15 @@
 #include <refrain/app/host_context.hpp>
 #include <refrain/app/mod_lifecycle.hpp>
 #include <refrain/contracts/abi.hpp>
-#include <refrain/contracts/services/data_packs.hpp>
-#include <refrain/contracts/services/mod_loader.hpp>
 #include <refrain/contracts/services/mod_loader_abi.h>
-#include <refrain/contracts/services/net_protocol.hpp>
-#include <refrain/contracts/services/net_session.hpp>
-#include <refrain/contracts/services/net_translator.hpp>
-#include <refrain/contracts/services/permissions.hpp>
-#include <refrain/contracts/services/runtime.hpp>
-#include <refrain/contracts/services/script_host.hpp>
-#include <refrain/contracts/services/session_lifecycle.hpp>
-#include <refrain/contracts/services/session_status.hpp>
-#include <refrain/contracts/services/session_tab.hpp>
-#include <refrain/contracts/services/sim.hpp>
-#include <refrain/contracts/services/storage.hpp>
-#include <refrain/contracts/services/transport.hpp>
-#include <refrain/contracts/services/world.hpp>
-#include <refrain/contracts/services/world_migration.hpp>
-#include <refrain/contracts/services/worldgen.hpp>
 #include <refrain/core/config.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/core/log.hpp>
+#include <refrain/core/text.hpp>
 #include <refrain/data/builtin_image.hpp>
 #include <refrain/data/content_store.hpp>
 #include <refrain/host/core_api.hpp>
+#include <refrain/metadata.hpp>
 #include <refrain/mod/discovery.hpp>
 #include <refrain/mod/gamepack.hpp>
 #include <refrain/mod/host.hpp>
@@ -58,6 +43,7 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -919,54 +905,32 @@ const suite mod_lifecycle_tests = [] {
 
     "mod_lifecycle/restart-required metadata matches contract capabilities and "
     "short keys"_test = [] {
-        namespace services = refrain::services;
-        constexpr std::array<std::pair<std::string_view, std::string_view>, 17>
-            generated{{
-                {services::data_packs::service_id,
-                 services::data_packs::capabilities},
-                {services::mod_loader::service_id,
-                 services::mod_loader::capabilities},
-                {services::net_protocol::service_id,
-                 services::net_protocol::capabilities},
-                {services::net_session::service_id,
-                 services::net_session::capabilities},
-                {services::net_translator::service_id,
-                 services::net_translator::capabilities},
-                {services::permissions::service_id,
-                 services::permissions::capabilities},
-                {services::runtime::service_id,
-                 services::runtime::capabilities},
-                {services::script_host::service_id,
-                 services::script_host::capabilities},
-                {services::session_lifecycle::service_id,
-                 services::session_lifecycle::capabilities},
-                {services::session_status::service_id,
-                 services::session_status::capabilities},
-                {services::session_tab::service_id,
-                 services::session_tab::capabilities},
-                {services::sim::service_id, services::sim::capabilities},
-                {services::storage::service_id,
-                 services::storage::capabilities},
-                {services::transport::service_id,
-                 services::transport::capabilities},
-                {services::world::service_id, services::world::capabilities},
-                {services::world_migration::service_id,
-                 services::world_migration::capabilities},
-                {services::worldgen::service_id,
-                 services::worldgen::capabilities},
-            }};
+        std::vector<std::string_view> generated_ids{};
+        for (const auto &contract : refrain::metadata::contracts) {
+            if (!contract.id.starts_with("refrain:host.")) {
+                generated_ids.push_back(contract.id);
+            }
+        }
         const auto catalog{mod::service_lifecycle_catalog()};
-        expect(catalog.size() == generated.size());
+        expect(generated_ids.size() == catalog.size());
+        expect(std::ranges::is_sorted(generated_ids));
+        if (generated_ids.size() != catalog.size()) {
+            return;
+        }
+        const auto has_restart_required{[](std::string_view capabilities) {
+            bool found{false};
+            refrain::core::for_each_csv_token(
+                capabilities, [&](std::string_view token) {
+                    found = found || token == "restart-required";
+                });
+            return found;
+        }};
         std::vector<std::string> reasons{};
-        for (std::size_t index{0};
-             index < catalog.size() && index < generated.size(); ++index) {
+        for (std::size_t index{0}; index < catalog.size(); ++index) {
             const auto &entry{catalog[index]};
-            expect(entry.service_id == generated[index].first);
-            expect(entry.capabilities == generated[index].second);
+            expect(entry.service_id == generated_ids[index]);
             expect(!entry.slot_alias.empty());
-            const auto contract_gated{
-                generated[index].second.find("restart-required") !=
-                std::string_view::npos};
+            const auto contract_gated{has_restart_required(entry.capabilities)};
             const auto runtime_gated{
                 mod::is_restart_required_service(entry.service_id) ||
                 mod::is_restart_required_service(entry.slot_alias)};

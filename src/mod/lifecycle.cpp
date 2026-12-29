@@ -30,6 +30,8 @@
 #include <refrain/contracts/services/world.hpp>
 #include <refrain/contracts/services/world_migration.hpp>
 #include <refrain/contracts/services/worldgen.hpp>
+#include <refrain/core/text.hpp>
+#include <refrain/metadata.hpp>
 #include <refrain/mod/gamepack.hpp>
 
 namespace refrain::mod {
@@ -113,29 +115,49 @@ static_assert(std::is_sorted(service_catalog.begin(), service_catalog.end(),
                                  return left.service_id < right.service_id;
                              }));
 
-[[nodiscard]] auto has_capability(std::string_view capabilities,
-                                  std::string_view token) noexcept -> bool {
-    for (std::size_t start{0}; start < capabilities.size();) {
-        const auto comma{capabilities.find(',', start)};
-        const auto end{comma == std::string_view::npos ? capabilities.size()
-                                                       : comma};
-        std::string_view part{capabilities.substr(start, end - start)};
-        while (!part.empty() && (part.front() == ' ' || part.front() == '\t')) {
-            part.remove_prefix(1);
-        }
-        while (!part.empty() && (part.back() == ' ' || part.back() == '\t')) {
-            part.remove_suffix(1);
-        }
-        if (part == token) {
-            return true;
-        }
-        if (comma == std::string_view::npos) {
-            break;
-        }
-        start = comma + 1;
-    }
-    return false;
+[[nodiscard]] constexpr auto has_capability(std::string_view capabilities,
+                                            std::string_view token) noexcept
+    -> bool {
+    bool found{false};
+    core::for_each_csv_token(capabilities, [&](std::string_view candidate) {
+        found = found || candidate == token;
+    });
+    return found;
 }
+
+/// Generated contract metadata must list exactly the service contracts covered
+/// by the lifecycle catalog; sealed host contracts have no provider lifecycle.
+[[nodiscard]] consteval auto catalog_covers_generated_contracts() -> bool {
+    for (const auto &contract : metadata::contracts) {
+        if (contract.id.starts_with("refrain:host.")) {
+            continue;
+        }
+        if (!std::any_of(service_catalog.begin(), service_catalog.end(),
+                         [&](const auto &entry) {
+                             return entry.service_id == contract.id;
+                         })) {
+            return false;
+        }
+    }
+    return std::all_of(
+        service_catalog.begin(), service_catalog.end(), [](const auto &entry) {
+            return std::any_of(metadata::contracts.begin(),
+                               metadata::contracts.end(),
+                               [&](const auto &contract) {
+                                   return contract.id == entry.service_id;
+                               });
+        });
+}
+
+static_assert(catalog_covers_generated_contracts());
+
+static_assert(std::all_of(service_catalog.begin(), service_catalog.end(),
+                          [](const auto &entry) {
+                              return has_capability(
+                                         entry.capabilities,
+                                         restart_required_capability) ==
+                                     !entry.restart_blocker.empty();
+                          }));
 
 [[nodiscard]] auto find_catalog_entry(std::string_view service) noexcept
     -> const service_lifecycle_metadata * {
