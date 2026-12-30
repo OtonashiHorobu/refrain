@@ -8,6 +8,7 @@
 
 #include <refrain/contracts/abi.hpp>
 #include <refrain/contracts/services/net_protocol_abi.h>
+#include <refrain/core/version_window.hpp>
 #include <refrain/mod/host.hpp>
 #include <refrain/mod/static_mod.hpp>
 #include <refrain/net/base.hpp>
@@ -44,9 +45,9 @@ void protocol_descriptor(
     out->edition = REFRAIN_SERVICES_NET_PROTOCOL_PROTOCOL_EDITION_JAVA;
     static constexpr std::string_view family{"minecraft-java"};
     out->family = refrain::contracts::to_borrowed(family);
-    out->canonical_version = 777U;
-    static constexpr std::string_view versions{"777"};
-    out->accepted_versions = refrain::contracts::to_borrowed(versions);
+    out->canonical_version = refrain::protocol::protocol_number;
+    out->accepted_versions =
+        refrain::contracts::to_borrowed(refrain::protocol::protocol_window);
     out->transport_protocol = 0U;
     out->requires_stream = 1;
     static constexpr std::string_view capabilities{
@@ -56,12 +57,17 @@ void protocol_descriptor(
 
 auto protocol_id(void *self) -> std::uint32_t {
     static_cast<void>(self);
-    return 777U;
+    return refrain::protocol::protocol_number;
 }
 
 auto accepts_version(void *self, std::uint32_t protocol) -> std::uint8_t {
     static_cast<void>(self);
-    return protocol == 777U ? 1U : 0U;
+    // This provider's own identity window, parsed once from the declaration it
+    // advertises, so descriptor and acceptance can never drift apart.
+    static const auto window{
+        refrain::core::parse_version_window(refrain::protocol::protocol_window)
+            .value_or(refrain::core::version_window{})};
+    return window.accepts(static_cast<std::int64_t>(protocol)) ? 1U : 0U;
 }
 
 void create_connection(void *self, std::uint64_t connection) {
@@ -368,7 +374,12 @@ auto make_protocol(refrain::mod::host &host) -> refrain::status {
         .self = &state,
         .abi_major = REFRAIN_SERVICES_NET_PROTOCOL_ABI_MAJOR,
     };
-    return host.register_provider("refrain:net.protocol", "java_777", api,
+    // The instance name states which protocol this provider serves, derived
+    // from the same contract constants the descriptor publishes so the two
+    // cannot drift apart when the facade moves to another version.
+    static const auto instance{
+        fmt::format("java_{}", refrain::protocol::protocol_number)};
+    return host.register_provider("refrain:net.protocol", instance, api,
                                   "1.0.0");
 }
 

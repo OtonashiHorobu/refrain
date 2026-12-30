@@ -17,6 +17,7 @@
 
 #include <boost/ut.hpp>
 
+#include "support/protocol_codec_identity.hpp"
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -68,7 +69,10 @@ class fake_clock {
 /// Records the sessions the server creates and releases, and hands the server
 /// the packets a client would send next. `close_connection` is the release the
 /// provider is owed exactly once per connection.
-class scripted_codec final : public net::protocol_codec {
+class scripted_codec final : public refrain::test::codec_identity {
+    // Version identity comes from the shared test mixin, which states the
+    // facade's protocol number, window and release once.
+
   public:
     using packet = std::pair<std::uint32_t, std::vector<std::byte>>;
 

@@ -68,6 +68,20 @@ class java777_codec final : public net::protocol_codec {
                                   net::protocol_event event)
         -> net::connection_state override;
 
+    /// Identity comes from the protocol facade constants, the single place a
+    /// literal protocol number appears for this codec; acceptance is decided
+    /// by parsing the declared window, not by comparing to a literal.
+    /// @{
+    [[nodiscard]] auto canonical_protocol() const noexcept
+        -> std::uint32_t override;
+    [[nodiscard]] auto accepts_protocol(std::uint32_t protocol) const
+        -> bool override;
+    [[nodiscard]] auto accepted_versions() const noexcept
+        -> std::string_view override;
+    [[nodiscard]] auto game_version() const noexcept
+        -> std::string_view override;
+    /// @}
+
   private:
     struct impl;
     std::unique_ptr<impl> impl_;

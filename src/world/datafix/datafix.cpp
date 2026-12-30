@@ -6,6 +6,8 @@
 
 #include "registry.hpp"
 
+#include <refrain/core/version_window.hpp>
+
 #include <fmt/format.h>
 
 #include <cstdint>
@@ -21,6 +23,18 @@ namespace detail = datafix_detail;
 [[nodiscard]] auto failing(error_code code, std::string message)
     -> std::unexpected<error> {
     return std::unexpected{make_error(code, std::move(message))};
+}
+
+/// The accepted source data-version window, as the same window object a
+/// protocol provider declares for its protocol versions. One inclusive span
+/// from the oldest schema change the table covers to the version this build
+/// writes, so widening the table widens the window that is tested and
+/// advertised.
+[[nodiscard]] auto migration_window() noexcept -> core::version_window {
+    return core::version_window{{
+        core::version_span{oldest_migratable_data_version,
+                           datafix_target_version},
+    }};
 }
 
 } // namespace
@@ -71,6 +85,16 @@ auto datafix_step_count(std::int32_t from_version,
     return count;
 }
 
+auto accepts_data_version(std::int32_t version) noexcept -> bool {
+    return migration_window().accepts(version);
+}
+
+auto datafix_window_text() -> std::string {
+    static const std::string text{
+        core::format_version_window(migration_window())};
+    return text;
+}
+
 auto plan_datafix(std::int32_t from_version, std::int32_t to_version)
     -> result<datafix_plan> {
     if (from_version > to_version) {
@@ -86,14 +110,13 @@ auto plan_datafix(std::int32_t from_version, std::int32_t to_version)
                         "build applies fixes up to {}",
                         to_version, datafix_target_version));
     }
-    if (from_version < oldest_migratable_data_version) {
+    if (!accepts_data_version(from_version)) {
         return failing(
             error_code::unsupported,
-            fmt::format("data version {} is older than the supported data fix "
-                        "window [{}, {}]; upgrade the record in Minecraft 26.3 "
+            fmt::format("data version {} is outside the supported data fix "
+                        "window {}; upgrade the record in Minecraft 26.3 "
                         "before reading it here",
-                        from_version, oldest_migratable_data_version,
-                        datafix_target_version));
+                        from_version, datafix_window_text()));
     }
     return datafix_plan{
         .from_version = from_version,

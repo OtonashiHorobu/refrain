@@ -5,6 +5,8 @@
 #pragma once
 
 #include <refrain/core/error.hpp>
+#include <refrain/core/version.hpp>
+#include <refrain/world/version.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -33,8 +35,11 @@ struct extract_options {
 struct vanilla_import_options {
     std::string reports{};
     std::string out{};
-    std::string game_version{"26.3"};
-    std::int32_t data_version{5023};
+    // A tool default naming the release this build targets: the same shared
+    // declaration the game-data provider validates a pack against, so a version
+    // bump moves the default with it instead of leaving a stale number here.
+    std::string game_version{std::string{refrain::version::game_data_version}};
+    std::int32_t data_version{refrain::world::target_data_version};
     bool force{false};
 };
 

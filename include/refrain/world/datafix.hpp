@@ -95,6 +95,19 @@ inline constexpr std::int32_t oldest_migratable_data_version = 5013;
 /// Target DataVersion the fix table reaches; this build writes it.
 inline constexpr std::int32_t datafix_target_version = target_data_version;
 
+/// True when `version` is a source DataVersion the fix table can bring forward,
+/// that is within `[oldest_migratable_data_version, datafix_target_version]`.
+/// The migration window is the data-version instance of the same window
+/// contract a protocol provider uses to declare accepted protocol versions, so
+/// every version-acceptance decision in the runtime reads a declared window
+/// instead of comparing a literal bound.
+[[nodiscard]] auto accepts_data_version(std::int32_t version) noexcept -> bool;
+
+/// The migration window rendered in the shared version-window grammar, e.g.
+/// `"5013-5023"`. Error messages and status advertisement name the window
+/// through this string, so a widened table widens the advertised range.
+[[nodiscard]] auto datafix_window_text() -> std::string;
+
 /// Window and step count for one source-to-target request.
 struct datafix_plan {
     std::int32_t from_version{0};

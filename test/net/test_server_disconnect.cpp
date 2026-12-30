@@ -10,9 +10,11 @@
 #include <refrain/net/protocol_codec.hpp>
 #include <refrain/net/server.hpp>
 #include <refrain/net/transport.hpp>
+#include <refrain/protocol/current.hpp>
 
 #include <boost/ut.hpp>
 
+#include "support/protocol_codec_identity.hpp"
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -39,7 +41,10 @@ namespace net = refrain::net;
 
 /// Records the sessions the server creates and releases. `close_connection` is
 /// the release the provider is owed exactly once per connection.
-class session_codec final : public net::protocol_codec {
+class session_codec final : public refrain::test::codec_identity {
+    // Version identity comes from the shared test mixin, which states the
+    // facade's protocol number, window and release once.
+
   public:
     void create_connection(std::uint64_t connection) override {
         const std::lock_guard lock{mutex_};

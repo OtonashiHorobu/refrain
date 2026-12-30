@@ -33,6 +33,7 @@
 
 #include <boost/ut.hpp>
 
+#include "support/protocol_codec_identity.hpp"
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -187,7 +188,10 @@ using refrain::test::direct_handles;
 /// Test double for the protocol provider: the test queues the packets a client
 /// would send and records the packets the server sends, without framing or
 /// sockets.
-class scripted_codec final : public net::protocol_codec {
+class scripted_codec final : public refrain::test::codec_identity {
+    // Version identity comes from the shared test mixin, which states the
+    // facade's protocol number, window and release once.
+
   public:
     using packet = std::pair<std::uint32_t, std::vector<std::byte>>;
 

@@ -644,7 +644,8 @@ const suite composition_bundle_tests = [] {
             std::error_code error;
             const auto link_root{scratch.path() / "linked-root"};
             write_file(link_root / "mods" / "example.mod" / "1.0.0.json", "{}");
-            fs::create_symlink(root / "mods", link_root / "linked", error);
+            fs::create_directory_symlink(root / "mods", link_root / "linked",
+                                         error);
             expect(!error);
             const auto failed_out{scratch.path() / "failed-bundle"};
             auto failed{app::pack_composition_bundle(

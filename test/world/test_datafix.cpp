@@ -11,6 +11,7 @@
 // importer and the RWF migration tests cover the transaction around it.
 
 #include <refrain/core/error.hpp>
+#include <refrain/core/version_window.hpp>
 #include <refrain/data/nbt.hpp>
 #include <refrain/world/datafix.hpp>
 #include <refrain/world/version.hpp>
@@ -144,6 +145,45 @@ const suite datafix_kernel = [] {
                        std::string::npos);
             }
         };
+
+    "datafix/window predicate matches the plan exactly"_test = [] {
+        // The predicate is the single source for "can this record be migrated";
+        // every version the plan accepts must pass it and every version the
+        // plan refuses must fail it, so a caller that only asks the predicate
+        // cannot disagree with the migrator.
+        expect(world::accepts_data_version(oldest));
+        expect(world::accepts_data_version(target));
+        expect(world::accepts_data_version(5018));
+        expect(!world::accepts_data_version(oldest - 1));
+        expect(!world::accepts_data_version(target + 1));
+        // A future record is not migratable downward, and a sentinel is not a
+        // version at all.
+        expect(!world::accepts_data_version(0));
+        expect(!world::accepts_data_version(-1));
+        for (std::int32_t version{oldest}; version <= target; ++version) {
+            const bool planned{
+                static_cast<bool>(world::plan_datafix(version, target))};
+            expect(planned == world::accepts_data_version(version))
+                << "version " << version;
+        }
+    };
+
+    "datafix/window text round-trips the migration window"_test = [] {
+        // The human-readable window and the machine predicate are the same
+        // contract: the text an operator or an error message carries must
+        // parse back to the range the code enforces.
+        const auto text{world::datafix_window_text()};
+        const auto parsed{refrain::core::parse_version_window(text)};
+        expect(static_cast<bool>(parsed));
+        if (!parsed) {
+            return;
+        }
+        expect(parsed->accepts(oldest));
+        expect(parsed->accepts(target));
+        expect(!parsed->accepts(oldest - 1));
+        expect(!parsed->accepts(target + 1));
+        expect(text == std::to_string(oldest) + "-" + std::to_string(target));
+    };
 
     "datafix/record types and names are distinct"_test = [] {
         const std::vector<world::datafix_type> types{

@@ -76,6 +76,12 @@ auto build_status_json(const status_info &info) -> std::string {
     add(version, "name", json::value{info.version_name});
     add(version, "protocol",
         json::value{static_cast<std::int64_t>(info.protocol)});
+    // The window is a Refrain extension to the vanilla status document: clients
+    // that only read `name`/`protocol` ignore it, and a server with no
+    // declared window advertises none rather than a guessed range.
+    if (!info.accepted_versions.empty()) {
+        add(version, "protocol_window", json::value{info.accepted_versions});
+    }
     add(root, "version", json::value{std::move(version)});
 
     if (!info.favicon.empty()) {
@@ -154,6 +160,15 @@ auto parse_status_json(std::string_view text) -> result<status_info> {
             const auto value{protocol->as_int64()};
             if (value) {
                 info.protocol = static_cast<std::int32_t>(*value);
+            }
+        }
+        // Absent for a vanilla server: an unknown key is ignored rather than
+        // treated as malformed, so the window round-trips only when present.
+        if (const auto *window{version->find("protocol_window")};
+            window != nullptr && window->is_string()) {
+            const auto value{window->as_string()};
+            if (value) {
+                info.accepted_versions = *value;
             }
         }
     }

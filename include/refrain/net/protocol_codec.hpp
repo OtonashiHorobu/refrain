@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace refrain::net {
@@ -80,6 +81,50 @@ class protocol_codec {
     /// Advance the provider-owned state machine for one event.
     virtual auto transition(std::uint64_t connection, protocol_event event)
         -> connection_state = 0;
+
+    /// @{
+    /// Version identity of this codec, owned by the codec or by the protocol
+    /// provider it adapts. The handshake, the status advertisement and the
+    /// client tools take acceptance and version display from these members, so
+    /// a literal protocol number appears only in a codec's own identity
+    /// definition and never in acceptance or status control flow.
+    ///
+    /// The defaults declare no identity, which means the codec accepts nothing:
+    /// a codec that never states its version fails closed instead of silently
+    /// negotiating some hard-coded number.
+    ///
+    /// The protocol number this codec implements; `0` declares none.
+    [[nodiscard]] virtual auto canonical_protocol() const noexcept
+        -> std::uint32_t {
+        return 0U;
+    }
+
+    /// True when the codec is willing to speak `protocol`. The default accepts
+    /// exactly the codec's canonical number; a codec declaring a wider window
+    /// overrides this with the window it publishes in `accepted_versions`.
+    [[nodiscard]] virtual auto accepts_protocol(std::uint32_t protocol) const
+        -> bool {
+        return protocol != 0U && protocol == canonical_protocol();
+    }
+
+    /// The accepted protocol versions in version-window grammar (`777`,
+    /// `762-777`), the string the server advertises in status. Empty when the
+    /// codec declares no window, which advertises "no window" instead of a
+    /// guessed range. The view must be valid for the codec's lifetime.
+    [[nodiscard]] virtual auto accepted_versions() const noexcept
+        -> std::string_view {
+        return {};
+    }
+
+    /// The game release this wire format belongs to (`26.3`); empty when the
+    /// codec does not map to a game release. Status uses this instead of a
+    /// literal in the server shell. The view must be valid for the codec's
+    /// lifetime.
+    [[nodiscard]] virtual auto game_version() const noexcept
+        -> std::string_view {
+        return {};
+    }
+    /// @}
 };
 
 } // namespace refrain::net

@@ -16,6 +16,7 @@
 
 #include <boost/ut.hpp>
 
+#include "support/protocol_codec_identity.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
@@ -46,7 +47,10 @@ namespace login_sb = refrain::protocol::current::login::serverbound;
 
 /// Hands the server the packets a client would send next and records the
 /// sessions it creates and releases.
-class scripted_codec final : public net::protocol_codec {
+class scripted_codec final : public refrain::test::codec_identity {
+    // Version identity comes from the shared test mixin, which states the
+    // facade's protocol number, window and release once.
+
   public:
     using packet = std::pair<std::uint32_t, std::vector<std::byte>>;
 

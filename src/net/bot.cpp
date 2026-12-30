@@ -11,6 +11,7 @@
 #include <refrain/net/crypto.hpp>
 #include <refrain/net/frame.hpp>
 #include <refrain/net/message.hpp>
+#include <refrain/net/protocol_current.hpp>
 #include <refrain/net/wire.hpp>
 #include <refrain/schema/protocol/777/common.hpp>
 #include <refrain/schema/protocol/777/configuration_clientbound.hpp>
@@ -180,7 +181,8 @@ class bot_session {
   private:
     void send_intention() {
         hs_sb::intention packet{};
-        packet.protocol = 777;
+        packet.protocol =
+            static_cast<std::int32_t>(::refrain::protocol::protocol_number);
         packet.host = options_.target.host;
         packet.port = options_.target.port;
         packet.next = 2;

@@ -10,9 +10,11 @@
 #include <refrain/net/protocol_codec.hpp>
 #include <refrain/net/server.hpp>
 #include <refrain/net/transport.hpp>
+#include <refrain/protocol/current.hpp>
 
 #include <boost/ut.hpp>
 
+#include "support/protocol_codec_identity.hpp"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -105,7 +107,10 @@ struct suspend_without_resume {
     }
 };
 
-class scripted_codec final : public net::protocol_codec {
+class scripted_codec final : public refrain::test::codec_identity {
+    // Version identity comes from the shared test mixin, which states the
+    // facade's protocol number, window and release once.
+
   public:
     void create_connection(std::uint64_t connection) override {
         const std::lock_guard lock{mutex_};

@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 5f497a6e80855068
+// Schema hash: 6382d9cf31a09985
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_NET_PROTOCOL_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_NET_PROTOCOL_HPP
@@ -422,6 +422,9 @@ class provider final {
         return static_cast<std::uint32_t>(table_->protocol_id(self_));
     }
 
+    /// Whether this provider serves the stated version. Acceptance must agree
+    /// with `accepted_versions`; a caller that only asks this predicate cannot
+    /// disagree with the advertised window.
     [[nodiscard]] auto accepts_version(std::uint32_t protocol) const -> bool {
         return (table_->accepts_version(self_, protocol) != 0);
     }
