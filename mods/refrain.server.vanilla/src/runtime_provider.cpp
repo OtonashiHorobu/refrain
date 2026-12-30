@@ -50,6 +50,8 @@
 #include <utility>
 #include <vector>
 
+#include <fmt/format.h>
+
 namespace {
 
 constexpr refrain::log::logger log_net_transport{"net-transport"};
@@ -204,8 +206,12 @@ struct runtime_provider {
             options.game_version = game_data->game_version;
         }
         if (provider->host != nullptr) {
-            const auto protocol_instance{
-                provider->network.get_string("protocol_instance", "java_777")};
+            // The default instance name is derived from the same facade
+            // constant the protocol provider registers under, so the runtime
+            // cannot look for an instance no build of this protocol registers.
+            const auto protocol_instance{provider->network.get_string(
+                "protocol_instance",
+                fmt::format("java_{}", refrain::protocol::protocol_number))};
             const auto transport_instance{
                 provider->network.get_string("transport_instance", "asio_tcp")};
             std::vector<std::shared_ptr<refrain::mod::provider_cache>>

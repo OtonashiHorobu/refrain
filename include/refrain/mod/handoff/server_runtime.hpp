@@ -9,6 +9,7 @@
 // include private headers from the server target.
 
 #include <refrain/core/config.hpp>
+#include <refrain/core/version.hpp>
 #include <refrain/mod/handoff/world_port.hpp>
 #include <refrain/net/protocol_codec.hpp>
 #include <refrain/net/server.hpp>
@@ -50,8 +51,10 @@ struct server_run_options {
     /// Protocol registry catalog. Empty is
     /// `<data_dir>/protocol_registry.json`.
     std::string protocol_registry_path{};
-    /// Game version shown in the ready line and the status ping.
-    std::string game_version{"26.3"};
+    /// Game version shown in the ready line and the status ping. Defaults to
+    /// the release this build targets so version reporting cannot name a
+    /// different release than the protocol facade does.
+    std::string game_version{std::string{refrain::version::game_data_version}};
     /// Per-namespace configuration views supplied by the host. Empty views
     /// fall back to the built-in defaults.
     core::config::view network{};
