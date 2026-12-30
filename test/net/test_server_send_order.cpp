@@ -15,6 +15,7 @@
 
 #include <boost/ut.hpp>
 
+#include "support/protocol_codec_identity.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -57,7 +58,10 @@ template <typename Packet, typename Encoder>
 
 /// Payload-only codec: the frame handed to the transport is exactly the
 /// payload the caller sent, so the recorder sees that payload unchanged.
-class passthrough_codec final : public net::protocol_codec {
+class passthrough_codec final : public refrain::test::codec_identity {
+    // Version identity comes from the shared test mixin, which states the
+    // facade's protocol number, window and release once.
+
   public:
     void create_connection(std::uint64_t connection) override {
         const std::lock_guard lock{mutex_};

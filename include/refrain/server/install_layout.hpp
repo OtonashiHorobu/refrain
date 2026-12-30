@@ -5,6 +5,7 @@
 #pragma once
 
 #include <refrain/core/error.hpp>
+#include <refrain/core/version.hpp>
 
 #include <string>
 
@@ -66,8 +67,10 @@ struct install_layout_options {
     /// Executable path to search from; empty asks the platform layer for the
     /// running image (tests pass a synthetic path).
     std::string executable{};
-    /// Game version whose content directory is looked up (`26.3`).
-    std::string game_version{"26.3"};
+    /// Game version whose content directory is looked up. Defaults to the
+    /// release this build targets so discovery follows the same declaration the
+    /// protocol facade and version reporting use.
+    std::string game_version{std::string{refrain::version::game_data_version}};
     /// Explicit `--gamepack` file; skips the default composition search.
     std::string gamepack{};
 };

@@ -15,6 +15,7 @@
 
 #include <boost/ut.hpp>
 
+#include "support/protocol_codec_identity.hpp"
 #include <algorithm>
 #include <atomic>
 #include <barrier>
@@ -56,7 +57,10 @@ constexpr std::string_view server_full_key{
     "multiplayer.disconnect.server_full"};
 constexpr std::string_view server_full_fallback{"The server is full!"};
 
-class scripted_codec final : public net::protocol_codec {
+class scripted_codec final : public refrain::test::codec_identity {
+    // Version identity comes from the shared test mixin, which states the
+    // facade's protocol number, window and release once.
+
   public:
     using packet = std::pair<std::uint32_t, std::vector<std::byte>>;
 

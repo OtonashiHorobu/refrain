@@ -11,6 +11,8 @@
 
 #include "test_protocol.hpp"
 
+#include "support/protocol_codec_identity.hpp"
+
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -59,8 +61,11 @@ const suite tests = [] {
         expect(parsed->sample.size() == 1U);
         expect(parsed->sample.front().name == "Dev");
         expect(parsed->enforces_secure_chat);
-        expect(parsed->protocol == 777);
-        expect(parsed->version_name == "26.3");
+        // A status document built without a codec's identity states no version:
+        // protocol 0 and an empty release name are the fail-closed defaults, so
+        // a static document cannot claim a version nobody negotiated.
+        expect(parsed->protocol == 0);
+        expect(parsed->version_name.empty());
     };
 
     "net/handshake intention round trips"_test = [] {
@@ -172,6 +177,115 @@ const suite tests = [] {
             expect(!result->status.enforces_secure_chat);
         }
         (*running)->stop();
+        std::error_code error;
+        std::filesystem::remove_all(dir, error);
+    };
+
+    "net/status advertises the accepted protocol window in its JSON"_test = [] {
+        net::status_info info{};
+        info.protocol = 764;
+        info.accepted_versions = "762-777";
+        const auto json{net::build_status_json(info)};
+        expect(json.find("protocol_window") != std::string::npos);
+        expect(json.find("762-777") != std::string::npos);
+        const auto parsed{net::parse_status_json(json)};
+        expect(parsed.has_value());
+        if (!parsed) {
+            return;
+        }
+        expect(parsed->protocol == 764);
+        expect(parsed->accepted_versions == "762-777");
+    };
+
+    "net/status omits an undeclared protocol window"_test = [] {
+        // A codec that declares no window must not produce a `version` object
+        // claiming one, since a client reading an empty range would conclude
+        // the server accepts no version at all.
+        net::status_info info{};
+        info.accepted_versions.clear();
+        const auto json{net::build_status_json(info)};
+        expect(json.find("protocol_window") == std::string::npos);
+        const auto parsed{net::parse_status_json(json)};
+        expect(parsed.has_value());
+        if (!parsed) {
+            return;
+        }
+        expect(parsed->accepted_versions.empty());
+    };
+
+    "net/status ping names the codec's declared identity"_test = [] {
+        const auto dir{make_temp_dir()};
+        {
+            std::ofstream stream{dir / "network.toml",
+                                 std::ios::binary | std::ios::trunc};
+            stream << "bind_host = \"127.0.0.1\"\nport = 0\n";
+        }
+        auto store{refrain::core::config::store::empty()};
+        expect(static_cast<bool>(store.mount(
+            {.name = "network", .path = (dir / "network.toml").string()})));
+        expect(static_cast<bool>(store.load_all()));
+        auto view{store.module("network")};
+        expect(static_cast<bool>(view));
+        if (!view) {
+            std::error_code error;
+            std::filesystem::remove_all(dir, error);
+            return;
+        }
+        net::server_inputs inputs{};
+        inputs.protocol = refrain::test::make_test_protocol();
+        auto running{net::server::start(std::move(inputs), *view)};
+        expect(running.has_value());
+        if (!running) {
+            std::error_code error;
+            std::filesystem::remove_all(dir, error);
+            return;
+        }
+        auto result{net::ping(net::endpoint{.host = "127.0.0.1",
+                                            .port = (*running)->local_port()},
+                              std::chrono::milliseconds{5000})};
+        expect(result.has_value());
+        if (result) {
+            // The reply carries the window the handshake enforces, so a client
+            // can choose a release without probing.
+            expect(result->status.protocol ==
+                   static_cast<std::int32_t>(
+                       ::refrain::protocol::protocol_number));
+            expect(result->status.accepted_versions ==
+                   std::string{::refrain::protocol::protocol_window});
+            expect(result->status.version_name ==
+                   std::string{::refrain::protocol::game_release});
+        }
+        (*running)->stop();
+        std::error_code error;
+        std::filesystem::remove_all(dir, error);
+    };
+
+    "net/status refuses to start a codec that declares no version"_test = [] {
+        // A codec with no identity would reject every client after connecting
+        // and advertise a server that answers nothing, so the misconfiguration
+        // fails at start rather than as a live port refusing everyone.
+        const auto dir{make_temp_dir()};
+        {
+            std::ofstream stream{dir / "network.toml",
+                                 std::ios::binary | std::ios::trunc};
+            stream << "bind_host = \"127.0.0.1\"\nport = 0\n";
+        }
+        auto store{refrain::core::config::store::empty()};
+        expect(static_cast<bool>(store.mount(
+            {.name = "network", .path = (dir / "network.toml").string()})));
+        expect(static_cast<bool>(store.load_all()));
+        auto view{store.module("network")};
+        expect(static_cast<bool>(view));
+        if (!view) {
+            std::error_code error;
+            std::filesystem::remove_all(dir, error);
+            return;
+        }
+        net::server_inputs inputs{};
+        inputs.protocol =
+            std::make_shared<refrain::test::identity_free_codec>();
+        auto running{net::server::start(std::move(inputs), *view)};
+        expect(!running.has_value());
         std::error_code error;
         std::filesystem::remove_all(dir, error);
     };

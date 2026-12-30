@@ -4,9 +4,11 @@
 
 #include <refrain/net/java777_codec.hpp>
 
+#include <refrain/core/version_window.hpp>
 #include <refrain/net/base.hpp>
 #include <refrain/net/crypto.hpp>
 #include <refrain/net/frame.hpp>
+#include <refrain/net/protocol_current.hpp>
 
 #include <algorithm>
 #include <array>
@@ -326,6 +328,27 @@ auto java777_codec::take_outbound(std::uint64_t connection,
     codec->outbound.pop_front();
     data = codec->current_outbound;
     return true;
+}
+
+auto java777_codec::canonical_protocol() const noexcept -> std::uint32_t {
+    return protocol_number;
+}
+
+auto java777_codec::accepts_protocol(std::uint32_t protocol) const -> bool {
+    // The declared window is parsed once; acceptance is a property of that
+    // parsed contract data, never of a literal compared at the call site.
+    static const auto window{
+        refrain::core::parse_version_window(protocol_window)
+            .value_or(refrain::core::version_window{})};
+    return window.accepts(static_cast<std::int64_t>(protocol));
+}
+
+auto java777_codec::accepted_versions() const noexcept -> std::string_view {
+    return protocol_window;
+}
+
+auto java777_codec::game_version() const noexcept -> std::string_view {
+    return game_release;
 }
 
 } // namespace refrain::protocol

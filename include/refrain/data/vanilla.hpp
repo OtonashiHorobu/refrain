@@ -23,6 +23,7 @@
 #pragma once
 
 #include <refrain/core/error.hpp>
+#include <refrain/core/version.hpp>
 
 #include <array>
 #include <cstddef>
@@ -585,7 +586,9 @@ struct vanilla_reports {
 struct vanilla_import_options {
     std::string reports{}; ///< datagen `--reports` output directory
     std::string out{};     ///< target `content/vanilla/<version>`
-    std::string game_version{"26.3"};
+    // The shared target-version declarations, so a table import names the same
+    // release this build writes and no stale literal survives a bump.
+    std::string game_version{std::string{refrain::version::game_data_version}};
     std::int32_t data_version{5023};
     bool force{false};
 };

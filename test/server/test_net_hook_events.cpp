@@ -20,6 +20,7 @@
 
 #include <boost/ut.hpp>
 
+#include "support/protocol_codec_identity.hpp"
 #include <cstdint>
 #include <deque>
 #include <filesystem>
@@ -52,7 +53,10 @@ namespace config_sb = ::refrain::protocol::current::configuration::serverbound;
 namespace play_sb = ::refrain::protocol::current::play::serverbound;
 
 /// Codec handing the server scripted packets without sockets.
-class scripted_codec final : public net::protocol_codec {
+class scripted_codec final : public refrain::test::codec_identity {
+    // Version identity comes from the shared test mixin, which states the
+    // facade's protocol number, window and release once.
+
   public:
     using packet = std::pair<std::uint32_t, std::vector<std::byte>>;
 

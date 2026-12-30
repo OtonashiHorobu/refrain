@@ -1,8 +1,8 @@
 # Running a server
 
 `refrain-server` runs a world headless for a fixed number of ticks or until the
-console receives `stop`. It listens for protocol 777 clients using the
-`network.toml` settings.
+console receives `stop`. It listens for the protocol versions its selected
+protocol provider declares, using the `network.toml` settings.
 
 ## First run
 
@@ -1299,11 +1299,13 @@ tick.
 
 ## Client
 
-The server speaks protocol 777 (Minecraft Java Edition 26.3), so an unmodified
-client joins with the address the server prints on startup
-(`[net]: listening on ...`). Set `online_mode = false` in `network.toml` to
-accept any username; enable it when the server is reachable from outside the
-machine.
+The server accepts the protocol versions its provider declares, currently
+protocol 777 (Minecraft Java Edition 26.3), so an unmodified client joins with
+the address the server prints on startup (`[net]: listening on ...`). The
+server list reply advertises that accepted set as `version.protocol_window`, and
+a client naming any other version is disconnected during the handshake. Set
+`online_mode = false` in `network.toml` to accept any username; enable it when
+the server is reachable from outside the machine.
 
 The client is accepted when the following hold on a fresh join:
 

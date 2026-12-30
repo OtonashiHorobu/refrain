@@ -40,6 +40,7 @@
 #include <refrain/mod/provider_cache.hpp>
 #include <refrain/mod/static_mod.hpp>
 #include <refrain/permissions/admin.hpp>
+#include <refrain/protocol/current.hpp>
 
 #include <cstdint>
 #include <functional>
@@ -48,6 +49,8 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include <fmt/format.h>
 
 namespace {
 
@@ -203,8 +206,12 @@ struct runtime_provider {
             options.game_version = game_data->game_version;
         }
         if (provider->host != nullptr) {
-            const auto protocol_instance{
-                provider->network.get_string("protocol_instance", "java_777")};
+            // The default instance name is derived from the same facade
+            // constant the protocol provider registers under, so the runtime
+            // cannot look for an instance no build of this protocol registers.
+            const auto protocol_instance{provider->network.get_string(
+                "protocol_instance",
+                fmt::format("java_{}", refrain::protocol::protocol_number))};
             const auto transport_instance{
                 provider->network.get_string("transport_instance", "asio_tcp")};
             std::vector<std::shared_ptr<refrain::mod::provider_cache>>
@@ -410,8 +417,16 @@ struct runtime_provider {
                             bytes.size()};
                 };
             }
-            if (descriptor.canonical_version != 777U ||
-                descriptor.transport_protocol != 0U ||
+            // The shell serves the protocol named by the facade constant; the
+            // provider decides acceptance through its contract predicate, so
+            // no version literal appears in this control flow. A provider
+            // whose declared window excludes the served version fails closed
+            // here rather than after clients connect.
+            if (!protocol_service.accepts_version(
+                    refrain::protocol::protocol_number) ||
+                descriptor.transport_protocol !=
+                    static_cast<std::uint32_t>(refrain::services::transport::
+                                                   transport_protocol::tcp) ||
                 descriptor.requires_stream == 0) {
                 return REFRAIN_SERVICES_RUNTIME_RUNTIME_ERROR_INVALID_CONFIG;
             }
