@@ -19,7 +19,6 @@
 
 #include <refrain/core/error.hpp>
 #include <refrain/host/abi_bridge.hpp>
-#include <refrain/mod/handoff/world_broker.hpp>
 #include <refrain/mod/host.hpp>
 #include <refrain/mod/static_mod.hpp>
 #include <refrain/world/chunk_codec.hpp>
@@ -61,6 +60,10 @@ struct storage_provider {
         /// Normalized level directory, the key this store is registered under.
         std::string root;
         std::vector<std::byte> read_buffer;
+        /// Nonce minted for this open. A handle is valid only while its entry
+        /// lives with the same nonce, so a recycled handle id or a forged
+        /// token cannot name a live store.
+        std::uint64_t store_token{0};
     };
 
     std::map<std::uint64_t, entry> worlds{};
@@ -92,9 +95,10 @@ struct storage_provider {
     }
 
     /// The handle a consumer receives: the store handle, the provider that
-    /// owns it, and the in-process store for a consumer that links the runtime
-    /// storage type.
-    [[nodiscard]] auto make_handle(std::uint64_t handle, entry &world) noexcept
+    /// owns it, and the minted nonce. The in-process store is reached through
+    /// `resolve_store`, which validates this handle against the live open.
+    [[nodiscard]] auto make_handle(std::uint64_t handle,
+                                   const entry &world) noexcept
         -> refrain_services_storage_storage_handle {
         refrain_services_storage_storage_handle value{};
         refrain::contracts::init_struct(value);
@@ -105,7 +109,7 @@ struct storage_provider {
         value.owner.self = const_cast<storage_provider *>(this);
         value.owner.abi_major = REFRAIN_SERVICES_STORAGE_ABI_MAJOR;
         value.owner.reserved = 0;
-        value.store = &world.store;
+        value.store_token = world.store_token;
         return value;
     }
 
@@ -133,10 +137,12 @@ struct storage_provider {
                 REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED);
         }
         const auto handle{provider.next_handle++};
+        const auto token{provider.next_handle++};
         auto inserted{
             provider.worlds.emplace(handle, entry{.store = std::move(*store),
                                                   .root = root,
-                                                  .read_buffer = {}})};
+                                                  .read_buffer = {},
+                                                  .store_token = token})};
         provider.roots.emplace(root, handle);
         *out_value = provider.make_handle(handle, inserted.first->second);
         return REFRAIN_STATUS_OK;
@@ -289,25 +295,55 @@ struct storage_provider {
         auto *provider{static_cast<storage_provider *>(self)};
         return provider != nullptr && provider->find(handle) != nullptr ? 1 : 0;
     }
+
+    /// The store layout this provider answers for. 1 is the runtime
+    /// `world_store` layout the `refrain:storage` contract describes.
+    static constexpr std::uint32_t store_layout_world_store{1};
+
+    /// What this provider declares: the open store is an in-process object
+    /// reachable through `resolve_store`. Consumers ask this instead of
+    /// inferring it from a provider id.
+    static auto capabilities(void *self,
+                             refrain_services_storage_storage_capabilities *out)
+        -> refrain_status {
+        if (self == nullptr || out == nullptr) {
+            return REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED;
+        }
+        refrain::contracts::init_struct(*out);
+        out->in_process_store = 1;
+        return REFRAIN_STATUS_OK;
+    }
+
+    /// Name the in-process store behind a handle this provider minted. The
+    /// handle is validated against this instance, the live open, and the
+    /// minted nonce: any mismatch reports `not_found` and names no store.
+    static auto resolve_store(
+        void *self, const refrain_services_storage_storage_handle *handle,
+        refrain_services_storage_in_process_store *out) -> refrain_status {
+        auto *provider{static_cast<storage_provider *>(self)};
+        if (provider == nullptr || handle == nullptr || out == nullptr ||
+            handle->struct_size !=
+                REFRAIN_SERVICES_STORAGE_STORAGE_HANDLE_SIZE ||
+            handle->owner.struct_size < REFRAIN_HOST_CORE_PROVIDER_REF_SIZE ||
+            handle->owner.abi_major != REFRAIN_SERVICES_STORAGE_ABI_MAJOR ||
+            handle->owner.vtable !=
+                static_cast<const void *>(&storage_vtable()) ||
+            handle->owner.self != provider) {
+            return REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_NOT_FOUND;
+        }
+        const auto found{provider->worlds.find(handle->world)};
+        if (found == provider->worlds.end() ||
+            found->second.store_token != handle->store_token) {
+            return REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_NOT_FOUND;
+        }
+        refrain::contracts::init_struct(*out);
+        out->store = &found->second.store;
+        out->layout = store_layout_world_store;
+        return REFRAIN_STATUS_OK;
+    }
 };
 
 std::unique_ptr<storage_provider> active_storage_provider{};
-
-auto resolve_storage_store(void *self, std::uint64_t world_handle,
-                           void *opaque_store)
-    -> refrain::world::world_store * {
-    if (self == nullptr || opaque_store == nullptr ||
-        active_storage_provider == nullptr ||
-        self != active_storage_provider.get()) {
-        return nullptr;
-    }
-    const auto found{active_storage_provider->worlds.find(world_handle)};
-    if (found == active_storage_provider->worlds.end() ||
-        &found->second.store != opaque_store) {
-        return nullptr;
-    }
-    return &found->second.store;
-}
 
 auto storage_vtable() -> const refrain_services_storage_vtable & {
     static const refrain_services_storage_vtable table{
@@ -322,6 +358,8 @@ auto storage_vtable() -> const refrain_services_storage_vtable & {
         .sync = &storage_provider::sync,
         .is_open = &storage_provider::is_open,
         .write_chunk_level = &storage_provider::write_chunk_level,
+        .capabilities = &storage_provider::capabilities,
+        .resolve_store = &storage_provider::resolve_store,
     };
     return table;
 }
@@ -329,8 +367,6 @@ auto storage_vtable() -> const refrain_services_storage_vtable & {
 auto make_storage_rwf(refrain::mod::host &host) -> refrain::status {
     active_storage_provider = std::make_unique<storage_provider>();
     auto &provider{active_storage_provider};
-    refrain::server::register_shared_store_resolver(&storage_vtable(),
-                                                    &resolve_storage_store);
     const refrain::mod::provider_api api{
         .vtable = &storage_vtable(),
         .self = provider.get(),

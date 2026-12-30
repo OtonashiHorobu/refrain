@@ -8,7 +8,6 @@
 #include <refrain/mod/discovery.hpp>
 #include <refrain/mod/gamepack.hpp>
 #include <refrain/mod/host.hpp>
-#include <refrain/server/world_broker.hpp>
 #include <refrain/world/chunk_codec.hpp>
 #include <refrain/world/model.hpp>
 #include <refrain/world/store.hpp>
@@ -120,28 +119,39 @@ namespace world = refrain::world;
                 return;
             }
             // A consumer identifies the store by the handle and the provider
-            // that owns it, and can reach the in-process store directly.
+            // that owns it; the store object itself is named only by the
+            // owning provider through the contract.
             expect(handle->owner.vtable != nullptr);
             expect(handle->owner.self != nullptr);
             expect(handle->owner.abi_major ==
                    REFRAIN_SERVICES_STORAGE_ABI_MAJOR);
-            expect(handle->store != nullptr);
+            expect(handle->store_token != 0U);
             expect(
                 provider.is_open(refrain::core::storage_world{handle->world}));
-            const auto resolved{refrain::server::resolve_shared_store(*handle)};
+            const auto declared{provider.capabilities()};
+            expect(declared.has_value());
+            expect(declared && declared->in_process_store != 0);
+            const auto resolved{provider.resolve_store(*handle)};
             expect(resolved.has_value());
+            // The same handle names the same live object on every call.
+            const auto again{provider.resolve_store(*handle)};
+            expect(again && again->store == resolved->store);
             if (resolved) {
-                expect(*resolved ==
-                       static_cast<world::world_store *>(handle->store));
+                expect(resolved->layout == 1U);
+                expect(resolved->store != nullptr);
             }
+            // Negative cases: a handle id this provider never minted, a
+            // recycled id with a wrong nonce, and a handle pointing at a
+            // foreign owner are all refused without touching any store.
             auto wrong_handle{*handle};
             wrong_handle.world = handle->world + 1000U;
-            expect(!refrain::server::resolve_shared_store(wrong_handle)
-                        .has_value());
-            auto wrong_store{*handle};
-            wrong_store.store = handle->owner.self;
-            expect(!refrain::server::resolve_shared_store(wrong_store)
-                        .has_value());
+            expect(!provider.resolve_store(wrong_handle).has_value());
+            auto wrong_token{*handle};
+            wrong_token.store_token = handle->store_token + 1U;
+            expect(!provider.resolve_store(wrong_token).has_value());
+            auto foreign_owner{*handle};
+            foreign_owner.owner.self = nullptr;
+            expect(!provider.resolve_store(foreign_owner).has_value());
 
             const auto chunk{make_chunk()};
             auto payload{world::encode_chunk(
@@ -272,7 +282,8 @@ namespace world = refrain::world;
             std::filesystem::remove_all(directory, error);
             return;
         }
-        const auto *first_store{first->store};
+        auto first_store{provider.resolve_store(*first)};
+        expect(first_store.has_value());
 
         // A second open of the same directory is refused: the store already
         // owns the level directory, and a second one would fight it for the
@@ -291,11 +302,18 @@ namespace world = refrain::world;
         auto other{open_level(other_path.string())};
         expect(other.has_value());
         if (other) {
-            expect(other->store != first_store);
+            auto other_store{provider.resolve_store(*other)};
+            expect(other_store.has_value());
+            expect(other_store && first_store &&
+                   other_store->store != first_store->store);
             expect(other->world != first->world);
+            // A handle mints a fresh token; no two live stores share one.
+            expect(other->store_token != first->store_token);
             expect(
                 provider.close_world(refrain::core::storage_world{other->world})
                     .has_value());
+            // After close the provider forgets the handle entirely.
+            expect(!provider.resolve_store(*other).has_value());
         }
         // The refused open left the first store untouched.
         expect(provider.is_open(refrain::core::storage_world{first->world}));
@@ -308,6 +326,11 @@ namespace world = refrain::world;
         expect(reopened.has_value());
         if (reopened) {
             expect(reopened->world != first->world);
+            // The closed handle resolves to nothing, and the fresh handle
+            // carries a token no earlier handle ever had.
+            expect(!provider.resolve_store(*first).has_value());
+            expect(reopened->store_token != first->store_token);
+            expect(provider.resolve_store(*reopened).has_value());
             expect(
                 provider
                     .close_world(refrain::core::storage_world{reopened->world})

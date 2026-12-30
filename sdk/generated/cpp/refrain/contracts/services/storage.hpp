@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: dce9fcd0388838d5
+// Schema hash: 6382d9cf31a09985
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_STORAGE_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_STORAGE_HPP
@@ -70,6 +70,27 @@ using chunk_read_result = ::refrain_services_storage_chunk_read_result;
     ::refrain::contracts::init_struct(value);
     return value;
 }
+/// The provider's in-process store object, reached through the contract.
+/// 
+/// A provider that runs the runtime's storage type in this process answers
+/// `resolve_store` for its own open handles; a provider whose store is not an
+/// in-process object leaves the `resolve_store` slot empty, and every
+/// consumer marshals chunks through `read_chunk`/`write_chunk` instead.
+using in_process_store = ::refrain_services_storage_in_process_store;
+/// Zero-initialized `in_process_store` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_in_process_store() noexcept -> in_process_store {
+    in_process_store value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// What the provider declares about in-process reachability of its state.
+using storage_capabilities = ::refrain_services_storage_storage_capabilities;
+/// Zero-initialized `storage_capabilities` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_storage_capabilities() noexcept -> storage_capabilities {
+    storage_capabilities value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
 
 static_assert(sizeof(world_open_config) == 48);
 static_assert(alignof(world_open_config) == 8);
@@ -82,7 +103,7 @@ static_assert(alignof(storage_handle) == 8);
 static_assert(offsetof(storage_handle, struct_size) == 0);
 static_assert(offsetof(storage_handle, world) == 8);
 static_assert(offsetof(storage_handle, owner) == 16);
-static_assert(offsetof(storage_handle, store) == 48);
+static_assert(offsetof(storage_handle, store_token) == 48);
 static_assert(sizeof(chunk_key) == 20);
 static_assert(alignof(chunk_key) == 4);
 static_assert(offsetof(chunk_key, struct_size) == 0);
@@ -94,10 +115,19 @@ static_assert(offsetof(chunk_read_result, struct_size) == 0);
 static_assert(offsetof(chunk_read_result, bytes_read) == 4);
 static_assert(offsetof(chunk_read_result, format_version) == 8);
 static_assert(offsetof(chunk_read_result, record_version) == 16);
+static_assert(sizeof(in_process_store) == 24);
+static_assert(alignof(in_process_store) == 8);
+static_assert(offsetof(in_process_store, struct_size) == 0);
+static_assert(offsetof(in_process_store, store) == 8);
+static_assert(offsetof(in_process_store, layout) == 16);
+static_assert(sizeof(storage_capabilities) == 8);
+static_assert(alignof(storage_capabilities) == 4);
+static_assert(offsetof(storage_capabilities, struct_size) == 0);
+static_assert(offsetof(storage_capabilities, in_process_store) == 4);
 
 inline constexpr std::string_view service_id = "refrain:storage";
-inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 1;
+inline constexpr std::uint32_t abi_major = 2;
+inline constexpr std::uint32_t abi_minor = 0;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::server;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::io;
@@ -193,6 +223,34 @@ class provider final {
             return std::unexpected(static_cast<::refrain::services::storage::storage_error>(code));
         }
         return {};
+    }
+
+    /// What the provider declares about in-process reachability of its
+    /// stores. Consumers ask the provider instead of inferring it from the
+    /// provider id; the answer is stable for the provider's lifetime.
+    [[nodiscard]] auto capabilities() const -> std::expected<::refrain::services::storage::storage_capabilities, ::refrain::services::storage::storage_error> {
+        ::refrain_services_storage_storage_capabilities value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->capabilities(self_, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::storage::storage_error>(code));
+        }
+        return value;
+    }
+
+    /// Optional. Resolve the provider's own open handle to its in-process
+    /// store. The provider validates the handle against its own instance,
+    /// the live open, and the minted token: a closed handle, a foreign
+    /// instance, or a mismatched token fails with `not_found` rather than
+    /// naming any store. A provider whose store is not an in-process object
+    /// leaves this slot empty.
+    [[nodiscard]] auto resolve_store(const ::refrain::services::storage::storage_handle &handle) const -> std::expected<::refrain::services::storage::in_process_store, ::refrain::services::storage::storage_error> {
+        const auto abi_handle = ::refrain::contracts::with_struct_size(handle);
+        ::refrain_services_storage_in_process_store value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->resolve_store(self_, &abi_handle, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::storage::storage_error>(code));
+        }
+        return value;
     }
 
   private:

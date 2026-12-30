@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: dce9fcd0388838d5
+// Schema hash: 6382d9cf31a09985
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_SIM_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_SIM_HPP
@@ -142,6 +142,27 @@ using sim_config = ::refrain_services_sim_sim_config;
     ::refrain::contracts::init_struct(value);
     return value;
 }
+/// What the simulation provider declares about the live aggregate it owns.
+using sim_capabilities = ::refrain_services_sim_sim_capabilities;
+/// Zero-initialized `sim_capabilities` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_sim_capabilities() noexcept -> sim_capabilities {
+    sim_capabilities value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
+/// A borrowed reference to the aggregate behind one open sim world.
+/// 
+/// The simulation provider owns the aggregate: it creates the world object in
+/// `open_world` and destroys it in `close_world`. A consumer holds this struct
+/// only while the sim world stays open, never frees it, and cannot use it
+/// after the provider closed that world.
+using sim_aggregate = ::refrain_services_sim_sim_aggregate;
+/// Zero-initialized `sim_aggregate` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
+[[nodiscard]] inline auto make_sim_aggregate() noexcept -> sim_aggregate {
+    sim_aggregate value{};
+    ::refrain::contracts::init_struct(value);
+    return value;
+}
 /// Read-only projection of one player record. A provider fills it from the
 /// record it owns; the name and the profile uuid are borrowed for the duration
 /// of the call, like the level projection's level name.
@@ -236,6 +257,15 @@ static_assert(alignof(sim_config) == 8);
 static_assert(offsetof(sim_config, struct_size) == 0);
 static_assert(offsetof(sim_config, storage) == 8);
 static_assert(offsetof(sim_config, seed) == 64);
+static_assert(sizeof(sim_capabilities) == 8);
+static_assert(alignof(sim_capabilities) == 4);
+static_assert(offsetof(sim_capabilities, struct_size) == 0);
+static_assert(offsetof(sim_capabilities, in_process_aggregate) == 4);
+static_assert(sizeof(sim_aggregate) == 24);
+static_assert(alignof(sim_aggregate) == 8);
+static_assert(offsetof(sim_aggregate, struct_size) == 0);
+static_assert(offsetof(sim_aggregate, aggregate) == 8);
+static_assert(offsetof(sim_aggregate, layout) == 16);
 static_assert(sizeof(player_info) == 160);
 static_assert(alignof(player_info) == 8);
 static_assert(offsetof(player_info, struct_size) == 0);
@@ -329,7 +359,7 @@ static_assert(offsetof(inventory_item, enchantments) == 48);
 
 inline constexpr std::string_view service_id = "refrain:sim";
 inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 3;
+inline constexpr std::uint32_t abi_minor = 4;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::server;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::sim;
@@ -337,7 +367,7 @@ inline constexpr ::refrain::contracts::composition_kind composition = ::refrain:
 inline constexpr std::string_view scope = "global";
 inline constexpr bool isolatable = true;
 inline constexpr std::string_view capabilities = "tick,replay,deterministic-rng,block-events,entity-events,restart-required";
-inline constexpr std::string_view required_services = "refrain:core>=1.0.0,refrain:world>=1.0.0,refrain:storage>=1.0.0";
+inline constexpr std::string_view required_services = "refrain:core>=1.0.0,refrain:world>=1.0.0,refrain:storage>=2.0.0";
 inline constexpr std::string_view service_ids[] = {"refrain:sim"};
 
 /// Type-safe wrapper around `refrain_services_sim_vtable`. The provider (host) owns the table and `self`; this class is a borrowed call surface.
@@ -768,6 +798,33 @@ class provider final {
             return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
         }
         return {};
+    }
+
+    /// What this provider declares about the live aggregate behind its open
+    /// worlds. The runtime asks the provider instead of inferring the answer
+    /// from a provider id; the answer is stable for the provider's lifetime.
+    [[nodiscard]] auto capabilities() const -> std::expected<::refrain::services::sim::sim_capabilities, ::refrain::services::sim::sim_error> {
+        ::refrain_services_sim_sim_capabilities value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->capabilities(self_, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+        }
+        return value;
+    }
+
+    /// Optional. Name the in-process aggregate behind one open world of this
+    /// provider. The provider validates the handle against its own instance
+    /// and its live worlds: `invalid_handle` for a closed or foreign handle.
+    /// The aggregate stays alive until `close_world` returns for that handle,
+    /// and the provider keeps sole ownership of it. A provider whose state is
+    /// private or out of process leaves this slot empty.
+    [[nodiscard]] auto acquire_aggregate(::refrain::services::sim::sim_world world) const -> std::expected<::refrain::services::sim::sim_aggregate, ::refrain::services::sim::sim_error> {
+        ::refrain_services_sim_sim_aggregate value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->acquire_aggregate(self_, world.raw(), &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+        }
+        return value;
     }
 
   private:

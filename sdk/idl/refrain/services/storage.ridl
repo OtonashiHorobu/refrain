@@ -40,11 +40,11 @@ struct storage_handle {
     /// handle and this owner back to every storage call, so it resolves no
     /// service of its own.
     provider_ref owner;
-    /// The provider's in-process store object, or null when the provider keeps
-    /// its store private. A consumer that links the runtime storage type reads
-    /// and writes through it directly instead of marshalling every chunk
-    /// through the ABI; the pointer stays valid until the handle is closed.
-    opaque_ptr store;
+    /// Nonce the owning provider minted for this open. `resolve_store` and
+    /// every later use succeed only while this handle names a live open of
+    /// the owning instance with the same nonce, so a recycled or forged
+    /// handle cannot name a different store. Opaque to consumers.
+    u64 store_token;
 }
 
 struct chunk_key {
@@ -58,7 +58,34 @@ struct chunk_read_result {
     u64 record_version;
 }
 
-service storage : 1.1.0 {
+/// The provider's in-process store object, reached through the contract.
+///
+/// A provider that runs the runtime's storage type in this process answers
+/// `resolve_store` for its own open handles; a provider whose store is not an
+/// in-process object leaves the `resolve_store` slot empty, and every
+/// consumer marshals chunks through `read_chunk`/`write_chunk` instead.
+struct in_process_store {
+    /// The store object owned by the provider. It stays valid until the
+    /// handle's `close_world` returns. The contract, not an out-of-band
+    /// registry, is what binds this pointer to the open handle.
+    opaque_ptr store;
+    /// Layout stamp of the pointed-to object. `1` is the `world_store`
+    /// layout the runtime's storage layer describes; a consumer built
+    /// against a different layout refuses the store instead of casting it.
+    u32 layout;
+}
+
+/// What the provider declares about in-process reachability of its state.
+struct storage_capabilities {
+    /// True when the provider answers `resolve_store` for its own open
+    /// handles and returns layout `1`. A runtime that reuses the resolved
+    /// store as its own object treats a set of providers as interchangeable
+    /// only when every provider of the set declares this; it never infers
+    /// the answer from a provider id.
+    bool in_process_store;
+}
+
+service storage : 2.0.0 {
     side = server;
     thread = io;
     provides = [ "refrain:storage" ];
@@ -105,4 +132,20 @@ service storage : 1.1.0 {
     fn write_chunk_level(storage_world world, in chunk_key key,
                          in bytes payload, i32 zstd_level)
         -> result<void, storage_error>;
+
+    /// What the provider declares about in-process reachability of its
+    /// stores. Consumers ask the provider instead of inferring it from the
+    /// provider id; the answer is stable for the provider's lifetime.
+    #[thread(any)] #[can_fail]
+    fn capabilities() -> result<storage_capabilities, storage_error>;
+
+    /// Optional. Resolve the provider's own open handle to its in-process
+    /// store. The provider validates the handle against its own instance,
+    /// the live open, and the minted token: a closed handle, a foreign
+    /// instance, or a mismatched token fails with `not_found` rather than
+    /// naming any store. A provider whose store is not an in-process object
+    /// leaves this slot empty.
+    #[thread(any)] #[can_fail]
+    fn resolve_store(in storage_handle handle)
+        -> result<in_process_store, storage_error>;
 }

@@ -59,9 +59,9 @@ struct world_bootstrap_config {
 
 /// The active providers of the three services the runtime ticks over, plus
 /// optional providers the runtime consults outside the tick (world migration
-/// and permissions), and their ids. The ids decide which port implementation
-/// the runtime selects; the vtables are the call surfaces a contract port
-/// uses.
+/// and permissions), and their ids. The vtables decide which port
+/// implementation the runtime selects, through the capability calls each
+/// provider answers; the ids are recorded for operator messages only.
 ///
 /// A handle is null when the composition has no active provider for that
 /// service. The pointers stay valid for the lifetime of the mod host, which
@@ -645,10 +645,15 @@ class world_port {
                     world::chunk_pos center) -> result<std::size_t> = 0;
 };
 
-/// True when every handle belongs to the first-party in-process provider set
-/// (`refrain.world.vanilla`, `refrain.sim.vanilla`, `refrain.storage.rwf`).
+/// True when the selected providers all declare, through their own contracts,
+/// that the runtime may serve world operations on their in-process objects.
+///
+/// The answer comes from the capability calls of the active providers, never
+/// from a provider id: a third-party implementation of any of the three
+/// services selects the contract path by reporting what it actually does.
 [[nodiscard]] auto
-is_first_party_world(const server_service_handles &services) noexcept -> bool;
+supports_direct_world_port(const server_service_handles &services) noexcept
+    -> bool;
 
 /// Validate the generation stamps of the provider tables the tick loop cached
 /// in `services` against the committed registry.
@@ -667,11 +672,11 @@ validate_cached_providers(const server_service_handles &services,
 
 /// The selection rule.
 ///
-/// The first-party providers run in this process and own a `sim::world` the
-/// runtime could reuse, so the direct port keeps the tick loop on the same
-/// object and the same store with no per-operation ABI hop. Any other
-/// composition is a different implementation: it must be reached through the
-/// contract, because there is no in-process object to borrow.
+/// A provider set whose three contracts each declare an in-process object can
+/// be served directly: the tick loop stays on that object and that store with
+/// no per-operation ABI hop. Any set that does not declare it is reached
+/// through the contract, because there is no in-process object to borrow. The
+/// declaration, not a provider id, decides.
 [[nodiscard]] auto
 select_world_port(const server_service_handles &services) noexcept
     -> world_port_choice;
@@ -697,10 +702,23 @@ select_world_port(const server_service_handles &services) noexcept
 [[nodiscard]] auto make_world_port(const server_service_handles &services)
     -> std::unique_ptr<world_port>;
 
+/// Build the contract port regardless of what the providers declare. A host
+/// that wants ABI isolation even from a provider set sharing its in-process
+/// objects uses this; `make_world_port` follows the declarations instead.
+[[nodiscard]] auto
+make_contract_world_port(const server_service_handles &services)
+    -> std::unique_ptr<world_port>;
+
 /// Wrap an already-open `sim::world` in the direct port. The caller keeps the
 /// world alive for at least as long as the returned port; `open()` on it fails
 /// because the port already holds a world.
 [[nodiscard]] auto make_borrowed_world_port(sim::world &world)
     -> std::unique_ptr<world_port>;
+
+/// Build the direct port regardless of what the providers declare. The port
+/// opens and owns its own `sim::world`; the provider tables are not called. A
+/// host that serves the tick loop from an in-process world of its own uses
+/// this; `make_world_port` follows the declarations instead.
+[[nodiscard]] auto make_direct_world_port() -> std::unique_ptr<world_port>;
 
 } // namespace refrain::server

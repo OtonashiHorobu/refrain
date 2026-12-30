@@ -360,8 +360,24 @@ experience, last-attacker, last-damage and selected-slot fields, and
 `entity_info`, `light_section_change`, `block_edit_batch` and
 `light_change_batch` carry the new projections and streams.
 `refrain:storage` moved to `1.1.0` when it gained the optional
-`write_chunk_level` slot appended after `is_open`. The
-table records its full length in `struct_size`, so a consumer can reject a
+`write_chunk_level` slot appended after `is_open`. `refrain:world` 1.6.0
+appends the `capabilities()` query and the `aggregate` field of `world_config`;
+`refrain:sim` 1.4.0 appends `capabilities()` and the optional
+`acquire_aggregate()`; `refrain:storage` 2.0.0 appends `capabilities()` and the
+optional `resolve_store()`, and replaces the `store` pointer of `storage_handle`
+with a provider-minted `store_token`. The three carry the in-process
+reachability of a provider's state in the contract instead of an out-of-band
+registry: `capabilities()` reports whether the provider can name its own
+object, and `resolve_store`/`acquire_aggregate` return that object together
+with a layout stamp that a consumer must match before using it. A provider
+whose state is private or out of process leaves those slots empty and is
+reached only through marshalled calls on its table. The `store` pointer became a
+token because a bare pointer in a handle cannot be validated: the provider now
+refuses a recycled or forged handle with `not_found` rather than dereferencing
+it, and a handle stops resolving the moment its `close_world` returns. Because
+that field changed meaning, the service took a major bump and `refrain:world`
+requires `refrain:storage>=2.0.0`.
+The table records its full length in `struct_size`, so a consumer can reject a
 provider built against the older layout with a version error before
 dispatching the new slot.
 
@@ -436,12 +452,12 @@ version produced.
 | `refrain:session.lifecycle` | 1.1.0 | instanced |
 | `refrain:session.status` | 1.1.0 | instanced |
 | `refrain:session.tab` | 1.1.0 | instanced |
-| `refrain:sim` | 1.3.0 | exclusive |
-| `refrain:storage` | 1.1.0 | exclusive |
+| `refrain:sim` | 1.4.0 | exclusive |
+| `refrain:storage` | 2.0.0 | exclusive |
 | `refrain:transport` | 1.1.0 | instanced |
 | `refrain:worldgen` | 1.0.0 | exclusive |
 | `refrain:world.migration` | 1.0.0 | exclusive |
-| `refrain:world` | 1.5.0 | exclusive |
+| `refrain:world` | 1.6.0 | exclusive |
 | `refrain:host.core` | 1.2.0 | sealed |
 | `refrain:host.kernel` | 1.2.0 | sealed |
 | `refrain:host.metadata` | 1.1.0 | sealed |

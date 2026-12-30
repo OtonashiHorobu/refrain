@@ -11,7 +11,11 @@
 // published as a contract event.
 //
 // A sim world is attached to the store the runtime opened once and handed down
-// in `sim_config`; the provider never opens the level directory itself.
+// in `sim_config`; the provider never opens the level directory itself. The
+// store object is reached through the handle's owning provider via
+// `resolve_store`, so the contract — not a process-global registry — binds the
+// handle to the object, and the aggregate is then owned by this provider and
+// shared with the world provider through `acquire_aggregate`.
 //
 // Publication runs through the host kernel event bus (the stable C ABI a
 // subscriber uses) and through the world's typed bus (the in-process C++ ABI).
@@ -24,10 +28,10 @@
 #include <refrain/contracts/abi.hpp>
 #include <refrain/contracts/host/kernel.hpp>
 #include <refrain/contracts/services/sim_abi.h>
+#include <refrain/contracts/services/storage_abi.h>
 #include <refrain/core/error.hpp>
 #include <refrain/data/checksum.hpp>
 #include <refrain/host/abi_bridge.hpp>
-#include <refrain/mod/handoff/world_broker.hpp>
 #include <refrain/mod/host.hpp>
 #include <refrain/mod/static_mod.hpp>
 #include <refrain/sim/light.hpp>
@@ -106,7 +110,15 @@ constexpr auto chunk_of(std::int32_t value) noexcept -> std::int32_t {
 
 struct sim_provider {
     struct opened_world {
+        /// Owns the simulation aggregate for this open. The store it borrows
+        /// belongs to the storage provider, so closing that storage handle
+        /// while a simulation world is still open is a lifetime error the
+        /// host must avoid; the contract orders shutdown storage-last.
         std::shared_ptr<sim::world> world{};
+        /// The storage handle this aggregate was opened over. Two opens of the
+        /// same live handle share one aggregate so block edits, chunk
+        /// residency and the state hash observe one world; the identity of a
+        /// handle is its minting provider instance plus its minted nonce.
         refrain_services_storage_storage_handle storage{};
         sim_service::sim_event_listener event_listener{nullptr};
         void *event_listener_userdata{nullptr};
@@ -212,6 +224,73 @@ struct sim_provider {
         }
     }
 
+    /// The store layout this provider accepts and answers for. 1 is the
+    /// runtime `world_store` layout the `refrain:storage` contract describes.
+    static constexpr std::uint32_t store_layout_world_store{1};
+    static constexpr std::uint32_t aggregate_layout_sim_world{1};
+
+    /// Name the store object behind a storage handle. The handle's owner
+    /// reference is the only route: the owning provider validates it and names
+    /// the object, so no process-global registry stands between the handle and
+    /// the store. A provider that does not answer, or answers with an object of
+    /// a layout this provider cannot use, reports `storage_unavailable`.
+    [[nodiscard]] static auto resolve_storage(
+        const refrain_services_storage_storage_handle &handle) noexcept
+        -> std::expected<refrain::world::world_store *, refrain_status> {
+        if (handle.owner.vtable == nullptr || handle.owner.self == nullptr ||
+            handle.owner.struct_size < REFRAIN_HOST_CORE_PROVIDER_REF_SIZE ||
+            handle.owner.abi_major != REFRAIN_SERVICES_STORAGE_ABI_MAJOR) {
+            return std::unexpected(
+                REFRAIN_SERVICES_SIM_SIM_ERROR_STORAGE_UNAVAILABLE);
+        }
+        auto *table{static_cast<const refrain_services_storage_vtable *>(
+            handle.owner.vtable)};
+        if (table->struct_size < REFRAIN_SERVICES_STORAGE_VTABLE_SIZE ||
+            table->resolve_store == nullptr) {
+            return std::unexpected(
+                REFRAIN_SERVICES_SIM_SIM_ERROR_STORAGE_UNAVAILABLE);
+        }
+        auto resolved{
+            refrain::services::storage::provider{*table, handle.owner.self}
+                .resolve_store(handle)};
+        if (!resolved) {
+            return std::unexpected(
+                REFRAIN_SERVICES_SIM_SIM_ERROR_STORAGE_UNAVAILABLE);
+        }
+        if (resolved->layout != store_layout_world_store ||
+            resolved->store == nullptr) {
+            return std::unexpected(
+                REFRAIN_SERVICES_SIM_SIM_ERROR_STORAGE_UNAVAILABLE);
+        }
+        return static_cast<refrain::world::world_store *>(resolved->store);
+    }
+
+    /// Two handles name the same live store when the same provider instance
+    /// minted them with the same nonce. Only a handle this provider can resolve
+    /// is ever stored here, so identity is derived from contract-visible data.
+    [[nodiscard]] static auto
+    same_storage(const refrain_services_storage_storage_handle &left,
+                 const refrain_services_storage_storage_handle &right) noexcept
+        -> bool {
+        return left.owner.self == right.owner.self &&
+               left.world == right.world &&
+               left.store_token == right.store_token;
+    }
+
+    /// The aggregate already open over `storage`, or null. Scanning in
+    /// ascending handle order keeps the choice independent of insertion order.
+    [[nodiscard]] auto shared_world(
+        const refrain_services_storage_storage_handle &storage) noexcept
+        -> std::shared_ptr<sim::world> {
+        for (const auto &[handle, entry] : worlds) {
+            static_cast<void>(handle);
+            if (same_storage(entry.storage, storage)) {
+                return entry.world;
+            }
+        }
+        return nullptr;
+    }
+
     static auto open_world(void *self,
                            const refrain_services_sim_sim_config *config,
                            refrain_services_sim_handle_sim_world *out_value)
@@ -220,22 +299,20 @@ struct sim_provider {
             config->struct_size != REFRAIN_SERVICES_SIM_SIM_CONFIG_SIZE) {
             return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
         }
-        if (config->storage.store == nullptr) {
-            return REFRAIN_SERVICES_SIM_SIM_ERROR_STORAGE_UNAVAILABLE;
+        auto resolved{resolve_storage(config->storage)};
+        if (!resolved) {
+            return resolved.error();
         }
         auto &provider{*static_cast<sim_provider *>(self)};
-        auto acquired{refrain::server::acquire_shared_sim_world(
-            config->storage, static_cast<std::uint64_t>(config->seed))};
-        if (!acquired) {
-            return acquired.error().code == refrain::error_code::unsupported
-                       ? REFRAIN_SERVICES_SIM_SIM_ERROR_STORAGE_UNAVAILABLE
-                       : abi::to_status(
-                             acquired.error(), sim_statuses,
-                             REFRAIN_SERVICES_SIM_SIM_ERROR_INTERNAL);
+        auto shared{provider.shared_world(config->storage)};
+        if (!shared) {
+            shared =
+                std::make_shared<sim::world>(sim::world::attach(**resolved));
+            shared->seed(static_cast<std::uint64_t>(config->seed));
         }
         const auto handle{provider.next_handle++};
         auto inserted{provider.worlds.emplace(
-            handle, opened_world{.world = std::move(*acquired),
+            handle, opened_world{.world = std::move(shared),
                                  .storage = config->storage})};
         // Subscribe after the move: the world's event bus is not movable, so a
         // listener registered on the temporary would be lost.
@@ -275,10 +352,9 @@ struct sim_provider {
             return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
         }
         auto flushed{found->second.world->flush()};
-        auto held{std::move(found->second.world)};
-        const auto storage{found->second.storage};
+        // Erasing drops this open's share of the aggregate; the aggregate lives
+        // until the last open over its store closes.
         provider->worlds.erase(found);
-        refrain::server::release_shared_sim_world(storage, held);
         return flushed
                    ? REFRAIN_STATUS_OK
                    : abi::to_status(flushed.error(), sim_statuses,
@@ -1329,6 +1405,41 @@ struct sim_provider {
                    ? nullptr
                    : world->players().find_by_connection(connection);
     }
+
+    /// What this provider declares: every open world of this instance is one
+    /// in-process aggregate that `acquire_aggregate` can name.
+    static auto capabilities(void *self,
+                             refrain_services_sim_sim_capabilities *out)
+        -> refrain_status {
+        if (self == nullptr || out == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
+        }
+        refrain::contracts::init_struct(*out);
+        out->in_process_aggregate = 1;
+        return REFRAIN_STATUS_OK;
+    }
+
+    /// Name the aggregate behind one open world. The handle is validated
+    /// against this instance's live worlds, so a closed or foreign handle names
+    /// nothing. The returned reference is borrowed: this provider owns the
+    /// object and keeps it alive until `close_world` returns for the handle.
+    static auto acquire_aggregate(void *self,
+                                  refrain_services_sim_handle_sim_world handle,
+                                  refrain_services_sim_sim_aggregate *out)
+        -> refrain_status {
+        auto *provider{static_cast<sim_provider *>(self)};
+        if (provider == nullptr || out == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
+        }
+        auto *entry{provider->find_opened(handle)};
+        if (entry == nullptr || entry->world == nullptr) {
+            return REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND;
+        }
+        refrain::contracts::init_struct(*out);
+        out->aggregate = entry->world.get();
+        out->layout = aggregate_layout_sim_world;
+        return REFRAIN_STATUS_OK;
+    }
 };
 
 auto sim_vtable() -> const refrain_services_sim_vtable & {
@@ -1384,6 +1495,8 @@ auto sim_vtable() -> const refrain_services_sim_vtable & {
         .take_block_edits = &sim_provider::take_block_edits,
         .take_light_changes = &sim_provider::take_light_changes,
         .set_event_listener = &sim_provider::set_event_listener,
+        .capabilities = &sim_provider::capabilities,
+        .acquire_aggregate = &sim_provider::acquire_aggregate,
     };
     return table;
 }

@@ -4,6 +4,10 @@
 
 #include <refrain/server/world_port.hpp>
 
+#include <refrain/contracts/abi.hpp>
+#include <refrain/contracts/services/sim.hpp>
+#include <refrain/contracts/services/storage.hpp>
+#include <refrain/contracts/services/world.hpp>
 #include <refrain/core/error.hpp>
 #include <refrain/kernel/service_registry.hpp>
 #include <refrain/server/world_bootstrap.hpp>
@@ -27,9 +31,18 @@
 
 namespace {
 
-constexpr std::string_view first_party_world{"refrain.world.vanilla"};
-constexpr std::string_view first_party_sim{"refrain.sim.vanilla"};
-constexpr std::string_view first_party_storage{"refrain.storage.rwf"};
+/// True when a provider table is long enough to carry `slot` and fills it.
+///
+/// A provider built against an earlier layout has a shorter table, so reading
+/// its later slot would run past the provider's own memory; the length stamp is
+/// checked first. A table that predates the capability slot is reported as not
+/// answering, which sends the caller down the contract port instead of
+/// pretending the probe succeeded.
+[[nodiscard]] auto offers(const std::uint32_t table_size,
+                          const std::uint32_t required_size,
+                          const void *slot) noexcept -> bool {
+    return table_size >= required_size && slot != nullptr;
+}
 
 } // namespace
 
@@ -37,19 +50,62 @@ namespace refrain::server {
 
 // --- selection --------------------------------------------------------------
 
-auto is_first_party_world(const server_service_handles &services) noexcept
+auto supports_direct_world_port(const server_service_handles &services) noexcept
     -> bool {
-    return services.world != nullptr && services.sim != nullptr &&
-           services.storage != nullptr &&
-           services.world_provider == first_party_world &&
-           services.sim_provider == first_party_sim &&
-           services.storage_provider == first_party_storage;
+    if (services.world == nullptr || services.sim == nullptr ||
+        services.storage == nullptr || services.world_self == nullptr ||
+        services.sim_self == nullptr || services.storage_self == nullptr) {
+        return false;
+    }
+    // The direct path serves world operations on the providers' own in-process
+    // objects, so it is available only when all three declare that their state
+    // is such an object. Each answer comes from the selected provider through
+    // its contract table: nothing here compares a provider id, so a second
+    // implementation of any of the three services can opt in or out by
+    // declaring what it actually does.
+    if (!offers(
+            services.storage->struct_size, REFRAIN_SERVICES_STORAGE_VTABLE_SIZE,
+            reinterpret_cast<const void *>(services.storage->capabilities))) {
+        return false;
+    }
+    const refrain::services::storage::provider storage{*services.storage,
+                                                       services.storage_self};
+    auto store{storage.capabilities()};
+    if (!store ||
+        store->struct_size !=
+            REFRAIN_SERVICES_STORAGE_STORAGE_CAPABILITIES_SIZE ||
+        store->in_process_store == 0) {
+        return false;
+    }
+    if (!offers(services.sim->struct_size, REFRAIN_SERVICES_SIM_VTABLE_SIZE,
+                reinterpret_cast<const void *>(services.sim->capabilities))) {
+        return false;
+    }
+    const refrain::services::sim::provider sim{*services.sim,
+                                               services.sim_self};
+    auto aggregate{sim.capabilities()};
+    if (!aggregate ||
+        aggregate->struct_size != REFRAIN_SERVICES_SIM_SIM_CAPABILITIES_SIZE ||
+        aggregate->in_process_aggregate == 0) {
+        return false;
+    }
+    if (!offers(services.world->struct_size, REFRAIN_SERVICES_WORLD_VTABLE_SIZE,
+                reinterpret_cast<const void *>(services.world->capabilities))) {
+        return false;
+    }
+    const refrain::services::world::provider world{*services.world,
+                                                   services.world_self};
+    auto served{world.capabilities()};
+    return served &&
+           served->struct_size ==
+               REFRAIN_SERVICES_WORLD_WORLD_CAPABILITIES_SIZE &&
+           served->in_process_world != 0;
 }
 
 auto select_world_port(const server_service_handles &services) noexcept
     -> world_port_choice {
-    return is_first_party_world(services) ? world_port_choice::direct
-                                          : world_port_choice::contract;
+    return supports_direct_world_port(services) ? world_port_choice::direct
+                                                : world_port_choice::contract;
 }
 
 auto validate_cached_providers(const server_service_handles &services,
@@ -1026,6 +1082,15 @@ auto make_world_port(const server_service_handles &services)
         return std::make_unique<direct_world_port>();
     }
     return detail::make_contract_world_port(services);
+}
+
+auto make_contract_world_port(const server_service_handles &services)
+    -> std::unique_ptr<world_port> {
+    return detail::make_contract_world_port(services);
+}
+
+auto make_direct_world_port() -> std::unique_ptr<world_port> {
+    return std::make_unique<direct_world_port>();
 }
 
 } // namespace refrain::server

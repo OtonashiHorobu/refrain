@@ -22,9 +22,10 @@
 #include <refrain/mod/host.hpp>
 #include <refrain/mod/static_mod.hpp>
 #include <refrain/platform/process.hpp>
-#include <refrain/server/world_broker.hpp>
 #include <refrain/world/model.hpp>
 #include <refrain/world/store.hpp>
+
+#include "support/stub_storage_provider.hpp"
 
 #include <boost/ut.hpp>
 
@@ -302,34 +303,43 @@ sim = "refrain.sim.vanilla@^1.0.0"
                 *static_cast<const refrain_services_sim_vtable *>(api->vtable),
                 api->self};
             // The handle names the store the runtime opened; this composition
-            // has no storage provider, so the test opens the store it hands
-            // over.
+            // has no storage provider, so the test puts its own store behind a
+            // second implementation of the storage contract and hands over the
+            // handle that implementation mints. The sim provider reaches the
+            // store through `resolve_store` on that table, the same route any
+            // provider's handle takes.
             auto store{refrain::world::world_store::open(directory.string())};
             expect(store.has_value())
                 << (store ? std::string{} : store.error().message);
             if (!store) {
                 return;
             }
+            refrain::test_support::stub_storage_provider storage{
+                std::move(*store)};
+            auto minted{storage.open()};
+            expect(minted.has_value());
+            if (!minted) {
+                return;
+            }
             auto sim_config{sim_service::make_sim_config()};
-            sim_config.storage =
-                refrain::services::storage::make_storage_handle();
-            static int store_owner_key{0};
-            refrain::server::register_shared_store_resolver(
-                &store_owner_key,
-                [](void *, std::uint64_t,
-                   void *opaque) -> refrain::world::world_store * {
-                    return static_cast<refrain::world::world_store *>(opaque);
-                });
-            sim_config.storage.owner.vtable = &store_owner_key;
-            sim_config.storage.store = &*store;
+            sim_config.storage = *minted;
             sim_config.seed = 7;
             auto handle{sim.open_world(sim_config)};
-            refrain::server::register_shared_store_resolver(&store_owner_key,
-                                                            nullptr);
             expect(handle.has_value());
             if (!handle) {
                 return;
             }
+            // A handle that names no provider cannot open a world, and the
+            // stub is never consulted about it: the only resolution is the
+            // legitimate open above.
+            auto forged{refrain::services::storage::make_storage_handle()};
+            forged.world = minted->world;
+            forged.store_token = minted->store_token + 1;
+            auto probe{sim_service::make_sim_config()};
+            probe.storage = forged;
+            probe.seed = 7;
+            expect(!sim.open_world(probe).has_value());
+            expect(storage.store_resolutions() == 1);
 
             // A real block change: stone becomes air at y=1.
             auto change{refrain::core::make_block_change()};
@@ -399,6 +409,14 @@ sim = "refrain.sim.vanilla@^1.0.0"
             expect(g_observed.removals.size() == 1U);
 
             expect(sim.close_world(*handle).has_value());
+            // Closing the store through the contract drops the open: the same
+            // handle that resolved while the world was open now names nothing,
+            // and `is_open` reports the closed state instead of the held
+            // object. A provider that kept answering after close would let a
+            // stale handle reach store state that belongs to a finished open.
+            expect(storage.close(minted->world).has_value());
+            expect(!storage.is_open(minted->world));
+            expect(!storage.resolve(*minted).has_value());
             std::error_code error;
             fs::remove_all(directory, error);
         };

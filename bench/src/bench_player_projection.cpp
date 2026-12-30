@@ -209,6 +209,8 @@ const refrain_services_sim_vtable fake_sim_table{
     .take_block_edits = nullptr,
     .take_light_changes = nullptr,
     .set_event_listener = nullptr,
+    .capabilities = nullptr,
+    .acquire_aggregate = nullptr,
 };
 
 const refrain_services_world_vtable fake_world_table{
@@ -272,6 +274,7 @@ const refrain_services_world_vtable fake_world_table{
     .add_clock_ticks = nullptr,
     .set_clock_paused = nullptr,
     .set_weather = nullptr,
+    .capabilities = nullptr,
 };
 
 const refrain_services_storage_vtable fake_storage_table{
@@ -286,6 +289,8 @@ const refrain_services_storage_vtable fake_storage_table{
     .sync = &fake_storage_sync,
     .is_open = &fake_storage_is_open,
     .write_chunk_level = nullptr,
+    .capabilities = nullptr,
+    .resolve_store = nullptr,
 };
 
 [[nodiscard]] auto scratch_directory() -> std::filesystem::path {

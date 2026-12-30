@@ -13,6 +13,8 @@
 #include <refrain/protocol/current.hpp>
 #include <refrain/server/server_runtime.hpp>
 #include <refrain/server/world_port.hpp>
+
+#include "support/direct_world_handles.hpp"
 #include <refrain/sim/player_physics.hpp>
 #include <refrain/sim/world.hpp>
 #include <refrain/world/create.hpp>
@@ -116,25 +118,9 @@ namespace world_ns = refrain::world;
     return true;
 }
 
-/// Handles that select the direct port. The runtime never routes a call
-/// through the vtables on that path, so non-null dummy pointers carry the
-/// selection and the provider ids name the first-party implementations.
-struct direct_handles {
-    int dummy{0};
-    refrain::server::server_service_handles handles{
-        .world =
-            reinterpret_cast<const refrain_services_world_vtable *>(&dummy),
-        .world_self = &dummy,
-        .sim = reinterpret_cast<const refrain_services_sim_vtable *>(&dummy),
-        .sim_self = &dummy,
-        .storage =
-            reinterpret_cast<const refrain_services_storage_vtable *>(&dummy),
-        .storage_self = &dummy,
-        .world_provider = "refrain.world.vanilla",
-        .sim_provider = "refrain.sim.vanilla",
-        .storage_provider = "refrain.storage.rwf",
-    };
-};
+/// Handles that make the runtime select the direct world port; the selection
+/// comes from what each provider contract declares about its own state.
+using refrain::test::direct_handles;
 
 [[nodiscard]] auto contract_handles(const refrain::mod::host &host)
     -> std::optional<server::server_service_handles> {
@@ -401,10 +387,14 @@ suite player_survival_runtime_tests = [] {
                 std::filesystem::remove_all(directory, error);
                 return;
             }
-            expect(!server::is_first_party_world(*handles));
+            // The active first-party providers declare in-process objects, so
+            // the rule selects the direct port for them under any ids. The
+            // test still exercises the fully ABI-backed boot path by building
+            // the contract port explicitly.
+            expect(server::supports_direct_world_port(*handles));
             expect(server::select_world_port(*handles) ==
-                   server::world_port_choice::contract);
-            auto port{server::make_world_port(*handles)};
+                   server::world_port_choice::direct);
+            auto port{server::make_contract_world_port(*handles)};
             expect(port != nullptr);
             if (!port) {
                 std::error_code error;

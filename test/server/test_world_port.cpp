@@ -41,7 +41,6 @@
 #include <refrain/server/maintenance_service.hpp>
 #include <refrain/server/player_store.hpp>
 #include <refrain/server/server_runtime.hpp>
-#include <refrain/server/world_broker.hpp>
 #include <refrain/server/world_port.hpp>
 #include <refrain/session/play_session.hpp>
 #include <refrain/sim/light.hpp>
@@ -76,6 +75,7 @@
 #include <vector>
 
 #include "net/test_protocol.hpp"
+#include "support/direct_world_handles.hpp"
 #include "support/scratch_directory.hpp"
 
 namespace {
@@ -2090,10 +2090,10 @@ record_storage_open(void *self,
         static_cast<const void *>(&recording_storage_vtable));
     value.owner.self = provider;
     value.owner.abi_major = REFRAIN_SERVICES_STORAGE_ABI_MAJOR;
-    // The recorded provider set keeps no `world_store` of its own, so the
-    // in-process reference stays null; the world and sim providers record the
-    // handle they were given.
-    value.store = nullptr;
+    // The recorded provider set keeps no in-process store and does not answer
+    // `resolve_store`, so the nonce is opaque here; the world and sim providers
+    // record the handle they were given.
+    value.store_token = provider->next_handle++;
     *out = value;
     return REFRAIN_STATUS_OK;
 }
@@ -2236,6 +2236,74 @@ refrain_status record_world_set_weather(void *self, std::uint8_t raining,
     return REFRAIN_STATUS_OK;
 }
 
+// The instrumented provider set keeps its state behind the ABI calls: it
+// answers the ownership declarations with "nothing in process" and refuses the
+// in-process lookups, so it always takes the contract port regardless of the
+// ids it is filed under.
+
+refrain_status
+record_world_capabilities(void *self,
+                          refrain_services_world_world_capabilities *out) {
+    if (self == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_OPEN_FAILED;
+    }
+    abi::init_struct(*out);
+    out->in_process_world = 0U;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status
+record_sim_capabilities(void *self,
+                        refrain_services_sim_sim_capabilities *out) {
+    if (self == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
+    }
+    abi::init_struct(*out);
+    out->in_process_aggregate = 0U;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status
+record_sim_acquire_aggregate(void *, refrain_services_sim_handle_sim_world,
+                             refrain_services_sim_sim_aggregate *) {
+    // No in-process aggregate to lend.
+    return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
+}
+
+refrain_status record_storage_capabilities(
+    void *self, refrain_services_storage_storage_capabilities *out) {
+    if (self == nullptr || out == nullptr) {
+        return REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED;
+    }
+    abi::init_struct(*out);
+    out->in_process_store = 0U;
+    return REFRAIN_STATUS_OK;
+}
+
+refrain_status
+record_storage_resolve_store(void *,
+                             const refrain_services_storage_storage_handle *,
+                             refrain_services_storage_in_process_store *) {
+    // The recorded set has no store object behind a handle, so a lookup fails
+    // rather than naming a store the caller cannot use.
+    return REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_NOT_FOUND;
+}
+
+/// Declares an in-process store inside a capability struct stamped shorter
+/// than the contract's own size, the shape an older or mismatched provider
+/// build would answer with.
+refrain_status
+declare_misstamped_store(void *,
+                         refrain_services_storage_storage_capabilities *out) {
+    if (out == nullptr) {
+        return REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED;
+    }
+    abi::init_struct(*out);
+    out->struct_size = REFRAIN_SERVICES_STORAGE_STORAGE_CAPABILITIES_SIZE - 4U;
+    out->in_process_store = 1U;
+    return REFRAIN_STATUS_OK;
+}
+
 const refrain_services_world_vtable recording_world_vtable{
     .struct_size = REFRAIN_SERVICES_WORLD_VTABLE_SIZE,
     .abi_major = REFRAIN_SERVICES_WORLD_ABI_MAJOR,
@@ -2297,6 +2365,7 @@ const refrain_services_world_vtable recording_world_vtable{
     .add_clock_ticks = &record_world_add_clock_ticks,
     .set_clock_paused = &record_world_set_clock_paused,
     .set_weather = &record_world_set_weather,
+    .capabilities = &record_world_capabilities,
 };
 
 const refrain_services_sim_vtable recording_sim_vtable{
@@ -2351,6 +2420,8 @@ const refrain_services_sim_vtable recording_sim_vtable{
     .take_block_edits = &record_sim_take_block_edits,
     .take_light_changes = &record_sim_take_light_changes,
     .set_event_listener = &record_sim_set_event_listener,
+    .capabilities = &record_sim_capabilities,
+    .acquire_aggregate = &record_sim_acquire_aggregate,
 };
 
 const refrain_services_storage_vtable recording_storage_vtable{
@@ -2365,6 +2436,8 @@ const refrain_services_storage_vtable recording_storage_vtable{
     .sync = &record_storage_sync,
     .is_open = &record_storage_is_open,
     .write_chunk_level = &record_storage_write_level,
+    .capabilities = &record_storage_capabilities,
+    .resolve_store = &record_storage_resolve_store,
 };
 
 /// One full stone section, enough for block reads and writes to be visible.
@@ -2493,9 +2566,9 @@ const refrain_services_storage_vtable recording_storage_vtable{
     };
 }
 
-/// The same instrumented tables under the ids the gamepack pins when a test
-/// host swaps the static factory; `is_first_party_world` distinguishes the
-/// implementation by id, so the contract port is selected.
+/// The same instrumented tables under ids a composition would not recognise.
+/// The ids carry no weight in the selection rule: what decides is what the
+/// capability calls answer, and these tables declare out-of-process state.
 [[nodiscard]] auto recording_contract_handles(recording_provider &provider)
     -> server::server_service_handles {
     auto handles{recording_handles(provider)};
@@ -2505,9 +2578,9 @@ const refrain_services_storage_vtable recording_storage_vtable{
     return handles;
 }
 
-/// The active first-party providers with ids that do not name the first-party
-/// implementation, so the selection rule picks the contract port while the
-/// real providers serve it.
+/// The active providers under ids that name no known composition. The tables
+/// still answer their own capability calls, so the selection rule reaches them
+/// the same way it reaches the first-party ones: an identifier decides nothing.
 [[nodiscard]] auto real_contract_handles(const refrain::mod::host &host)
     -> std::optional<server::server_service_handles> {
     const auto world{host.services().active_provider("refrain:world")};
@@ -2686,26 +2759,91 @@ const refrain_services_storage_vtable recording_storage_vtable{
             expect(!port->open(world_path.string()).has_value());
         };
 
-    "world port/selection keeps the direct port for the first-party set"_test =
-        [] {
-            recording_provider provider{};
-            const auto direct_handles{recording_handles(provider)};
-            expect(server::is_first_party_world(direct_handles));
-            expect(server::select_world_port(direct_handles) ==
-                   server::world_port_choice::direct);
+    "world port/selection follows declarations, never provider ids"_test = [] {
+        // The instrumented tables do not answer the capability calls, so no
+        // id they are filed under selects the direct port.
+        recording_provider provider{};
+        const auto first_party_ids{recording_handles(provider)};
+        expect(!server::supports_direct_world_port(first_party_ids));
+        expect(server::select_world_port(first_party_ids) ==
+               server::world_port_choice::contract);
 
-            const auto contract_handles{recording_contract_handles(provider)};
-            expect(!server::is_first_party_world(contract_handles));
-            expect(server::select_world_port(contract_handles) ==
-                   server::world_port_choice::contract);
+        const auto other_ids{recording_contract_handles(provider)};
+        expect(!server::supports_direct_world_port(other_ids));
+        expect(server::select_world_port(other_ids) ==
+               server::world_port_choice::contract);
 
-            // A mixed set is a contract composition: the direct port must not
-            // borrow the first-party world when another provider replaces it.
-            auto mixed{contract_handles};
-            mixed.sim_provider = "refrain.sim.vanilla";
-            expect(server::select_world_port(mixed) ==
-                   server::world_port_choice::contract);
-        };
+        // A provider that declares an in-process object selects the direct
+        // port under an id naming no known composition, which is what an
+        // independent implementation of the contract sees.
+        auto declaring{other_ids};
+        refrain_services_world_vtable world_table{recording_world_vtable};
+        world_table.capabilities =
+            &refrain::test::detail::declare_in_process_world;
+        refrain_services_sim_vtable sim_table{recording_sim_vtable};
+        sim_table.capabilities =
+            &refrain::test::detail::declare_in_process_aggregate;
+        refrain_services_storage_vtable storage_table{recording_storage_vtable};
+        storage_table.capabilities =
+            &refrain::test::detail::declare_in_process_store;
+        declaring.world = &world_table;
+        declaring.sim = &sim_table;
+        declaring.storage = &storage_table;
+        expect(server::supports_direct_world_port(declaring));
+        expect(server::select_world_port(declaring) ==
+               server::world_port_choice::direct);
+
+        // One provider withholding the declaration is enough: a set that
+        // cannot be served wholly in process takes the contract path.
+        auto withheld{declaring};
+        refrain_services_storage_vtable silent_storage{
+            recording_storage_vtable};
+        withheld.storage = &silent_storage;
+        expect(!server::supports_direct_world_port(withheld));
+        expect(server::select_world_port(withheld) ==
+               server::world_port_choice::contract);
+
+        // An incomplete handle set is not a direct-capable set: the probe
+        // needs a table and an instance for each of the three services.
+        auto missing{declaring};
+        missing.sim_self = nullptr;
+        expect(!server::supports_direct_world_port(missing));
+
+        // A table stamped with the length of an earlier layout is not read
+        // past that length even if it happens to carry a capability slot: the
+        // provider may not have initialised it, so the set stays on the
+        // contract path.
+        auto predating{declaring};
+        refrain_services_world_vtable old_world{world_table};
+        old_world.struct_size =
+            static_cast<std::uint32_t>(old_world.struct_size - sizeof(void *));
+        predating.world = &old_world;
+        expect(!server::supports_direct_world_port(predating));
+        expect(server::select_world_port(predating) ==
+               server::world_port_choice::contract);
+
+        // A full-length table that leaves the capability slot empty does not
+        // declare anything; the probe is only offered when the slot is filled.
+        auto silent{declaring};
+        refrain_services_sim_vtable silent_sim{sim_table};
+        silent_sim.capabilities = nullptr;
+        silent.sim = &silent_sim;
+        expect(!server::supports_direct_world_port(silent));
+        expect(server::select_world_port(silent) ==
+               server::world_port_choice::contract);
+
+        // An answer whose own length stamp does not match the contract's
+        // version is treated as an unknown layout, not as a declaration: a
+        // provider that filled the wrong struct must not select the direct
+        // port on the strength of a field the runtime cannot locate.
+        auto misstamped{declaring};
+        refrain_services_storage_vtable misstamped_storage{storage_table};
+        misstamped_storage.capabilities = &declare_misstamped_store;
+        misstamped.storage = &misstamped_storage;
+        expect(!server::supports_direct_world_port(misstamped));
+        expect(server::select_world_port(misstamped) ==
+               server::world_port_choice::contract);
+    };
 
     "world port/contract routes every operation through the provider ABI"_test =
         [] {
@@ -2913,7 +3051,7 @@ const refrain_services_storage_vtable recording_storage_vtable{
                 expect(static_cast<bool>(store->commit()));
             }
 
-            auto first{server::make_world_port(*handles)};
+            auto first{server::make_contract_world_port(*handles)};
             expect(first != nullptr);
             if (!first) {
                 return;
@@ -2923,7 +3061,7 @@ const refrain_services_storage_vtable recording_storage_vtable{
 
             // A second runtime over the same directory gets no second store:
             // the storage provider already owns it.
-            auto second{server::make_world_port(*handles)};
+            auto second{server::make_contract_world_port(*handles)};
             expect(second != nullptr);
             if (second) {
                 const auto reopened{second->open(world_path.string())};
@@ -2943,7 +3081,7 @@ const refrain_services_storage_vtable recording_storage_vtable{
 
             // The first runtime released the directory, so the next one opens
             // it.
-            auto third{server::make_world_port(*handles)};
+            auto third{server::make_contract_world_port(*handles)};
             expect(third != nullptr);
             if (third) {
                 expect(third->open(world_path.string()).has_value());
@@ -3177,8 +3315,9 @@ const refrain_services_storage_vtable recording_storage_vtable{
             expect(provider.storage_opens == 0);
         };
 
-    "world port/run_server applies the compression settings through the "
-    "contract port"_test = [] {
+    boost::ut::tag("slow") /
+        "world port/run_server applies the compression settings through the "
+        "contract port"_test = [] {
         test_support::scratch_directory directory{};
         const auto world_path{directory.path() / "world"};
         auto opened{open_flat_world(world_path)};
@@ -3328,8 +3467,9 @@ const refrain_services_storage_vtable recording_storage_vtable{
         port->close();
     };
 
-    "world port/run_server proceeds when the provider has no compression "
-    "settings"_test = [] {
+    boost::ut::tag("slow") /
+        "world port/run_server proceeds when the provider has no compression "
+        "settings"_test = [] {
         test_support::scratch_directory directory{};
         const auto world_path{directory.path() / "world"};
         auto opened{open_flat_world(world_path)};
@@ -4012,12 +4152,13 @@ const refrain_services_storage_vtable recording_storage_vtable{
         if (!handles) {
             return;
         }
-        // The active providers are the first-party ones, but their ids name
-        // another composition, so the runtime reaches them through the
-        // contract ABI: this is the fully contract-backed case.
-        expect(!server::is_first_party_world(*handles));
+        // The active providers declare in-process objects, so the selection
+        // rule would pick the direct port for them under any ids — an
+        // identifier changes nothing here. The test builds the contract port
+        // explicitly to exercise the fully ABI-backed boot path.
+        expect(server::supports_direct_world_port(*handles));
         expect(server::select_world_port(*handles) ==
-               server::world_port_choice::contract);
+               server::world_port_choice::direct);
 
         test_support::scratch_directory directory{};
         const auto world_path{directory.path() / "world"};
@@ -4033,7 +4174,7 @@ const refrain_services_storage_vtable recording_storage_vtable{
             expect(static_cast<bool>(store->write_chunk({0, 0}, chunk)));
             expect(static_cast<bool>(store->commit()));
         }
-        auto port{server::make_world_port(*handles)};
+        auto port{server::make_contract_world_port(*handles)};
         expect(port != nullptr);
         if (!port) {
             return;
@@ -4174,7 +4315,7 @@ const refrain_services_storage_vtable recording_storage_vtable{
             expect(static_cast<bool>(store->write_chunk({0, 0}, chunk)));
             expect(static_cast<bool>(store->commit()));
         }
-        auto port{server::make_world_port(*handles)};
+        auto port{server::make_contract_world_port(*handles)};
         expect(port != nullptr);
         if (!port) {
             return;
@@ -6150,24 +6291,6 @@ const refrain_services_storage_vtable recording_storage_vtable{
         expect(direct_extra_removed) << "extra entity removal";
         expect(contract_port->remove_entity(*contract_extra));
         contract_port->close();
-    };
-
-    "world port/broker refuses an in-process store without a registered "
-    "first-party resolver"_test = [] {
-        int dummy{0};
-        auto storage{refrain::services::storage::make_storage_handle()};
-        storage.owner.struct_size = REFRAIN_HOST_CORE_PROVIDER_REF_SIZE;
-        storage.owner.vtable = const_cast<void *>(
-            static_cast<const void *>(&recording_storage_vtable));
-        storage.owner.self = &dummy;
-        storage.store = &dummy;
-        const auto acquired{server::acquire_shared_sim_world(storage, 1)};
-        expect(!acquired.has_value());
-        if (!acquired) {
-            expect(acquired.error().code == refrain::error_code::unsupported);
-            expect(acquired.error().message.find("first-party") !=
-                   std::string::npos);
-        }
     };
 
     "world_port/applied block changes survive a throwing listener"_test = [] {
