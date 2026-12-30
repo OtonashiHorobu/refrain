@@ -65,17 +65,20 @@ class provider_protocol final : public net::protocol_codec {
 
     /// Version identity is derived once, at binding, from the provider's
     /// descriptor, its `accepts_version` predicate, and the wire format the
-    /// shell actually encodes, and is complete or absent. A provider that
-    /// declares no version, whose predicate disagrees with its declared window,
-    /// or whose window extends past the shell's own format leaves this adapter
-    /// with no identity: `canonical_protocol` is `0`, `accepted_versions` is
-    /// empty, and `accepts_protocol` admits nothing. The handshake gate and the
-    /// status advertisement therefore always read the same set, so a reply can
-    /// never name a version the handshake would reject. A provider that can
-    /// translate between versions advertises `protocol-translation` in its
-    /// capabilities and serves versions the shell's facade window does not
-    /// name; until such a provider exists, admitting one would put clients on a
-    /// wire format the shell cannot encode.
+    /// shell actually encodes, and is complete or absent. A descriptor that
+    /// names a canonical version but leaves `accepted_versions` empty means
+    /// that version alone, so the derived window is that single number. A
+    /// provider that declares no canonical version, whose predicate disagrees
+    /// with its declared window, or whose window extends past the shell's own
+    /// format leaves this adapter with no identity: `canonical_protocol` is
+    /// `0`, `accepted_versions` is empty, and `accepts_protocol` admits
+    /// nothing. The handshake gate and the status advertisement therefore
+    /// always read the same set, so a reply can never name a version the
+    /// handshake would reject. A provider that can translate between versions
+    /// advertises `protocol-translation` in its capabilities and serves
+    /// versions the shell's facade window does not name; until such a provider
+    /// exists, admitting one would put clients on a wire format the shell
+    /// cannot encode.
     /// @{
     [[nodiscard]] auto canonical_protocol() const noexcept
         -> std::uint32_t override;
@@ -108,11 +111,13 @@ class provider_protocol final : public net::protocol_codec {
     /// Cached contract identity: the provider's canonical protocol number and
     /// the version set this server will actually admit, derived once in the
     /// constructor from the descriptor window, the `accepts_version` predicate
-    /// and the wire format the server shell encodes. `0`, an empty window and
-    /// an empty advertised text all mean "no identity declared, accept
-    /// nothing"; the advertised text is always the exact set
-    /// `accepts_protocol` admits, so a status reply can never offer a version
-    /// the handshake would reject.
+    /// and the wire format the server shell encodes. A descriptor that names a
+    /// canonical version but leaves `accepted_versions` empty means that
+    /// version alone, so the derived text is `"<canonical>"` rather than
+    /// nothing. `0`, an empty window and an empty advertised text all mean "no
+    /// identity declared, accept nothing"; the advertised text is always the
+    /// exact set `accepts_protocol` admits, so a status reply can never offer a
+    /// version the handshake would reject.
     std::uint32_t canonical_{0U};
     std::string window_{};
     /// The parsed declared window, filled once in the constructor; the empty

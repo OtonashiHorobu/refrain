@@ -51,10 +51,11 @@ struct protocol_descriptor {
     u32 canonical_version;
     /// Versions this provider will serve, in window grammar: a comma-separated
     /// list of decimal versions or inclusive `low-high` spans, for example
-    /// `777` or `764-777,780`. An empty or unparsable declaration accepts
-    /// nothing, so an incomplete provider cannot admit a client on an unknown
-    /// wire format. Status replies advertise this same text, which keeps the
-    /// server list and the handshake in agreement.
+    /// `777` or `764-777,780`. An empty field means `canonical_version` alone;
+    /// an unparsable one yields no identity, so a broken declaration cannot
+    /// admit a client on an unknown wire format. Every bound must fit a `u32`.
+    /// Status replies advertise the derived text, which keeps the server list
+    /// and the handshake in agreement.
     string accepted_versions;
     u32 transport_protocol;
     bool requires_stream;

@@ -221,13 +221,15 @@ protocol number, an accepted-version range and its game release; the handshake,
 the status reply and the client tools read those three values instead of
 comparing against a number of their own. The range grammar is a
 comma-separated list of decimal versions and inclusive `low-high` spans, shared
-with the world-data migration window, and an empty or unparsable declaration
-accepts nothing, so an incomplete provider cannot admit a client on an unknown
-wire format. A provider-backed codec derives its advertised range from what this
-build can actually serve: a provider whose descriptor extends past the facade's
-range is bounded by it unless the descriptor declares a translation capability,
-and each candidate version is put to the provider's own predicate, so identity
-is either complete or absent rather than half-kept. The status reply carries the
+with the world-data migration window, and each bound must fit a 32-bit version:
+an unparsable declaration yields no identity, so a broken provider cannot admit
+a client on an unknown wire format. A provider that names a canonical version
+but states no range means that version alone. A provider-backed codec derives
+its advertised range from what this build can actually serve: a provider whose
+descriptor extends past the facade's range is bounded by it unless the
+descriptor declares a translation capability, and each candidate version is put
+to the provider's own predicate, so identity is either complete or absent rather
+than half-kept. The status reply carries the
 resulting range as its `protocol_window` field and the same numbers the
 handshake consults, which keeps the server list and the handshake in agreement:
 a client never invites itself to a version the reply promised.
