@@ -10,6 +10,7 @@
 #include <refrain/net/protocol_current.hpp>
 
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <span>
 #include <string>
@@ -42,16 +43,34 @@ constexpr std::int64_t max_verified_versions{64};
     return found;
 }
 
-/// Count the versions a window admits, saturating past `limit` so a wide window
-/// costs no more work than the bound.
+/// Number of versions `span` admits, saturating at the maximum so a span
+/// assembled by hand at the end of the type cannot wrap into a small count.
+/// A span that is not well formed reports a width past any bound, so the caller
+/// rejects the window instead of trusting a wrapped value.
+[[nodiscard]] constexpr auto span_width(const core::version_span &span) noexcept
+    -> std::int64_t {
+    if (span.first < 0 || span.second < span.first) {
+        return std::numeric_limits<std::int64_t>::max();
+    }
+    return core::saturating_next(span.second - span.first);
+}
+
+/// Count the versions a window admits, stopping as soon as `limit` is passed so
+/// a wide window costs no more work than the bound. The running total is
+/// saturated rather than accumulated freely: a declaration naming an enormous
+/// range would otherwise overflow the count and read back as a window narrow
+/// enough to verify version by version.
 [[nodiscard]] auto admitted_count(const core::version_window &window,
                                   std::int64_t limit) -> std::int64_t {
     auto total{std::int64_t{0}};
     for (const auto &span : window.spans) {
-        total += span.second - span.first + 1;
-        if (total > limit) {
-            return total;
+        const auto width{span_width(span)};
+        // Compared before adding, so `total` stays at or below `limit` and the
+        // arithmetic itself cannot overflow.
+        if (width > limit - total) {
+            return limit + 1;
         }
+        total += width;
     }
     return total;
 }
@@ -89,9 +108,8 @@ void provider_protocol::reject_identity(std::string_view reason,
     canonical_ = 0U;
     window_.clear();
     window_parsed_ = core::version_window{};
-    log_net.warn("protocol provider identity rejected ({}): {}; no version is "
-                 "advertised "
-                 "or accepted",
+    log_net.warn("protocol provider identity rejected: {}, {}; no version is "
+                 "advertised or accepted",
                  reason, detail);
 }
 

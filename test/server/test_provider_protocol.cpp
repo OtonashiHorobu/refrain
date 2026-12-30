@@ -554,6 +554,25 @@ suite<"server/provider-protocol"> provider_protocol_tests = [] {
         expect(!adapter.accepts_protocol(776U));
     };
 
+    "a window reaching past any representable version yields no identity"_test =
+        [] {
+            // A hostile or mistaken descriptor claiming the whole 64-bit range
+            // must not be walked version by version, and must not widen the
+            // admitted set past the verification bound: the declaration is
+            // rejected as malformed, so the adapter claims nothing.
+            identity_state state{};
+            state.window = "0-9223372036854775807";
+            refrain::server::provider_protocol adapter{
+                make_identity_provider(state)};
+            expect(adapter.canonical_protocol() == 0U);
+            expect(adapter.accepted_versions().empty());
+            expect(!adapter.accepts_protocol(777U));
+            expect(!adapter.accepts_protocol(0U));
+            // A declaration is only verified version by version while it fits
+            // the bound, so an enormous window costs no probe calls at all.
+            expect(state.predicate_calls == 0U);
+        };
+
     "a descriptor naming no canonical version yields no identity"_test = [] {
         identity_state state{};
         state.canonical = 0U;

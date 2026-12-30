@@ -11,6 +11,7 @@
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -21,6 +22,30 @@
 #include <fmt/format.h>
 
 namespace refrain::core {
+
+/// Largest version a declaration may name. Protocol numbers and save data
+/// versions are 32-bit quantities, so a declaration reaching past that range
+/// states something no wire format or save format can carry: it is rejected as
+/// the malformed declaration it is. Holding every stored bound inside that
+/// range also keeps the span arithmetic below free of overflow, which on signed
+/// values would be undefined rather than merely wrong.
+inline constexpr std::int64_t max_declared_version{
+    std::numeric_limits<std::int32_t>::max()};
+
+/// One above `value`, saturating at the representable maximum so adjacency
+/// tests stay defined for a span a caller assembled by hand at the range end.
+[[nodiscard]] constexpr auto saturating_next(std::int64_t value) noexcept
+    -> std::int64_t {
+    return value == std::numeric_limits<std::int64_t>::max() ? value
+                                                             : value + 1;
+}
+
+/// One below `value`, saturating at the representable minimum.
+[[nodiscard]] constexpr auto saturating_previous(std::int64_t value) noexcept
+    -> std::int64_t {
+    return value == std::numeric_limits<std::int64_t>::min() ? value
+                                                             : value - 1;
+}
 
 /// An inclusive span of integer versions; a single version is `first ==
 /// second`.
@@ -68,8 +93,11 @@ struct version_window {
         auto last{span.second};
         for (const auto &other : spans) {
             // Touching or overlapping spans join the new one; anything else
-            // stays as it was.
-            if (other.second + 1 >= first && other.first <= last + 1) {
+            // stays as it was. The neighbour tests step outward through the
+            // saturating helpers so a span reaching the end of the type merges
+            // instead of overflowing its own bound.
+            if (other.second >= core::saturating_previous(first) &&
+                other.first <= core::saturating_next(last)) {
                 first = std::min(first, other.first);
                 last = std::max(last, other.second);
             } else {
@@ -102,7 +130,10 @@ struct version_window {
                 if (*widest >= span.second) {
                     break;
                 }
-                covered = *widest + 1;
+                // Step past the covered prefix. A hand-built window can hold a
+                // bound reaching the end of the type, so the step saturates
+                // rather than overflowing back below `covered` and spinning.
+                covered = core::saturating_next(*widest);
             }
         }
         return true;
@@ -210,6 +241,14 @@ struct version_window {
         }
         if (first > second) {
             return std::unexpected{fail(declaration, "inverted range")};
+        }
+        // A bound beyond the 32-bit range no wire format or save format can
+        // carry is a malformed declaration, and rejecting it here keeps every
+        // stored span small enough that the merge and containment arithmetic
+        // cannot overflow.
+        if (first < 0 || second > max_declared_version) {
+            return std::unexpected{
+                fail(declaration, "version outside the declared range")};
         }
         window.spans.push_back(version_span{first, second});
         if (window.spans.size() > max_entries) {

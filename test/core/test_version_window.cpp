@@ -15,6 +15,7 @@
 #include <boost/ut.hpp>
 
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 
@@ -162,6 +163,58 @@ const suite tests = [] {
                            ->accepts(version));
             }
         }
+    };
+
+    "core/version window rejects a bound past any representable version"_test =
+        [] {
+            // Protocol numbers and save-data versions are 32-bit quantities, so
+            // a declaration reaching past that names nothing a wire format can
+            // carry. Rejecting it also keeps the span arithmetic below
+            // overflow-free: a window of "0-INT64_MAX" would otherwise make an
+            // adjacency or containment step wrap into a negative bound.
+            constexpr auto widest{std::numeric_limits<std::int64_t>::max()};
+            const std::string saturation{"0-" + std::to_string(widest)};
+            expect(!core::parse_version_window(saturation).has_value());
+            expect(!core::parse_version_window(std::to_string(widest))
+                        .has_value());
+            // One past the type is not a decimal version at all.
+            expect(
+                !core::parse_version_window("9223372036854775808").has_value());
+            // A negative bound is refused rather than normalised.
+            expect(!core::parse_version_window("-5").has_value());
+            expect(!core::parse_version_window("-5-7").has_value());
+            // The ceiling itself is admissible, so the bound rejects only what
+            // no format can carry.
+            const std::string at_limit{
+                "1-" + std::to_string(core::max_declared_version)};
+            expect(core::parse_version_window(at_limit).has_value());
+            const auto rejected{core::parse_version_window(saturation)};
+            if (rejected) {
+                return;
+            }
+            expect(rejected.error().message.find("declared range") !=
+                   std::string_view::npos);
+        };
+
+    "core/hand-built window at the type maximum stays defined"_test = [] {
+        // The parser is not the only way to build a window: a caller may derive
+        // spans from independently computed limits. Adjacency and containment
+        // must saturate at the end of the type instead of wrapping, which would
+        // be undefined behaviour on the signed bounds.
+        constexpr auto widest{std::numeric_limits<std::int64_t>::max()};
+        auto window{core::version_window{}};
+        window.add(core::version_span{widest, widest});
+        window.add(core::version_span{widest - 1, widest - 1});
+        expect(window.spans.size() == 1U);
+        expect(window.accepts(widest));
+        expect(window.accepts(widest - 1));
+        expect(!window.accepts(widest - 2));
+        const core::version_window bounded{
+            {core::version_span{widest - 1, widest}},
+        };
+        expect(window.contained_by(bounded));
+        expect(bounded.contained_by(window));
+        expect(window.equivalent_to(bounded));
     };
 
     "core/an empty window accepts nothing and reports no bounds"_test = [] {
