@@ -16,8 +16,8 @@
 // version and therefore admits no client, which is correct for production but
 // makes a test stub reject its own simulated handshake. A mixin states the
 // identity once, from the shell's facade contract data, so a stub that needs no
-// custom window inherits a consistent set: the canonical number, the window that
-// number belongs to, and the release that window ships in.
+// custom window inherits a consistent set: the canonical number, the window
+// that number belongs to, and the release that window ships in.
 //
 // A test that models a provider advertising a different window — wider,
 // narrower, malformed or absent — declares the overrides itself instead of
@@ -34,8 +34,7 @@ class codec_identity : public net::protocol_codec {
 
     [[nodiscard]] auto accepts_protocol(std::uint32_t protocol) const
         -> bool override {
-        return protocol != 0U &&
-               protocol == refrain::protocol::protocol_number;
+        return protocol != 0U && protocol == refrain::protocol::protocol_number;
     }
 
     [[nodiscard]] auto accepted_versions() const noexcept
@@ -49,11 +48,11 @@ class codec_identity : public net::protocol_codec {
     }
 };
 
-/// The other half of the same contract: a codec that declares no version at all.
-/// The base class is the honest default — no identity, so no client is admitted —
-/// and a stub derived only from it lets a test prove that a server refuses to
-/// speak a version nobody declared. Every method is inert because such a codec
-/// must never reach the point of moving bytes.
+/// The other half of the same contract: a codec that declares no version at
+/// all. The base class is the honest default — no identity, so no client is
+/// admitted — and a stub derived only from it lets a test prove that a server
+/// refuses to speak a version nobody declared. Every method is inert because
+/// such a codec must never reach the point of moving bytes.
 class identity_free_codec final : public net::protocol_codec {
   public:
     void create_connection(std::uint64_t) override {}
@@ -72,12 +71,12 @@ class identity_free_codec final : public net::protocol_codec {
                      std::span<const std::byte> &) -> result<bool> override {
         return false;
     }
-    auto send_packet(std::uint64_t, std::uint32_t,
-                     std::span<const std::byte>) -> status override {
+    auto send_packet(std::uint64_t, std::uint32_t, std::span<const std::byte>)
+        -> status override {
         return status_ok();
     }
-    auto take_outbound(std::uint64_t,
-                       std::span<const std::byte> &) -> bool override {
+    auto take_outbound(std::uint64_t, std::span<const std::byte> &)
+        -> bool override {
         return false;
     }
     void notify_state(std::uint64_t, net::connection_state) override {}
