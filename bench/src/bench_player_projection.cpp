@@ -218,7 +218,6 @@ const refrain_services_world_vtable fake_world_table{
     .abi_major = REFRAIN_SERVICES_WORLD_ABI_MAJOR,
     .abi_minor = REFRAIN_SERVICES_WORLD_ABI_MINOR,
     .abi_patch = REFRAIN_SERVICES_WORLD_ABI_PATCH,
-    .capabilities = nullptr,
     .open_world = &fake_world_open,
     .close_world = &fake_world_close,
     .chunk_at = nullptr,
@@ -275,6 +274,7 @@ const refrain_services_world_vtable fake_world_table{
     .add_clock_ticks = nullptr,
     .set_clock_paused = nullptr,
     .set_weather = nullptr,
+    .capabilities = nullptr,
 };
 
 const refrain_services_storage_vtable fake_storage_table{

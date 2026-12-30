@@ -75,6 +75,7 @@
 #include <vector>
 
 #include "net/test_protocol.hpp"
+#include "support/direct_world_handles.hpp"
 #include "support/scratch_directory.hpp"
 
 namespace {
@@ -2288,12 +2289,26 @@ record_storage_resolve_store(void *,
     return REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_NOT_FOUND;
 }
 
+/// Declares an in-process store inside a capability struct stamped shorter
+/// than the contract's own size, the shape an older or mismatched provider
+/// build would answer with.
+refrain_status
+declare_misstamped_store(void *,
+                         refrain_services_storage_storage_capabilities *out) {
+    if (out == nullptr) {
+        return REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED;
+    }
+    abi::init_struct(*out);
+    out->struct_size = REFRAIN_SERVICES_STORAGE_STORAGE_CAPABILITIES_SIZE - 4U;
+    out->in_process_store = 1U;
+    return REFRAIN_STATUS_OK;
+}
+
 const refrain_services_world_vtable recording_world_vtable{
     .struct_size = REFRAIN_SERVICES_WORLD_VTABLE_SIZE,
     .abi_major = REFRAIN_SERVICES_WORLD_ABI_MAJOR,
     .abi_minor = REFRAIN_SERVICES_WORLD_ABI_MINOR,
     .abi_patch = REFRAIN_SERVICES_WORLD_ABI_PATCH,
-    .capabilities = &record_world_capabilities,
     .open_world = &record_world_open,
     .close_world = &record_world_close,
     .chunk_at = &record_world_chunk_at,
@@ -2350,6 +2365,7 @@ const refrain_services_world_vtable recording_world_vtable{
     .add_clock_ticks = &record_world_add_clock_ticks,
     .set_clock_paused = &record_world_set_clock_paused,
     .set_weather = &record_world_set_weather,
+    .capabilities = &record_world_capabilities,
 };
 
 const refrain_services_sim_vtable recording_sim_vtable{
@@ -2423,43 +2439,6 @@ const refrain_services_storage_vtable recording_storage_vtable{
     .capabilities = &record_storage_capabilities,
     .resolve_store = &record_storage_resolve_store,
 };
-
-// Capability answers used by the selection tests. Each fills only its own
-// struct, so the port-selection code sees exactly what a provider chooses to
-// declare through the contract.
-
-refrain_status
-declare_in_process_world(void *,
-                         refrain_services_world_world_capabilities *out) {
-    if (out == nullptr) {
-        return REFRAIN_SERVICES_WORLD_WORLD_ERROR_OPEN_FAILED;
-    }
-    abi::init_struct(*out);
-    out->in_process_world = 1U;
-    return REFRAIN_STATUS_OK;
-}
-
-refrain_status
-declare_in_process_aggregate(void *,
-                             refrain_services_sim_sim_capabilities *out) {
-    if (out == nullptr) {
-        return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE;
-    }
-    abi::init_struct(*out);
-    out->in_process_aggregate = 1U;
-    return REFRAIN_STATUS_OK;
-}
-
-refrain_status
-declare_in_process_store(void *,
-                         refrain_services_storage_storage_capabilities *out) {
-    if (out == nullptr) {
-        return REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED;
-    }
-    abi::init_struct(*out);
-    out->in_process_store = 1U;
-    return REFRAIN_STATUS_OK;
-}
 
 /// One full stone section, enough for block reads and writes to be visible.
 [[nodiscard]] auto flat_chunk() -> world::chunk {
@@ -2588,8 +2567,8 @@ declare_in_process_store(void *,
 }
 
 /// The same instrumented tables under ids a composition would not recognise.
-/// The ids carry no weight in the selection rule: what decides is whether the
-/// tables answer the capability calls, and these tables do not.
+/// The ids carry no weight in the selection rule: what decides is what the
+/// capability calls answer, and these tables declare out-of-process state.
 [[nodiscard]] auto recording_contract_handles(recording_provider &provider)
     -> server::server_service_handles {
     auto handles{recording_handles(provider)};
@@ -2799,11 +2778,14 @@ declare_in_process_store(void *,
         // independent implementation of the contract sees.
         auto declaring{other_ids};
         refrain_services_world_vtable world_table{recording_world_vtable};
-        world_table.capabilities = &declare_in_process_world;
+        world_table.capabilities =
+            &refrain::test::detail::declare_in_process_world;
         refrain_services_sim_vtable sim_table{recording_sim_vtable};
-        sim_table.capabilities = &declare_in_process_aggregate;
+        sim_table.capabilities =
+            &refrain::test::detail::declare_in_process_aggregate;
         refrain_services_storage_vtable storage_table{recording_storage_vtable};
-        storage_table.capabilities = &declare_in_process_store;
+        storage_table.capabilities =
+            &refrain::test::detail::declare_in_process_store;
         declaring.world = &world_table;
         declaring.sim = &sim_table;
         declaring.storage = &storage_table;
@@ -2826,6 +2808,41 @@ declare_in_process_store(void *,
         auto missing{declaring};
         missing.sim_self = nullptr;
         expect(!server::supports_direct_world_port(missing));
+
+        // A table stamped with the length of an earlier layout is not read
+        // past that length even if it happens to carry a capability slot: the
+        // provider may not have initialised it, so the set stays on the
+        // contract path.
+        auto predating{declaring};
+        refrain_services_world_vtable old_world{world_table};
+        old_world.struct_size =
+            static_cast<std::uint32_t>(old_world.struct_size - sizeof(void *));
+        predating.world = &old_world;
+        expect(!server::supports_direct_world_port(predating));
+        expect(server::select_world_port(predating) ==
+               server::world_port_choice::contract);
+
+        // A full-length table that leaves the capability slot empty does not
+        // declare anything; the probe is only offered when the slot is filled.
+        auto silent{declaring};
+        refrain_services_sim_vtable silent_sim{sim_table};
+        silent_sim.capabilities = nullptr;
+        silent.sim = &silent_sim;
+        expect(!server::supports_direct_world_port(silent));
+        expect(server::select_world_port(silent) ==
+               server::world_port_choice::contract);
+
+        // An answer whose own length stamp does not match the contract's
+        // version is treated as an unknown layout, not as a declaration: a
+        // provider that filled the wrong struct must not select the direct
+        // port on the strength of a field the runtime cannot locate.
+        auto misstamped{declaring};
+        refrain_services_storage_vtable misstamped_storage{storage_table};
+        misstamped_storage.capabilities = &declare_misstamped_store;
+        misstamped.storage = &misstamped_storage;
+        expect(!server::supports_direct_world_port(misstamped));
+        expect(server::select_world_port(misstamped) ==
+               server::world_port_choice::contract);
     };
 
     "world port/contract routes every operation through the provider ABI"_test =

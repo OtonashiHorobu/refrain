@@ -253,12 +253,6 @@ service world : 1.6.0 {
     capabilities = [ "lighting", "heightmaps", "block_entities",
                      "restart-required" ];
 
-    /// What this provider declares about how its world state is served. The
-    /// runtime asks the provider instead of inferring the answer from a
-    /// provider id; the answer is stable for the provider's lifetime.
-    #[thread(any)] #[can_fail]
-    fn capabilities() -> result<world_capabilities, world_error>;
-
     /// Open the singleton world over the given store. The provider owns the
     /// world until `close_world`; the server hosts exactly one world.
     #[thread(sim)] #[can_fail]
@@ -523,4 +517,13 @@ service world : 1.6.0 {
     fn set_weather(bool raining, bool thundering, i32 clear_time,
                    i32 rain_duration, i32 thunder_duration)
         -> result<void, world_error>;
+
+    /// What this provider declares about how its world state is served. The
+    /// runtime asks the provider instead of inferring the answer from a
+    /// provider id; the answer is stable for the provider's lifetime.
+    /// Appended after the 1.5.0 slots: a consumer built against the older
+    /// layout keeps dispatching every slot at its recorded offset, and the
+    /// probe is offered only when `struct_size` reaches this declaration.
+    #[thread(any)] #[can_fail]
+    fn capabilities() -> result<world_capabilities, world_error>;
 }

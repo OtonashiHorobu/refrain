@@ -46,15 +46,24 @@ static_assert(REFRAIN_SERVICES_WORLDGEN_COMPOSITION ==
 static_assert(std::string_view{refrain::services::worldgen::service_id} ==
               "refrain:worldgen");
 
-// `refrain:world` v1.6.0 inserted the `capabilities` declaration probe after
-// the ABI header and appended the clock, weather and chunk-query slots. The
-// header is four words and the declaration probe is one, so a trailing offset
-// measured from `struct_size` describes a slot independently of how many slots
-// came after it.
+// `refrain:world` v1.6.0 appended the `capabilities` declaration probe after
+// the v1.5.0 slots, and v1.5.0 appended the clock, weather and chunk-query
+// slots. Appending is the compatibility rule: a consumer built against an
+// older layout still finds every slot it knows at the offset it recorded, and
+// the runtime only probes a newer slot when `struct_size` reaches it. The
+// header is four words, so a trailing offset measured from `struct_size`
+// describes a slot independently of how many slots came after it.
 namespace world_service = refrain::services::world;
 static_assert(world_service::abi_major == 1);
 static_assert(world_service::abi_minor == 6);
 static_assert(REFRAIN_SERVICES_WORLD_ABI_MINOR == 6);
+// The v1.5.0 prefix must be frozen: a minor bump may only append. Pinning the
+// probe last and the previous last slot second-to-last catches any insertion
+// before dispatch-time offsets were already compiled in elsewhere.
+static_assert(offsetof(refrain_services_world_vtable, capabilities) ==
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - sizeof(void *));
+static_assert(offsetof(refrain_services_world_vtable, set_weather) ==
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 2 * sizeof(void *));
 static_assert(std::string_view{world_service::service_id} == "refrain:world");
 static_assert(sizeof(world_service::level_info) == 72);
 static_assert(alignof(world_service::level_info) == 8);
@@ -100,44 +109,46 @@ static_assert(sizeof(world_service::world_compact) == 96);
 static_assert(sizeof(world_service::palette_maintenance_report) == 64);
 static_assert(sizeof(world_service::spawn_check) == 8);
 static_assert(sizeof(world_service::surface_spawn) == 20);
+// One slot longer than the v1.5.0 layout, so each trailing offset below sits
+// one place further from the end than it did before the probe was appended.
 static_assert(offsetof(refrain_services_world_vtable, level) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 48 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 49 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, zstd_level) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 47 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 48 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, set_zstd_level) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 46 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 47 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, set_zstd_policy) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 45 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 46 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, loaded_chunks) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 44 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 45 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, chunk_payload) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 32 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 33 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, write_resolved_spawn) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 13 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 14 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, chunk_revision) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 12 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 13 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, snapshot_capture) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 11 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 12 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, snapshot_encode) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 10 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 11 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, snapshot_release) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 9 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 10 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, store_clock_state) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 8 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 9 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, set_block_light_table) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 7 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 8 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, chunk_dirty) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 6 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 7 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, clock_state) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 5 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 6 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, set_clock_ticks) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 4 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 5 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, add_clock_ticks) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 3 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 4 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, set_clock_paused) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 2 * sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 3 * sizeof(void *));
 static_assert(offsetof(refrain_services_world_vtable, set_weather) ==
-              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - sizeof(void *));
+              REFRAIN_SERVICES_WORLD_VTABLE_SIZE - 2 * sizeof(void *));
 
 /// Settings a fake provider records when the generated wrapper dispatches the
 /// compression calls.

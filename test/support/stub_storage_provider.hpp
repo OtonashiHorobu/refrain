@@ -146,6 +146,26 @@ class stub_storage_provider final {
     /// provider which no longer answers is refused rather than trusted.
     void forget_store() noexcept { store_.reset(); }
 
+    /// Ask the stub, through the contract, whether `world` is open right now.
+    [[nodiscard]] auto is_open(std::uint64_t world) noexcept -> bool {
+        return table_.is_open(this, world) != 0U;
+    }
+
+    /// Name the in-process object behind `handle` through the contract. The
+    /// stub's own validation decides, so a test can show that a closed or
+    /// forged handle resolves to nothing rather than to a stale store.
+    [[nodiscard]] auto
+    resolve(const refrain_services_storage_storage_handle &handle) noexcept
+        -> refrain::result<refrain_services_storage_in_process_store> {
+        refrain_services_storage_in_process_store value{};
+        if (const auto code{table_.resolve_store(this, &handle, &value)};
+            code != REFRAIN_STATUS_OK) {
+            return std::unexpected{refrain::make_error(
+                refrain::error_code::io_error, "stub storage resolve failed")};
+        }
+        return value;
+    }
+
   private:
     static auto stub_open_world(
         void *self, const refrain_services_storage_world_open_config *config,
@@ -285,7 +305,10 @@ class stub_storage_provider final {
                              refrain_core_handle_storage_world world)
         -> std::uint8_t {
         auto *owner{static_cast<stub_storage_provider *>(self)};
-        return owner != nullptr && owner->store_ != nullptr &&
+        // The open flag is the state the caller asked about: after
+        // `close_world` the store object may still be held for a later open,
+        // so only a live open with a matching token reports as open.
+        return owner != nullptr && owner->open_ && owner->store_ != nullptr &&
                        world == owner->world_token_
                    ? 1U
                    : 0U;
@@ -320,10 +343,14 @@ class stub_storage_provider final {
             handle == nullptr ? 0U : handle->store_token;
         // The stub validates its own handle: a forged world identifier or
         // nonce names no store, which is the obligation the contract places on
-        // the provider rather than on the caller.
-        if (handle == nullptr || owner->store_ == nullptr ||
+        // the provider rather than on the caller. The open flag is checked for
+        // the same reason: a closed world names no store even while the stub
+        // still holds the object it was opened with.
+        if (handle == nullptr || !owner->open_ || owner->store_ == nullptr ||
             handle->struct_size !=
                 REFRAIN_SERVICES_STORAGE_STORAGE_HANDLE_SIZE ||
+            handle->owner.struct_size < REFRAIN_HOST_CORE_PROVIDER_REF_SIZE ||
+            handle->owner.abi_major != REFRAIN_SERVICES_STORAGE_ABI_MAJOR ||
             handle->world != owner->world_token_ ||
             handle->store_token != owner->store_token_ ||
             handle->owner.self != owner ||

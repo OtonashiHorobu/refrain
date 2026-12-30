@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: eef603e2b331eae8
+// Schema hash: 5f497a6e80855068
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_HPP
@@ -405,18 +405,6 @@ class provider final {
 
     [[nodiscard]] auto self() const noexcept -> void * {
         return self_;
-    }
-
-    /// What this provider declares about how its world state is served. The
-    /// runtime asks the provider instead of inferring the answer from a
-    /// provider id; the answer is stable for the provider's lifetime.
-    [[nodiscard]] auto capabilities() const -> std::expected<::refrain::services::world::world_capabilities, ::refrain::services::world::world_error> {
-        ::refrain_services_world_world_capabilities value{};
-        ::refrain::contracts::init_struct(value);
-        if (const auto code = table_->capabilities(self_, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
-        }
-        return value;
     }
 
     /// Open the singleton world over the given store. The provider owns the
@@ -891,6 +879,21 @@ class provider final {
             return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
         }
         return {};
+    }
+
+    /// What this provider declares about how its world state is served. The
+    /// runtime asks the provider instead of inferring the answer from a
+    /// provider id; the answer is stable for the provider's lifetime.
+    /// Appended after the 1.5.0 slots: a consumer built against the older
+    /// layout keeps dispatching every slot at its recorded offset, and the
+    /// probe is offered only when `struct_size` reaches this declaration.
+    [[nodiscard]] auto capabilities() const -> std::expected<::refrain::services::world::world_capabilities, ::refrain::services::world::world_error> {
+        ::refrain_services_world_world_capabilities value{};
+        ::refrain::contracts::init_struct(value);
+        if (const auto code = table_->capabilities(self_, &value); code != REFRAIN_STATUS_OK) {
+            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+        }
+        return value;
     }
 
   private:

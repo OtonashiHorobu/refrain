@@ -322,6 +322,10 @@ struct storage_provider {
         refrain_services_storage_in_process_store *out) -> refrain_status {
         auto *provider{static_cast<storage_provider *>(self)};
         if (provider == nullptr || handle == nullptr || out == nullptr ||
+            handle->struct_size !=
+                REFRAIN_SERVICES_STORAGE_STORAGE_HANDLE_SIZE ||
+            handle->owner.struct_size < REFRAIN_HOST_CORE_PROVIDER_REF_SIZE ||
+            handle->owner.abi_major != REFRAIN_SERVICES_STORAGE_ABI_MAJOR ||
             handle->owner.vtable !=
                 static_cast<const void *>(&storage_vtable()) ||
             handle->owner.self != provider) {

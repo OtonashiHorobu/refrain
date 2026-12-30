@@ -651,7 +651,7 @@ def self_test() -> int:
             "generated_common": root / "sdk/generated/cpp/refrain/schema/protocol/777/common.hpp",
             "handoff": root / "include/refrain/mod/handoff/server_runtime.hpp",
             "app": root / "include/refrain/app/server_properties.hpp",
-            "server": root / "include/refrain/server/world_broker.hpp",
+            "server": root / "include/refrain/server/world_port.hpp",
             "platform_src": root / "src/platform/file.cpp",
             "app_src": root / "src/app/props.cpp",
             "server_src": root / "src/server/runtime.cpp",
@@ -726,7 +726,7 @@ def self_test() -> int:
         paths["platform"].write_text("#pragma once\n", encoding="utf-8")
 
         paths["app_src"].write_text(
-            "#include <refrain/server/world_broker.hpp>\n", encoding="utf-8"
+            "#include <refrain/server/world_port.hpp>\n", encoding="utf-8"
         )
         assert any(v["kind"] == "direct-include" for v in scan(root)), \
             "app -> server include was not rejected"
@@ -735,16 +735,16 @@ def self_test() -> int:
         )
 
         paths["mod_src"].write_text(
-            "#include <refrain/server/world_broker.hpp>\n", encoding="utf-8"
+            "#include <refrain/server/world_port.hpp>\n", encoding="utf-8"
         )
         assert any(v["kind"] == "direct-include" for v in scan(root)), \
             "mod -> server include was not rejected"
 
         # Relative includes must be resolved from the including file's directory.
         for key, bad in (
-            ("app_src", "../../include/refrain/server/world_broker.hpp"),
+            ("app_src", "../../include/refrain/server/world_port.hpp"),
             ("platform_src", "../../include/refrain/core/error.hpp"),
-            ("mod_src", "../../../include/refrain/server/world_broker.hpp"),
+            ("mod_src", "../../../include/refrain/server/world_port.hpp"),
         ):
             paths[key].write_text(f'#include "{bad}"\n', encoding="utf-8")
             assert any(v["kind"] == "direct-include" for v in scan(root)), \
@@ -755,7 +755,7 @@ def self_test() -> int:
         paths["mod_src"].write_text("#include <refrain/error.hpp>\n", encoding="utf-8")
 
         paths["handoff"].write_text(
-            "#include <refrain/server/world_broker.hpp>\n", encoding="utf-8"
+            "#include <refrain/server/world_port.hpp>\n", encoding="utf-8"
         )
         paths["mod_src"].write_text(
             "#include <refrain/mod/handoff/server_runtime.hpp>\n", encoding="utf-8"
@@ -767,14 +767,14 @@ def self_test() -> int:
         paths["mod_src"].write_text("#include <refrain/error.hpp>\n", encoding="utf-8")
 
         paths["test_src"].write_text(
-            "#include <refrain/server/world_broker.hpp>\n", encoding="utf-8"
+            "#include <refrain/server/world_port.hpp>\n", encoding="utf-8"
         )
         assert any(v["kind"] == "direct-include" for v in scan(root)), \
             "test -> server include outside minimal link was not rejected"
         paths["test_src"].write_text("#include <refrain/core/error.hpp>\n", encoding="utf-8")
 
         paths["test_support"].write_text(
-            "#pragma once\n#include <refrain/server/world_broker.hpp>\n", encoding="utf-8"
+            "#pragma once\n#include <refrain/server/world_port.hpp>\n", encoding="utf-8"
         )
         paths["test_src"].write_text('#include "support/vanilla_data.hpp"\n', encoding="utf-8")
         support_violations = scan(root)

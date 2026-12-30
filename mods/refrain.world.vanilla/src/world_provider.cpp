@@ -1136,7 +1136,6 @@ auto world_vtable() -> const refrain_services_world_vtable & {
         .abi_major = REFRAIN_SERVICES_WORLD_ABI_MAJOR,
         .abi_minor = REFRAIN_SERVICES_WORLD_ABI_MINOR,
         .abi_patch = REFRAIN_SERVICES_WORLD_ABI_PATCH,
-        .capabilities = &world_provider::capabilities,
         .open_world = &world_provider::open_world,
         .close_world = &world_provider::close_world,
         .chunk_at = &world_provider::chunk_at,
@@ -1194,6 +1193,7 @@ auto world_vtable() -> const refrain_services_world_vtable & {
         .add_clock_ticks = &world_provider::add_clock_ticks,
         .set_clock_paused = &world_provider::set_clock_paused,
         .set_weather = &world_provider::set_weather,
+        .capabilities = &world_provider::capabilities,
     };
     return table;
 }

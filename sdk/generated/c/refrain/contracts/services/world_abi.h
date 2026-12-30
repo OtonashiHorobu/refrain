@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: eef603e2b331eae8
+// Schema hash: 5f497a6e80855068
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_WORLD_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_WORLD_ABI_H
@@ -374,11 +374,6 @@ typedef struct refrain_services_world_vtable {
     uint32_t abi_major;
     uint32_t abi_minor;
     uint32_t abi_patch;
-    // What this provider declares about how its world state is served. The
-    // runtime asks the provider instead of inferring the answer from a
-    // provider id; the answer is stable for the provider's lifetime.
-    // attributes: #[thread(any)] #[can_fail]
-    refrain_status (*capabilities)(void *self, refrain_services_world_world_capabilities *out_value);
     // Open the singleton world over the given store. The provider owns the
     // world until `close_world`; the server hosts exactly one world.
     // attributes: #[thread(sim)] #[can_fail]
@@ -570,6 +565,14 @@ typedef struct refrain_services_world_vtable {
     // stored as zero so the state machine resamples that timer.
     // attributes: #[thread(sim)] #[can_fail]
     refrain_status (*set_weather)(void *self, uint8_t raining, uint8_t thundering, int32_t clear_time, int32_t rain_duration, int32_t thunder_duration);
+    // What this provider declares about how its world state is served. The
+    // runtime asks the provider instead of inferring the answer from a
+    // provider id; the answer is stable for the provider's lifetime.
+    // Appended after the 1.5.0 slots: a consumer built against the older
+    // layout keeps dispatching every slot at its recorded offset, and the
+    // probe is offered only when `struct_size` reaches this declaration.
+    // attributes: #[thread(any)] #[can_fail]
+    refrain_status (*capabilities)(void *self, refrain_services_world_world_capabilities *out_value);
 } refrain_services_world_vtable; // service refrain:world
 
 #define REFRAIN_SERVICES_WORLD_VTABLE_SIZE ((uint32_t)sizeof(refrain_services_world_vtable))

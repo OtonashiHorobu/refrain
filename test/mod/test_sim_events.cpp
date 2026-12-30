@@ -409,6 +409,14 @@ sim = "refrain.sim.vanilla@^1.0.0"
             expect(g_observed.removals.size() == 1U);
 
             expect(sim.close_world(*handle).has_value());
+            // Closing the store through the contract drops the open: the same
+            // handle that resolved while the world was open now names nothing,
+            // and `is_open` reports the closed state instead of the held
+            // object. A provider that kept answering after close would let a
+            // stale handle reach store state that belongs to a finished open.
+            expect(storage.close(minted->world).has_value());
+            expect(!storage.is_open(minted->world));
+            expect(!storage.resolve(*minted).has_value());
             std::error_code error;
             fs::remove_all(directory, error);
         };
