@@ -1344,9 +1344,14 @@ suite<"net/hardening"> server_hardening_tests = [] {
         status_cb::status_response decoded{};
         expect(
             static_cast<bool>(status_cb::decode_status_response(in, decoded)));
-        // No declared identity means the configured document stands and no
-        // range is claimed that the handshake would not honour.
+        // A codec that declares no identity has its status version overwritten
+        // with the empty declaration, so the reply names no protocol, no
+        // release and no range rather than repeating a configured value the
+        // handshake would reject.
         expect(decoded.json.find("protocol_window") == std::string::npos);
+        expect(
+            decoded.json.find("\"version\":{\"name\":\"\",\"protocol\":0}") !=
+            std::string::npos);
     };
 };
 
