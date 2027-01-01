@@ -98,13 +98,14 @@ event menu_clicked {
     string carried_item;
 }
 
-service net_session : 1.0.0 {
+service net_session : 1.1.0 {
     side = server;
     thread = any;
     composition = exclusive;
     provides = [ "refrain:net.session" ];
     requires = [ "refrain:core>=1.0.0" ];
-    capabilities = [ "offline-profile", "online-profile", "container-menus" ];
+    capabilities = [ "offline-profile", "online-profile", "container-menus",
+                     "restart-required" ];
 
     #[thread(any)] #[can_fail]
     fn offline_profile(string name, out session_profile profile)

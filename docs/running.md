@@ -1137,11 +1137,15 @@ reloaded code accumulates retired mappings (eight generations by default before
 a further reload is refused).
 
 Not every mod can be hot-switched. A change is refused with the reason named
-when the mod runs statically linked code or provides a core service the running
+when the mod runs statically linked code or provides a service the running
 process owns (`refrain:sim`, `refrain:world`, `refrain:storage`,
-`refrain:net.protocol` or `refrain:runtime`). A mod that another active mod
-still requires cannot be uninstalled. The refusal is audited, and the store
-change stays durable for the next start.
+`refrain:net.protocol`, `refrain:net.session`, `refrain:transport` or
+`refrain:runtime`). A package-provided loader selected by `[loaders]` is part
+of the bootstrap composition: unloading or reloading its provider, or changing
+the loader plan, is refused for a process restart whether or not the loader
+has active guests, and no loader state is handed over. A mod that another
+active mod still requires cannot be uninstalled. The refusal is audited, and
+the store change stays durable for the next start.
 
 Every operation writes one line through the `mod-audit` logger with the actor
 (console, or the player uuid), the action, the mod id and version, the package

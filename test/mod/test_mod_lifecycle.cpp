@@ -105,9 +105,10 @@ static_assert(has_native_submod_fields<refrain_mod_desc>);
     return text;
 }
 
-[[nodiscard]] auto make_gamepack(std::string_view mods_list,
-                                 std::string_view providers)
-    -> refrain::result<mod::composition> {
+[[nodiscard]] auto make_gamepack_spec(std::string_view mods_list,
+                                      std::string_view providers = {},
+                                      std::string_view loaders = {})
+    -> refrain::result<mod::gamepack_spec> {
     auto text{std::string{"[gamepack]\n"}};
     text += "id = \"refrain.test.lifecycle\"\n";
     text += "version = \"1.0.0\"\n";
@@ -118,11 +119,25 @@ static_assert(has_native_submod_fields<refrain_mod_desc>);
     if (!providers.empty()) {
         text += "\n[providers]\n" + std::string{providers};
     }
+    if (!loaders.empty()) {
+        text += "\n[loaders]\n" + std::string{loaders};
+    }
     auto doc{config::document::parse_text(text, "<gamepack>")};
     if (!doc) {
         return std::unexpected{doc.error()};
     }
     auto spec{mod::parse_gamepack(*doc, "server")};
+    if (!spec) {
+        return std::unexpected{spec.error()};
+    }
+    return *spec;
+}
+
+[[nodiscard]] auto make_gamepack(std::string_view mods_list,
+                                 std::string_view providers = {},
+                                 std::string_view loaders = {})
+    -> refrain::result<mod::composition> {
+    auto spec{make_gamepack_spec(mods_list, providers, loaders)};
     if (!spec) {
         return std::unexpected{spec.error()};
     }
@@ -245,6 +260,7 @@ std::uint32_t g_clean_vtable[4]{16, 1, 0, 0};
 struct clean_loader_state {
     mod::host *owner{nullptr};
     std::string loader_id{clean_loader_id};
+    std::string provider{};
     int load_calls{0};
     int reload_calls{0};
     int unload_calls{0};
@@ -279,6 +295,7 @@ void clean_capabilities(
     auto &state{*static_cast<clean_loader_state *>(self)};
     out->struct_size = REFRAIN_SERVICES_MOD_LOADER_MOD_LOADER_CAPABILITIES_SIZE;
     out->loader_id = refrain::contracts::to_borrowed(state.loader_id);
+    out->provider = refrain::contracts::to_borrowed(state.provider);
     out->abi_major = REFRAIN_SERVICES_MOD_LOADER_ABI_MAJOR;
     out->unload = REFRAIN_SERVICES_MOD_LOADER_MOD_LOADER_UNLOAD_CLEAN;
     out->sandboxed = 0;
@@ -406,6 +423,7 @@ make_package_resolver_for(const std::vector<std::byte> &image)
 namespace {
 
 int g_static_factory_calls{0};
+clean_loader_state *g_bootstrap_loader{nullptr};
 
 auto static_provider_factory(mod::host &owner) -> refrain::status {
     ++g_static_factory_calls;
@@ -415,6 +433,20 @@ auto static_provider_factory(mod::host &owner) -> refrain::status {
         .abi_major = 1,
     };
     return owner.register_provider("refrain:data.packs", api);
+}
+
+auto bootstrap_loader_factory(mod::host &owner) -> refrain::status {
+    if (g_bootstrap_loader == nullptr) {
+        return std::unexpected{refrain::make_error(
+            error_code::unknown, "bootstrap loader state is not set")};
+    }
+    const mod::provider_api api{
+        .vtable = &clean_loader_vtable(),
+        .self = g_bootstrap_loader,
+        .abi_major = REFRAIN_SERVICES_MOD_LOADER_ABI_MAJOR,
+    };
+    return owner.register_provider("refrain:mod.loader",
+                                   g_bootstrap_loader->loader_id, api);
 }
 
 const suite mod_lifecycle_tests = [] {
@@ -945,14 +977,207 @@ const suite mod_lifecycle_tests = [] {
                 reasons.push_back(std::move(reason));
             }
         }
-        expect(reasons.size() == 5U);
+        expect(reasons.size() == 7U);
         std::sort(reasons.begin(), reasons.end());
         expect(std::adjacent_find(reasons.begin(), reasons.end()) ==
                reasons.end());
         expect(mod::is_restart_required_service("net.protocol"));
+        expect(mod::is_restart_required_service("refrain:net.session"));
+        expect(mod::is_restart_required_service("net.session"));
+        expect(mod::is_restart_required_service("refrain:transport"));
+        expect(mod::is_restart_required_service("transport"));
+        expect(!mod::is_restart_required_service("refrain:mod.loader"));
+        expect(!mod::is_restart_required_service("mod.loader"));
         expect(!mod::is_restart_required_service("refrain:leaf"));
         expect(!mod::is_restart_required_service(""));
+        const auto session_reason{
+            mod::restart_required_reason("refrain:net.session")};
+        expect(session_reason.find("live connection authentication") !=
+               std::string::npos);
+        const auto transport_reason{
+            mod::restart_required_reason("refrain:transport")};
+        expect(transport_reason.find("live listeners") != std::string::npos);
     };
+
+    "mod_lifecycle/connection services refuse provider removal and replacement"_test =
+        [] {
+            struct service_case {
+                std::string_view slot;
+                std::string_view service;
+                std::string_view mod_id;
+                std::string_view blocker;
+            };
+            const service_case cases[]{
+                {"net_session", "refrain:net.session",
+                 "refrain.test.life.session", "live connection authentication"},
+                {"transport", "refrain:transport",
+                 "refrain.test.life.transport", "live listeners"},
+            };
+            for (const auto &entry : cases) {
+                mod::static_mod_registry registry{};
+                const auto providers{fmt::format("{} = \"{}@^1.0.0\"\n",
+                                                 entry.slot, entry.mod_id)};
+                auto plan{make_gamepack(
+                    fmt::format("\"{}@1.0.0\"", entry.mod_id), providers)};
+                expect(static_cast<bool>(plan));
+                if (!plan) {
+                    return;
+                }
+                image_builder builder{};
+                builder.add(std::string{entry.mod_id},
+                            make_manifest(entry.mod_id, "1.0.0", entry.service,
+                                          clean_loader_id));
+                const auto image{builder.build()};
+                clean_loader_state loader{};
+                loader.guest_service = std::string{entry.service};
+                mod::host host{registry};
+                expect(register_clean_loader(host, loader));
+                auto loaded{host.load(*plan, image)};
+                expect(static_cast<bool>(loaded))
+                    << (loaded ? std::string{"load ok"}
+                               : loaded.error().message);
+                if (!loaded) {
+                    return;
+                }
+                const auto epoch_before{host.epoch()};
+                expect(mod::is_restart_required_service(entry.service));
+                const auto reason{mod::restart_required_reason(entry.service)};
+                expect(reason.find("restart-required") != std::string::npos);
+                expect(reason.find(entry.blocker) != std::string::npos);
+
+                auto removal{host.stage_uninstall(std::string{entry.mod_id})};
+                expect(!removal.has_value());
+                if (!removal) {
+                    expect(removal.error().code == error_code::unsupported);
+                    expect(removal.error().message.find(entry.service) !=
+                           std::string::npos);
+                    expect(removal.error().message.find("restart-required") !=
+                           std::string::npos);
+                    expect(removal.error().message.find("cannot be replaced") !=
+                           std::string::npos);
+                    expect(removal.error().message.find(entry.blocker) !=
+                           std::string::npos);
+                }
+                expect(host.find(entry.mod_id) != nullptr);
+                expect(host.epoch() == epoch_before);
+
+                auto replaced{host.stage_composition(
+                    *plan, make_package_resolver_for(image),
+                    mod::stage_options{.reload = {std::string{entry.mod_id}}})};
+                expect(!replaced.has_value());
+                if (!replaced) {
+                    expect(replaced.error().code == error_code::unsupported);
+                    expect(replaced.error().message.find(entry.service) !=
+                           std::string::npos);
+                    expect(replaced.error().message.find("restart-required") !=
+                           std::string::npos);
+                    expect(replaced.error().message.find(
+                               "cannot be replaced") != std::string::npos);
+                    expect(replaced.error().message.find(entry.blocker) !=
+                           std::string::npos);
+                }
+                expect(host.find(entry.mod_id) != nullptr);
+                expect(host.epoch() == epoch_before);
+            }
+        };
+
+    "mod_lifecycle/loader provider is part of the bootstrap composition"_test =
+        [] {
+            mod::static_mod_registry registry{};
+            expect(static_cast<bool>(registry.add(mod::static_mod_descriptor{
+                .id = "refrain.test.life.loader",
+                .version = "1.0.0",
+                .abi = 1,
+                .factory = &bootstrap_loader_factory})));
+            image_builder builder{};
+            builder.add("refrain.test.life.loader",
+                        make_manifest("refrain.test.life.loader", "1.0.0",
+                                      "refrain:mod.loader"));
+            builder.add("refrain.test.life.base",
+                        make_manifest("refrain.test.life.base"));
+            const auto image{builder.build()};
+            auto spec{
+                make_gamepack_spec("\"refrain.test.life.loader@1.0.0\", "
+                                   "\"refrain.test.life.base@1.0.0\"",
+                                   {},
+                                   "\"com.example.life.loader\" = "
+                                   "\"refrain.test.life.loader@^1.0.0\"\n")};
+            expect(static_cast<bool>(spec));
+            if (!spec) {
+                return;
+            }
+            auto catalog{mod::scan_builtin_image(image)};
+            expect(static_cast<bool>(catalog));
+            if (!catalog) {
+                return;
+            }
+            auto plan{mod::resolve(*spec, *catalog)};
+            expect(static_cast<bool>(plan))
+                << (plan ? std::string{"resolve ok"} : plan.error().message);
+            if (!plan) {
+                return;
+            }
+            expect(plan->loaders.size() == 1U);
+            clean_loader_state loader{};
+            loader.loader_id = "com.example.life.loader";
+            loader.provider = "refrain.test.life.loader";
+            g_bootstrap_loader = &loader;
+            mod::host host{registry};
+            auto loaded{host.load(*plan, image)};
+            expect(static_cast<bool>(loaded))
+                << (loaded ? std::string{"load ok"} : loaded.error().message);
+            if (!loaded) {
+                g_bootstrap_loader = nullptr;
+                return;
+            }
+            expect(host.find_loader(loader.loader_id) != nullptr);
+            const auto epoch_before{host.epoch()};
+
+            auto removal{host.stage_uninstall("refrain.test.life.loader")};
+            expect(!removal.has_value());
+            if (!removal) {
+                expect(removal.error().code == error_code::unsupported);
+                expect(removal.error().message.find("mod loader") !=
+                       std::string::npos);
+                expect(removal.error().message.find(loader.loader_id) !=
+                       std::string::npos);
+                expect(removal.error().message.find("process restart") !=
+                       std::string::npos);
+            }
+            expect(host.find("refrain.test.life.loader") != nullptr);
+            expect(host.epoch() == epoch_before);
+
+            auto reloaded{host.stage_composition(
+                host.active_composition(), make_package_resolver_for(image),
+                mod::stage_options{.reload = {"refrain.test.life.loader"}})};
+            expect(!reloaded.has_value());
+            if (!reloaded) {
+                expect(reloaded.error().code == error_code::unsupported);
+                expect(reloaded.error().message.find("bootstrap composition") !=
+                       std::string::npos);
+                expect(reloaded.error().message.find(loader.loader_id) !=
+                       std::string::npos);
+                expect(reloaded.error().message.find("process restart") !=
+                       std::string::npos);
+            }
+            expect(host.epoch() == epoch_before);
+
+            auto repointed{host.active_composition()};
+            repointed.loaders.push_back(mod::resolved_loader{
+                .id = "com.example.life.other",
+                .provider = "refrain.test.life.loader@1.0.0"});
+            auto changed{host.stage_composition(repointed, {})};
+            expect(!changed.has_value());
+            if (!changed) {
+                expect(changed.error().code == error_code::unsupported);
+                expect(changed.error().message.find("loader plan") !=
+                       std::string::npos);
+                expect(changed.error().message.find("process restart") !=
+                       std::string::npos);
+            }
+            expect(host.epoch() == epoch_before);
+            g_bootstrap_loader = nullptr;
+        };
 
     "mod_lifecycle/quiesce and resume gate replacement without losing the "
     "committed generation"_test = [] {

@@ -445,7 +445,7 @@ version produced.
 | `refrain:mod.loader` | 1.3.0 | instanced |
 | `refrain:script.host` | 1.2.0 | sealed |
 | `refrain:net.protocol` | 2.2.0 | instanced |
-| `refrain:net.session` | 1.0.0 | exclusive |
+| `refrain:net.session` | 1.1.0 | exclusive |
 | `refrain:net.translator` | 1.0.0 | exclusive |
 | `refrain:permissions` | 1.0.0 | chain |
 | `refrain:runtime` | 2.1.0 | exclusive |
@@ -454,7 +454,7 @@ version produced.
 | `refrain:session.tab` | 1.1.0 | instanced |
 | `refrain:sim` | 1.4.0 | exclusive |
 | `refrain:storage` | 2.0.0 | exclusive |
-| `refrain:transport` | 1.1.0 | instanced |
+| `refrain:transport` | 1.2.0 | instanced |
 | `refrain:worldgen` | 1.0.0 | exclusive |
 | `refrain:world.migration` | 1.0.0 | exclusive |
 | `refrain:world` | 1.6.0 | exclusive |

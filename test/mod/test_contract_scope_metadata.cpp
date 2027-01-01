@@ -4,6 +4,10 @@
 
 #include <refrain/metadata.hpp>
 
+#include <refrain/contracts/services/mod_loader.hpp>
+#include <refrain/contracts/services/net_session.hpp>
+#include <refrain/contracts/services/transport.hpp>
+
 #include <schema/schema.hpp>
 
 #include <boost/ut.hpp>
@@ -61,6 +65,39 @@ suite<"mod/contract-scope-metadata"> contract_scope_metadata_tests = [] {
             expect(permissions->scope == "global");
             expect(permissions->isolatable);
         }
+    };
+
+    "connection and loader contracts declare lifecycle metadata"_test = [] {
+        const auto *session{find_contract("refrain:net.session")};
+        expect(session != nullptr);
+        if (session != nullptr) {
+            expect(session->abi_major == 1U);
+            expect(session->abi_minor == 1U);
+            expect(session->abi_patch == 0U);
+        }
+        const auto *transport{find_contract("refrain:transport")};
+        expect(transport != nullptr);
+        if (transport != nullptr) {
+            expect(transport->abi_major == 1U);
+            expect(transport->abi_minor == 2U);
+            expect(transport->abi_patch == 0U);
+        }
+        const auto *loader{find_contract("refrain:mod.loader")};
+        expect(loader != nullptr);
+        if (loader != nullptr) {
+            expect(loader->abi_major == 1U);
+            expect(loader->abi_minor == 3U);
+            expect(loader->abi_patch == 0U);
+        }
+        expect(refrain::services::net_session::abi_minor == 1U);
+        expect(refrain::services::net_session::capabilities.find(
+                   "restart-required") != std::string_view::npos);
+        expect(refrain::services::transport::abi_minor == 2U);
+        expect(refrain::services::transport::capabilities.find(
+                   "restart-required") != std::string_view::npos);
+        expect(refrain::services::mod_loader::abi_minor == 3U);
+        expect(refrain::services::mod_loader::capabilities.find(
+                   "restart-required") == std::string_view::npos);
     };
 
     "generated metadata maps a schema resource path to its types"_test = [] {
