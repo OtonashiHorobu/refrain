@@ -322,6 +322,16 @@ package-provided loader ships as a mod that declares `refrain:mod.loader` in
 `[provides]` and is selected by the gamepack `[loaders]` table; the same table
 can select a standalone implementation such as a future Bukkit bridge.
 
+Every loader declaration, including a package-provided loader, is part of the
+bootstrap composition. The host refuses to unload or reload such a provider
+while the process runs, whether or not it has active guests, and staging
+refuses any change to the loader plan; the refusal leaves the running epoch
+unchanged. There is no hand-over of loader state between providers, so
+changing the loader plan requires a process restart. The
+`refrain:mod.loader` contract stays an instanced service because several
+loaders can be registered at once; the bootstrap boundary is enforced on the
+loader plan and provider mod rather than through the contract capability.
+
 The native loader copies the entry library into a private host-owned directory
 before opening it: an installed package keeps its members in the content store,
 so the manifest path is a package member and never a filesystem path next to a
@@ -1373,6 +1383,8 @@ replacement:
 | `refrain:world` | `world` | The tick loop holds live chunk, entity and block-entity objects |
 | `refrain:storage` | `storage` | Open region files and the write-ahead queue hold uncommitted world edits |
 | `refrain:net.protocol` | `protocol` | Open connections hold protocol framing and packet codec state with no hand-over contract |
+| `refrain:net.session` | `net.session` | The provider holds live connection authentication, transport binding, current profile and per-connection menu state |
+| `refrain:transport` | `transport` | The provider holds live listeners, connection queues and transport stop state |
 | `refrain:runtime` | `runtime` | The runtime provider owns the tick loop, console and maintenance workers |
 
 A change is also refused when the mod
@@ -1380,8 +1392,10 @@ A change is also refused when the mod
 - runs statically linked code (the `builtin` loader declares
   `restart_required`), or
 - provides a package-provided loader declared in `[loaders]`: the loader
-  provider is part of the bootstrap composition and cannot be unloaded or
-  reloaded while the process runs, whether or not it has live guests.
+  provider is part of the bootstrap composition, a staged composition cannot
+  change the loader plan, and the provider cannot be unloaded or reloaded
+  while the process runs, whether or not it has live guests. There is no
+  loader state hand-over; the process must restart.
 
 Leaf services, data-only mods and providers behind a `clean` or `retire` loader
 are hot-swappable: staging builds the replacement, `commit_epoch` quiesces the

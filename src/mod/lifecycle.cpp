@@ -58,10 +58,10 @@ constexpr std::array<service_lifecycle_metadata, 17> service_catalog{{
      "protocol",
      "open connections hold protocol framing and packet codec state with no "
      "hand-over contract"},
-    {services::net_session::service_id,
-     services::net_session::capabilities,
+    {services::net_session::service_id, services::net_session::capabilities,
      "net_session",
-     {}},
+     "the running provider holds live connection authentication, transport "
+     "binding, current profile and per-connection menu state"},
     {services::net_translator::service_id,
      services::net_translator::capabilities,
      "net_translator",
@@ -94,10 +94,10 @@ constexpr std::array<service_lifecycle_metadata, 17> service_catalog{{
     {services::storage::service_id, services::storage::capabilities, "storage",
      "open region files and the write-ahead queue hold uncommitted world "
      "edits"},
-    {services::transport::service_id,
-     services::transport::capabilities,
+    {services::transport::service_id, services::transport::capabilities,
      "transport",
-     {}},
+     "the running provider holds live listeners, connection queues and "
+     "transport stop state"},
     {services::world::service_id, services::world::capabilities, "world",
      "the tick loop holds live chunk, entity and block-entity objects"},
     {services::world_migration::service_id,
