@@ -10,6 +10,7 @@
 // These tests pin both contracts, the fail-closed startup check and the
 // failed-host cleanup.
 
+#include <refrain/contracts/services/mod_loader.hpp>
 #include <refrain/core/config.hpp>
 #include <refrain/core/error.hpp>
 #include <refrain/data/builtin_image.hpp>
@@ -534,8 +535,9 @@ const suite mod_host_provider_activation_tests = [] {
         auto mismatch{run_abi_case(&abi_mismatch_factory)};
         expect(!mismatch.status);
         if (!mismatch.status) {
-            expect(mismatch.status.error().code ==
-                   error_code::version_mismatch);
+            expect(mismatch.status.error() ==
+                   refrain::services::mod_loader::mod_loader_error::
+                       version_mismatch);
             expect(mismatch.status.error().message.find("abi major") !=
                    std::string::npos);
         }
@@ -544,8 +546,9 @@ const suite mod_host_provider_activation_tests = [] {
         auto short_header{run_abi_case(&short_header_factory)};
         expect(!short_header.status);
         if (!short_header.status) {
-            expect(short_header.status.error().code ==
-                   error_code::version_mismatch);
+            expect(short_header.status.error() ==
+                   refrain::services::mod_loader::mod_loader_error::
+                       version_mismatch);
             expect(short_header.status.error().message.find("struct_size") !=
                    std::string::npos);
         }

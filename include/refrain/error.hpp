@@ -47,6 +47,35 @@ enum class error_code : std::int32_t {
     limit_exceeded,
 };
 
+/// The high 15 bits identify the source; the low 16 hold a local code.
+/// Segment zero preserves the original kernel values. Segment one belongs
+/// to authentication. RIDL assigns stable segment IDs beginning at two;
+/// only the local status crosses an existing C ABI vtable.
+inline constexpr std::uint16_t auth_error_segment{1};
+inline constexpr std::uint16_t first_contract_segment{2};
+inline constexpr std::uint16_t max_error_segment{0x7fff};
+inline constexpr std::uint32_t max_local_error{0xffff};
+
+[[nodiscard]] constexpr auto segmented_error(std::uint32_t segment,
+                                             std::uint32_t local) noexcept
+    -> error_code {
+    if (segment == 0 || segment > max_error_segment || local == 0 ||
+        local > max_local_error) {
+        return error_code::unknown;
+    }
+    return static_cast<error_code>((segment << 16U) | local);
+}
+
+[[nodiscard]] constexpr auto error_segment(error_code code) noexcept
+    -> std::uint32_t {
+    return static_cast<std::uint32_t>(code) >> 16U;
+}
+
+[[nodiscard]] constexpr auto local_error(error_code code) noexcept
+    -> std::uint32_t {
+    return static_cast<std::uint32_t>(code) & max_local_error;
+}
+
 [[nodiscard]] auto to_string(error_code code) noexcept -> std::string_view;
 
 /// Cold-path error payload. Errors are values (no exceptions): code + message +

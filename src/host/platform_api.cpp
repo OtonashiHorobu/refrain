@@ -23,39 +23,8 @@ namespace host_platform = refrain::host::platform;
 
 [[nodiscard]] auto to_platform_error(error_code code) noexcept
     -> host_platform::platform_error {
-    switch (code) {
-    case error_code::success:
-    case error_code::unknown:
-        return host_platform::platform_error::internal;
-    case error_code::invalid_argument:
-        return host_platform::platform_error::invalid_argument;
-    case error_code::not_found:
-        return host_platform::platform_error::not_found;
-    case error_code::already_exists:
-        return host_platform::platform_error::already_exists;
-    case error_code::permission_denied:
-        return host_platform::platform_error::permission_denied;
-    case error_code::io_error:
-        return host_platform::platform_error::io_error;
-    case error_code::parse_error:
-        return host_platform::platform_error::internal;
-    case error_code::version_mismatch:
-    case error_code::unsupported:
-        return host_platform::platform_error::unsupported;
-    case error_code::not_initialized:
-        return host_platform::platform_error::internal;
-    case error_code::timeout:
-    case error_code::cancelled:
-        return host_platform::platform_error::internal;
-    case error_code::out_of_memory:
-        return host_platform::platform_error::out_of_memory;
-    case error_code::stale:
-    case error_code::mod_error:
-        return host_platform::platform_error::internal;
-    case error_code::limit_exceeded:
-        return host_platform::platform_error::limit_exceeded;
-    }
-    return host_platform::platform_error::internal;
+    return static_cast<host_platform::platform_error>(
+        host_platform::platform_error_domain.status(code));
 }
 
 [[nodiscard]] auto context_of(void *self) noexcept -> platform_context * {

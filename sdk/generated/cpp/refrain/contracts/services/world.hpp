@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: 978ef42b4c41252f
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_HPP
@@ -24,6 +24,8 @@
 #include <refrain/contracts/services/sim.hpp>
 #include <refrain/contracts/services/storage.hpp>
 #include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::world {
@@ -38,6 +40,31 @@ enum class world_error : std::uint32_t { // enum 'world_error'
     storage_unavailable = 7,
     already_exists = 8,
 };
+
+inline constexpr ::refrain::core::error_domain<world_error, 8, 5> world_error_domain{
+    18U, {
+        {world_error::chunk_not_loaded, "world_error::chunk_not_loaded"},
+        {world_error::out_of_bounds, "world_error::out_of_bounds"},
+        {world_error::not_implemented, "world_error::not_implemented"},
+        {world_error::internal, "world_error::internal"},
+        {world_error::already_open, "world_error::already_open"},
+        {world_error::open_failed, "world_error::open_failed"},
+        {world_error::storage_unavailable, "world_error::storage_unavailable"},
+        {world_error::already_exists, "world_error::already_exists"},
+    }, world_error::internal, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(world_error::internal)},
+        {::refrain::error_code::not_found, static_cast<::refrain_status>(world_error::chunk_not_loaded)},
+        {::refrain::error_code::invalid_argument, static_cast<::refrain_status>(world_error::out_of_bounds)},
+        {::refrain::error_code::unsupported, static_cast<::refrain_status>(world_error::not_implemented)},
+        {::refrain::error_code::already_exists, static_cast<::refrain_status>(world_error::already_exists)},
+    }
+};
+[[nodiscard]] constexpr auto operator==(const ::refrain::error &failure, world_error value) noexcept -> bool {
+    return failure.code == world_error_domain.code(value);
+}
+[[nodiscard]] constexpr auto operator==(world_error value, const ::refrain::error &failure) noexcept -> bool {
+    return failure == value;
+}
 
 /// Kind of residency ticket held on a chunk column.
 enum class ticket_kind : std::uint32_t { // enum 'ticket_kind'
@@ -378,7 +405,7 @@ static_assert(offsetof(palette_maintenance_report, recovered) == 56);
 
 inline constexpr std::string_view service_id = "refrain:world";
 inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 6;
+inline constexpr std::uint32_t abi_minor = 7;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::server;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::sim;
@@ -409,28 +436,31 @@ class provider final {
 
     /// Open the singleton world over the given store. The provider owns the
     /// world until `close_world`; the server hosts exactly one world.
-    [[nodiscard]] auto open_world(const ::refrain::services::world::world_config &config) const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto open_world(const ::refrain::services::world::world_config &config) const -> ::refrain::result<void> {
         const auto abi_config = ::refrain::contracts::with_struct_size(config);
         if (const auto code = table_->open_world(self_, &abi_config); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
-    [[nodiscard]] auto close_world() const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto close_world() const -> ::refrain::result<void> {
         if (const auto code = table_->close_world(self_); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Borrowed view of a loaded chunk; invalid after the chunk unloads.
-    [[nodiscard]] auto chunk_at(const ::refrain::core::chunk_pos &pos) const -> std::expected<::refrain::core::chunk_view, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto chunk_at(const ::refrain::core::chunk_pos &pos) const -> ::refrain::result<::refrain::core::chunk_view> {
         const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
         ::refrain_core_chunk_view value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->chunk_at(self_, &abi_pos, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
@@ -455,10 +485,11 @@ class provider final {
 
     /// Batched block mutation; returns the number of applied changes. Changes
     /// are committed at the next tick boundary, not immediately.
-    [[nodiscard]] auto apply_block_changes(std::span<const ::refrain::core::block_change> changes) const -> std::expected<std::uint32_t, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto apply_block_changes(std::span<const ::refrain::core::block_change> changes) const -> ::refrain::result<std::uint32_t> {
         ::uint32_t value{};
         if (const auto code = table_->apply_block_changes(self_, refrain_core_slice_block_change{changes.data(), static_cast<std::uint64_t>(changes.size())}, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return static_cast<std::uint32_t>(value);
     }
@@ -471,11 +502,12 @@ class provider final {
     /// Read-only boot projection: the level record and whether the world
     /// already holds a chunk. The provider answers from the store it was
     /// opened over; the level directory stays private to the storage provider.
-    [[nodiscard]] auto level() const -> std::expected<::refrain::services::world::level_projection, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto level() const -> ::refrain::result<::refrain::services::world::level_projection> {
         ::refrain_services_world_level_projection value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->level(self_, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
@@ -491,9 +523,10 @@ class provider final {
     /// that does not apply compression settings leaves the slot empty, which
     /// means the setting does not apply to it rather than that the call
     /// failed.
-    [[nodiscard]] auto set_zstd_level(std::int32_t level) const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto set_zstd_level(std::int32_t level) const -> ::refrain::result<void> {
         if (const auto code = table_->set_zstd_level(self_, level); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -501,10 +534,11 @@ class provider final {
     /// Optional. Replace the distance-adaptive zstd policy. A provider that
     /// does not apply compression settings leaves the slot empty, which means
     /// the setting does not apply to it rather than that the call failed.
-    [[nodiscard]] auto set_zstd_policy(const ::refrain::services::world::zstd_policy &policy) const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto set_zstd_policy(const ::refrain::services::world::zstd_policy &policy) const -> ::refrain::result<void> {
         const auto abi_policy = ::refrain::contracts::with_struct_size(policy);
         if (const auto code = table_->set_zstd_policy(self_, &abi_policy); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -527,10 +561,11 @@ class provider final {
     }
 
     /// Add one residency ticket and load the column.
-    [[nodiscard]] auto add_ticket(const ::refrain::core::chunk_pos &pos, ::refrain::services::world::ticket_kind kind) const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto add_ticket(const ::refrain::core::chunk_pos &pos, ::refrain::services::world::ticket_kind kind) const -> ::refrain::result<void> {
         const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
         if (const auto code = table_->add_ticket(self_, &abi_pos, static_cast<refrain_services_world_ticket_kind>(kind)); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -541,27 +576,30 @@ class provider final {
     }
 
     /// Record one residency ticket without requiring the column to exist.
-    [[nodiscard]] auto hold_ticket(const ::refrain::core::chunk_pos &pos, ::refrain::services::world::ticket_kind kind) const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto hold_ticket(const ::refrain::core::chunk_pos &pos, ::refrain::services::world::ticket_kind kind) const -> ::refrain::result<void> {
         const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
         if (const auto code = table_->hold_ticket(self_, &abi_pos, static_cast<refrain_services_world_ticket_kind>(kind)); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Release one residency ticket.
-    [[nodiscard]] auto remove_ticket(const ::refrain::core::chunk_pos &pos) const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto remove_ticket(const ::refrain::core::chunk_pos &pos) const -> ::refrain::result<void> {
         const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
         if (const auto code = table_->remove_ticket(self_, &abi_pos); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Flush every dirty column of `positions` and drop it from memory.
-    [[nodiscard]] auto unload_chunks(std::span<const ::refrain::core::chunk_pos> positions, bool commit) const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto unload_chunks(std::span<const ::refrain::core::chunk_pos> positions, bool commit) const -> ::refrain::result<void> {
         if (const auto code = table_->unload_chunks(self_, refrain_core_slice_chunk_pos{positions.data(), static_cast<std::uint64_t>(positions.size())}, static_cast<std::uint8_t>(commit)); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -572,10 +610,11 @@ class provider final {
     }
 
     /// Loaded column at `index` in ascending position order.
-    [[nodiscard]] auto resident_at(std::uint64_t index, ::refrain::core::chunk_pos &pos) const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto resident_at(std::uint64_t index, ::refrain::core::chunk_pos &pos) const -> ::refrain::result<void> {
         ::refrain::contracts::init_struct(pos);
         if (const auto code = table_->resident_at(self_, index, &pos); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -586,32 +625,35 @@ class provider final {
     }
 
     /// Unticketed column at `index` in ascending position order.
-    [[nodiscard]] auto unticketed_at(std::uint64_t index, ::refrain::services::world::resident_column &column) const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto unticketed_at(std::uint64_t index, ::refrain::services::world::resident_column &column) const -> ::refrain::result<void> {
         ::refrain::contracts::init_struct(column);
         if (const auto code = table_->unticketed_at(self_, index, &column); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Load or adopt one column and encode its current runtime state as a
     /// self-contained payload for a consumer without an in-process world.
-    [[nodiscard]] auto chunk_payload(const ::refrain::core::chunk_pos &pos) const -> std::expected<::refrain::services::world::chunk_payload, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto chunk_payload(const ::refrain::core::chunk_pos &pos) const -> ::refrain::result<::refrain::services::world::chunk_payload> {
         const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
         ::refrain_services_world_chunk_payload value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->chunk_payload(self_, &abi_pos, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
 
     /// Adopt a generated column encoded by the runtime. Fails with
     /// `already_exists` when the column is already loaded.
-    [[nodiscard]] auto chunk_insert(const ::refrain::core::chunk_pos &pos, std::span<const std::uint8_t> payload) const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto chunk_insert(const ::refrain::core::chunk_pos &pos, std::span<const std::uint8_t> payload) const -> ::refrain::result<void> {
         const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
         if (const auto code = table_->chunk_insert(self_, &abi_pos, ::refrain::contracts::to_borrowed(payload)); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -622,10 +664,11 @@ class provider final {
     }
 
     /// Intern a canonical state key and return its runtime block-state id.
-    [[nodiscard]] auto intern_block(std::string_view key) const -> std::expected<std::uint32_t, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto intern_block(std::string_view key) const -> ::refrain::result<std::uint32_t> {
         ::uint32_t value{};
         if (const auto code = table_->intern_block(self_, ::refrain::contracts::to_borrowed(key), &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return static_cast<std::uint32_t>(value);
     }
@@ -636,11 +679,12 @@ class provider final {
     }
 
     /// Detached encoded snapshot of every dirty column.
-    [[nodiscard]] auto snapshot_pending() const -> std::expected<::refrain::services::world::snapshot_batch, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto snapshot_pending() const -> ::refrain::result<::refrain::services::world::snapshot_batch> {
         ::refrain_services_world_snapshot_batch value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->snapshot_pending(self_, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
@@ -652,49 +696,54 @@ class provider final {
     }
 
     /// Compact the auxiliary object and blob stores.
-    [[nodiscard]] auto compact_stores() const -> std::expected<::refrain::services::world::world_compact, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto compact_stores() const -> ::refrain::result<::refrain::services::world::world_compact> {
         ::refrain_services_world_world_compact value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->compact_stores(self_, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
 
     /// Compact region files reaching the garbage thresholds.
-    [[nodiscard]] auto compact_regions(std::uint64_t min_bytes, std::uint32_t min_percent) const -> std::expected<std::uint64_t, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto compact_regions(std::uint64_t min_bytes, std::uint32_t min_percent) const -> ::refrain::result<std::uint64_t> {
         ::uint64_t value{};
         if (const auto code = table_->compact_regions(self_, min_bytes, min_percent, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return static_cast<std::uint64_t>(value);
     }
 
     /// Rebuild the world palette in place and return the report.
-    [[nodiscard]] auto rebuild_palette(std::uint32_t threads) const -> std::expected<::refrain::services::world::palette_maintenance_report, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto rebuild_palette(std::uint32_t threads) const -> ::refrain::result<::refrain::services::world::palette_maintenance_report> {
         ::refrain_services_world_palette_maintenance_report value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->rebuild_palette(self_, threads, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
 
     /// Read the editable gameplay subset of the level record.
-    [[nodiscard]] auto read_gameplay() const -> std::expected<::refrain::services::world::gameplay_settings, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto read_gameplay() const -> ::refrain::result<::refrain::services::world::gameplay_settings> {
         ::refrain_services_world_gameplay_settings value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->read_gameplay(self_, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
 
     /// Write the editable gameplay subset of the level record.
-    [[nodiscard]] auto write_gameplay(const ::refrain::services::world::gameplay_settings &settings) const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto write_gameplay(const ::refrain::services::world::gameplay_settings &settings) const -> ::refrain::result<void> {
         const auto abi_settings = ::refrain::contracts::with_struct_size(settings);
         if (const auto code = table_->write_gameplay(self_, &abi_settings); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -708,98 +757,108 @@ class provider final {
     /// limits and durability match the content tables. A provider that owns
     /// its item model leaves the slot empty, which means the call does not
     /// apply to it rather than that the call failed.
-    [[nodiscard]] auto set_item_table(std::span<const ::refrain::services::world::item_rule> entries) const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto set_item_table(std::span<const ::refrain::services::world::item_rule> entries) const -> ::refrain::result<void> {
         if (const auto code = table_->set_item_table(self_, refrain_services_world_slice_item_rule{entries.data(), static_cast<std::uint64_t>(entries.size())}); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// True while the level record carries an unfinished fresh-world surface
     /// spawn resolution.
-    [[nodiscard]] auto spawn_resolution_pending() const -> std::expected<bool, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto spawn_resolution_pending() const -> ::refrain::result<bool> {
         ::uint8_t value{};
         if (const auto code = table_->spawn_resolution_pending(self_, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return (value != 0);
     }
 
     /// Set or clear the pending fresh-world spawn resolution marker.
-    [[nodiscard]] auto set_spawn_resolution_pending(bool pending) const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto set_spawn_resolution_pending(bool pending) const -> ::refrain::result<void> {
         if (const auto code = table_->set_spawn_resolution_pending(self_, static_cast<std::uint8_t>(pending)); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Check the stored column for a spawn body at `pos`.
-    [[nodiscard]] auto stored_spawn_free(const ::refrain::core::block_pos &pos) const -> std::expected<::refrain::services::world::spawn_check, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto stored_spawn_free(const ::refrain::core::block_pos &pos) const -> ::refrain::result<::refrain::services::world::spawn_check> {
         const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
         ::refrain_services_world_spawn_check value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->stored_spawn_free(self_, &abi_pos, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
 
     /// Select a safe surface spawn around `center` from stored columns.
-    [[nodiscard]] auto locate_surface_spawn(const ::refrain::core::chunk_pos &center, std::int32_t chunk_radius) const -> std::expected<::refrain::services::world::surface_spawn, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto locate_surface_spawn(const ::refrain::core::chunk_pos &center, std::int32_t chunk_radius) const -> ::refrain::result<::refrain::services::world::surface_spawn> {
         const auto abi_center = ::refrain::contracts::with_struct_size(center);
         ::refrain_services_world_surface_spawn value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->locate_surface_spawn(self_, &abi_center, chunk_radius, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
 
     /// Replace the persisted spawn position.
-    [[nodiscard]] auto write_spawn(std::int32_t x, std::int32_t y, std::int32_t z) const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto write_spawn(std::int32_t x, std::int32_t y, std::int32_t z) const -> ::refrain::result<void> {
         if (const auto code = table_->write_spawn(self_, x, y, z); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Replace the persisted spawn position and clear the pending resolution
     /// marker in one rewrite.
-    [[nodiscard]] auto write_resolved_spawn(std::int32_t x, std::int32_t y, std::int32_t z) const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto write_resolved_spawn(std::int32_t x, std::int32_t y, std::int32_t z) const -> ::refrain::result<void> {
         if (const auto code = table_->write_resolved_spawn(self_, x, y, z); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Lightweight revision query for one loaded or stored column. Resolves
     /// the column when necessary without encoding its payload.
-    [[nodiscard]] auto chunk_revision(const ::refrain::core::chunk_pos &pos) const -> std::expected<std::uint64_t, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto chunk_revision(const ::refrain::core::chunk_pos &pos) const -> ::refrain::result<std::uint64_t> {
         const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
         ::uint64_t value{};
         if (const auto code = table_->chunk_revision(self_, &abi_pos, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return static_cast<std::uint64_t>(value);
     }
 
     /// Detach a copy of every dirty column on the simulation thread and return
     /// descriptors that the store writer can encode later.
-    [[nodiscard]] auto snapshot_capture() const -> std::expected<::refrain::services::world::snapshot_capture_batch, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto snapshot_capture() const -> ::refrain::result<::refrain::services::world::snapshot_capture_batch> {
         ::refrain_services_world_snapshot_capture_batch value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->snapshot_capture(self_, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
 
     /// Encode and consume one captured dirty column on the calling thread.
-    [[nodiscard]] auto snapshot_encode(std::uint64_t token) const -> std::expected<::refrain::services::world::snapshot_encoded, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto snapshot_encode(std::uint64_t token) const -> ::refrain::result<::refrain::services::world::snapshot_encoded> {
         ::refrain_services_world_snapshot_encoded value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->snapshot_encode(self_, token, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
@@ -810,9 +869,10 @@ class provider final {
     }
 
     /// Persist the world clock and weather saved data and commit the store.
-    [[nodiscard]] auto store_clock_state() const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto store_clock_state() const -> ::refrain::result<void> {
         if (const auto code = table_->store_clock_state(self_); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -820,63 +880,70 @@ class provider final {
     /// Install a serialized block-light table in the world provider's chunk
     /// and light state. The payload is the provider-independent form produced
     /// by the simulation's light table serializer.
-    [[nodiscard]] auto set_block_light_table(std::span<const std::uint8_t> payload) const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto set_block_light_table(std::span<const std::uint8_t> payload) const -> ::refrain::result<void> {
         if (const auto code = table_->set_block_light_table(self_, ::refrain::contracts::to_borrowed(payload)); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// True when the loaded or stored column at `pos` has unsaved edits.
-    [[nodiscard]] auto chunk_dirty(const ::refrain::core::chunk_pos &pos) const -> std::expected<bool, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto chunk_dirty(const ::refrain::core::chunk_pos &pos) const -> ::refrain::result<bool> {
         const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
         ::uint8_t value{};
         if (const auto code = table_->chunk_dirty(self_, &abi_pos, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return (value != 0);
     }
 
     /// Read the overworld clock and weather snapshot.
-    [[nodiscard]] auto clock_state() const -> std::expected<::refrain::services::world::clock_state, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto clock_state() const -> ::refrain::result<::refrain::services::world::clock_state> {
         ::refrain_services_world_clock_state value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->clock_state(self_, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
 
     /// Move the daylight clock to `ticks` and reset its fractional carry.
-    [[nodiscard]] auto set_clock_ticks(std::int64_t ticks) const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto set_clock_ticks(std::int64_t ticks) const -> ::refrain::result<void> {
         if (const auto code = table_->set_clock_ticks(self_, ticks); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Advance the daylight clock by `ticks` and reset its fractional carry.
     /// The total never drops below zero.
-    [[nodiscard]] auto add_clock_ticks(std::int64_t ticks) const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto add_clock_ticks(std::int64_t ticks) const -> ::refrain::result<void> {
         if (const auto code = table_->add_clock_ticks(self_, ticks); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Pause or resume the daylight clock.
-    [[nodiscard]] auto set_clock_paused(bool paused) const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto set_clock_paused(bool paused) const -> ::refrain::result<void> {
         if (const auto code = table_->set_clock_paused(self_, static_cast<std::uint8_t>(paused)); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Set the weather flags and transition timers. A negative duration is
     /// stored as zero so the state machine resamples that timer.
-    [[nodiscard]] auto set_weather(bool raining, bool thundering, std::int32_t clear_time, std::int32_t rain_duration, std::int32_t thunder_duration) const -> std::expected<void, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto set_weather(bool raining, bool thundering, std::int32_t clear_time, std::int32_t rain_duration, std::int32_t thunder_duration) const -> ::refrain::result<void> {
         if (const auto code = table_->set_weather(self_, static_cast<std::uint8_t>(raining), static_cast<std::uint8_t>(thundering), clear_time, rain_duration, thunder_duration); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -887,11 +954,12 @@ class provider final {
     /// Appended after the 1.5.0 slots: a consumer built against the older
     /// layout keeps dispatching every slot at its recorded offset, and the
     /// probe is offered only when `struct_size` reaches this declaration.
-    [[nodiscard]] auto capabilities() const -> std::expected<::refrain::services::world::world_capabilities, ::refrain::services::world::world_error> {
+    [[nodiscard]] auto capabilities() const -> ::refrain::result<::refrain::services::world::world_capabilities> {
         ::refrain_services_world_world_capabilities value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->capabilities(self_, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world::world_error>(code));
+            auto failure = ::refrain::services::world::world_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }

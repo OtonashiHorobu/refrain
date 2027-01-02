@@ -108,7 +108,7 @@ const suite schema_generator_tests = [] {
         expect(cpp != nullptr);
         if (cpp != nullptr) {
             expect(cpp->find("class provider final") != std::string::npos);
-            expect(cpp->find("std::expected<") != std::string::npos);
+            expect(cpp->find("::refrain::result<") != std::string::npos);
             expect(cpp->find("static_assert(sizeof(config)") !=
                    std::string::npos);
             expect(cpp->find("offsetof(config, seed)") != std::string::npos);

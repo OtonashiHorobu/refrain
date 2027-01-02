@@ -57,17 +57,6 @@ namespace abi = refrain::host::abi;
 namespace sim = refrain::sim;
 namespace sim_service = refrain::services::sim;
 
-/// Status rows for the codes the `refrain:sim` contract distinguishes; every
-/// other error is an internal failure.
-constexpr abi::status_entry sim_statuses[]{
-    {refrain::error_code::not_found, REFRAIN_SERVICES_SIM_SIM_ERROR_NOT_FOUND},
-    {refrain::error_code::already_exists,
-     REFRAIN_SERVICES_SIM_SIM_ERROR_ALREADY_OPEN},
-    {refrain::error_code::io_error, REFRAIN_SERVICES_SIM_SIM_ERROR_IO_ERROR},
-    {refrain::error_code::invalid_argument,
-     REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_HANDLE},
-};
-
 /// Base sizes of the player records before the appended `client_driven` and
 /// `dead` fields. A consumer built against the older minor layout may pass
 /// these sizes, so the provider writes and reads appended fields only when the
@@ -88,8 +77,7 @@ auto block_error(const refrain::error &error)
     if (error.code == refrain::error_code::invalid_argument) {
         return REFRAIN_SERVICES_SIM_SIM_ERROR_OUT_OF_BOUNDS;
     }
-    return abi::to_status(error, sim_statuses,
-                          REFRAIN_SERVICES_SIM_SIM_ERROR_INTERNAL);
+    return sim_service::sim_error_domain.status(error.code);
 }
 
 auto entity_error(const refrain::error &error)
@@ -97,8 +85,7 @@ auto entity_error(const refrain::error &error)
     if (error.code == refrain::error_code::invalid_argument) {
         return REFRAIN_SERVICES_SIM_SIM_ERROR_INVALID_ARGUMENT;
     }
-    return abi::to_status(error, sim_statuses,
-                          REFRAIN_SERVICES_SIM_SIM_ERROR_INTERNAL);
+    return sim_service::sim_error_domain.status(error.code);
 }
 
 /// Center of the chunk column that contains `value` (floor division).
@@ -357,8 +344,7 @@ struct sim_provider {
         provider->worlds.erase(found);
         return flushed
                    ? REFRAIN_STATUS_OK
-                   : abi::to_status(flushed.error(), sim_statuses,
-                                    REFRAIN_SERVICES_SIM_SIM_ERROR_INTERNAL);
+                   : sim_service::sim_error_domain.status(flushed.error().code);
     }
 
     static auto tick(void *self, refrain_services_sim_handle_sim_world handle)

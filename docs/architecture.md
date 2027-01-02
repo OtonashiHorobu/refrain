@@ -729,6 +729,26 @@ a message and the source location of the failing check. Allocation failures and
 library exceptions are caught at the boundary where a library is called and
 converted to error values.
 
+Error codes are segmented: the high 15 bits select the source segment and the
+low 16 bits hold the local status, exposed by `segmented_error`,
+`error_segment` and `local_error` in `<refrain/error.hpp>`. Segment 0 is the
+kernel `refrain::error_code`, segment 1 is the authentication error type with
+`auth_reason_name` and `auth_code` in `<refrain/contracts/auth_error.hpp>`, and RIDL
+contracts use segments 2 through 32767. A RIDL enum annotated with
+`#[error_domain(...)]` generates the domain table that owns its segment, alias
+mapping, fallback status and comparison operators; `<refrain/core/error_domain.hpp>`
+defines only the service-agnostic template.
+
+Generated contract wrappers reconstruct errors from raw ABI statuses with the
+domain's `from_status` helper rather than casting them to a kernel code. When
+the contract exposes `last_error_message`, the wrapper copies the borrowed
+detail into the reconstructed error message before returning, so the message
+stays valid after the next provider call. Providers map kernel failures with
+the generated domain's `status` or `failure` helpers and outer layers add
+context to the message without discarding the segment or local status. A
+contract error therefore keeps its source segment and diagnostic text across
+the ABI boundary.
+
 ## See also
 
 - [Schema compiler](schema.md) for the RSC and RIDL sources behind the contracts.

@@ -67,7 +67,7 @@ static_assert(offsetof(refrain_services_permissions_vtable, reload) == 48);
 static_assert(REFRAIN_SERVICES_PERMISSIONS_VTABLE_SIZE == 16 + 5 * 8);
 
 static_assert(service::abi_major == 1);
-static_assert(service::abi_minor == 0);
+static_assert(service::abi_minor == 1);
 static_assert(service::abi_patch == 0);
 static_assert(REFRAIN_SERVICES_PERMISSIONS_ABI_MAJOR == 1);
 static_assert(std::string_view{service::service_id} == "refrain:permissions");

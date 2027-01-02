@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: 978ef42b4c41252f
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_TRANSPORT_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_TRANSPORT_HPP
@@ -21,6 +21,8 @@
 #include <string>
 #include <string_view>
 #include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::transport {
@@ -35,6 +37,34 @@ enum class transport_error : std::uint32_t { // enum 'transport_error'
     unsupported = 7,
     closed = 8,
 };
+
+inline constexpr ::refrain::core::error_domain<transport_error, 8, 8> transport_error_domain{
+    17U, {
+        {transport_error::invalid_argument, "transport_error::invalid_argument"},
+        {transport_error::not_found, "transport_error::not_found"},
+        {transport_error::already_exists, "transport_error::already_exists"},
+        {transport_error::permission_denied, "transport_error::permission_denied"},
+        {transport_error::io_error, "transport_error::io_error"},
+        {transport_error::out_of_memory, "transport_error::out_of_memory"},
+        {transport_error::unsupported, "transport_error::unsupported"},
+        {transport_error::closed, "transport_error::closed"},
+    }, transport_error::io_error, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(transport_error::io_error)},
+        {::refrain::error_code::invalid_argument, static_cast<::refrain_status>(transport_error::invalid_argument)},
+        {::refrain::error_code::not_found, static_cast<::refrain_status>(transport_error::not_found)},
+        {::refrain::error_code::already_exists, static_cast<::refrain_status>(transport_error::already_exists)},
+        {::refrain::error_code::permission_denied, static_cast<::refrain_status>(transport_error::permission_denied)},
+        {::refrain::error_code::io_error, static_cast<::refrain_status>(transport_error::io_error)},
+        {::refrain::error_code::out_of_memory, static_cast<::refrain_status>(transport_error::out_of_memory)},
+        {::refrain::error_code::unsupported, static_cast<::refrain_status>(transport_error::unsupported)},
+    }
+};
+[[nodiscard]] constexpr auto operator==(const ::refrain::error &failure, transport_error value) noexcept -> bool {
+    return failure.code == transport_error_domain.code(value);
+}
+[[nodiscard]] constexpr auto operator==(transport_error value, const ::refrain::error &failure) noexcept -> bool {
+    return failure == value;
+}
 
 /// Carrying protocol. A protocol provider declares the subset it accepts.
 enum class transport_protocol : std::uint32_t { // enum 'transport_protocol'
@@ -103,7 +133,7 @@ static_assert(offsetof(transport_event, error) == 32);
 
 inline constexpr std::string_view service_id = "refrain:transport";
 inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 2;
+inline constexpr std::uint32_t abi_minor = 3;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::server;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::worker;
@@ -137,26 +167,29 @@ class provider final {
         table_->descriptor(self_, &value);
     }
 
-    [[nodiscard]] auto listen(const ::refrain::services::transport::transport_endpoint &address) const -> std::expected<void, ::refrain::services::transport::transport_error> {
+    [[nodiscard]] auto listen(const ::refrain::services::transport::transport_endpoint &address) const -> ::refrain::result<void> {
         const auto abi_address = ::refrain::contracts::with_struct_size(address);
         if (const auto code = table_->listen(self_, &abi_address); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::transport::transport_error>(code));
+            auto failure = ::refrain::services::transport::transport_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
-    [[nodiscard]] auto connect(const ::refrain::services::transport::transport_endpoint &address) const -> std::expected<std::uint64_t, ::refrain::services::transport::transport_error> {
+    [[nodiscard]] auto connect(const ::refrain::services::transport::transport_endpoint &address) const -> ::refrain::result<std::uint64_t> {
         const auto abi_address = ::refrain::contracts::with_struct_size(address);
         ::uint64_t value{};
         if (const auto code = table_->connect(self_, &abi_address, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::transport::transport_error>(code));
+            auto failure = ::refrain::services::transport::transport_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return static_cast<std::uint64_t>(value);
     }
 
-    [[nodiscard]] auto send(std::uint64_t connection, std::span<const std::uint8_t> data) const -> std::expected<void, ::refrain::services::transport::transport_error> {
+    [[nodiscard]] auto send(std::uint64_t connection, std::span<const std::uint8_t> data) const -> ::refrain::result<void> {
         if (const auto code = table_->send(self_, connection, ::refrain::contracts::to_borrowed(data)); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::transport::transport_error>(code));
+            auto failure = ::refrain::services::transport::transport_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -167,11 +200,12 @@ class provider final {
 
     /// Blocking poll with a bounded timeout. Returns false on timeout.
     /// Provides at most one event per call.
-    [[nodiscard]] auto poll(std::uint32_t timeout_ms, ::refrain::services::transport::transport_event &event) const -> std::expected<bool, ::refrain::services::transport::transport_error> {
+    [[nodiscard]] auto poll(std::uint32_t timeout_ms, ::refrain::services::transport::transport_event &event) const -> ::refrain::result<bool> {
         ::refrain::contracts::init_struct(event);
         ::uint8_t value{};
         if (const auto code = table_->poll(self_, timeout_ms, &event, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::transport::transport_error>(code));
+            auto failure = ::refrain::services::transport::transport_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return (value != 0);
     }

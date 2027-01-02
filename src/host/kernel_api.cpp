@@ -18,39 +18,8 @@ namespace host_kernel = refrain::host::kernel;
 
 [[nodiscard]] auto to_kernel_error(error_code code) noexcept
     -> host_kernel::kernel_error {
-    switch (code) {
-    case error_code::success:
-    case error_code::unknown:
-        return host_kernel::kernel_error::internal;
-    case error_code::invalid_argument:
-        return host_kernel::kernel_error::invalid_argument;
-    case error_code::not_found:
-        return host_kernel::kernel_error::not_found;
-    case error_code::already_exists:
-        return host_kernel::kernel_error::invalid_argument;
-    case error_code::permission_denied:
-        return host_kernel::kernel_error::permission_denied;
-    case error_code::io_error:
-        return host_kernel::kernel_error::internal;
-    case error_code::parse_error:
-        return host_kernel::kernel_error::internal;
-    case error_code::version_mismatch:
-    case error_code::unsupported:
-        return host_kernel::kernel_error::unsupported;
-    case error_code::not_initialized:
-        return host_kernel::kernel_error::internal;
-    case error_code::timeout:
-        return host_kernel::kernel_error::timeout;
-    case error_code::cancelled:
-        return host_kernel::kernel_error::cancelled;
-    case error_code::out_of_memory:
-        return host_kernel::kernel_error::out_of_memory;
-    case error_code::stale:
-    case error_code::mod_error:
-    case error_code::limit_exceeded:
-        return host_kernel::kernel_error::internal;
-    }
-    return host_kernel::kernel_error::internal;
+    return static_cast<host_kernel::kernel_error>(
+        host_kernel::kernel_error_domain.status(code));
 }
 
 [[nodiscard]] auto context_of(void *self) noexcept -> kernel_context * {

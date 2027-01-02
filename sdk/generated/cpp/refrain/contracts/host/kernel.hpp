@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: 978ef42b4c41252f
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_HOST_KERNEL_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_HOST_KERNEL_HPP
@@ -21,6 +21,8 @@
 #include <string>
 #include <string_view>
 #include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::host::kernel {
@@ -36,6 +38,37 @@ enum class kernel_error : std::uint32_t { // enum 'kernel_error'
     thread_violation = 8,
     internal = 9,
 };
+
+inline constexpr ::refrain::core::error_domain<kernel_error, 9, 10> kernel_error_domain{
+    4U, {
+        {kernel_error::invalid_argument, "kernel_error::invalid_argument"},
+        {kernel_error::not_found, "kernel_error::not_found"},
+        {kernel_error::permission_denied, "kernel_error::permission_denied"},
+        {kernel_error::unsupported, "kernel_error::unsupported"},
+        {kernel_error::out_of_memory, "kernel_error::out_of_memory"},
+        {kernel_error::cancelled, "kernel_error::cancelled"},
+        {kernel_error::timeout, "kernel_error::timeout"},
+        {kernel_error::thread_violation, "kernel_error::thread_violation"},
+        {kernel_error::internal, "kernel_error::internal"},
+    }, kernel_error::internal, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(kernel_error::internal)},
+        {::refrain::error_code::already_exists, static_cast<::refrain_status>(kernel_error::invalid_argument)},
+        {::refrain::error_code::version_mismatch, static_cast<::refrain_status>(kernel_error::unsupported)},
+        {::refrain::error_code::invalid_argument, static_cast<::refrain_status>(kernel_error::invalid_argument)},
+        {::refrain::error_code::not_found, static_cast<::refrain_status>(kernel_error::not_found)},
+        {::refrain::error_code::permission_denied, static_cast<::refrain_status>(kernel_error::permission_denied)},
+        {::refrain::error_code::unsupported, static_cast<::refrain_status>(kernel_error::unsupported)},
+        {::refrain::error_code::out_of_memory, static_cast<::refrain_status>(kernel_error::out_of_memory)},
+        {::refrain::error_code::cancelled, static_cast<::refrain_status>(kernel_error::cancelled)},
+        {::refrain::error_code::timeout, static_cast<::refrain_status>(kernel_error::timeout)},
+    }
+};
+[[nodiscard]] constexpr auto operator==(const ::refrain::error &failure, kernel_error value) noexcept -> bool {
+    return failure.code == kernel_error_domain.code(value);
+}
+[[nodiscard]] constexpr auto operator==(kernel_error value, const ::refrain::error &failure) noexcept -> bool {
+    return failure == value;
+}
 
 namespace detail {
 struct job_tag;
@@ -56,7 +89,7 @@ using event_callback = void (*)(void * userdata, void * payload, std::uint64_t s
 
 inline constexpr std::string_view service_id = "refrain:host.kernel";
 inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 2;
+inline constexpr std::uint32_t abi_minor = 3;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::both;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::any;
@@ -87,45 +120,50 @@ class provider final {
 
     /// Submit a background job. Priority: 0 interactive, 1 player-visible,
     /// 2 normal, 3 background. The callback runs on a host worker thread.
-    [[nodiscard]] auto job_submit(std::uint32_t priority, ::refrain::host::kernel::job_callback callback, void * userdata) const -> std::expected<::refrain::host::kernel::job, ::refrain::host::kernel::kernel_error> {
+    [[nodiscard]] auto job_submit(std::uint32_t priority, ::refrain::host::kernel::job_callback callback, void * userdata) const -> ::refrain::result<::refrain::host::kernel::job> {
         ::refrain_host_kernel_handle_job value{};
         if (const auto code = table_->job_submit(self_, priority, static_cast<refrain_host_kernel_job_callback>(callback), userdata, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::kernel::kernel_error>(code));
+            auto failure = ::refrain::host::kernel::kernel_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return ::refrain::host::kernel::job{value};
     }
 
     /// Mark a queued job as cancelled. A job already running is not
     /// interrupted.
-    [[nodiscard]] auto job_cancel(::refrain::host::kernel::job handle) const -> std::expected<void, ::refrain::host::kernel::kernel_error> {
+    [[nodiscard]] auto job_cancel(::refrain::host::kernel::job handle) const -> ::refrain::result<void> {
         if (const auto code = table_->job_cancel(self_, handle.raw()); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::kernel::kernel_error>(code));
+            auto failure = ::refrain::host::kernel::kernel_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Block until the job's callback returns. Must not be called from a job
     /// callback (deadlock).
-    [[nodiscard]] auto job_wait(::refrain::host::kernel::job handle) const -> std::expected<void, ::refrain::host::kernel::kernel_error> {
+    [[nodiscard]] auto job_wait(::refrain::host::kernel::job handle) const -> ::refrain::result<void> {
         if (const auto code = table_->job_wait(self_, handle.raw()); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::kernel::kernel_error>(code));
+            auto failure = ::refrain::host::kernel::kernel_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Subscribe to `event_type` (an application-defined 64-bit id). Returns a
     /// handle released by `event_unsubscribe`.
-    [[nodiscard]] auto event_subscribe(std::uint64_t event_type, ::refrain::host::kernel::event_callback callback, void * userdata) const -> std::expected<::refrain::host::kernel::subscription, ::refrain::host::kernel::kernel_error> {
+    [[nodiscard]] auto event_subscribe(std::uint64_t event_type, ::refrain::host::kernel::event_callback callback, void * userdata) const -> ::refrain::result<::refrain::host::kernel::subscription> {
         ::refrain_host_kernel_handle_subscription value{};
         if (const auto code = table_->event_subscribe(self_, event_type, static_cast<refrain_host_kernel_event_callback>(callback), userdata, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::kernel::kernel_error>(code));
+            auto failure = ::refrain::host::kernel::kernel_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return ::refrain::host::kernel::subscription{value};
     }
 
-    [[nodiscard]] auto event_unsubscribe(::refrain::host::kernel::subscription handle) const -> std::expected<void, ::refrain::host::kernel::kernel_error> {
+    [[nodiscard]] auto event_unsubscribe(::refrain::host::kernel::subscription handle) const -> ::refrain::result<void> {
         if (const auto code = table_->event_unsubscribe(self_, handle.raw()); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::kernel::kernel_error>(code));
+            auto failure = ::refrain::host::kernel::kernel_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -140,10 +178,11 @@ class provider final {
     /// carried by `<EVENT>_DISPATCH` in the generated C header). The host
     /// validates the event type against the generated contract catalog and
     /// rejects a mode that differs from the declaration.
-    [[nodiscard]] auto event_subscribe_mode(std::uint64_t event_type, std::uint32_t mode, ::refrain::host::kernel::event_callback callback, void * userdata) const -> std::expected<::refrain::host::kernel::subscription, ::refrain::host::kernel::kernel_error> {
+    [[nodiscard]] auto event_subscribe_mode(std::uint64_t event_type, std::uint32_t mode, ::refrain::host::kernel::event_callback callback, void * userdata) const -> ::refrain::result<::refrain::host::kernel::subscription> {
         ::refrain_host_kernel_handle_subscription value{};
         if (const auto code = table_->event_subscribe_mode(self_, event_type, mode, static_cast<refrain_host_kernel_event_callback>(callback), userdata, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::kernel::kernel_error>(code));
+            auto failure = ::refrain::host::kernel::kernel_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return ::refrain::host::kernel::subscription{value};
     }
@@ -152,9 +191,10 @@ class provider final {
     /// unknown event type or a mode that differs from the contract
     /// declaration; callback failures are contained and never unwind into the
     /// publisher.
-    [[nodiscard]] auto event_publish_mode(std::uint64_t event_type, std::uint32_t mode, void * payload, std::uint64_t size) const -> std::expected<void, ::refrain::host::kernel::kernel_error> {
+    [[nodiscard]] auto event_publish_mode(std::uint64_t event_type, std::uint32_t mode, void * payload, std::uint64_t size) const -> ::refrain::result<void> {
         if (const auto code = table_->event_publish_mode(self_, event_type, mode, payload, size); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::kernel::kernel_error>(code));
+            auto failure = ::refrain::host::kernel::kernel_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }

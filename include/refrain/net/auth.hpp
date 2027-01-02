@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <refrain/contracts/auth_error.hpp>
 #include <refrain/core/error.hpp>
 #include <refrain/net/base.hpp>
 
@@ -63,43 +64,6 @@ inline constexpr std::size_t max_session_response_bytes = 1U << 20U;
 /// one or two entries).
 inline constexpr std::size_t max_profile_properties = 16;
 
-/// Typed failure categories of the authentication service.
-///
-/// `refrain::result` stores a generic `refrain::error`; `make_auth_error()` is
-/// the only supported constructor and `auth_error_of()` performs the inverse
-/// narrowing. The mapping is one-to-one and stable:
-///
-///   auth_error           error_code
-///   invalid_argument     invalid_argument
-///   unsupported          unsupported
-///   transport_failure    io_error
-///   tls_failure          permission_denied
-///   timeout              timeout
-///   not_joined           not_found
-///   remote_error         unknown
-///   malformed_response   parse_error
-enum class auth_error : std::uint8_t {
-    /// The caller supplied an unusable name, hash, IP or session-server URL.
-    invalid_argument,
-    /// The requested transport/crypto is not compiled into this build.
-    unsupported,
-    /// DNS, connect, send or receive failed before an HTTP status arrived.
-    transport_failure,
-    /// TLS setup or certificate verification failed (the request was not
-    /// sent, or its response was not trusted).
-    tls_failure,
-    /// The request exceeded its deadline.
-    timeout,
-    /// The session server answered 204: the client has not joined this server.
-    not_joined,
-    /// The session server answered 5xx or another unexpected HTTP status; the
-    /// status is named in the error message.
-    remote_error,
-    /// The session server answered 200 with a body that is not a valid
-    /// profile for the protocol.
-    malformed_response,
-};
-
 /// Stable diagnostic name (lowercase snake case).
 [[nodiscard]] auto to_string(auth_error reason) noexcept -> std::string_view;
 
@@ -116,10 +80,7 @@ make_auth_error(auth_error reason, std::string_view detail = {},
 
 /// Recover the typed auth category from an error produced by this service.
 ///
-/// Returns `std::nullopt` for an `error_code` this service never produces
-/// (for example a value from an unrelated subsystem). Applying it to an
-/// arbitrary `refrain::error` is allowed but only auth-produced errors are
-/// guaranteed to map back to their original category.
+/// Returns `std::nullopt` for other segments and unrecognized local codes.
 [[nodiscard]] auto auth_error_of(const error &failure) noexcept
     -> std::optional<auth_error>;
 
@@ -244,12 +205,10 @@ class auth_service {
     /// and uses the response's canonical name, not the requested spelling.
     ///
     /// Errors:
-    ///  - 204 (not joined): `error_code::not_found` /
-    ///    `auth_error::not_joined`;
-    ///  - 5xx or any other status: `error_code::unknown` /
-    ///    `auth_error::remote_error`, with the status in the message;
-    ///  - 200 with an invalid body: `error_code::parse_error` /
-    ///    `auth_error::malformed_response`;
+    ///  - 204 (not joined): `auth_error::not_joined`;
+    ///  - other non-200 status: `auth_error::remote_error`, with the status
+    ///    in the message;
+    ///  - 200 with an invalid body: `auth_error::malformed_response`;
     ///  - transport failures: propagated unchanged (the transport contract
     ///    requires `make_auth_error()` values).
     [[nodiscard]] auto has_joined(std::string_view name,

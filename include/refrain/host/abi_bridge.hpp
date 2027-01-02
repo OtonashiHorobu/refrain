@@ -22,7 +22,7 @@
 #pragma once
 
 #include <refrain/contracts/abi.hpp>
-#include <refrain/core/error.hpp>
+#include <refrain/core/error_domain.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -70,36 +70,7 @@ namespace refrain::host::abi {
 /// `text`, which must stay alive for as long as the callee may read it.
 using contracts::to_borrowed;
 
-/// One row of a provider's error -> status table.
-struct status_entry {
-    error_code code;
-    refrain_status status;
-};
-
-/// Maps a kernel error to the status a contract returns. A contract only
-/// distinguishes a handful of codes, so each provider supplies the rows it
-/// maps plus one fallback for everything else; the lookup itself lives here
-/// and nowhere else. The table is a constant of a few rows on the failure
-/// path.
-template <std::size_t N>
-[[nodiscard]] constexpr auto to_status(error_code code,
-                                       const status_entry (&table)[N],
-                                       refrain_status fallback) noexcept
-    -> refrain_status {
-    for (const auto &entry : table) {
-        if (entry.code == code) {
-            return entry.status;
-        }
-    }
-    return fallback;
-}
-
-template <std::size_t N>
-[[nodiscard]] constexpr auto to_status(const refrain::error &failure,
-                                       const status_entry (&table)[N],
-                                       refrain_status fallback) noexcept
-    -> refrain_status {
-    return to_status(failure.code, table, fallback);
-}
+using ::refrain::core::status_entry;
+using ::refrain::core::to_status;
 
 } // namespace refrain::host::abi

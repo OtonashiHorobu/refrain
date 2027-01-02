@@ -10,12 +10,16 @@
 // settings; per-block cross-plugin calls are intentionally absent.
 
 module refrain::services::world;
-version 1.0.0;
+version 1.1.0;
 
 import refrain::core;
 import refrain::services::storage;
 import refrain::services::sim;
 
+#[error_domain(id=18, fallback=internal,
+    not_found=chunk_not_loaded,
+    invalid_argument=out_of_bounds,
+    unsupported=not_implemented)]
 enum world_error : u32 {
     chunk_not_loaded = 1,
     out_of_bounds = 2,
@@ -243,7 +247,7 @@ struct palette_maintenance_report {
     bool recovered;
 }
 
-service world : 1.6.0 {
+service world : 1.7.0 {
     side = server;
     thread = sim;
     scope = per_world;

@@ -10,6 +10,7 @@
 
 #include <refrain/app/host_context.hpp>
 #include <refrain/contracts/abi.hpp>
+#include <refrain/contracts/services/mod_loader.hpp>
 #include <refrain/contracts/services/mod_loader_abi.h>
 #include <refrain/core/config.hpp>
 #include <refrain/core/io.hpp>
@@ -766,7 +767,8 @@ const suite mod_loader_tests = [] {
         auto loaded{host.load(*plan, image)};
         expect(!loaded);
         if (!loaded) {
-            expect(loaded.error().code == error_code::permission_denied);
+            expect(loaded.error() == refrain::services::mod_loader::
+                                         mod_loader_error::permission_denied);
             expect(loaded.error().message.find("sandboxed") !=
                    std::string::npos);
             expect(loaded.error().message.find("test.sandbox") !=
@@ -814,7 +816,9 @@ const suite mod_loader_tests = [] {
             auto loaded{host.load(*plan, image)};
             expect(!loaded);
             if (!loaded) {
-                expect(loaded.error().code == error_code::permission_denied);
+                expect(loaded.error() ==
+                       refrain::services::mod_loader::mod_loader_error::
+                           permission_denied);
                 expect(loaded.error().message.find("sandboxed") !=
                        std::string::npos);
             }
@@ -1000,7 +1004,9 @@ const suite mod_loader_installed_tests = [] {
             auto loaded{host.load(*plan, std::span<const std::byte>{})};
             expect(!loaded);
             if (!loaded) {
-                expect(loaded.error().code == error_code::not_found);
+                expect(
+                    loaded.error() ==
+                    refrain::services::mod_loader::mod_loader_error::not_found);
                 // The refusal names the loader that failed, the mod and the
                 // member it could not materialise.
                 expect(loaded.error().message.find("native") !=
