@@ -687,7 +687,9 @@ function(refrain_limit_exports target surface)
     if(CMAKE_EXECUTABLE_FORMAT STREQUAL "ELF")
         set(map "${PROJECT_SOURCE_DIR}/cmake/${surface}.map")
         set(check "${PROJECT_SOURCE_DIR}/cmake/check_exports.cmake")
-        target_link_options(${target} PRIVATE "LINKER:--version-script=${map}")
+        target_link_options(${target} PRIVATE
+                           "LINKER:--version-script=${map}"
+                           $<$<STREQUAL:${surface},host>:LINKER:--export-dynamic>)
         set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${map}" "${check}")
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND "${CMAKE_COMMAND}" "-DIMAGE=$<TARGET_FILE:${target}>"
