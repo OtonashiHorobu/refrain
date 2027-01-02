@@ -4,16 +4,19 @@
 //
 // The oracle is an independent second rendering of the schema syntax: it
 // turns a parsed tree back into schema text without the emitters that produce
-// sdk/generated. Two invariants are checked here. Parse, emit, parse again and
-// compare the trees: rendering must not invent, drop or reorder structure.
+// sdk/generated. Three invariants are checked here. Parse, emit, parse again
+// and compare the trees: rendering must not invent, drop or reorder structure.
 // Emit twice and compare the text: the pair is a fixed point, so a shape the
 // parser accepts but the oracle cannot re-render fails here instead of inside
-// the fuzz target. Both invariants cover every schema the generator compiles,
-// every checked-in fuzz seed and every conformance example in the grammar
-// specification.
+// the fuzz target. Compile the input and the emitted text with the validator:
+// rewriting must not change whether the validator accepts the schema. The
+// invariants cover every schema the generator compiles, every checked-in fuzz
+// seed and every conformance example in the grammar specification.
 
 #include "schema_oracle.hpp"
 #include "schema_test_util.hpp"
+
+#include <refrain/core/io.hpp>
 
 #include <schema/parser.hpp>
 #include <schema/schema.hpp>
@@ -23,10 +26,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <filesystem>
-#include <fstream>
 #include <optional>
 #include <set>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,21 +52,11 @@ struct parsed_unit {
     return {std::move(unit), sink.format(), sink.size()};
 }
 
-[[nodiscard]] auto read_file(const std::filesystem::path &path)
-    -> std::optional<std::string> {
-    std::ifstream stream{path, std::ios::binary};
-    if (!stream) {
-        return std::nullopt;
-    }
-    std::ostringstream buffer;
-    buffer << stream.rdbuf();
-    return std::move(buffer).str();
-}
-
 [[nodiscard]] auto read_corpus(const std::string &name)
-    -> std::optional<std::string> {
-    return read_file(std::filesystem::path{REFRAIN_SOURCE_DIR} / "test" /
-                     "schema" / "corpus" / name);
+    -> refrain::result<std::string> {
+    return core::io::read_text((std::filesystem::path{REFRAIN_SOURCE_DIR} /
+                                "test" / "schema" / "corpus" / name)
+                                   .string());
 }
 
 [[nodiscard]] auto corpus_dialect(const std::string &name) -> schema::dialect {
@@ -95,6 +86,14 @@ struct parsed_unit {
     }
     if (test::emit_schema(*second.unit) != emitted) {
         return "oracle emission is not idempotent";
+    }
+    const auto compiled{test::compile({{label, kind, std::string{text}}})};
+    const auto emitted_compiled{test::compile({{label, kind, emitted}})};
+    if (compiled.program.has_value() != emitted_compiled.program.has_value() ||
+        compiled.diagnostics.empty() != emitted_compiled.diagnostics.empty()) {
+        return "validator result changed after re-emitting\n--- oracle ---\n" +
+               emitted + "\n--- diagnostics ---\n" +
+               emitted_compiled.diagnostics;
     }
     return {};
 }
@@ -305,7 +304,7 @@ const suite schema_roundtrip_tests = [] {
     "schema specification examples match parser and validator"_test = [] {
         const auto path{std::filesystem::path{REFRAIN_SOURCE_DIR} / "docs" /
                         "spec" / "schema.md"};
-        const auto markdown{read_file(path)};
+        const auto markdown{core::io::read_text(path.string())};
         expect(markdown.has_value()) << path.string();
         if (!markdown.has_value()) {
             return;
@@ -398,6 +397,98 @@ const suite schema_roundtrip_tests = [] {
             expect(fixed.empty()) << fixture.path << ": " << fixed;
         }
     };
+
+    "oracle preserves default literal kinds and validates emitted text"_test =
+        [] {
+            const std::string text{"module refrain::spec::defaults;\n"
+                                   "version 2;\n"
+                                   "\n"
+                                   "struct item {\n"
+                                   "    signed_value: i32 = -7;\n"
+                                   "    hex_value: u32 = 0x8;\n"
+                                   "    enabled: bool = true;\n"
+                                   "    disabled: bool = false;\n"
+                                   "    label: string = \"none\";\n"
+                                   "    optional_count: optional<u32> = 3;\n"
+                                   "}\n"};
+            const auto compiled{
+                test::compile({{"defaults.rsc", schema::dialect::rsc, text}})};
+            expect(compiled.program.has_value()) << compiled.diagnostics;
+            expect(compiled.diagnostics.empty());
+            const auto fixed{
+                oracle_fixed_point(schema::dialect::rsc, "defaults.rsc", text)};
+            expect(fixed.empty()) << fixed;
+            const auto parsed{
+                parse_text(schema::dialect::rsc, "defaults.rsc", text)};
+            expect(parsed.unit.has_value()) << parsed.diagnostics;
+            if (!parsed.unit.has_value()) {
+                return;
+            }
+            const auto emitted{test::emit_schema(*parsed.unit)};
+            const auto reparsed{
+                parse_text(schema::dialect::rsc, "defaults.rsc", emitted)};
+            expect(reparsed.unit.has_value()) << reparsed.diagnostics;
+            if (!reparsed.unit.has_value()) {
+                return;
+            }
+            const auto &fields{reparsed.unit->declarations.front().fields};
+            expect(fields.size() == 6);
+            if (fields.size() != 6) {
+                return;
+            }
+            expect(fields[0].default_kind ==
+                   schema::attribute_argument_kind::integer);
+            expect(fields[0].default_integer == -7);
+            expect(fields[0].default_value == "-7");
+            expect(fields[1].default_kind ==
+                   schema::attribute_argument_kind::integer);
+            expect(fields[1].default_integer == 8);
+            expect(fields[1].default_value == "8");
+            expect(fields[2].default_kind ==
+                   schema::attribute_argument_kind::identifier);
+            expect(fields[2].default_value == "true");
+            expect(fields[3].default_kind ==
+                   schema::attribute_argument_kind::identifier);
+            expect(fields[3].default_value == "false");
+            expect(fields[4].default_kind ==
+                   schema::attribute_argument_kind::string);
+            expect(fields[4].default_value == "none");
+            expect(fields[5].default_kind ==
+                   schema::attribute_argument_kind::integer);
+            expect(fields[5].default_integer == 3);
+        };
+
+    "schema comparison distinguishes default literal kinds and values"_test =
+        [] {
+            const auto schema_with = [](std::string_view field) {
+                return "module refrain::spec::defaults;\nversion 2;\n"
+                       "struct item {\n    " +
+                       std::string{field} + "\n}\n";
+            };
+            const auto same = [](const std::string &left,
+                                 const std::string &right) {
+                const auto first{
+                    parse_text(schema::dialect::rsc, "compare.rsc", left)};
+                const auto second{
+                    parse_text(schema::dialect::rsc, "compare.rsc", right)};
+                expect(first.unit.has_value()) << first.diagnostics;
+                expect(second.unit.has_value()) << second.diagnostics;
+                return first.unit.has_value() && second.unit.has_value() &&
+                       test::same_schema(*first.unit, *second.unit);
+            };
+            expect(same(schema_with("count: u32 = 7;"),
+                        schema_with("count: u32 = 0x7;")));
+            expect(!same(schema_with("count: u32 = 7;"),
+                         schema_with("count: u32 = \"7\";")));
+            expect(!same(schema_with("count: u32 = 7;"),
+                         schema_with("count: u32 = 8;")));
+            expect(!same(schema_with("enabled: bool = true;"),
+                         schema_with("enabled: bool = \"true\";")));
+            expect(!same(schema_with("enabled: bool = true;"),
+                         schema_with("enabled: bool = false;")));
+            expect(!same(schema_with("label: string = \"none\";"),
+                         schema_with("label: string = \"other\";")));
+        };
 
     "corpus seeds round trip through the oracle"_test = [] {
         const std::vector<std::string> seeds{"contracts.ridl", "layouts.rsc"};

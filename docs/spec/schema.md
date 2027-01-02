@@ -18,12 +18,16 @@ not recorded.
 Identifiers match `[A-Za-z_][A-Za-z0-9_]*`. Keywords are identifiers in their
 production position; a keyword outside that position is a plain identifier.
 
-Integer literals are decimal digits or `0x`/`0X` hexadecimal digits and must
-fit a signed 64-bit value. A hexadecimal literal needs at least one digit
-after the prefix. A numeric literal containing at least one `.<digit>` part is
-a version or floating token; after the numeric body it consumes identifier
-characters plus `-`, `.` and `+` so `1.2.3-rc.1+build` is one token. A bare
-`.` is a punctuation token.
+Integer literals are decimal digits with an optional leading `-`, or
+`0x`/`0X` followed by one or more hexadecimal digits without a sign; the
+value must fit a signed 64-bit value, and a hexadecimal prefix with no digits
+reports a missing-digit error. A `-` not followed by a digit begins no
+literal and is reported as an unexpected character unless it starts `->`.
+A numeric literal containing at least one `.<digit>` part is a version or
+floating token; its decimal body may carry a leading `-`, and a suffix
+immediately following the dotted body consumes the characters `-`, `+`, `.`,
+digits and ASCII letters so `1.2.3-rc.1+build` is one token. A bare `.` is a
+punctuation token.
 
 String literals are double-quoted. The supported escapes are `\\`, `\"`,
 `\n`, `\t` and `\r`. Any other escape, a raw newline or carriage return, or
@@ -105,6 +109,35 @@ flags and metadata lists and rejected in attribute argument lists. A
 reports a duplicate metadata diagnostic. The `handle` and `callback`
 declarations require a trailing semicolon; the block declarations accept an
 optional one.
+
+## Field defaults
+
+Field defaults are optional in both dialects. In RSC the validator accepts
+only the following forms and reports `expected an integer, boolean or string
+default matching the field type` for any other literal kind or type mismatch:
+
+- an integer literal, decimal or hexadecimal, for a primitive integer field
+  (`i8` to `i64`, `u8` to `u64`) whose value fits the field type and any
+  `#[range]` bounds; a value outside the field type or its declared range
+  reports `integer default is outside the field range`;
+- the identifier `true` or `false` for a `bool` field;
+- a string literal for a `string` field.
+
+One enclosing `optional<...>` wrapper is unwrapped before these checks. Enum
+and flags members, named types, composites, floating-point fields and other
+primitives do not accept an RSC default. RIDL `struct` fields keep the written
+default literal without these type checks. Event fields in RIDL cannot declare
+a default value or use `#[default]`; the validator reports `event field
+'<name>' cannot have a default value` or `event field '<name>' cannot use
+'#[default]'`.
+
+`#[range]` is an RSC-only field attribute. In RIDL it reports `#[range] is only
+valid on RSC fields`. On an RSC field it takes exactly two integer arguments
+and requires an integer type after unwrapping one `optional<...>`; otherwise
+the validator reports `#[range] requires an integer field and two integer
+bounds`. Both bounds must fit the field type and the first must not exceed the
+second, or the validator reports `#[range] bounds must be ordered and fit the
+field type`. A default value must lie within the bounds.
 
 ## Dialect matrix
 
@@ -274,9 +307,11 @@ enum status : u32 {
 }
 
 struct item {
-    state: status = ready;
-    count: u32 = 0;
+    state: status;
+    #[range(-10, 20)] offset: i32 = -5;
+    count: u32 = 0x8;
     name: string = "none";
+    enabled: bool = false;
 }
 
 record row {
@@ -423,5 +458,69 @@ version 2;
 
 enum bad : string {
     one = 1,
+}
+```
+
+Rejected RSC enum default value:
+
+<!-- schema-example dialect=rsc expect=reject diagnostic="expected an integer, boolean or string default matching the field type" -->
+```rsc
+module refrain::spec::data;
+version 2;
+
+enum status : u32 {
+    ready = 1,
+}
+
+struct item {
+    state: status = ready;
+}
+```
+
+Rejected RSC string default for an integer field:
+
+<!-- schema-example dialect=rsc expect=reject diagnostic="expected an integer, boolean or string default matching the field type" -->
+```rsc
+module refrain::spec::data;
+version 2;
+
+struct item {
+    count: u32 = "5";
+}
+```
+
+Rejected RSC range with unordered bounds:
+
+<!-- schema-example dialect=rsc expect=reject diagnostic="#[range] bounds must be ordered and fit the field type" -->
+```rsc
+module refrain::spec::data;
+version 2;
+
+struct item {
+    #[range(8, 1)] credits: u32;
+}
+```
+
+Rejected RSC default outside its declared range:
+
+<!-- schema-example dialect=rsc expect=reject diagnostic="integer default is outside the field range" -->
+```rsc
+module refrain::spec::data;
+version 2;
+
+struct item {
+    #[range(1, 8)] credits: u32 = 9;
+}
+```
+
+Rejected RIDL range attribute:
+
+<!-- schema-example dialect=ridl expect=reject diagnostic="#[range] is only valid on RSC fields" -->
+```ridl
+module refrain::spec::contracts;
+version 1.0.0;
+
+struct item {
+    #[range(1, 8)] u32 credits;
 }
 ```

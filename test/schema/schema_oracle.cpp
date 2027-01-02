@@ -42,6 +42,20 @@ auto quoted_literal(std::string_view text) -> std::string {
     return out + '"';
 }
 
+auto default_literal(const field_decl &field, std::string_view text)
+    -> std::string {
+    switch (field.default_kind) {
+    case attribute_argument_kind::integer:
+        return std::to_string(field.default_integer);
+    case attribute_argument_kind::string:
+        return quoted_literal(text);
+    case attribute_argument_kind::floating:
+    case attribute_argument_kind::identifier:
+        return std::string{text};
+    }
+    return {};
+}
+
 template <class T, class Render>
 auto comma_list(const std::vector<T> &items, Render render) -> std::string {
     std::string out;
@@ -177,9 +191,8 @@ auto render(const declaration &d, dialect kind) -> std::string {
             out += prefix(f.documentation, f.attributes);
             out += kind == dialect::rsc ? f.name + ": " + type_text(f.type)
                                         : type_text(f.type) + " " + f.name;
-            // Defaults, unlike attribute arguments, retain only decoded text.
             if (f.default_value)
-                out += " = " + quoted_literal(*f.default_value);
+                out += " = " + default_literal(f, *f.default_value);
             out += ";\n";
         }
         break;
@@ -209,11 +222,28 @@ auto same_type(const type_ref &a, const type_ref &b) -> bool {
            std::ranges::equal(a.arguments, b.arguments, same_type);
 }
 
+auto same_default(const field_decl &a, const field_decl &b) -> bool {
+    if (a.default_value.has_value() != b.default_value.has_value()) {
+        return false;
+    }
+    if (!a.default_value.has_value()) {
+        return true;
+    }
+    if (a.default_kind != b.default_kind) {
+        return false;
+    }
+    if (a.default_kind == attribute_argument_kind::integer) {
+        return a.default_integer == b.default_integer;
+    }
+    return a.default_value == b.default_value;
+}
+
 auto same_field(const field_decl &a, const field_decl &b) -> bool {
     const auto values = [](const field_decl &v) {
-        return std::tie(v.name, v.out, v.default_value, v.documentation);
+        return std::tie(v.name, v.out, v.documentation);
     };
     return values(a) == values(b) && same_type(a.type, b.type) &&
+           same_default(a, b) &&
            std::ranges::equal(a.attributes, b.attributes, same_attribute);
 }
 

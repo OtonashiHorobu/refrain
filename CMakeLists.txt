@@ -159,8 +159,9 @@ endif()
 
 include(cmake/refrain_target.cmake)
 
-# The parser has no third-party dependencies. Instrument its translation units
-# directly so coverage includes the grammar, not just the harness.
+# The parser and validator have no third-party dependencies. Instrument their
+# translation units directly so coverage includes the grammar and semantics,
+# not just the harness.
 option(REFRAIN_SCHEMA_FUZZ_ONLY "Configure only the schema libFuzzer target" OFF)
 if(REFRAIN_BUILD_FUZZ OR REFRAIN_SCHEMA_FUZZ_ONLY)
     if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -171,8 +172,11 @@ if(REFRAIN_BUILD_FUZZ OR REFRAIN_SCHEMA_FUZZ_ONLY)
                    test/schema/schema_oracle.cpp
                    tools/schema/diagnostic.cpp
                    tools/schema/lexer.cpp
-                   tools/schema/parser.cpp)
-    target_include_directories(refrain-fuzz-schema PRIVATE tools test/schema)
+                   tools/schema/parser.cpp
+                   tools/schema/sema.cpp
+                   src/core/error.cpp)
+    target_include_directories(refrain-fuzz-schema PRIVATE tools test/schema
+                               "${PROJECT_SOURCE_DIR}/include")
     target_compile_options(refrain-fuzz-schema PRIVATE -fsanitize=fuzzer,address,undefined
                            -fno-sanitize-recover=all -fno-omit-frame-pointer)
     target_link_options(refrain-fuzz-schema PRIVATE -fsanitize=fuzzer,address,undefined)

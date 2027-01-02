@@ -5,11 +5,13 @@
 #include "schema_oracle.hpp"
 
 #include <schema/parser.hpp>
+#include <schema/sema.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <string_view>
+#include <vector>
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data,
                                       std::size_t size) {
@@ -36,6 +38,23 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data,
         if (!reparsed || !reparse_sink.empty() ||
             !test::same_schema(*unit, *reparsed) ||
             test::emit_schema(*reparsed) != emitted) {
+            std::abort();
+        }
+        const auto validate = [](const schema::source_unit &parsed,
+                                 schema::diagnostics &semantic_sink) {
+            const auto program{schema::analyze(
+                std::vector<schema::source_unit>{parsed}, semantic_sink)};
+            if (program.has_value() != semantic_sink.empty() ||
+                semantic_sink.entries().size() >
+                    schema::diagnostics::max_entries) {
+                std::abort();
+            }
+            return program.has_value();
+        };
+        schema::diagnostics original_semantics;
+        schema::diagnostics emitted_semantics;
+        if (validate(*unit, original_semantics) !=
+            validate(*reparsed, emitted_semantics)) {
             std::abort();
         }
     }
