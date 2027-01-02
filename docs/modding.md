@@ -84,6 +84,19 @@ loader when the build links the WebAssembly runtime; [WASM mods](#wasm-mods)
 describes the guest ABI, the budgets and the build switch. [Mod
 loaders](#mod-loaders) describes the contract and the dispatch rules.
 
+### Native and WASM trust
+
+Only load native code from sources you trust. Bundled and external native
+modules run with the full privileges of the process that loads them, including
+during library initialization. The loader checks contract versions and tracks
+activation effects, but neither symbol visibility nor service permissions can
+isolate native code from process memory or operating system calls.
+
+There is no intermediate native trust tier. Sandboxed native execution would
+require an isolation boundary outside the current process. For restricted code,
+use [WASM mods](#wasm-mods): the runtime enforces import capabilities and
+resource budgets, and the guest receives no native pointers.
+
 ## Language tables
 
 A mod ships client translations as source files under

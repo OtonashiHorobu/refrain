@@ -160,22 +160,26 @@ profile/build identity from `refrain-tools version`, `mods check --profile
 compared byte-for-byte, and a composition start. CI runs it for `minimal` and
 `dynamic`; the default `vanilla` job builds and tests the full suite.
 
-Dynamic profiles build the selected mods as shared modules under
-`<build>/bin/modules`. Only ELF targets are supported. Modules export one C ABI
-entry symbol and receive the host contracts through borrowed tables during
-activation. The host and tools export only the allocator ABI needed by the
-process and runtime copy relocations. Internal C++ symbols, including the host
-core vtable implementation, remain unreachable to modules.
+The `dynamic` profile builds `refrain.data.vanilla` under `<build>/bin/modules`
+on ELF targets. This provider owns its pack state and registers `refrain:data.packs`
+through the sealed `refrain:host.core` table. It copies the built-in image during
+activation. External native modules do not receive this image through their scope.
 
-Native modules are full-trust code in the server process. They can use the
-contract services granted by their composition and can affect process state, so
-load only modules from a trusted source. WASM modules remain restricted to the
-WASM contract and do not receive native pointers. A module with an invalid or
-incomplete contract descriptor fails closed before activation.
+Keep all other bundled mods static. The permissions, protocol, runtime, session,
+simulation, storage, transport, migration and world providers use C++ factories.
+Admin, content and worldgen have no standalone module entry. Selecting any of
+these in `dynamic`, or setting `REFRAIN_MOD_LINK=dynamic`, fails at configure
+time. Use `mixed` for the data provider or `static` for the entire profile.
 
-`REFRAIN_MOD_LINK=dynamic` (build every mod as a module) requires contract-only
-factories for every provider and fails at configure time when one is unavailable.
-Select supported modules explicitly with a profile's `dynamic` list instead.
+The bundled module exports only `refrain_first_party_module_v2`. Its factory
+has the same `refrain_mod_main_fn` signature as the external native entry.
+The server and tools pass service tables by pointer, not by symbol lookup.
+ELF version scripts and post-link checks limit host exports to runtime copy
+relocations and replacement `operator new` and `operator delete` overloads.
+Shared libraries must see those overloads to use the same heap as the host.
+
+See [native and WASM trust](modding.md#native-and-wasm-trust) before loading
+a module.
 
 The resolved profile is written to `<build>/generated/mod_profile.toml` with the
 profile name, link mode, mod list and a build id. The build id and the profile
