@@ -694,6 +694,7 @@ function(refrain_limit_exports target surface)
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND "${CMAKE_COMMAND}" "-DIMAGE=$<TARGET_FILE:${target}>"
                     "-DNM=${CMAKE_NM}" "-DSURFACE=${surface}"
+                    "-DSANITIZER=${REFRAIN_SANITIZE}"
                     "-DGLOBAL_NEW=$<AND:$<BOOL:${REFRAIN_WITH_MIMALLOC}>,$<BOOL:${REFRAIN_MIMALLOC_OVERRIDE_NEW}>>"
                     -P "${check}"
             VERBATIM)
