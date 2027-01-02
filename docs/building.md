@@ -85,6 +85,8 @@ scripts/ci.sh --offline --skip-build --skip-configure
 Both `--skip-build` and `--policy-only` are allowed inside a supervised job.
 `--policy-only` runs the fast policy gates together with the shell regression
 test `test/scripts/ci_nested_build_guard.sh`, which can also be run directly.
+The gates include the source file size threshold and its reviewed exemptions,
+described in [Testing](testing.md#source-file-size-threshold).
 
 ## Game data
 
