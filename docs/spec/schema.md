@@ -1,9 +1,9 @@
 # Schema language specification
 
-This document specifies the supported RSC and RIDL schema grammar,
-version rules and diagnostics. The conformance examples at the end are
-machine-checked against the parser, validator and round-trip oracle, so the
-text and implementation cannot drift apart.
+The supported RSC and RIDL schema grammar, version rules and diagnostics
+are specified below. The conformance examples at the end are machine-checked
+against the parser, validator and round-trip oracle, so the text and
+implementation cannot drift apart.
 
 ## Lexical structure
 
