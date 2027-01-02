@@ -7,11 +7,9 @@
 // JSON DOM codec (`refrain::data::json`).
 //
 // This is the JSON reader/writer of the datapack/content pipeline: a small,
-// owned DOM with deterministic serialization. Both backends (simdjson's DOM for
-// parsing and simdjson's `builder::string_builder` for writing) are
-// implementation details of src/data/json.cpp; this header never includes
-// simdjson, so the public surface stays dependency-free, RTTI-free and
-// replaceable.
+// owned DOM with deterministic serialization. The parsing and serialization
+// backend is an implementation detail kept out of this header, so the public
+// surface stays dependency-free, RTTI-free and replaceable.
 //
 // Semantics (strict RFC 8259):
 //  - no comments, no trailing commas, no trailing garbage, one document only;
@@ -30,9 +28,9 @@
 // Serialization: object members are written in sorted key order
 // (`std::flat_map` with `std::less<>`), so `dump()`/`dump_pretty()` output is
 // deterministic and byte-identical for equal DOMs. JSON syntax, separators and
-// string escaping are owned by simdjson's `builder::string_builder`; this codec
-// only walks the DOM and supplies the compact/indented layout. Reals use the
-// builder's shortest round-trip representation, which always carries a fraction
+// string escaping are owned by the shared codec; value traversal supplies the
+// compact/indented layout. Reals use the shortest round-trip representation,
+// which always carries a fraction
 // (`.0`) or an exponent, so a serialized `real` re-parses as `real` (never as
 // `integer`) and `-0.0` keeps its sign. Strings are emitted as UTF-8 with
 // control characters and `"`/`\` escaped (everything else passes through; the
@@ -43,20 +41,20 @@
 //
 // Errors are values (`refrain::result`): malformed input is `parse_error`,
 // failed `parse_file()` I/O keeps the `io_error` from core::io, type-mismatched
-// accessors report `invalid_argument`. The simdjson DOM backend does not expose
-// byte offsets for syntax errors; this codec adds byte offsets where it can
-// determine them itself (empty input, BOM/encoding, trailing content) and
+// accessors report `invalid_argument`. The parser reports byte offsets where it
+// can determine them itself (empty input, BOM/encoding, trailing content) and
 // reports a JSON path (e.g. `$.foo[2]`) for structural conversion errors.
 //
 // Exception boundary: all logical failures are values. Allocation failure
 // while building the DOM is the usual hard-OOM boundary and is not translated
 // (`std::bad_alloc` propagates from the containers). `dump()`/`dump_pretty()`
-// have no error channel by contract, so a simdjson builder allocation failure
+// have no error channel by contract, so a serializer allocation failure
 // is translated into `std::bad_alloc` as well; no other exceptions are thrown
 // by the codec.
 //
 // Thread safety: `value` is a plain value type; `parse*` functions are
-// reentrant (each call owns its backend parser).
+// reentrant (each call owns its parser), while an `ordered_writer` instance
+// must only be used by one thread at a time.
 
 #include <refrain/core/error.hpp>
 
@@ -66,6 +64,7 @@
 #include <flat_map>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -76,6 +75,22 @@ namespace refrain::data::json {
 
 namespace detail {
 class writer;
+
+/// Deterministic allocation-failure injection for ordered_writer.
+/// Thread-local and disabled by default; production code leaves it unset.
+/// Setting a flag routes the matching allocation step through its failure
+/// path so negative tests can exercise the reported error without real OOM.
+struct ordered_writer_fault_injection {
+    bool state_allocation{false};
+    bool frame_allocation{false};
+    bool output_allocation{false};
+};
+
+/// Install an injection for the calling thread and return the previous one.
+/// Pass nullptr to disable. Callers restore the returned pointer when done.
+auto set_ordered_writer_fault_injection(
+    const ordered_writer_fault_injection *injection) noexcept
+    -> const ordered_writer_fault_injection *;
 } // namespace detail
 
 /// JSON value kind.
@@ -247,9 +262,50 @@ class value {
     storage data_{};
 
     /// Serialization driver defined in src/data/json.cpp: walks the DOM and
-    /// feeds simdjson's `string_builder` (JSON syntax/escaping live there).
-    /// Keeping the traversal out of the header keeps simdjson private.
+    /// feeds the shared codec. Keeping the traversal out of the header keeps
+    /// the backend private.
     friend class detail::writer;
+};
+
+/// Compact JSON writer that preserves caller-chosen member order.
+///
+/// `value::dump()` sorts object members; use this writer only where field
+/// order is part of an output contract. Calls must form one complete JSON
+/// document. Structural misuse (a key outside an object, a missing value, a
+/// second root value, or an unclosed container) is reported by finish() as
+/// `invalid_argument`; invalid UTF-8 in a key or string is reported as
+/// `parse_error`; allocation failure is reported as `out_of_memory`. Output
+/// is a single line without a trailing newline.
+class ordered_writer {
+  public:
+    ordered_writer();
+    ~ordered_writer();
+    ordered_writer(ordered_writer &&other) noexcept;
+    auto operator=(ordered_writer &&other) noexcept -> ordered_writer &;
+    ordered_writer(const ordered_writer &) = delete;
+    auto operator=(const ordered_writer &) -> ordered_writer & = delete;
+
+    void start_object();
+    void end_object();
+    void start_array();
+    void end_array();
+    /// Write an object member name and the separating colon. The next value
+    /// call supplies that member's value.
+    void key(std::string_view key);
+    void string(std::string_view text);
+    void integer(std::uint64_t number);
+    void integer(std::int64_t number);
+    void boolean(bool flag);
+    void null_value();
+
+    /// Complete the document and return its compact JSON text. May only be
+    /// called once; subsequent calls fail with `invalid_argument`.
+    [[nodiscard]] auto finish() -> result<std::string>;
+
+  private:
+    struct impl;
+    std::unique_ptr<impl> state_;
+    bool storage_failed_{false};
 };
 
 } // namespace refrain::data::json

@@ -2,14 +2,19 @@
 //
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
+#include <refrain/archive/game_jar.hpp>
 #include <refrain/archive/manifest.hpp>
 #include <refrain/archive/zip.hpp>
 #include <refrain/core/io.hpp>
+
+#include "support/golden_fixture.hpp"
+#include "support/ordered_writer_fault_scope.hpp"
 
 #include <boost/ut.hpp>
 
 #include <zip.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -29,7 +34,9 @@ using namespace boost::ut;
 using refrain::archive::build_manifest;
 using refrain::archive::data_manifest;
 using refrain::archive::extract_filter;
+using refrain::archive::game_jar;
 using refrain::archive::join_under;
+using refrain::archive::manifest_entry;
 using refrain::archive::manifest_to_json;
 using refrain::archive::max_entry_bytes;
 using refrain::archive::safe_relative_path;
@@ -395,6 +402,170 @@ const suite archive_tests = [] {
 
         remove_quietly(directory);
     };
+
+    "archive/manifest JSON escaping and field order are frozen"_test = [] {
+        data_manifest manifest{};
+        manifest.source = "client \"server\"\\client.jar";
+        manifest.source_size = 4096;
+        manifest.generator = "refrain-tools 1.2.3";
+        manifest.total_entries = 7;
+        manifest.total_files = 3;
+        manifest.total_bytes = 42;
+        manifest.categories = {"assets", "data", "meta"};
+        manifest.entries = {
+            {.path = "META-INF/MANIFEST.MF",
+             .size = 8,
+             .compressed_size = 6,
+             .crc32 = 0x1234ABCDU,
+             .category = "meta"},
+            {.path = "assets/minecraft/texts/en_us.txt",
+             .size = 11,
+             .compressed_size = 9,
+             .crc32 = 0xFFFFFFFFU,
+             .category = "assets"},
+            {.path = "data/refrain_test/line\nbreak\t\"quote\".json",
+             .size = 23,
+             .compressed_size = 17,
+             .crc32 = 0,
+             .category = "data"},
+        };
+        const auto json{manifest_to_json(manifest)};
+        expect(static_cast<bool>(json));
+        if (json) {
+            std::string message;
+            expect(refrain::test::freeze_golden("data-manifest.json",
+                                                *json + "\n", message))
+                << message;
+        }
+    };
+
+    "archive/manifest JSON rejects invalid UTF-8 in string fields"_test = [] {
+        data_manifest bad_source{};
+        bad_source.source = "client-";
+        bad_source.source.push_back(static_cast<char>(0xFF));
+        bad_source.source += ".jar";
+        const auto source_json{manifest_to_json(bad_source)};
+        expect(!source_json);
+        if (!source_json) {
+            expect(source_json.error().code ==
+                   refrain::error_code::parse_error);
+            expect(source_json.error().message ==
+                   "extract: manifest JSON contains invalid UTF-8 (unsafe "
+                   "entry name)");
+        }
+
+        data_manifest bad_entry{};
+        manifest_entry entry{};
+        entry.path = "data/bad-";
+        entry.path.push_back(static_cast<char>(0xC0));
+        entry.path += ".json";
+        entry.category = "data";
+        bad_entry.entries.push_back(std::move(entry));
+        const auto entry_json{manifest_to_json(bad_entry)};
+        expect(!entry_json);
+        if (!entry_json) {
+            expect(entry_json.error().code == refrain::error_code::parse_error);
+            expect(entry_json.error().message ==
+                   "extract: manifest JSON contains invalid UTF-8 (unsafe "
+                   "entry name)");
+        }
+    };
+
+    "archive/manifest JSON maps writer allocation failure to out_of_memory"_test =
+        [] {
+            const data_manifest manifest{};
+            {
+                refrain::test::ordered_writer_fault_scope fault{
+                    {.state_allocation = true}};
+                const auto json{manifest_to_json(manifest)};
+                expect(!json);
+                if (!json) {
+                    expect(json.error().code ==
+                           refrain::error_code::out_of_memory);
+                    expect(json.error().message ==
+                           "extract: JSON serialization failed: json: writer "
+                           "allocation failed");
+                }
+            }
+            {
+                refrain::test::ordered_writer_fault_scope fault{
+                    {.output_allocation = true}};
+                const auto json{manifest_to_json(manifest)};
+                expect(!json);
+                if (!json) {
+                    constexpr std::string_view prefix{
+                        "extract: JSON serialization failed: "};
+                    expect(json.error().code ==
+                           refrain::error_code::out_of_memory);
+                    expect(json.error().message.starts_with(prefix));
+                    expect(json.error().message.size() > prefix.size());
+                }
+            }
+
+            const auto json{manifest_to_json(manifest)};
+            expect(static_cast<bool>(json));
+            if (json) {
+                expect(json->starts_with(
+                    "{\"schema\":\"refrain.data-manifest/1\""));
+            }
+        };
+
+    "archive/game jar reports empty version for missing or malformed metadata"_test =
+        [] {
+            const auto directory{make_temp_directory()};
+            const auto missing_path = directory / "no-version.jar";
+            auto missing_files = sample_files();
+            std::erase_if(missing_files, [](const archive_file &file) {
+                return file.name == "version.json";
+            });
+            expect(make_zip(missing_path, missing_files));
+            auto missing = game_jar::open(missing_path.string());
+            expect(missing.has_value());
+            if (missing) {
+                expect(!missing->bundled());
+                expect(missing->version_id().empty());
+                const auto extracted{missing->extract_version_json(
+                    (directory / "out").string())};
+                expect(extracted.has_value());
+                if (extracted) {
+                    expect(!*extracted);
+                }
+            }
+
+            std::string invalid_utf8{"{\"id\":\""};
+            invalid_utf8.push_back(static_cast<char>(0xFF));
+            invalid_utf8 += "\"}";
+            const std::array<std::string, 4> malformed{
+                "{", R"({"id":42})", R"({"other":"x"})", invalid_utf8};
+            std::size_t index{0};
+            for (const auto &content : malformed) {
+                const auto path =
+                    directory /
+                    ("bad-version-" + std::to_string(index++) + ".jar");
+                auto bad_files = sample_files();
+                for (auto &file : bad_files) {
+                    if (file.name == "version.json") {
+                        file.content = content;
+                    }
+                }
+                expect(make_zip(path, bad_files));
+                const auto archive = game_jar::open(path.string());
+                expect(archive.has_value());
+                if (archive) {
+                    expect(!archive->bundled());
+                    expect(archive->version_id().empty());
+                }
+            }
+
+            const auto valid_path = directory / "valid.jar";
+            expect(make_zip(valid_path, sample_files()));
+            const auto valid = game_jar::open(valid_path.string());
+            expect(valid.has_value());
+            if (valid) {
+                expect(valid->version_id() == "26.3");
+            }
+            remove_quietly(directory);
+        };
 
     "archive/extract writes files below the output root"_test = [] {
         const auto directory{make_temp_directory()};

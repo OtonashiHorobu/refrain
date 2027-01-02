@@ -5,6 +5,8 @@
 #include <refrain/core/io.hpp>
 #include <refrain/data/json.hpp>
 
+#include "support/ordered_writer_fault_scope.hpp"
+
 #include <boost/ut.hpp>
 
 #include <array>
@@ -941,6 +943,229 @@ const suite json_tests = [] {
         expect(object.dump() == R"({"nan":null})");
         expect(parse_ok(object.dump_pretty()) == parse_ok(R"({"nan":null})"));
     };
+
+    "json/ordered writer preserves caller order and escaping"_test = [] {
+        json::ordered_writer writer;
+        writer.start_object();
+        writer.key("z");
+        writer.string("line\n\"quote\"\\");
+        writer.key("a");
+        writer.start_array();
+        writer.null_value();
+        writer.boolean(true);
+        writer.integer(std::uint64_t{123});
+        writer.integer((std::numeric_limits<std::int64_t>::min)());
+        writer.start_object();
+        writer.key("nested");
+        writer.string("");
+        writer.end_object();
+        writer.end_array();
+        writer.end_object();
+        const auto finished{writer.finish()};
+        expect(finished.has_value());
+        if (!finished) {
+            return;
+        }
+        expect(
+            *finished ==
+            R"({"z":"line\n\"quote\"\\","a":[null,true,123,-9223372036854775808,{"nested":""}]})")
+            << *finished;
+        const auto parsed{value::parse(*finished)};
+        expect(parsed.has_value());
+        if (parsed) {
+            expect(
+                parsed->dump() ==
+                R"({"a":[null,true,123,-9223372036854775808,{"nested":""}],"z":"line\n\"quote\"\\"})")
+                << parsed->dump();
+        }
+
+        json::ordered_writer empty;
+        empty.start_array();
+        empty.end_array();
+        const auto empty_finished{empty.finish()};
+        expect(empty_finished.has_value());
+        if (empty_finished) {
+            expect(*empty_finished == "[]");
+        }
+    };
+
+    "json/ordered writer reports structural faults and invalid UTF-8"_test =
+        [] {
+            const auto expect_invalid = [](auto &&write,
+                                           std::string_view message) {
+                json::ordered_writer writer;
+                write(writer);
+                const auto finished{writer.finish()};
+                expect(!finished);
+                if (!finished) {
+                    expect(finished.error().code ==
+                           refrain::error_code::invalid_argument);
+                    expect(finished.error().message == message)
+                        << finished.error().message;
+                }
+            };
+            expect_invalid(
+                [](json::ordered_writer &writer) {
+                    writer.string("x");
+                    writer.string("y");
+                },
+                "json: multiple root values");
+            expect_invalid(
+                [](json::ordered_writer &writer) { writer.key("k"); },
+                "json: key outside an object");
+            expect_invalid(
+                [](json::ordered_writer &writer) {
+                    writer.start_object();
+                    writer.string("value");
+                },
+                "json: object value is missing its key or key is missing its "
+                "value");
+            expect_invalid(
+                [](json::ordered_writer &writer) {
+                    writer.start_object();
+                    writer.key("k");
+                    writer.end_object();
+                },
+                "json: object key is missing its value");
+            expect_invalid(
+                [](json::ordered_writer &writer) {
+                    writer.start_array();
+                    writer.end_object();
+                },
+                "json: mismatched container terminator");
+            expect_invalid(
+                [](json::ordered_writer &writer) {
+                    writer.start_object();
+                    writer.key("k");
+                    writer.string("v");
+                },
+                "json: incomplete JSON document");
+
+            {
+                json::ordered_writer writer;
+                writer.null_value();
+                const auto first{writer.finish()};
+                expect(first.has_value());
+                const auto second{writer.finish()};
+                expect(!second);
+                if (!second) {
+                    expect(second.error().code ==
+                           refrain::error_code::invalid_argument);
+                    expect(second.error().message ==
+                           "json: writer is already finished");
+                }
+            }
+            {
+                json::ordered_writer source;
+                source.null_value();
+                json::ordered_writer moved{std::move(source)};
+                const auto finished{moved.finish()};
+                expect(finished.has_value());
+                if (finished) {
+                    expect(*finished == "null");
+                }
+                const auto detached{source.finish()};
+                expect(!detached);
+                if (!detached) {
+                    expect(detached.error().code ==
+                           refrain::error_code::invalid_argument);
+                    expect(detached.error().message ==
+                           "json: writer is not engaged");
+                }
+            }
+            {
+                json::ordered_writer writer;
+                writer.string(std::string{"\xFF"});
+                const auto finished{writer.finish()};
+                expect(!finished);
+                if (!finished) {
+                    expect(finished.error().code ==
+                           refrain::error_code::parse_error);
+                    expect(finished.error().message ==
+                           "json: key or string contains invalid UTF-8");
+                }
+            }
+            {
+                json::ordered_writer writer;
+                writer.start_object();
+                writer.key(std::string{"\xFF"});
+                writer.string("value");
+                writer.end_object();
+                const auto finished{writer.finish()};
+                expect(!finished);
+                if (!finished) {
+                    expect(finished.error().code ==
+                           refrain::error_code::parse_error);
+                    expect(finished.error().message ==
+                           "json: key or string contains invalid UTF-8");
+                }
+            }
+        };
+
+    "json/ordered writer reports allocation failures as out_of_memory"_test =
+        [] {
+            const auto expect_allocation_failure =
+                [](auto &&write, std::string_view message) {
+                    json::ordered_writer writer;
+                    write(writer);
+                    const auto finished{writer.finish()};
+                    expect(!finished);
+                    if (!finished) {
+                        expect(finished.error().code ==
+                               refrain::error_code::out_of_memory);
+                        if (message.empty()) {
+                            expect(!finished.error().message.empty());
+                        } else {
+                            expect(finished.error().message == message);
+                        }
+                    }
+                };
+
+            {
+                refrain::test::ordered_writer_fault_scope fault{
+                    {.state_allocation = true}};
+                expect_allocation_failure(
+                    [](json::ordered_writer &writer) {
+                        writer.start_object();
+                        writer.key("ignored");
+                        writer.string("ignored");
+                    },
+                    "json: writer allocation failed");
+            }
+            {
+                refrain::test::ordered_writer_fault_scope fault{
+                    {.frame_allocation = true}};
+                expect_allocation_failure(
+                    [](json::ordered_writer &writer) {
+                        writer.start_object();
+                        writer.key("ignored");
+                        writer.string("ignored");
+                    },
+                    "json: writer allocation failed");
+                expect_allocation_failure(
+                    [](json::ordered_writer &writer) {
+                        writer.start_array();
+                        writer.string("ignored");
+                        writer.end_array();
+                    },
+                    "json: writer allocation failed");
+            }
+            {
+                refrain::test::ordered_writer_fault_scope fault{
+                    {.output_allocation = true}};
+                expect_allocation_failure(
+                    [](json::ordered_writer &writer) { writer.null_value(); },
+                    std::string_view{});
+            }
+
+            json::ordered_writer writer;
+            writer.string("ok");
+            const auto finished{writer.finish()};
+            expect(finished.has_value());
+            if (finished) {
+                expect(*finished == R"("ok")");
+            }
+        };
 };
 
 } // namespace

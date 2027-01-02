@@ -471,13 +471,22 @@ target_include_directories(refrain-schema PUBLIC
 target_link_libraries(refrain-schema PRIVATE refrain-kernel xxHash::xxhash)
 add_library(Refrain::Schema ALIAS refrain-schema)
 
+# --- JSON codec facade ------------------------------------------------------
+# Shared lower-layer JSON codec used by archive packaging and data formats.
+# Keeping it in its own target lets archive parse and serialize manifests
+# without depending on the data layer that itself consumes archive containers.
+refrain_add_library(refrain-json src/data/json.cpp)
+target_link_libraries(refrain-json PUBLIC refrain-kernel
+                                         PRIVATE simdjson::simdjson)
+add_library(Refrain::Json ALIAS refrain-json)
+
 # --- archive (zip reader + data manifest) ----------------------------------
 refrain_add_library(refrain-archive
     src/archive/zip.cpp
     src/archive/manifest.cpp
     src/archive/game_jar.cpp)
-target_link_libraries(refrain-archive PUBLIC refrain-kernel
-                                          PRIVATE libzip::zip simdjson::simdjson)
+target_link_libraries(refrain-archive PUBLIC refrain-kernel refrain-json
+                                          PRIVATE libzip::zip)
 add_library(Refrain::Archive ALIAS refrain-archive)
 
 # --- data layer: pack containers, VFS, JSON/NBT codecs, registry, cook ------
@@ -486,10 +495,10 @@ add_library(Refrain::Archive ALIAS refrain-archive)
 # compiled without editing this file.
 file(GLOB_RECURSE REFRAIN_DATA_SOURCES CONFIGURE_DEPENDS
      "${PROJECT_SOURCE_DIR}/src/data/*.cpp")
+list(REMOVE_ITEM REFRAIN_DATA_SOURCES "${PROJECT_SOURCE_DIR}/src/data/json.cpp")
 refrain_add_library(refrain-data ${REFRAIN_DATA_SOURCES})
-target_link_libraries(refrain-data PUBLIC refrain-kernel
+target_link_libraries(refrain-data PUBLIC refrain-kernel refrain-json
                                        PRIVATE refrain-archive
-                                              simdjson::simdjson
                                               zstd::libzstd_static
                                               BLAKE3::blake3 ZLIB::ZLIB
                                               # ML-DSA-65 signatures for

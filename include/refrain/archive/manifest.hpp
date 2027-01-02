@@ -69,8 +69,8 @@ struct data_manifest {
                                   extract_filter filter)
     -> result<data_manifest>;
 
-/// Deterministic compact JSON (simdjson `string_builder`) for tooling/CI
-/// inspection; field order and one-line layout are part of the output contract.
+/// Deterministic compact JSON for tooling/CI inspection; field order and
+/// one-line layout are part of the output contract.
 [[nodiscard]] auto manifest_to_json(const data_manifest &manifest)
     -> result<std::string>;
 

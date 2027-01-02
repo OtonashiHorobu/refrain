@@ -11,6 +11,8 @@
 #include <refrain/data/checksum.hpp>
 #include <refrain/data/vanilla.hpp>
 
+#include "support/golden_fixture.hpp"
+
 #include <boost/ut.hpp>
 
 #include <algorithm>
@@ -317,6 +319,32 @@ auto write_text_file(const std::filesystem::path &path, std::string_view text)
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);
     return refrain::core::io::write_text(path.string(), text).has_value();
+}
+
+auto write_vanilla_reports(const std::filesystem::path &reports_dir,
+                           const vanilla_reports &fixture) -> bool {
+    if (!write_text_file(reports_dir / "blocks.json", fixture.blocks_json) ||
+        !write_text_file(reports_dir / "registries.json",
+                         fixture.registries_json) ||
+        !write_text_file(reports_dir / "biome_parameters" / "minecraft" /
+                             "overworld.json",
+                         fixture.biome_presets.at(0).second) ||
+        !write_text_file(reports_dir / "block_light" / "light.json",
+                         fixture.block_light_json) ||
+        !write_text_file(reports_dir / "block_mining" / "mining.json",
+                         fixture.block_mining_json)) {
+        return false;
+    }
+    for (const auto &[name, json] : fixture.item_components) {
+        const auto short_name{name.substr(
+            name.find(':') == std::string::npos ? 0 : name.find(':') + 1)};
+        if (!write_text_file(reports_dir / "minecraft" / "components" / "item" /
+                                 (short_name + ".json"),
+                             json)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 } // namespace
@@ -655,24 +683,7 @@ suite<"data/vanilla-tables"> vanilla_tables_tests = [] {
         const auto reports_dir = scratch.path / "reports";
         const auto out_dir = scratch.path / "out";
         const auto fixture = reports();
-        expect(
-            write_text_file(reports_dir / "blocks.json", fixture.blocks_json));
-        expect(write_text_file(reports_dir / "registries.json",
-                               fixture.registries_json));
-        expect(write_text_file(reports_dir / "biome_parameters" / "minecraft" /
-                                   "overworld.json",
-                               fixture.biome_presets.at(0).second));
-        expect(write_text_file(reports_dir / "block_light" / "light.json",
-                               fixture.block_light_json));
-        expect(write_text_file(reports_dir / "block_mining" / "mining.json",
-                               fixture.block_mining_json));
-        for (const auto &[name, json] : fixture.item_components) {
-            const auto short_name{name.substr(
-                name.find(':') == std::string::npos ? 0 : name.find(':') + 1)};
-            expect(write_text_file(reports_dir / "minecraft" / "components" /
-                                       "item" / (short_name + ".json"),
-                                   json));
-        }
+        expect(write_vanilla_reports(reports_dir, fixture));
 
         vanilla_import_options options;
         options.reports = reports_dir.string();
@@ -755,5 +766,122 @@ suite<"data/vanilla-tables"> vanilla_tables_tests = [] {
         expect(!import_vanilla_reports(options).has_value());
         options.force = true;
         expect(import_vanilla_reports(options).has_value());
+    };
+
+    "malformed report JSON is rejected with the source file named"_test = [] {
+        const scratch_directory scratch;
+        const auto write_reports = [&](std::string_view name,
+                                       vanilla_reports fixture) {
+            const auto directory = scratch.path / std::string{name};
+            expect(write_vanilla_reports(directory, fixture));
+            return directory;
+        };
+        const auto expect_parse_error =
+            [](const std::filesystem::path &reports_dir,
+               std::string_view prefix) {
+                vanilla_import_options options;
+                options.reports = reports_dir.string();
+                options.out = (reports_dir / "out").string();
+                options.data_version = 5023;
+                const auto imported = import_vanilla_reports(options);
+                expect(!imported);
+                if (!imported) {
+                    expect(imported.error().code ==
+                           refrain::error_code::parse_error);
+                    expect(imported.error().message.starts_with(prefix))
+                        << imported.error().message;
+                }
+            };
+
+        auto blocks = reports();
+        blocks.blocks_json = "{";
+        expect_parse_error(write_reports("blocks", std::move(blocks)),
+                           "blocks.json: ");
+
+        auto biomes = reports();
+        biomes.biome_presets.front().second = "[";
+        expect_parse_error(write_reports("biomes", std::move(biomes)),
+                           "minecraft:overworld: ");
+
+        auto light = reports();
+        light.block_light_json = "[";
+        expect_parse_error(write_reports("light", std::move(light)),
+                           "block_light/light.json: ");
+
+        auto mining = reports();
+        mining.block_mining_json = "[";
+        expect_parse_error(write_reports("mining", std::move(mining)),
+                           "block_mining/mining.json: ");
+
+        auto items = reports();
+        items.item_components.front().second = "{";
+        expect_parse_error(write_reports("items", std::move(items)),
+                           "item components: ");
+    };
+
+    "missing report inputs are rejected"_test = [] {
+        const scratch_directory scratch;
+        const auto reports_dir = scratch.path / "reports";
+        expect(write_vanilla_reports(reports_dir, reports()));
+        expect(std::filesystem::remove(reports_dir / "blocks.json"));
+
+        vanilla_import_options options;
+        options.reports = reports_dir.string();
+        options.out = (scratch.path / "out").string();
+        options.data_version = 5023;
+        const auto missing_blocks = import_vanilla_reports(options);
+        expect(!missing_blocks);
+        if (!missing_blocks) {
+            expect(missing_blocks.error().code ==
+                   refrain::error_code::io_error);
+            expect(missing_blocks.error().message.find("blocks.json") !=
+                   std::string::npos)
+                << missing_blocks.error().message;
+        }
+
+        expect(write_vanilla_reports(reports_dir, reports()));
+        expect(std::filesystem::remove_all(reports_dir / "biome_parameters") >
+               0U);
+        const auto missing_biomes = import_vanilla_reports(options);
+        expect(!missing_biomes);
+        if (!missing_biomes) {
+            expect(missing_biomes.error().code ==
+                   refrain::error_code::invalid_argument);
+            expect(missing_biomes.error().message.starts_with(
+                "missing biome_parameters directory: "))
+                << missing_biomes.error().message;
+        }
+    };
+
+    "golden/report import manifest and tables digest are frozen"_test = [] {
+        const scratch_directory scratch;
+        const auto reports_dir = scratch.path / "reports";
+        const auto out_dir = scratch.path / "out";
+        expect(write_vanilla_reports(reports_dir, reports()));
+
+        vanilla_import_options options;
+        options.reports = reports_dir.string();
+        options.out = out_dir.string();
+        options.data_version = 5023;
+        const auto imported = import_vanilla_reports(options);
+        expect(static_cast<bool>(imported))
+            << (imported ? "" : imported.error().message);
+        if (!imported) {
+            return;
+        }
+
+        const auto manifest{
+            refrain::core::io::read_text((out_dir / "MANIFEST.json").string())};
+        expect(static_cast<bool>(manifest));
+        std::string message;
+        if (manifest) {
+            expect(refrain::test::freeze_golden("vanilla-import-manifest.json",
+                                                *manifest + "\n", message))
+                << message;
+        }
+        expect(refrain::test::freeze_golden("vanilla-import-tables.blake3",
+                                            imported->tables_digest + "\n",
+                                            message))
+            << message;
     };
 };

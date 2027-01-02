@@ -5,8 +5,7 @@
 #include <refrain/archive/game_jar.hpp>
 
 #include <refrain/core/io.hpp>
-
-#include <simdjson.h>
+#include <refrain/data/json.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -54,22 +53,19 @@ constexpr std::string_view bundler_suffix{".jar"};
     if (bytes.empty()) {
         return {};
     }
-    simdjson::dom::parser parser{};
-    const auto text{std::string_view{
-        reinterpret_cast<const char *>(bytes.data()), bytes.size()}};
-    simdjson::dom::element document{};
-    if (parser.parse(text).get(document) != simdjson::SUCCESS) {
+    const auto document = data::json::value::parse(bytes);
+    if (!document) {
         return {};
     }
-    simdjson::dom::element id{};
-    if (document["id"].get(id) != simdjson::SUCCESS) {
+    const auto *id = document->find("id");
+    if (id == nullptr) {
         return {};
     }
-    std::string_view value{};
-    if (id.get_string().get(value) != simdjson::SUCCESS) {
+    const auto value = id->as_string();
+    if (!value) {
         return {};
     }
-    return std::string{value};
+    return std::string{*value};
 }
 
 /// Determine which archive holds the data tree.
