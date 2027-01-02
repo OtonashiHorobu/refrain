@@ -822,7 +822,21 @@ suite<"server/chunk-service"> chunk_service_tests = [] {
     "server/chunk service reads resident memory through the platform layer"_test =
         [] {
             const auto reading{server::chunk_service::process_resident_bytes()};
-            expect(reading == refrain::platform::process_resident_bytes());
+            const auto platform_reading{
+                refrain::platform::process_resident_bytes()};
+            // The resident set changes between live probes, so compare within
+            // a bounded drift instead of requiring two equal readings.
+            if (platform_reading == 0U) {
+                expect(reading == 0U);
+            } else {
+                expect(reading > 0U);
+                const auto difference{reading > platform_reading
+                                          ? reading - platform_reading
+                                          : platform_reading - reading};
+                const auto tolerance{std::max<std::uint64_t>(
+                    64U * 1024U * 1024U, platform_reading / 4U)};
+                expect(difference <= tolerance);
+            }
         };
 
     "server/chunk stream starves a client over its backlog limit"_test = [] {
