@@ -26,6 +26,8 @@ struct registry_definition {
 struct tag_definition {
     std::string registry{};
     std::string tag{};
+    /// An absent `entries` field means an empty tag; a present non-array
+    /// `entries` field is a `parse_error`.
     std::vector<std::uint32_t> entries{};
 };
 

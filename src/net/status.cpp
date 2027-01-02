@@ -9,7 +9,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -22,6 +24,22 @@ namespace json = refrain::data::json;
 
 [[nodiscard]] auto status_failure(std::string_view message) -> error {
     return make_error(error_code::parse_error, message);
+}
+
+[[nodiscard]] auto status_int32(const json::value &field, std::string_view name)
+    -> result<std::int32_t> {
+    const auto number{field.as_int64()};
+    if (!number) {
+        return std::unexpected{
+            status_failure(fmt::format("status {} is not an integer: {}", name,
+                                       json::to_string(field.kind())))};
+    }
+    if (*number < 0 || *number > std::numeric_limits<std::int32_t>::max()) {
+        return std::unexpected{status_failure(fmt::format(
+            "status {} is outside the non-negative int32 range [0, {}]", name,
+            std::numeric_limits<std::int32_t>::max()))};
+    }
+    return static_cast<std::int32_t>(*number);
 }
 
 [[nodiscard]] auto object_of() -> json::value::object_type {
@@ -105,19 +123,24 @@ auto parse_status_json(std::string_view text) -> result<status_info> {
         description != nullptr) {
         info.description = description_text(*description);
     }
-    if (const auto *players{parsed->find("players")};
-        players != nullptr && players->is_object()) {
+    if (const auto *players{parsed->find("players")}; players != nullptr) {
+        if (!players->is_object()) {
+            return std::unexpected{
+                status_failure("status players is not an object")};
+        }
         if (const auto *max{players->find("max")}; max != nullptr) {
-            const auto value{max->as_int64()};
-            if (value) {
-                info.max_players = static_cast<std::int32_t>(*value);
+            auto value{status_int32(*max, "players.max")};
+            if (!value) {
+                return std::unexpected{std::move(value.error())};
             }
+            info.max_players = *value;
         }
         if (const auto *online{players->find("online")}; online != nullptr) {
-            const auto value{online->as_int64()};
-            if (value) {
-                info.online_players = static_cast<std::int32_t>(*value);
+            auto value{status_int32(*online, "players.online")};
+            if (!value) {
+                return std::unexpected{std::move(value.error())};
             }
+            info.online_players = *value;
         }
         if (const auto *sample{players->find("sample")};
             sample != nullptr && sample->is_array()) {
@@ -147,8 +170,11 @@ auto parse_status_json(std::string_view text) -> result<status_info> {
             }
         }
     }
-    if (const auto *version{parsed->find("version")};
-        version != nullptr && version->is_object()) {
+    if (const auto *version{parsed->find("version")}; version != nullptr) {
+        if (!version->is_object()) {
+            return std::unexpected{
+                status_failure("status version is not an object")};
+        }
         if (const auto *name{version->find("name")}; name != nullptr) {
             const auto value{name->as_string()};
             if (value) {
@@ -157,10 +183,11 @@ auto parse_status_json(std::string_view text) -> result<status_info> {
         }
         if (const auto *protocol{version->find("protocol")};
             protocol != nullptr) {
-            const auto value{protocol->as_int64()};
-            if (value) {
-                info.protocol = static_cast<std::int32_t>(*value);
+            auto value{status_int32(*protocol, "version.protocol")};
+            if (!value) {
+                return std::unexpected{std::move(value.error())};
             }
+            info.protocol = *value;
         }
         // Absent for a vanilla server: an unknown key is ignored rather than
         // treated as malformed, so the window round-trips only when present.

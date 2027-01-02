@@ -134,6 +134,10 @@ auto registry_catalog::load(std::string_view path) -> result<registry_catalog> {
             return std::unexpected{std::move(tag_array.error())};
         }
         for (const auto &tag_value : *tag_array) {
+            if (!tag_value.is_object()) {
+                return std::unexpected{make_error(
+                    error_code::parse_error, "tag entry is not an object")};
+            }
             auto registry{field_string(tag_value, "registry", "tag")};
             auto tag{field_string(tag_value, "tag", "tag")};
             if (!registry) {
@@ -145,31 +149,38 @@ auto registry_catalog::load(std::string_view path) -> result<registry_catalog> {
             tag_definition definition{.registry = std::move(*registry),
                                       .tag = std::move(*tag)};
             const auto *entries{tag_value.find("entries")};
-            if (entries != nullptr && entries->is_array()) {
-                const auto entry_array{entries->as_array()};
-                if (!entry_array) {
-                    return std::unexpected{std::move(entry_array.error())};
+            if (entries == nullptr) {
+                catalog.tags_.push_back(std::move(definition));
+                continue;
+            }
+            if (!entries->is_array()) {
+                return std::unexpected{
+                    make_error(error_code::parse_error,
+                               fmt::format("tag '{}' entries is not an array",
+                                           definition.tag))};
+            }
+            const auto entry_array{entries->as_array()};
+            if (!entry_array) {
+                return std::unexpected{std::move(entry_array.error())};
+            }
+            definition.entries.reserve(entry_array->size());
+            for (const auto &id_value : *entry_array) {
+                if (!id_value.is_integer()) {
+                    return std::unexpected{
+                        make_error(error_code::parse_error,
+                                   fmt::format("tag '{}' has a non-integer id",
+                                               definition.tag))};
                 }
-                definition.entries.reserve(entry_array->size());
-                for (const auto &id_value : *entry_array) {
-                    if (!id_value.is_integer()) {
-                        return std::unexpected{make_error(
-                            error_code::parse_error,
-                            fmt::format("tag '{}' has a non-integer id",
-                                        definition.tag))};
-                    }
-                    const auto id{id_value.as_int64()};
-                    if (!id || *id < 0 ||
-                        static_cast<std::uint64_t>(*id) >
-                            std::numeric_limits<std::uint32_t>::max()) {
-                        return std::unexpected{make_error(
-                            error_code::parse_error,
-                            fmt::format("tag '{}' has an out-of-range id",
-                                        definition.tag))};
-                    }
-                    definition.entries.push_back(
-                        static_cast<std::uint32_t>(*id));
+                const auto id{id_value.as_int64()};
+                if (!id || *id < 0 ||
+                    static_cast<std::uint64_t>(*id) >
+                        std::numeric_limits<std::uint32_t>::max()) {
+                    return std::unexpected{make_error(
+                        error_code::parse_error,
+                        fmt::format("tag '{}' has an out-of-range id",
+                                    definition.tag))};
                 }
+                definition.entries.push_back(static_cast<std::uint32_t>(*id));
             }
             catalog.tags_.push_back(std::move(definition));
         }
