@@ -864,7 +864,7 @@ const suite wasm_loader_unavailable_tests = [] {
         auto loaded{host.load(*plan, image)};
         expect(!loaded);
         if (!loaded) {
-            expect(loaded.error().code == error_code::unsupported);
+            expect(loaded.error() == loader_abi::mod_loader_error::unsupported);
             expect(loaded.error().message.find("wasm") != std::string::npos);
             expect(loaded.error().message.find("REFRAIN_WITH_WASM=0") !=
                    std::string::npos);
