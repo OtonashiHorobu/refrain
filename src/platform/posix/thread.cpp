@@ -12,13 +12,13 @@
 #include <cstdint>
 
 #include <pthread.h>
-#include <sched.h>
 #include <sys/resource.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 #if defined(__linux__)
+#include <sched.h>
 #include <sys/syscall.h>
-#include <unistd.h>
 #endif
 
 namespace refrain::platform {
@@ -71,6 +71,7 @@ auto set_current_thread_affinity(std::span<const std::uint32_t> cpus) noexcept
     if (cpus.empty()) {
         return false;
     }
+#if defined(__linux__)
     cpu_set_t set;
     CPU_ZERO(&set);
     for (const auto cpu : cpus) {
@@ -80,6 +81,12 @@ auto set_current_thread_affinity(std::span<const std::uint32_t> cpus) noexcept
         CPU_SET(static_cast<int>(cpu), &set);
     }
     return ::pthread_setaffinity_np(::pthread_self(), sizeof(set), &set) == 0;
+#else
+    // Other POSIX platforms have no portable thread-affinity interface;
+    // affinity is an optional scheduling hint, so report it as unavailable.
+    static_cast<void>(cpus);
+    return false;
+#endif
 }
 
 auto current_thread_id() noexcept -> std::uint64_t {
