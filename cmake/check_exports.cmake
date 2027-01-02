@@ -22,8 +22,10 @@ foreach(row IN LISTS rows)
     elseif(SURFACE STREQUAL "host" AND
            (row MATCHES "^_Zn[wa]m(St11align_val_t)?(RKSt9nothrow_t)? T " OR
             row MATCHES "^_Zd[la]Pvm?(St11align_val_t)?(RKSt9nothrow_t)? T " OR
-            row MATCHES "^[^ @]+@(GLIBC|GLIBCXX|CXXABI)_[0-9.]+ [BDRV] "))
-        # Process allocator overrides and runtime copy relocations only.
+            row MATCHES "^[^ @]+@(GLIBC|GLIBCXX|CXXABI)_[0-9.]+ [BDRV] " OR
+            (SANITIZER AND row MATCHES "^__(asan|ubsan|tsan)_[^ ]+ [BDRV] ")))
+        # Process allocator overrides, runtime copy relocations and sanitizer
+        # runtime state exported by host instrumentation only.
         continue()
     else()
         message(FATAL_ERROR "Unexpected dynamic export in ${IMAGE}: ${row}")
