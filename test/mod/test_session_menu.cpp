@@ -165,8 +165,9 @@ auto observer_factory(refrain::mod::host &host) -> refrain::status {
     return static_cast<bool>(stream);
 }
 
-[[nodiscard]] auto make_plan() -> refrain::result<mod::composition> {
-    constexpr std::string_view text{R"([gamepack]
+[[nodiscard]] auto make_plan(bool with_observer = true)
+    -> refrain::result<mod::composition> {
+    constexpr std::string_view observer_text{R"([gamepack]
 id = "refrain.test.contracts"
 version = "1.0.0"
 side = "server"
@@ -179,8 +180,22 @@ list = ["refrain.session.vanilla@1.0.0", "refrain.test.menu_observer@1.0.0"]
 [providers]
 net_session = "refrain.session.vanilla@^1.0.0"
 )"};
-    auto document{
-        config::document::parse_text(std::string{text}, "<gamepack>")};
+    constexpr std::string_view session_text{R"([gamepack]
+id = "refrain.test.contracts"
+version = "1.0.0"
+side = "server"
+abi = "1"
+auto_scan = false
+
+[mods]
+list = ["refrain.session.vanilla@1.0.0"]
+
+[providers]
+net_session = "refrain.session.vanilla@^1.0.0"
+)"};
+    auto document{config::document::parse_text(
+        std::string{with_observer ? observer_text : session_text},
+        "<gamepack>")};
     if (!document) {
         return std::unexpected{document.error()};
     }
@@ -334,6 +349,119 @@ REFR_MOD_STATIC("refrain.test.menu_observer", "1.0.0", 1, observer_factory);
             std::error_code error;
             fs::remove_all(directory, error);
         };
+
+    "session/menu publishes only through the current host kernel"_test = [] {
+        g_observed = observations{};
+        const auto directory{scratch_directory()};
+        const auto session_root{directory / "mods" / "session"};
+        const auto observer_root{directory / "mods" / "observer"};
+        expect(write_manifest(session_root, "refrain.session.vanilla",
+                              "refrain:net.session"));
+        expect(write_manifest(observer_root, "refrain.test.menu_observer", {}));
+        mod::static_mod_registry registry{};
+        for (const auto &descriptor :
+             mod::static_mod_registry::global().all()) {
+            if (descriptor.id == "refrain.session.vanilla" ||
+                descriptor.id == "refrain.test.menu_observer") {
+                expect(static_cast<bool>(registry.add(descriptor)));
+            }
+        }
+        const auto resolver{
+            [&](const mod::candidate &candidate)
+                -> refrain::result<std::unique_ptr<mod::package_source>> {
+                return mod::make_directory_package_source(
+                    candidate.id == "refrain.test.menu_observer"
+                        ? observer_root.string()
+                        : session_root.string());
+            }};
+        const auto with_session_host = [&](bool with_kernel,
+                                           auto &&body) -> void {
+            auto plan{make_plan(with_kernel)};
+            expect(static_cast<bool>(plan));
+            if (!plan) {
+                return;
+            }
+            mod::host host{registry};
+            refrain::app::host_context context{host};
+            if (with_kernel) {
+                const mod::provider_api kernel_api{
+                    .vtable = &refrain::host::kernel_vtable(),
+                    .self =
+                        static_cast<refrain::host::kernel_context *>(&context),
+                    .abi_major = REFRAIN_HOST_KERNEL_ABI_MAJOR,
+                };
+                expect(static_cast<bool>(host.register_sealed_provider(
+                    "refrain:host.kernel", kernel_api, "1.2.0")));
+            }
+            auto loaded{host.load(*plan, resolver)};
+            expect(static_cast<bool>(loaded))
+                << (loaded ? std::string{"load ok"} : loaded.error().message);
+            if (!loaded) {
+                return;
+            }
+            const auto info{
+                host.services().active_provider("refrain:net.session")};
+            expect(info.has_value());
+            if (!info || info->instance == nullptr) {
+                return;
+            }
+            const auto *api{
+                static_cast<const mod::provider_api *>(info->instance)};
+            expect(api->vtable != nullptr);
+            if (api->vtable == nullptr) {
+                return;
+            }
+            const session_service::provider session{
+                *static_cast<const refrain_services_net_session_vtable *>(
+                    api->vtable),
+                api->self};
+            body(session);
+        };
+
+        // Host A binds the session provider to a stack kernel context; both
+        // are destroyed before the next host loads.
+        with_session_host(true, [&](const session_service::provider &session) {
+            auto opened{session.menu_open(51, 0)};
+            expect(opened.has_value());
+            expect(g_observed.opened.size() == 1U);
+            if (opened) {
+                expect(session.menu_close(*opened).has_value());
+            }
+            expect(g_observed.closed.size() == 1U);
+        });
+
+        // Host B has no kernel service: menu calls succeed without reaching
+        // the destroyed host or publishing events.
+        g_observed = observations{};
+        with_session_host(false, [&](const session_service::provider &session) {
+            auto opened{session.menu_open(52, 0)};
+            expect(opened.has_value());
+            if (!opened) {
+                return;
+            }
+            expect(session.menu_set_slot(*opened, 9, "minecraft:stone", 3)
+                       .value_or(false));
+            expect(session.menu_close(*opened).has_value());
+            expect(g_observed.opened.empty());
+            expect(g_observed.slots.empty());
+            expect(g_observed.closed.empty());
+        });
+
+        // Host C registers a new kernel provider and receives its own events.
+        g_observed = observations{};
+        with_session_host(true, [&](const session_service::provider &session) {
+            expect(g_observed.subscribed);
+            auto opened{session.menu_open(53, 0)};
+            expect(opened.has_value());
+            expect(g_observed.opened.size() == 1U);
+            if (opened) {
+                expect(session.menu_close(*opened).has_value());
+            }
+            expect(g_observed.closed.size() == 1U);
+        });
+        std::error_code error;
+        fs::remove_all(directory, error);
+    };
 };
 
 } // namespace
