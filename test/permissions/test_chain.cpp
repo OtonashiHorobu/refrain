@@ -325,8 +325,10 @@ const suite chain_tests = [] {
             const auto outcome{chain->reload()};
             expect(!outcome);
             if (!outcome) {
-                expect(outcome.error().code ==
-                       refrain::error_code::parse_error);
+                expect(outcome.error() ==
+                       contract::permission_error::parse_error);
+                expect(refrain::error_segment(outcome.error().code) ==
+                       contract::permission_error_domain.segment);
                 expect(outcome.error().message.find("broken") !=
                        std::string::npos);
             }

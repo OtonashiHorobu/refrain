@@ -4,6 +4,7 @@
 
 #include <refrain/app/dynamic_modules.hpp>
 #include <refrain/app/host_context.hpp>
+#include <refrain/contracts/services/mod_loader.hpp>
 #include <refrain/core/config.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/data/builtin_image.hpp>
@@ -327,7 +328,8 @@ const suite mod_host_tests = [] {
             // The native loader reads the entry from the package source, so a
             // declared member that was never packed fails closed before any
             // library is opened.
-            expect(loaded.error().code == error_code::not_found);
+            expect(loaded.error() ==
+                   refrain::services::mod_loader::mod_loader_error::not_found);
             expect(loaded.error().message.find("native entry") !=
                    std::string::npos);
             expect(loaded.error().message.find("refrain.test.external") !=
@@ -378,7 +380,9 @@ const suite mod_host_tests = [] {
         auto loaded{host.load(*plan, builder.build())};
         expect(!loaded);
         if (!loaded) {
-            expect(loaded.error().code == error_code::unsupported);
+            expect(
+                loaded.error() ==
+                refrain::services::mod_loader::mod_loader_error::unsupported);
             expect(loaded.error().message.find("REFR_MOD_STATIC") !=
                    std::string::npos);
         }
@@ -515,7 +519,8 @@ const suite mod_host_tests = [] {
         auto loaded{host.load(*plan, builder.build())};
         expect(!loaded);
         if (!loaded) {
-            expect(loaded.error().code == error_code::permission_denied);
+            expect(loaded.error() == refrain::services::mod_loader::
+                                         mod_loader_error::permission_denied);
             expect(loaded.error().message.find("instance") !=
                    std::string::npos);
         }

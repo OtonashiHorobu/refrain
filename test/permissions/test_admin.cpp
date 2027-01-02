@@ -421,9 +421,13 @@ default = "deny"
         const auto legacy{admin->reload()};
         expect(!legacy);
         if (!legacy) {
-            // The chain ABI returns a status; the base logs the migration
-            // advice.
-            expect(legacy.error().code == refrain::error_code::parse_error);
+            // The chain preserves the segmented permissions parse_error.
+            expect(
+                legacy.error() ==
+                refrain::services::permissions::permission_error::parse_error);
+            expect(refrain::error_segment(legacy.error().code) ==
+                   refrain::services::permissions::permission_error_domain
+                       .segment);
         }
         expect(admin->revision() == 1U);
         expect(admin->explain(view, "refrain.command.teleport", 0).result ==
@@ -432,7 +436,9 @@ default = "deny"
         const auto failed{admin->reload()};
         expect(!failed);
         if (!failed) {
-            expect(failed.error().code == refrain::error_code::parse_error);
+            expect(
+                failed.error() ==
+                refrain::services::permissions::permission_error::parse_error);
         }
         expect(admin->revision() == 1U);
         expect(admin->explain(view, "refrain.command.teleport", 0).result ==

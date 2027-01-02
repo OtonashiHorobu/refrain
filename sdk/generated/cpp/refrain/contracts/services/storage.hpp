@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: 978ef42b4c41252f
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_STORAGE_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_STORAGE_HPP
@@ -23,6 +23,8 @@
 #include <refrain/contracts/core.hpp>
 #include <refrain/contracts/host/core.hpp>
 #include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::storage {
@@ -36,6 +38,31 @@ enum class storage_error : std::uint32_t { // enum 'storage_error'
     read_only = 6,
     already_open = 7,
 };
+
+inline constexpr ::refrain::core::error_domain<storage_error, 7, 6> storage_error_domain{
+    16U, {
+        {storage_error::open_failed, "storage_error::open_failed"},
+        {storage_error::not_found, "storage_error::not_found"},
+        {storage_error::corrupt_data, "storage_error::corrupt_data"},
+        {storage_error::io_error, "storage_error::io_error"},
+        {storage_error::version_mismatch, "storage_error::version_mismatch"},
+        {storage_error::read_only, "storage_error::read_only"},
+        {storage_error::already_open, "storage_error::already_open"},
+    }, storage_error::open_failed, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(storage_error::open_failed)},
+        {::refrain::error_code::parse_error, static_cast<::refrain_status>(storage_error::corrupt_data)},
+        {::refrain::error_code::already_exists, static_cast<::refrain_status>(storage_error::already_open)},
+        {::refrain::error_code::not_found, static_cast<::refrain_status>(storage_error::not_found)},
+        {::refrain::error_code::io_error, static_cast<::refrain_status>(storage_error::io_error)},
+        {::refrain::error_code::version_mismatch, static_cast<::refrain_status>(storage_error::version_mismatch)},
+    }
+};
+[[nodiscard]] constexpr auto operator==(const ::refrain::error &failure, storage_error value) noexcept -> bool {
+    return failure.code == storage_error_domain.code(value);
+}
+[[nodiscard]] constexpr auto operator==(storage_error value, const ::refrain::error &failure) noexcept -> bool {
+    return failure == value;
+}
 
 using world_open_config = ::refrain_services_storage_world_open_config;
 /// Zero-initialized `world_open_config` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
@@ -127,7 +154,7 @@ static_assert(offsetof(storage_capabilities, in_process_store) == 4);
 
 inline constexpr std::string_view service_id = "refrain:storage";
 inline constexpr std::uint32_t abi_major = 2;
-inline constexpr std::uint32_t abi_minor = 0;
+inline constexpr std::uint32_t abi_minor = 1;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::server;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::io;
@@ -161,50 +188,55 @@ class provider final {
     /// most once per process: opening it again while a handle is open fails
     /// with `already_open` rather than opening a second store over the same
     /// files.
-    [[nodiscard]] auto open_world(const ::refrain::services::storage::world_open_config &config) const -> std::expected<::refrain::services::storage::storage_handle, ::refrain::services::storage::storage_error> {
+    [[nodiscard]] auto open_world(const ::refrain::services::storage::world_open_config &config) const -> ::refrain::result<::refrain::services::storage::storage_handle> {
         const auto abi_config = ::refrain::contracts::with_struct_size(config);
         ::refrain_services_storage_storage_handle value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->open_world(self_, &abi_config, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::storage::storage_error>(code));
+            auto failure = ::refrain::services::storage::storage_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
 
-    [[nodiscard]] auto close_world(::refrain::core::storage_world world) const -> std::expected<void, ::refrain::services::storage::storage_error> {
+    [[nodiscard]] auto close_world(::refrain::core::storage_world world) const -> ::refrain::result<void> {
         if (const auto code = table_->close_world(self_, world.raw()); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::storage::storage_error>(code));
+            auto failure = ::refrain::services::storage::storage_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Read one chunk record into a caller provided buffer. The buffer's
     /// word_count is updated to the actual size.
-    [[nodiscard]] auto read_chunk(::refrain::core::storage_world world, const ::refrain::services::storage::chunk_key &key, ::refrain::core::chunk_buffer &buffer) const -> std::expected<::refrain::services::storage::chunk_read_result, ::refrain::services::storage::storage_error> {
+    [[nodiscard]] auto read_chunk(::refrain::core::storage_world world, const ::refrain::services::storage::chunk_key &key, ::refrain::core::chunk_buffer &buffer) const -> ::refrain::result<::refrain::services::storage::chunk_read_result> {
         const auto abi_key = ::refrain::contracts::with_struct_size(key);
         ::refrain::contracts::init_struct(buffer);
         ::refrain_services_storage_chunk_read_result value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->read_chunk(self_, world.raw(), &abi_key, &buffer, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::storage::storage_error>(code));
+            auto failure = ::refrain::services::storage::storage_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
 
     /// Write one chunk record; the payload is borrowed for the duration of
     /// the call (the provider copies before returning).
-    [[nodiscard]] auto write_chunk(::refrain::core::storage_world world, const ::refrain::services::storage::chunk_key &key, std::span<const std::uint8_t> payload) const -> std::expected<void, ::refrain::services::storage::storage_error> {
+    [[nodiscard]] auto write_chunk(::refrain::core::storage_world world, const ::refrain::services::storage::chunk_key &key, std::span<const std::uint8_t> payload) const -> ::refrain::result<void> {
         const auto abi_key = ::refrain::contracts::with_struct_size(key);
         if (const auto code = table_->write_chunk(self_, world.raw(), &abi_key, ::refrain::contracts::to_borrowed(payload)); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::storage::storage_error>(code));
+            auto failure = ::refrain::services::storage::storage_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Flush pending writes (group commit). Called at tick boundaries.
-    [[nodiscard]] auto sync(::refrain::core::storage_world world) const -> std::expected<void, ::refrain::services::storage::storage_error> {
+    [[nodiscard]] auto sync(::refrain::core::storage_world world) const -> ::refrain::result<void> {
         if (const auto code = table_->sync(self_, world.raw()); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::storage::storage_error>(code));
+            auto failure = ::refrain::services::storage::storage_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -217,10 +249,11 @@ class provider final {
     /// for adaptive snapshot writes. A provider that does not expose a level
     /// choice leaves the slot empty, and the caller falls back to
     /// `write_chunk`.
-    [[nodiscard]] auto write_chunk_level(::refrain::core::storage_world world, const ::refrain::services::storage::chunk_key &key, std::span<const std::uint8_t> payload, std::int32_t zstd_level) const -> std::expected<void, ::refrain::services::storage::storage_error> {
+    [[nodiscard]] auto write_chunk_level(::refrain::core::storage_world world, const ::refrain::services::storage::chunk_key &key, std::span<const std::uint8_t> payload, std::int32_t zstd_level) const -> ::refrain::result<void> {
         const auto abi_key = ::refrain::contracts::with_struct_size(key);
         if (const auto code = table_->write_chunk_level(self_, world.raw(), &abi_key, ::refrain::contracts::to_borrowed(payload), zstd_level); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::storage::storage_error>(code));
+            auto failure = ::refrain::services::storage::storage_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -228,11 +261,12 @@ class provider final {
     /// What the provider declares about in-process reachability of its
     /// stores. Consumers ask the provider instead of inferring it from the
     /// provider id; the answer is stable for the provider's lifetime.
-    [[nodiscard]] auto capabilities() const -> std::expected<::refrain::services::storage::storage_capabilities, ::refrain::services::storage::storage_error> {
+    [[nodiscard]] auto capabilities() const -> ::refrain::result<::refrain::services::storage::storage_capabilities> {
         ::refrain_services_storage_storage_capabilities value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->capabilities(self_, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::storage::storage_error>(code));
+            auto failure = ::refrain::services::storage::storage_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
@@ -243,12 +277,13 @@ class provider final {
     /// instance, or a mismatched token fails with `not_found` rather than
     /// naming any store. A provider whose store is not an in-process object
     /// leaves this slot empty.
-    [[nodiscard]] auto resolve_store(const ::refrain::services::storage::storage_handle &handle) const -> std::expected<::refrain::services::storage::in_process_store, ::refrain::services::storage::storage_error> {
+    [[nodiscard]] auto resolve_store(const ::refrain::services::storage::storage_handle &handle) const -> ::refrain::result<::refrain::services::storage::in_process_store> {
         const auto abi_handle = ::refrain::contracts::with_struct_size(handle);
         ::refrain_services_storage_in_process_store value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->resolve_store(self_, &abi_handle, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::storage::storage_error>(code));
+            auto failure = ::refrain::services::storage::storage_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }

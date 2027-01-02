@@ -9,6 +9,8 @@
 #include <refrain/core/text.hpp>
 #include <refrain/net/protocol_current.hpp>
 
+#include <fmt/format.h>
+
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -75,11 +77,12 @@ constexpr std::int64_t max_verified_versions{64};
     return total;
 }
 
-[[nodiscard]] auto protocol_error(services::net_protocol::protocol_error error)
-    -> status {
-    static_cast<void>(error);
-    return std::unexpected{
-        make_error(error_code::parse_error, "protocol codec failure")};
+/// Keep the segmented protocol code and provider diagnostic, and name the
+/// codec operation that failed.
+[[nodiscard]] auto protocol_error(const error &failure) -> status {
+    auto mapped{failure};
+    mapped.message = fmt::format("protocol codec failure: {}", failure.message);
+    return std::unexpected{std::move(mapped)};
 }
 
 } // namespace

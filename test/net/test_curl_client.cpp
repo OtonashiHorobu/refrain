@@ -151,7 +151,8 @@ suite curl_client_tests = [] {
             if (!auth || !download) {
                 expect(!auth);
                 expect(!download);
-                expect(auth.error().code == refrain::error_code::unsupported);
+                expect(net::auth_error_of(auth.error()) ==
+                       net::auth_error::unsupported);
                 expect(download.error().code ==
                        refrain::error_code::unsupported);
                 return;
@@ -169,8 +170,8 @@ suite curl_client_tests = [] {
                 auth_request.url = std::string{url};
                 const auto auth_result{(*auth)->send(auth_request)};
                 expect(!auth_result) << "auth accepted '" << url << "'";
-                expect(auth_result.error().code ==
-                       refrain::error_code::invalid_argument);
+                expect(net::auth_error_of(auth_result.error()) ==
+                       net::auth_error::invalid_argument);
                 expect(auth_result.error().message.find("example.test") ==
                        std::string::npos);
                 expect(auth_result.error().message.find('\r') ==
@@ -194,8 +195,8 @@ suite curl_client_tests = [] {
                 auth_request.timeout = timeout;
                 const auto auth_result{(*auth)->send(auth_request)};
                 expect(!auth_result);
-                expect(auth_result.error().code ==
-                       refrain::error_code::invalid_argument);
+                expect(net::auth_error_of(auth_result.error()) ==
+                       net::auth_error::invalid_argument);
 
                 expect(!(*download)->fetch_text(valid_download_request().url,
                                                 1024, timeout));
@@ -211,8 +212,8 @@ suite curl_client_tests = [] {
             auth_ceiling.timeout = std::chrono::milliseconds{60'001};
             const auto ceiling_result{(*auth)->send(auth_ceiling)};
             expect(!ceiling_result);
-            expect(ceiling_result.error().code ==
-                   refrain::error_code::invalid_argument);
+            expect(net::auth_error_of(ceiling_result.error()) ==
+                   net::auth_error::invalid_argument);
             expect(static_cast<bool>(net::detail::validate_curl_timeout(
                 std::chrono::milliseconds{60'001}, 3'600'000L)));
 
@@ -220,8 +221,8 @@ suite curl_client_tests = [] {
             bad_header.headers = {"Accept: application/json\r\nX: injected"};
             const auto auth_result{(*auth)->send(bad_header)};
             expect(!auth_result);
-            expect(auth_result.error().code ==
-                   refrain::error_code::invalid_argument);
+            expect(net::auth_error_of(auth_result.error()) ==
+                   net::auth_error::invalid_argument);
         };
 };
 

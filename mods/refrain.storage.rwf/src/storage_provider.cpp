@@ -15,6 +15,7 @@
 // directory is opened at most once per process.
 
 #include <refrain/contracts/abi.hpp>
+#include <refrain/contracts/services/storage.hpp>
 #include <refrain/contracts/services/storage_abi.h>
 
 #include <refrain/core/error.hpp>
@@ -40,19 +41,6 @@ namespace {
 namespace abi = refrain::host::abi;
 
 auto storage_vtable() -> const refrain_services_storage_vtable &;
-
-/// Status rows for the codes the `refrain:storage` contract distinguishes;
-/// anything else surfaces as an open failure.
-constexpr abi::status_entry storage_statuses[]{
-    {refrain::error_code::not_found,
-     REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_NOT_FOUND},
-    {refrain::error_code::parse_error,
-     REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_CORRUPT_DATA},
-    {refrain::error_code::version_mismatch,
-     REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_VERSION_MISMATCH},
-    {refrain::error_code::io_error,
-     REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_IO_ERROR},
-};
 
 struct storage_provider {
     struct entry {
@@ -132,9 +120,8 @@ struct storage_provider {
         }
         auto store{refrain::world::world_store::open(root)};
         if (!store) {
-            return abi::to_status(
-                store.error(), storage_statuses,
-                REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED);
+            return refrain::services::storage::storage_error_domain.status(
+                store.error().code);
         }
         const auto handle{provider.next_handle++};
         const auto token{provider.next_handle++};
@@ -160,9 +147,8 @@ struct storage_provider {
             return REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_NOT_FOUND;
         }
         if (auto committed{found->second.store.commit()}; !committed) {
-            return abi::to_status(
-                committed.error(), storage_statuses,
-                REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED);
+            return refrain::services::storage::storage_error_domain.status(
+                committed.error().code);
         }
         provider->roots.erase(found->second.root);
         provider->worlds.erase(found);
@@ -186,17 +172,15 @@ struct storage_provider {
         auto chunk{world->store.read_chunk(
             refrain::world::chunk_pos{key->pos.x, key->pos.z})};
         if (!chunk) {
-            return abi::to_status(
-                chunk.error(), storage_statuses,
-                REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED);
+            return refrain::services::storage::storage_error_domain.status(
+                chunk.error().code);
         }
         auto payload{refrain::world::encode_chunk(
             *chunk, nullptr, true,
             refrain::world::chunk_palette_mode::inline_keys)};
         if (!payload) {
-            return abi::to_status(
-                payload.error(), storage_statuses,
-                REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED);
+            return refrain::services::storage::storage_error_domain.status(
+                payload.error().code);
         }
         world->read_buffer = std::move(*payload);
         buffer->pos = key->pos;
@@ -228,17 +212,15 @@ struct storage_provider {
         auto chunk{refrain::world::decode_chunk(std::span<const std::byte>{
             reinterpret_cast<const std::byte *>(bytes.data()), bytes.size()})};
         if (!chunk) {
-            return abi::to_status(
-                chunk.error(), storage_statuses,
-                REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED);
+            return refrain::services::storage::storage_error_domain.status(
+                chunk.error().code);
         }
         auto written{world->store.write_chunk(
             refrain::world::chunk_pos{key->pos.x, key->pos.z}, *chunk)};
         return written
                    ? REFRAIN_STATUS_OK
-                   : abi::to_status(
-                         written.error(), storage_statuses,
-                         REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED);
+                   : refrain::services::storage::storage_error_domain.status(
+                         written.error().code);
     }
 
     static auto write_chunk_level(void *self,
@@ -258,18 +240,16 @@ struct storage_provider {
         auto chunk{refrain::world::decode_chunk(std::span<const std::byte>{
             reinterpret_cast<const std::byte *>(bytes.data()), bytes.size()})};
         if (!chunk) {
-            return abi::to_status(
-                chunk.error(), storage_statuses,
-                REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED);
+            return refrain::services::storage::storage_error_domain.status(
+                chunk.error().code);
         }
         auto written{world->store.write_chunk(
             refrain::world::chunk_pos{key->pos.x, key->pos.z}, *chunk,
             static_cast<int>(zstd_level))};
         return written
                    ? REFRAIN_STATUS_OK
-                   : abi::to_status(
-                         written.error(), storage_statuses,
-                         REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED);
+                   : refrain::services::storage::storage_error_domain.status(
+                         written.error().code);
     }
 
     static auto sync(void *self, refrain_core_handle_storage_world handle)
@@ -285,9 +265,8 @@ struct storage_provider {
         auto committed{world->store.commit()};
         return committed
                    ? REFRAIN_STATUS_OK
-                   : abi::to_status(
-                         committed.error(), storage_statuses,
-                         REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_OPEN_FAILED);
+                   : refrain::services::storage::storage_error_domain.status(
+                         committed.error().code);
     }
 
     static auto is_open(void *self, refrain_core_handle_storage_world handle)

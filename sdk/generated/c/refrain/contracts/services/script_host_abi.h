@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: 978ef42b4c41252f
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_SCRIPT_HOST_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_SCRIPT_HOST_ABI_H
@@ -65,7 +65,7 @@ struct refrain_services_script_host_script_call_result {
 
 #define REFRAIN_SERVICES_SCRIPT_HOST_SERVICE_ID "refrain:script.host"
 #define REFRAIN_SERVICES_SCRIPT_HOST_ABI_MAJOR 1u
-#define REFRAIN_SERVICES_SCRIPT_HOST_ABI_MINOR 2u
+#define REFRAIN_SERVICES_SCRIPT_HOST_ABI_MINOR 3u
 #define REFRAIN_SERVICES_SCRIPT_HOST_ABI_PATCH 0u
 #define REFRAIN_SERVICES_SCRIPT_HOST_SIDE REFRAIN_SIDE_SERVER
 #define REFRAIN_SERVICES_SCRIPT_HOST_THREAD REFRAIN_THREAD_MAIN

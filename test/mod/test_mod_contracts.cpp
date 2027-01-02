@@ -12,6 +12,7 @@
 
 #include <refrain/app/host_context.hpp>
 #include <refrain/contracts/abi.hpp>
+#include <refrain/contracts/services/mod_loader.hpp>
 #include <refrain/contracts/services/mod_loader_abi.h>
 #include <refrain/core/config.hpp>
 #include <refrain/core/error.hpp>
@@ -633,7 +634,8 @@ const suite custom_contract_tests = [] {
         auto loaded{host.load(*plan, image)};
         expect(!loaded);
         if (!loaded) {
-            expect(loaded.error().code == error_code::permission_denied);
+            expect(loaded.error() == refrain::services::mod_loader::
+                                         mod_loader_error::permission_denied);
             expect(loaded.error().message.find("[contracts]") !=
                    std::string::npos);
         }
@@ -672,7 +674,8 @@ const suite custom_contract_tests = [] {
         auto loaded{host.load(*plan, image)};
         expect(!loaded);
         if (!loaded) {
-            expect(loaded.error().code == error_code::permission_denied);
+            expect(loaded.error() == refrain::services::mod_loader::
+                                         mod_loader_error::permission_denied);
             const auto &message{loaded.error().message};
             expect(message.find("example.shop.owner") != std::string::npos);
             expect(message.find("trusted") != std::string::npos);
@@ -699,7 +702,8 @@ const suite custom_contract_tests = [] {
         auto loaded{host.load(*plan, image)};
         expect(!loaded);
         if (!loaded) {
-            expect(loaded.error().code == error_code::version_mismatch);
+            expect(loaded.error() == refrain::services::mod_loader::
+                                         mod_loader_error::version_mismatch);
             const auto &message{loaded.error().message};
             expect(message.find("struct_size 16") != std::string::npos);
             expect(message.find("struct_size 24") != std::string::npos);
@@ -985,7 +989,9 @@ const suite custom_contract_epoch_tests = [] {
                 // The loader ABI carries only loader error codes, so the host
                 // reports the registration refusal as permission_denied; the
                 // precise version diagnostic is the loader's last error.
-                expect(refused.error().code == error_code::permission_denied);
+                expect(refused.error() ==
+                       refrain::services::mod_loader::mod_loader_error::
+                           permission_denied);
                 expect(loader.last_error.find("1.1.0") != std::string::npos);
                 expect(loader.last_error.find("struct_size 32") !=
                        std::string::npos);

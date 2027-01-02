@@ -56,6 +56,34 @@ void expect_rejected(const refrain::test::compile_result &result,
 }
 
 const suite schema_sema_tests = [] {
+    "schema/sema rejects invalid error domains"_test = [] {
+        const auto reject = [](std::string_view args, std::string_view reason) {
+            expect_rejected(
+                compile_ridl(ridl_module(std::string{"#[error_domain("} +
+                                         std::string{args} +
+                                         ")] enum problem : u32 { bad = 1 }")),
+                reason);
+        };
+        reject("id=1, fallback=bad", "id must be");
+        reject("id=32768, fallback=bad", "id must be");
+        reject("id=8", "requires id and fallback");
+        reject("id=8, fallback=bad, auth_timeout=bad",
+               "must map every authentication reason");
+        reject("id=8, fallback=bad, auth_missing=bad", "unknown kernel error");
+        reject("id=8, fallback=oops", "unknown error_domain target");
+        reject("id=8, fallback=bad, bogus=bad", "unknown kernel error");
+        reject("id=8, id=9, fallback=bad", "unique named arguments");
+        expect_rejected(compile_ridl(ridl_module(
+                            "#[error_domain(id=8, fallback=bad)] enum a : u32 "
+                            "{ bad = 1 } #[error_domain(id=8, fallback=bad)] "
+                            "enum b : u32 { bad = 2 }")),
+                        "duplicate error_domain id");
+        expect_rejected(
+            compile_ridl(ridl_module("#[error_domain(id=8, fallback=bad)] enum "
+                                     "a : u32 { bad = 65536 }")),
+            "status must be");
+    };
+
     "schema/sema rejects unknown field types"_test = [] {
         const auto result{
             compile({schema_source{"bad.rsc", refrain::schema::dialect::rsc,

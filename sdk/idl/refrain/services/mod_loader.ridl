@@ -14,7 +14,7 @@
 // behalf of its guest.
 
 module refrain::services::mod_loader;
-version 1.2.0;
+version 1.3.0;
 
 import refrain::core;
 
@@ -35,6 +35,7 @@ enum mod_loader_unload : u8 {
 }
 
 /// Loader failures. Zero is success, so entries start at 1.
+#[error_domain(id=8, fallback=internal)]
 enum mod_loader_error : u32 {
     invalid_argument = 1,
     not_found = 2,
@@ -114,7 +115,7 @@ struct mod_load_request {
     mod_entry_manifest manifest;
 }
 
-service mod_loader : 1.3.0 {
+service mod_loader : 1.4.0 {
     side = server;
     thread = main;
     composition = instanced;

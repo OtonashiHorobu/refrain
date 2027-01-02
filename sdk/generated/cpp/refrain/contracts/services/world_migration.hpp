@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: 978ef42b4c41252f
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_MIGRATION_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_MIGRATION_HPP
@@ -21,6 +21,8 @@
 #include <string>
 #include <string_view>
 #include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::world_migration {
@@ -39,6 +41,30 @@ enum class world_migration_error : std::uint32_t { // enum 'world_migration_erro
     /// A migration step failed after the world was validated.
     migration_failed = 5,
 };
+
+inline constexpr ::refrain::core::error_domain<world_migration_error, 5, 7> world_migration_error_domain{
+    19U, {
+        {world_migration_error::unsupported_version, "world_migration_error::unsupported_version"},
+        {world_migration_error::invalid_request, "world_migration_error::invalid_request"},
+        {world_migration_error::io_error, "world_migration_error::io_error"},
+        {world_migration_error::corrupt_world, "world_migration_error::corrupt_world"},
+        {world_migration_error::migration_failed, "world_migration_error::migration_failed"},
+    }, world_migration_error::migration_failed, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(world_migration_error::migration_failed)},
+        {::refrain::error_code::unsupported, static_cast<::refrain_status>(world_migration_error::unsupported_version)},
+        {::refrain::error_code::invalid_argument, static_cast<::refrain_status>(world_migration_error::invalid_request)},
+        {::refrain::error_code::not_found, static_cast<::refrain_status>(world_migration_error::io_error)},
+        {::refrain::error_code::parse_error, static_cast<::refrain_status>(world_migration_error::corrupt_world)},
+        {::refrain::error_code::version_mismatch, static_cast<::refrain_status>(world_migration_error::corrupt_world)},
+        {::refrain::error_code::io_error, static_cast<::refrain_status>(world_migration_error::io_error)},
+    }
+};
+[[nodiscard]] constexpr auto operator==(const ::refrain::error &failure, world_migration_error value) noexcept -> bool {
+    return failure.code == world_migration_error_domain.code(value);
+}
+[[nodiscard]] constexpr auto operator==(world_migration_error value, const ::refrain::error &failure) noexcept -> bool {
+    return failure == value;
+}
 
 /// Source versions one provider accepts and the version it upgrades them to.
 using world_migration_capabilities = ::refrain_services_world_migration_world_migration_capabilities;
@@ -109,7 +135,7 @@ static_assert(offsetof(world_migration_report, dry_run) == 49);
 
 inline constexpr std::string_view service_id = "refrain:world.migration";
 inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 0;
+inline constexpr std::uint32_t abi_minor = 1;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::server;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::any;
@@ -140,11 +166,12 @@ class provider final {
 
     /// Versions this provider upgrades from and to. Callers plan only inside
     /// the returned window; a wider window needs a provider upgrade.
-    [[nodiscard]] auto capabilities() const -> std::expected<::refrain::services::world_migration::world_migration_capabilities, ::refrain::services::world_migration::world_migration_error> {
+    [[nodiscard]] auto capabilities() const -> ::refrain::result<::refrain::services::world_migration::world_migration_capabilities> {
         ::refrain_services_world_migration_world_migration_capabilities value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->capabilities(self_, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world_migration::world_migration_error>(code));
+            auto failure = ::refrain::services::world_migration::world_migration_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
@@ -153,11 +180,12 @@ class provider final {
     /// the step count. Fails with `unsupported_version` when either version
     /// lies outside the window, and with `invalid_request` when `from_version`
     /// is newer than `to_version`.
-    [[nodiscard]] auto plan(std::int32_t from_version, std::int32_t to_version) const -> std::expected<::refrain::services::world_migration::world_migration_plan, ::refrain::services::world_migration::world_migration_error> {
+    [[nodiscard]] auto plan(std::int32_t from_version, std::int32_t to_version) const -> ::refrain::result<::refrain::services::world_migration::world_migration_plan> {
         ::refrain_services_world_migration_world_migration_plan value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->plan(self_, from_version, to_version, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world_migration::world_migration_error>(code));
+            auto failure = ::refrain::services::world_migration::world_migration_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
@@ -167,12 +195,13 @@ class provider final {
     /// record is written through a temporary file and renamed into place, and
     /// the version stamp is written last, so a failed migration leaves the
     /// world recorded at its original version.
-    [[nodiscard]] auto migrate(const ::refrain::services::world_migration::world_migration_request &request) const -> std::expected<::refrain::services::world_migration::world_migration_report, ::refrain::services::world_migration::world_migration_error> {
+    [[nodiscard]] auto migrate(const ::refrain::services::world_migration::world_migration_request &request) const -> ::refrain::result<::refrain::services::world_migration::world_migration_report> {
         const auto abi_request = ::refrain::contracts::with_struct_size(request);
         ::refrain_services_world_migration_world_migration_report value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->migrate(self_, &abi_request, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::world_migration::world_migration_error>(code));
+            auto failure = ::refrain::services::world_migration::world_migration_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }

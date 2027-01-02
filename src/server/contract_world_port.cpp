@@ -48,64 +48,38 @@ namespace {
     return std::unexpected{contract_error(operation, reason)};
 }
 
-/// A `refrain:world` error code -> the runtime error. The provider's code is
-/// kept in the message so an operator sees which operation and failure class.
-[[nodiscard]] auto world_failure(std::string_view call, std::uint32_t code)
+/// Attach the operation and provider service to a contract error while keeping
+/// its segmented status code and any diagnostic the provider published.
+[[nodiscard]] auto annotate_failure(const refrain::error &failure,
+                                    std::string_view service,
+                                    std::string_view call) -> refrain::error {
+    auto mapped{failure};
+    mapped.message =
+        fmt::format("refrain:{} {} failed: {}", service, call, failure.message);
+    return mapped;
+}
+
+/// A `refrain:world` provider error -> the runtime error.
+[[nodiscard]] auto world_failure(std::string_view call,
+                                 const refrain::error &failure)
     -> refrain::error {
-    using world_error = refrain::services::world::world_error;
-    auto mapped{refrain::error_code::io_error};
-    switch (static_cast<world_error>(code)) {
-    case world_error::chunk_not_loaded:
-        mapped = refrain::error_code::not_found;
-        break;
-    case world_error::out_of_bounds:
-        mapped = refrain::error_code::invalid_argument;
-        break;
-    case world_error::not_implemented:
-        mapped = refrain::error_code::unsupported;
-        break;
-    case world_error::already_open:
-    case world_error::already_exists:
-        mapped = refrain::error_code::already_exists;
-        break;
-    default:
-        break;
-    }
-    return refrain::make_error(
-        mapped, fmt::format("refrain:world {} failed ({})", call, code));
+    return annotate_failure(failure, "world", call);
 }
 
 /// A provider that answers an optional call with an error is reporting a real
 /// failure: the empty slot is how a provider declares a setting does not
 /// apply, so an error status from a filled slot is never a skip.
-[[nodiscard]] auto provider_failure(std::string_view call, std::uint32_t code)
+[[nodiscard]] auto provider_failure(std::string_view call,
+                                    const refrain::error &failure)
     -> refrain::status {
-    return std::unexpected{world_failure(call, code)};
+    return std::unexpected{world_failure(call, failure)};
 }
 
-/// `refrain:sim` error -> the runtime error. A missing record or handle is a
-/// value the caller distinguishes; every other code is a provider failure. The
-/// call name stays in the message so an operator sees which operation failed.
-[[nodiscard]] auto sim_failure(std::string_view call, std::uint32_t code)
+/// A `refrain:sim` provider error -> the runtime error.
+[[nodiscard]] auto sim_failure(std::string_view call,
+                               const refrain::error &failure)
     -> refrain::error {
-    using sim_error = refrain::services::sim::sim_error;
-    auto mapped{refrain::error_code::io_error};
-    switch (static_cast<sim_error>(code)) {
-    case sim_error::not_found:
-        mapped = refrain::error_code::not_found;
-        break;
-    case sim_error::already_open:
-        mapped = refrain::error_code::already_exists;
-        break;
-    case sim_error::invalid_argument:
-    case sim_error::out_of_bounds:
-        mapped = refrain::error_code::invalid_argument;
-        break;
-    default:
-        break;
-    }
-    return refrain::make_error(
-        mapped, fmt::format("refrain:sim {} failed ({})", call, code));
+    return annotate_failure(failure, "sim", call);
 }
 
 /// The player calls are appended slots. A provider that leaves one empty
@@ -316,20 +290,16 @@ class contract_world_port final : public world_port {
         // handle instead of opening the directory themselves.
         auto storage{storage_provider().open_world(make_storage_config(path))};
         if (!storage) {
-            return std::unexpected{make_error(
-                error_code::io_error,
-                fmt::format("refrain:storage open_world failed ({})",
-                            static_cast<std::uint32_t>(storage.error())))};
+            return std::unexpected{
+                annotate_failure(storage.error(), "storage", "open_world")};
         }
         storage_world_ = core::storage_world{storage->world};
         auto sim{sim_provider().open_world(make_sim_config(*storage))};
         if (!sim) {
             static_cast<void>(storage_provider().close_world(storage_world_));
             storage_world_ = {};
-            return std::unexpected{make_error(
-                error_code::io_error,
-                fmt::format("refrain:sim open_world failed ({})",
-                            static_cast<std::uint32_t>(sim.error())))};
+            return std::unexpected{
+                annotate_failure(sim.error(), "sim", "open_world")};
         }
         sim_world_ = *sim;
         // The aggregate is handed down through the contract: the simulation
@@ -344,10 +314,8 @@ class contract_world_port final : public world_port {
             sim_world_ = {};
             static_cast<void>(storage_provider().close_world(storage_world_));
             storage_world_ = {};
-            return std::unexpected{make_error(
-                error_code::io_error,
-                fmt::format("refrain:world open_world failed ({})",
-                            static_cast<std::uint32_t>(opened.error())))};
+            return std::unexpected{
+                annotate_failure(opened.error(), "world", "open_world")};
         }
         world_open_ = true;
         opened_ = true;
@@ -364,8 +332,7 @@ class contract_world_port final : public world_port {
             } else {
                 log_world.debug(
                     "failed to register the sim event listener: {}",
-                    sim_failure("set_event_listener",
-                                static_cast<std::uint32_t>(registered.error()))
+                    sim_failure("set_event_listener", registered.error())
                         .message);
             }
         }
@@ -415,22 +382,14 @@ class contract_world_port final : public world_port {
         if (world_provider().table().level == nullptr) {
             // A table with the current length may still leave an optional slot
             // empty; name the gap instead of calling through null.
-            return std::unexpected{contract_error(
-                "level", "the provider does not implement the level "
-                         "projection")};
+            return std::unexpected{services::world::world_error_domain.failure(
+                services::world::world_error::not_implemented,
+                "refrain:world level failed: the provider does not "
+                "implement the level projection")};
         }
         auto projected{world_provider().level()};
         if (!projected) {
-            if (projected.error() ==
-                services::world::world_error::not_implemented) {
-                return std::unexpected{contract_error(
-                    "level", "the provider does not implement the level "
-                             "projection")};
-            }
-            return std::unexpected{make_error(
-                error_code::io_error,
-                fmt::format("refrain:world level failed ({})",
-                            static_cast<std::uint32_t>(projected.error())))};
+            return std::unexpected{world_failure("level", projected.error())};
         }
         world::level_info record{};
         record.data_version = projected->level.data_version;
@@ -488,9 +447,7 @@ class contract_world_port final : public world_port {
         }
         auto configured{world_provider().set_zstd_level(level)};
         if (!configured) {
-            return provider_failure(
-                "set_zstd_level",
-                static_cast<std::uint32_t>(configured.error()));
+            return provider_failure("set_zstd_level", configured.error());
         }
         return status_ok();
     }
@@ -515,9 +472,7 @@ class contract_world_port final : public world_port {
         abi_policy.mid_radius = policy.mid_radius;
         auto configured{world_provider().set_zstd_policy(abi_policy)};
         if (!configured) {
-            return provider_failure(
-                "set_zstd_policy",
-                static_cast<std::uint32_t>(configured.error()));
+            return provider_failure("set_zstd_policy", configured.error());
         }
         return status_ok();
     }
@@ -589,9 +544,7 @@ class contract_world_port final : public world_port {
                 log_world.warn(
                     "failed to pass the item table to the world "
                     "provider: {}",
-                    world_failure("set_item_table",
-                                  static_cast<std::uint32_t>(applied.error()))
-                        .message);
+                    world_failure("set_item_table", applied.error()).message);
             } else {
                 accepted = true;
             }
@@ -602,9 +555,7 @@ class contract_world_port final : public world_port {
             if (!applied) {
                 log_world.warn(
                     "failed to pass the item table to the sim provider: {}",
-                    sim_failure("set_item_table",
-                                static_cast<std::uint32_t>(applied.error()))
-                        .message);
+                    sim_failure("set_item_table", applied.error()).message);
             } else {
                 accepted = true;
             }
@@ -640,8 +591,7 @@ class contract_world_port final : public world_port {
             auto applied{world_provider().set_block_light_table(bytes)};
             if (!applied) {
                 return std::unexpected{
-                    world_failure("set_block_light_table",
-                                  static_cast<std::uint32_t>(applied.error()))};
+                    world_failure("set_block_light_table", applied.error())};
             }
         }
         if (sim_slot) {
@@ -649,8 +599,7 @@ class contract_world_port final : public world_port {
                 sim_provider().set_block_light_table(sim_world_, bytes)};
             if (!applied) {
                 return std::unexpected{
-                    sim_failure("set_block_light_table",
-                                static_cast<std::uint32_t>(applied.error()))};
+                    sim_failure("set_block_light_table", applied.error())};
             }
         }
         return status_ok();
@@ -695,8 +644,7 @@ class contract_world_port final : public world_port {
         auto added{world_provider().add_ticket(
             abi_pos, static_cast<services::world::ticket_kind>(kind))};
         if (!added) {
-            return provider_failure("add_ticket",
-                                    static_cast<std::uint32_t>(added.error()));
+            return provider_failure("add_ticket", added.error());
         }
         return status_ok();
     }
@@ -724,8 +672,7 @@ class contract_world_port final : public world_port {
         auto held{world_provider().hold_ticket(
             abi_pos, static_cast<services::world::ticket_kind>(kind))};
         if (!held) {
-            return provider_failure("hold_ticket",
-                                    static_cast<std::uint32_t>(held.error()));
+            return provider_failure("hold_ticket", held.error());
         }
         return status_ok();
     }
@@ -742,8 +689,7 @@ class contract_world_port final : public world_port {
         auto abi_pos{to_core_chunk_pos(pos)};
         auto removed{world_provider().remove_ticket(abi_pos)};
         if (!removed) {
-            return provider_failure(
-                "remove_ticket", static_cast<std::uint32_t>(removed.error()));
+            return provider_failure("remove_ticket", removed.error());
         }
         return status_ok();
     }
@@ -765,8 +711,7 @@ class contract_world_port final : public world_port {
         }
         auto unloaded{world_provider().unload_chunks(batch, commit)};
         if (!unloaded) {
-            return provider_failure(
-                "unload_chunks", static_cast<std::uint32_t>(unloaded.error()));
+            return provider_failure("unload_chunks", unloaded.error());
         }
         for (const auto &pos : positions) {
             chunk_cache_.erase(pos);
@@ -852,8 +797,7 @@ class contract_world_port final : public world_port {
         }
         auto projected{sim_provider().player_at(sim_world_, index)};
         if (!projected) {
-            return std::unexpected{sim_failure(
-                "player_at", static_cast<std::uint32_t>(projected.error()))};
+            return std::unexpected{sim_failure("player_at", projected.error())};
         }
         return project_player(*projected);
     }
@@ -871,8 +815,7 @@ class contract_world_port final : public world_port {
             sim_provider().player_by_connection(sim_world_, connection)};
         if (!projected) {
             return std::unexpected{
-                sim_failure("player_by_connection",
-                            static_cast<std::uint32_t>(projected.error()))};
+                sim_failure("player_by_connection", projected.error())};
         }
         return project_player(*projected);
     }
@@ -889,8 +832,7 @@ class contract_world_port final : public world_port {
         auto projected{sim_provider().player_by_entity(sim_world_, id)};
         if (!projected) {
             return std::unexpected{
-                sim_failure("player_by_entity",
-                            static_cast<std::uint32_t>(projected.error()))};
+                sim_failure("player_by_entity", projected.error())};
         }
         return project_player(*projected);
     }
@@ -907,8 +849,7 @@ class contract_world_port final : public world_port {
         const auto registration{make_player_registration(record)};
         auto added{sim_provider().add_player(sim_world_, registration)};
         if (!added) {
-            return std::unexpected{sim_failure(
-                "add_player", static_cast<std::uint32_t>(added.error()))};
+            return std::unexpected{sim_failure("add_player", added.error())};
         }
         return static_cast<sim::entity_id>(*added);
     }
@@ -938,8 +879,7 @@ class contract_world_port final : public world_port {
                                                          x, y, z, yaw, pitch)};
         if (!changed) {
             return std::unexpected{
-                sim_failure("set_player_transform",
-                            static_cast<std::uint32_t>(changed.error()))};
+                sim_failure("set_player_transform", changed.error())};
         }
         return status_ok();
     }
@@ -958,8 +898,7 @@ class contract_world_port final : public world_port {
             sim_world_, connection, x, y, z, yaw, pitch, on_ground)};
         if (!moved) {
             return std::unexpected{
-                sim_failure("submit_player_move",
-                            static_cast<std::uint32_t>(moved.error()))};
+                sim_failure("submit_player_move", moved.error())};
         }
         return player_move_outcome{
             .corrected = moved->corrected != 0,
@@ -985,8 +924,7 @@ class contract_world_port final : public world_port {
                                                         x, y, z)};
         if (!changed) {
             return std::unexpected{
-                sim_failure("set_player_position",
-                            static_cast<std::uint32_t>(changed.error()))};
+                sim_failure("set_player_position", changed.error())};
         }
         return status_ok();
     }
@@ -1004,8 +942,7 @@ class contract_world_port final : public world_port {
             sim_world_, connection, distance)};
         if (!changed) {
             return std::unexpected{
-                sim_failure("set_player_view_distance",
-                            static_cast<std::uint32_t>(changed.error()))};
+                sim_failure("set_player_view_distance", changed.error())};
         }
         return status_ok();
     }
@@ -1022,8 +959,7 @@ class contract_world_port final : public world_port {
         auto moved{
             sim_provider().move_player(sim_world_, connection, dx, dy, dz)};
         if (!moved) {
-            return std::unexpected{sim_failure(
-                "move_player", static_cast<std::uint32_t>(moved.error()))};
+            return std::unexpected{sim_failure("move_player", moved.error())};
         }
         return *moved != 0;
     }
@@ -1037,8 +973,7 @@ class contract_world_port final : public world_port {
         }
         auto jumped{sim_provider().jump(sim_world_, connection)};
         if (!jumped) {
-            return std::unexpected{sim_failure(
-                "jump", static_cast<std::uint32_t>(jumped.error()))};
+            return std::unexpected{sim_failure("jump", jumped.error())};
         }
         return status_ok();
     }
@@ -1056,8 +991,7 @@ class contract_world_port final : public world_port {
             sim_provider().set_player_food(sim_world_, connection, food_level)};
         if (!changed) {
             return std::unexpected{
-                sim_failure("set_player_food",
-                            static_cast<std::uint32_t>(changed.error()))};
+                sim_failure("set_player_food", changed.error())};
         }
         return status_ok();
     }
@@ -1075,8 +1009,7 @@ class contract_world_port final : public world_port {
                                                         points)};
         if (!level) {
             return std::unexpected{
-                sim_failure("add_player_experience",
-                            static_cast<std::uint32_t>(level.error()))};
+                sim_failure("add_player_experience", level.error())};
         }
         return *level;
     }
@@ -1094,8 +1027,7 @@ class contract_world_port final : public world_port {
             sim_provider().set_player_on_ground(sim_world_, connection, value)};
         if (!changed) {
             return std::unexpected{
-                sim_failure("set_player_on_ground",
-                            static_cast<std::uint32_t>(changed.error()))};
+                sim_failure("set_player_on_ground", changed.error())};
         }
         return status_ok();
     }
@@ -1113,8 +1045,7 @@ class contract_world_port final : public world_port {
             sim_provider().set_player_health(sim_world_, connection, health)};
         if (!changed) {
             return std::unexpected{
-                sim_failure("set_player_health",
-                            static_cast<std::uint32_t>(changed.error()))};
+                sim_failure("set_player_health", changed.error())};
         }
         return status_ok();
     }
@@ -1132,8 +1063,7 @@ class contract_world_port final : public world_port {
             sim_provider().set_player_game_mode(sim_world_, connection, mode)};
         if (!changed) {
             return std::unexpected{
-                sim_failure("set_player_game_mode",
-                            static_cast<std::uint32_t>(changed.error()))};
+                sim_failure("set_player_game_mode", changed.error())};
         }
         return status_ok();
     }
@@ -1151,8 +1081,7 @@ class contract_world_port final : public world_port {
             sim_provider().set_player_input(sim_world_, connection, flags)};
         if (!changed) {
             return std::unexpected{
-                sim_failure("set_player_input",
-                            static_cast<std::uint32_t>(changed.error()))};
+                sim_failure("set_player_input", changed.error())};
         }
         return status_ok();
     }
@@ -1170,8 +1099,7 @@ class contract_world_port final : public world_port {
             sim_provider().set_player_flying(sim_world_, connection, value)};
         if (!changed) {
             return std::unexpected{
-                sim_failure("set_player_flying",
-                            static_cast<std::uint32_t>(changed.error()))};
+                sim_failure("set_player_flying", changed.error())};
         }
         return status_ok();
     }
@@ -1189,8 +1117,7 @@ class contract_world_port final : public world_port {
                                                              connection, slot)};
         if (!changed) {
             return std::unexpected{
-                sim_failure("set_player_selected_slot",
-                            static_cast<std::uint32_t>(changed.error()))};
+                sim_failure("set_player_selected_slot", changed.error())};
         }
         return status_ok();
     }
@@ -1208,8 +1135,8 @@ class contract_world_port final : public world_port {
         auto damaged{sim_provider().damage_player(sim_world_, connection,
                                                   source, amount, attacker)};
         if (!damaged) {
-            return std::unexpected{sim_failure(
-                "damage_player", static_cast<std::uint32_t>(damaged.error()))};
+            return std::unexpected{
+                sim_failure("damage_player", damaged.error())};
         }
         return *damaged != 0;
     }
@@ -1227,8 +1154,7 @@ class contract_world_port final : public world_port {
                                                      y, z, yaw, pitch)};
         if (!respawned) {
             return std::unexpected{
-                sim_failure("respawn_player",
-                            static_cast<std::uint32_t>(respawned.error()))};
+                sim_failure("respawn_player", respawned.error())};
         }
         return status_ok();
     }
@@ -1244,8 +1170,7 @@ class contract_world_port final : public world_port {
         auto added{
             sim_provider().add_item(sim_world_, connection, item, count)};
         if (!added) {
-            return std::unexpected{sim_failure(
-                "add_item", static_cast<std::uint32_t>(added.error()))};
+            return std::unexpected{sim_failure("add_item", added.error())};
         }
         return status_ok();
     }
@@ -1262,8 +1187,7 @@ class contract_world_port final : public world_port {
         auto removed{
             sim_provider().remove_item(sim_world_, connection, item, count)};
         if (!removed) {
-            return std::unexpected{sim_failure(
-                "remove_item", static_cast<std::uint32_t>(removed.error()))};
+            return std::unexpected{sim_failure("remove_item", removed.error())};
         }
         return *removed != 0;
     }
@@ -1281,8 +1205,7 @@ class contract_world_port final : public world_port {
         auto damaged{sim_provider().damage_item(
             sim_world_, connection, static_cast<std::uint32_t>(index), amount)};
         if (!damaged) {
-            return std::unexpected{sim_failure(
-                "damage_item", static_cast<std::uint32_t>(damaged.error()))};
+            return std::unexpected{sim_failure("damage_item", damaged.error())};
         }
         return static_cast<sim::damage_result>(damaged.value());
     }
@@ -1301,8 +1224,7 @@ class contract_world_port final : public world_port {
             sim_provider().player_inventory_count(sim_world_, connection)};
         if (!count) {
             return std::unexpected{
-                sim_failure("player_inventory_count",
-                            static_cast<std::uint32_t>(count.error()))};
+                sim_failure("player_inventory_count", count.error())};
         }
         std::vector<sim::item_stack> inventory{};
         inventory.reserve(*count);
@@ -1312,8 +1234,7 @@ class contract_world_port final : public world_port {
                                                          index, projected)};
             if (!read) {
                 return std::unexpected{
-                    sim_failure("player_inventory_at",
-                                static_cast<std::uint32_t>(read.error()))};
+                    sim_failure("player_inventory_at", read.error())};
             }
             auto stack{decode_inventory_item(projected)};
             if (!stack) {
@@ -1345,8 +1266,7 @@ class contract_world_port final : public world_port {
             projected)};
         if (!read) {
             return std::unexpected{
-                sim_failure("player_inventory_at",
-                            static_cast<std::uint32_t>(read.error()))};
+                sim_failure("player_inventory_at", read.error())};
         }
         return decode_inventory_item(projected);
     }
@@ -1387,8 +1307,7 @@ class contract_world_port final : public world_port {
             encoded)};
         if (!applied) {
             return std::unexpected{
-                sim_failure("set_player_inventory_at",
-                            static_cast<std::uint32_t>(applied.error()))};
+                sim_failure("set_player_inventory_at", applied.error())};
         }
         return status_ok();
     }
@@ -1406,8 +1325,7 @@ class contract_world_port final : public world_port {
             sim_world_, point.x, point.y, point.z, point.yaw, point.pitch)};
         if (!applied) {
             return std::unexpected{
-                sim_failure("set_spawn_point",
-                            static_cast<std::uint32_t>(applied.error()))};
+                sim_failure("set_spawn_point", applied.error())};
         }
         return status_ok();
     }
@@ -1422,8 +1340,8 @@ class contract_world_port final : public world_port {
         }
         auto applied{sim_provider().set_difficulty(sim_world_, value)};
         if (!applied) {
-            return std::unexpected{sim_failure(
-                "set_difficulty", static_cast<std::uint32_t>(applied.error()))};
+            return std::unexpected{
+                sim_failure("set_difficulty", applied.error())};
         }
         return status_ok();
     }
@@ -1437,8 +1355,8 @@ class contract_world_port final : public world_port {
         }
         auto applied{sim_provider().set_hardcore(sim_world_, value)};
         if (!applied) {
-            return std::unexpected{sim_failure(
-                "set_hardcore", static_cast<std::uint32_t>(applied.error()))};
+            return std::unexpected{
+                sim_failure("set_hardcore", applied.error())};
         }
         return status_ok();
     }
@@ -1451,10 +1369,8 @@ class contract_world_port final : public world_port {
         }
         auto spawned{sim_provider().spawn_entity(sim_world_, type, x, y, z)};
         if (!spawned) {
-            return std::unexpected{make_error(
-                error_code::io_error,
-                fmt::format("refrain:sim spawn_entity failed ({})",
-                            static_cast<std::uint32_t>(spawned.error())))};
+            return std::unexpected{
+                annotate_failure(spawned.error(), "sim", "spawn_entity")};
         }
         return *spawned;
     }
@@ -1489,8 +1405,7 @@ class contract_world_port final : public world_port {
         }
         auto projected{sim_provider().entity_at(sim_world_, index)};
         if (!projected) {
-            return std::unexpected{sim_failure(
-                "entity_at", static_cast<std::uint32_t>(projected.error()))};
+            return std::unexpected{sim_failure("entity_at", projected.error())};
         }
         if (projected->struct_size != REFRAIN_SERVICES_SIM_ENTITY_INFO_SIZE) {
             return std::unexpected{make_error(
@@ -1551,10 +1466,8 @@ class contract_world_port final : public world_port {
         }
         auto applied{sim_provider().set_blocks(sim_world_, batch)};
         if (!applied) {
-            return std::unexpected{make_error(
-                error_code::io_error,
-                fmt::format("refrain:sim set_blocks failed ({})",
-                            static_cast<std::uint32_t>(applied.error())))};
+            return std::unexpected{
+                annotate_failure(applied.error(), "sim", "set_blocks")};
         }
         return static_cast<std::size_t>(*applied);
     }
@@ -1579,8 +1492,8 @@ class contract_world_port final : public world_port {
         }
         auto interned{world_provider().intern_block(key)};
         if (!interned) {
-            return std::unexpected{world_failure(
-                "intern_block", static_cast<std::uint32_t>(interned.error()))};
+            return std::unexpected{
+                world_failure("intern_block", interned.error())};
         }
         return static_cast<sim::block_state_id>(*interned);
     }
@@ -1627,16 +1540,14 @@ class contract_world_port final : public world_port {
             world_provider().table().chunk_dirty != nullptr) {
             auto revision{world_provider().chunk_revision(abi_pos)};
             if (!revision) {
-                return std::unexpected{world_failure(
-                    "chunk_revision",
-                    static_cast<std::uint32_t>(revision.error()))};
+                return std::unexpected{
+                    world_failure("chunk_revision", revision.error())};
             }
             if (*revision == found->second.revision) {
                 auto dirty{world_provider().chunk_dirty(abi_pos)};
                 if (!dirty) {
-                    return std::unexpected{world_failure(
-                        "chunk_dirty",
-                        static_cast<std::uint32_t>(dirty.error()))};
+                    return std::unexpected{
+                        world_failure("chunk_dirty", dirty.error())};
                 }
                 found->second.dirty = *dirty;
                 return &found->second;
@@ -1644,8 +1555,8 @@ class contract_world_port final : public world_port {
         }
         auto payload{world_provider().chunk_payload(abi_pos)};
         if (!payload) {
-            return std::unexpected{world_failure(
-                "chunk_payload", static_cast<std::uint32_t>(payload.error()))};
+            return std::unexpected{
+                world_failure("chunk_payload", payload.error())};
         }
         if (const auto found{chunk_cache_.find(pos)};
             found != chunk_cache_.end() &&
@@ -1665,8 +1576,7 @@ class contract_world_port final : public world_port {
                 auto id{world_provider().intern_block(key)};
                 if (!id) {
                     return std::unexpected{
-                        world_failure("intern_block",
-                                      static_cast<std::uint32_t>(id.error()))};
+                        world_failure("intern_block", id.error())};
                 }
                 return static_cast<sim::block_state_id>(*id);
             })};
@@ -1702,8 +1612,8 @@ class contract_world_port final : public world_port {
         auto abi_pos{to_core_chunk_pos(pos)};
         auto inserted{world_provider().chunk_insert(abi_pos, bytes)};
         if (!inserted) {
-            return std::unexpected{world_failure(
-                "chunk_insert", static_cast<std::uint32_t>(inserted.error()))};
+            return std::unexpected{
+                world_failure("chunk_insert", inserted.error())};
         }
         chunk_cache_.erase(pos);
         return chunk_load(pos);
@@ -1730,10 +1640,8 @@ class contract_world_port final : public world_port {
         auto written{
             storage_provider().write_chunk(storage_world_, key, bytes)};
         if (!written) {
-            return std::unexpected{make_error(
-                error_code::io_error,
-                fmt::format("refrain:storage write_chunk failed ({})",
-                            static_cast<std::uint32_t>(written.error())))};
+            return std::unexpected{
+                annotate_failure(written.error(), "storage", "write_chunk")};
         }
         return status_ok();
     }
@@ -1744,10 +1652,8 @@ class contract_world_port final : public world_port {
         }
         auto synced{storage_provider().sync(storage_world_)};
         if (!synced) {
-            return std::unexpected{make_error(
-                error_code::io_error,
-                fmt::format("refrain:storage sync failed ({})",
-                            static_cast<std::uint32_t>(synced.error())))};
+            return std::unexpected{
+                annotate_failure(synced.error(), "storage", "sync")};
         }
         return status_ok();
     }
@@ -1772,8 +1678,7 @@ class contract_world_port final : public world_port {
             auto batch{world_provider().snapshot_capture()};
             if (!batch) {
                 return std::unexpected{
-                    world_failure("snapshot_capture",
-                                  static_cast<std::uint32_t>(batch.error()))};
+                    world_failure("snapshot_capture", batch.error())};
             }
             if (batch->entries.len != 0 && batch->entries.data == nullptr) {
                 return std::unexpected{make_error(
@@ -1833,8 +1738,8 @@ class contract_world_port final : public world_port {
         }
         auto batch{world_provider().snapshot_pending()};
         if (!batch) {
-            return std::unexpected{world_failure(
-                "snapshot_pending", static_cast<std::uint32_t>(batch.error()))};
+            return std::unexpected{
+                world_failure("snapshot_pending", batch.error())};
         }
         std::vector<sim::pending_snapshot> out{};
         out.reserve(static_cast<std::size_t>(batch->entries.len));
@@ -1894,26 +1799,19 @@ class contract_world_port final : public world_port {
                 auto stored{storage_provider().write_chunk_level(
                     storage_world_, key, bytes, level)};
                 if (!stored) {
-                    return std::unexpected{make_error(
-                        error_code::io_error,
-                        fmt::format(
-                            "refrain:storage write_chunk_level failed "
-                            "for chunk {},{} ({})",
-                            pos.x, pos.z,
-                            static_cast<std::uint32_t>(stored.error())))};
+                    return std::unexpected{annotate_failure(
+                        stored.error(), "storage",
+                        fmt::format("write_chunk_level for chunk {},{}", pos.x,
+                                    pos.z))};
                 }
                 return status_ok();
             }
             auto stored{
                 storage_provider().write_chunk(storage_world_, key, bytes)};
             if (!stored) {
-                return std::unexpected{make_error(
-                    error_code::io_error,
-                    fmt::format(
-                        "refrain:storage write_chunk failed for chunk {},{} "
-                        "({})",
-                        pos.x, pos.z,
-                        static_cast<std::uint32_t>(stored.error())))};
+                return std::unexpected{annotate_failure(
+                    stored.error(), "storage",
+                    fmt::format("write_chunk for chunk {},{}", pos.x, pos.z))};
             }
             return status_ok();
         };
@@ -1944,9 +1842,8 @@ class contract_world_port final : public world_port {
                 if (!encoded) {
                     world_provider().snapshot_release(entry.capture_token);
                     release_tokens(index + 1);
-                    return std::unexpected{world_failure(
-                        "snapshot_encode",
-                        static_cast<std::uint32_t>(encoded.error()))};
+                    return std::unexpected{
+                        world_failure("snapshot_encode", encoded.error())};
                 }
                 const auto bytes{abi::as_bytes(encoded->payload)};
                 if (auto stored{write_encoded(entry.pos, bytes, entry.level)};
@@ -1985,10 +1882,8 @@ class contract_world_port final : public world_port {
         }
         auto synced{storage_provider().sync(storage_world_)};
         if (!synced) {
-            return std::unexpected{make_error(
-                error_code::io_error,
-                fmt::format("refrain:storage sync failed ({})",
-                            static_cast<std::uint32_t>(synced.error())))};
+            return std::unexpected{
+                annotate_failure(synced.error(), "storage", "sync")};
         }
         return written;
     }
@@ -2047,8 +1942,7 @@ class contract_world_port final : public world_port {
         }
         if (auto persisted{world_provider().store_clock_state()}; !persisted) {
             return std::unexpected{
-                world_failure("store_clock_state",
-                              static_cast<std::uint32_t>(persisted.error()))};
+                world_failure("store_clock_state", persisted.error())};
         }
         return commit();
     }
@@ -2066,8 +1960,7 @@ class contract_world_port final : public world_port {
         auto compacted{world_provider().compact_stores()};
         if (!compacted) {
             return std::unexpected{
-                world_failure("compact_stores",
-                              static_cast<std::uint32_t>(compacted.error()))};
+                world_failure("compact_stores", compacted.error())};
         }
         const auto convert = [](const auto &source) {
             return world::object_store_stats{
@@ -2099,8 +1992,7 @@ class contract_world_port final : public world_port {
             world_provider().compact_regions(min_bytes, min_percent)};
         if (!compacted) {
             return std::unexpected{
-                world_failure("compact_regions",
-                              static_cast<std::uint32_t>(compacted.error()))};
+                world_failure("compact_regions", compacted.error())};
         }
         return static_cast<std::size_t>(*compacted);
     }
@@ -2120,8 +2012,7 @@ class contract_world_port final : public world_port {
             static_cast<std::uint32_t>(threads))};
         if (!rebuilt) {
             return std::unexpected{
-                world_failure("rebuild_palette",
-                              static_cast<std::uint32_t>(rebuilt.error()))};
+                world_failure("rebuild_palette", rebuilt.error())};
         }
         chunk_cache_.clear();
         return world::palette_maintenance_report{
@@ -2164,8 +2055,7 @@ class contract_world_port final : public world_port {
         }
         auto state{world_provider().clock_state()};
         if (!state) {
-            return std::unexpected{world_failure(
-                "read_clock", static_cast<std::uint32_t>(state.error()))};
+            return std::unexpected{world_failure("read_clock", state.error())};
         }
         if (state->struct_size != REFRAIN_SERVICES_WORLD_CLOCK_STATE_SIZE) {
             return std::unexpected{make_error(
@@ -2208,8 +2098,7 @@ class contract_world_port final : public world_port {
         }
         auto changed{world_provider().set_clock_ticks(ticks)};
         if (!changed) {
-            return provider_failure(
-                "set_clock_ticks", static_cast<std::uint32_t>(changed.error()));
+            return provider_failure("set_clock_ticks", changed.error());
         }
         return status_ok();
     }
@@ -2225,8 +2114,7 @@ class contract_world_port final : public world_port {
         }
         auto changed{world_provider().add_clock_ticks(ticks)};
         if (!changed) {
-            return provider_failure(
-                "add_clock_ticks", static_cast<std::uint32_t>(changed.error()));
+            return provider_failure("add_clock_ticks", changed.error());
         }
         return status_ok();
     }
@@ -2242,9 +2130,7 @@ class contract_world_port final : public world_port {
         }
         auto changed{world_provider().set_clock_paused(paused)};
         if (!changed) {
-            return provider_failure(
-                "set_clock_paused",
-                static_cast<std::uint32_t>(changed.error()));
+            return provider_failure("set_clock_paused", changed.error());
         }
         return status_ok();
     }
@@ -2263,8 +2149,7 @@ class contract_world_port final : public world_port {
         auto changed{world_provider().set_weather(
             raining, thundering, clear_time, rain_duration, thunder_duration)};
         if (!changed) {
-            return provider_failure(
-                "set_weather", static_cast<std::uint32_t>(changed.error()));
+            return provider_failure("set_weather", changed.error());
         }
         return status_ok();
     }
@@ -2292,9 +2177,7 @@ class contract_world_port final : public world_port {
         if (!batch) {
             log_world.debug(
                 "failed to drain the light changes: {}",
-                sim_failure("take_light_changes",
-                            static_cast<std::uint32_t>(batch.error()))
-                    .message);
+                sim_failure("take_light_changes", batch.error()).message);
             return out;
         }
         if (batch->struct_size !=
@@ -2343,9 +2226,7 @@ class contract_world_port final : public world_port {
         if (!batch) {
             log_world.debug(
                 "failed to drain the block edits: {}",
-                sim_failure("take_block_edits",
-                            static_cast<std::uint32_t>(batch.error()))
-                    .message);
+                sim_failure("take_block_edits", batch.error()).message);
             return out;
         }
         if (batch->struct_size != REFRAIN_SERVICES_SIM_BLOCK_EDIT_BATCH_SIZE) {
@@ -2394,8 +2275,8 @@ class contract_world_port final : public world_port {
         }
         auto settings{world_provider().read_gameplay()};
         if (!settings) {
-            return std::unexpected{world_failure(
-                "read_gameplay", static_cast<std::uint32_t>(settings.error()))};
+            return std::unexpected{
+                world_failure("read_gameplay", settings.error())};
         }
         return world::gameplay_settings{
             .game_mode = settings->game_mode,
@@ -2422,8 +2303,7 @@ class contract_world_port final : public world_port {
         abi_settings.difficulty_locked = settings.difficulty_locked ? 1 : 0;
         auto written{world_provider().write_gameplay(abi_settings)};
         if (!written) {
-            return provider_failure(
-                "write_gameplay", static_cast<std::uint32_t>(written.error()));
+            return provider_failure("write_gameplay", written.error());
         }
         return status_ok();
     }
@@ -2447,8 +2327,7 @@ class contract_world_port final : public world_port {
         auto pending{world_provider().spawn_resolution_pending()};
         if (!pending) {
             return std::unexpected{
-                world_failure("spawn_resolution_pending",
-                              static_cast<std::uint32_t>(pending.error()))};
+                world_failure("spawn_resolution_pending", pending.error())};
         }
         return *pending;
     }
@@ -2466,7 +2345,7 @@ class contract_world_port final : public world_port {
         auto marked{world_provider().set_spawn_resolution_pending(pending)};
         if (!marked) {
             return provider_failure("set_spawn_resolution_pending",
-                                    static_cast<std::uint32_t>(marked.error()));
+                                    marked.error());
         }
         return status_ok();
     }
@@ -2486,8 +2365,7 @@ class contract_world_port final : public world_port {
         auto check{world_provider().stored_spawn_free(abi_pos)};
         if (!check) {
             return std::unexpected{
-                world_failure("stored_spawn_free",
-                              static_cast<std::uint32_t>(check.error()))};
+                world_failure("stored_spawn_free", check.error())};
         }
         if (check->stored == 0) {
             return std::optional<bool>{};
@@ -2512,8 +2390,7 @@ class contract_world_port final : public world_port {
             world_provider().locate_surface_spawn(abi_center, chunk_radius)};
         if (!located) {
             return std::unexpected{
-                world_failure("locate_surface_spawn",
-                              static_cast<std::uint32_t>(located.error()))};
+                world_failure("locate_surface_spawn", located.error())};
         }
         if (located->found == 0) {
             return std::optional<sim::world::surface_spawn>{};
@@ -2538,8 +2415,7 @@ class contract_world_port final : public world_port {
         }
         auto written{world_provider().write_spawn(x, y, z)};
         if (!written) {
-            return provider_failure(
-                "write_spawn", static_cast<std::uint32_t>(written.error()));
+            return provider_failure("write_spawn", written.error());
         }
         return status_ok();
     }
@@ -2557,9 +2433,7 @@ class contract_world_port final : public world_port {
         }
         auto written{world_provider().write_resolved_spawn(x, y, z)};
         if (!written) {
-            return provider_failure(
-                "write_resolved_spawn",
-                static_cast<std::uint32_t>(written.error()));
+            return provider_failure("write_resolved_spawn", written.error());
         }
         return status_ok();
     }
