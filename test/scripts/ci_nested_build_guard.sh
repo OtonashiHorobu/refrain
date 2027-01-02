@@ -3,8 +3,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 #
 # Shell regression coverage for the nested-build guard in scripts/ci.sh.
-# Uses only bash and a temporary PATH of stub executables; no build tree
-# or Conan cache is needed. Run directly or through scripts/ci.sh --policy-only.
+# Uses only bash, a temporary PATH of stub executables and a temporary Conan
+# home with the expected profile; no build tree or Conan cache is needed.
+# Run directly or through scripts/ci.sh --policy-only.
 
 set -euo pipefail
 
@@ -16,6 +17,11 @@ SHIM_DIR="$TMP/shims"
 SHIM_LOG="$TMP/calls.log"
 mkdir -p "$SHIM_DIR"
 : >"$SHIM_LOG"
+# Isolate profile lookup so the bootstrap branch never runs before conan.
+CONAN_HOME="$TMP/conan2"
+export CONAN_HOME
+mkdir -p "$CONAN_HOME/profiles"
+: >"$CONAN_HOME/profiles/${REFRAIN_CONAN_PROFILE:-gcc-release}"
 export SHIM_EXIT=77
 export PATH="$SHIM_DIR:$PATH"
 export REFRAIN_CI_NESTED_GUARD_TEST=1
