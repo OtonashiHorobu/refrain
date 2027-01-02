@@ -570,8 +570,9 @@ and patch (`1.2.3` to `2.0.0`). `added` applies only to a contract absent from
 the base snapshot, and `removed` applies only to a contract present there and
 absent from the current tree. A missing trailer, conflicting classes or a
 version that does not match the class fails the check; a trailer naming an
-unchanged or unknown contract also fails. Pull-request and merge-group policy
-runs pass the base commit to `--base-ref`; local runs use the same flag.
+unchanged or unknown contract also fails. The pull-request and merge-group
+workflow runs pass the base commit to `--base-ref`; local runs use the same
+flag.
 
 Contributors update the service version in the RIDL file and the matching row
 in the version record, then add the trailer together with the sign-off in the

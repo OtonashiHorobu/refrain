@@ -1065,6 +1065,7 @@ def run_self_tests() -> int:
         expect_success(self_run(root, "--check-docs"), "clean head snapshot")
         passed += 1
 
+
     with tempfile.TemporaryDirectory(prefix="refrain-contract-") as tmp:
         root = pathlib.Path(tmp)
         write_fixture(root, {SELF_RIDL_PATH: make_ridl(version="1.5.0")}, [])
@@ -1315,6 +1316,44 @@ def run_self_tests() -> int:
             "kept service version 1.2.3",
             "docs/schema.md",
             "declares version 1.2.3",
+        )
+        passed += 1
+
+    with tempfile.TemporaryDirectory(prefix="refrain-contract-") as tmp:
+        root = pathlib.Path(tmp)
+        write_fixture(
+            root,
+            {
+                SELF_RIDL_PATH: make_ridl(
+                    version="1.2.3", extra="    fn old() -> u32;\n"
+                )
+            },
+            [(SELF_CONTRACT, "1.2.3", "exclusive")],
+        )
+        self_init_repo(root)
+        base = self_commit(root, "chore: add base contract")
+        write_fixture(
+            root,
+            {
+                SELF_RIDL_PATH: make_ridl(
+                    version="1.2.2", extra="    fn new() -> u32;\n"
+                )
+            },
+            [(SELF_CONTRACT, "1.2.2", "exclusive")],
+        )
+        self_commit(
+            root,
+            "fix(contract): decrease service version",
+            (f"Contract-Change: {SELF_CONTRACT} fix",),
+        )
+        expect_failure(
+            self_run(root, "--check-docs", "--base-ref", base),
+            "decreasing version",
+            "changed service version 1.2.3 -> 1.2.2",
+            "does not increase",
+            SELF_RIDL_PATH,
+            "docs/schema.md",
+            "declares version 1.2.2",
         )
         passed += 1
 
