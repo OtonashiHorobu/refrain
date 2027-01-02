@@ -42,9 +42,6 @@ namespace abi = refrain::host::abi;
 
 auto storage_vtable() -> const refrain_services_storage_vtable &;
 
-/// Status rows for the codes the `refrain:storage` contract distinguishes;
-/// anything else surfaces as an open failure.
-
 struct storage_provider {
     struct entry {
         refrain::world::world_store store;

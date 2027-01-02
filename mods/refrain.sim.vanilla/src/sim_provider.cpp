@@ -57,9 +57,6 @@ namespace abi = refrain::host::abi;
 namespace sim = refrain::sim;
 namespace sim_service = refrain::services::sim;
 
-/// Status rows for the codes the `refrain:sim` contract distinguishes; every
-/// other error is an internal failure.
-
 /// Base sizes of the player records before the appended `client_driven` and
 /// `dead` fields. A consumer built against the older minor layout may pass
 /// these sizes, so the provider writes and reads appended fields only when the

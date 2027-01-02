@@ -856,9 +856,14 @@ void topo_visit(const model &program, std::uint32_t module_index,
                     "static_cast<::refrain_status>({}::{})}},",
                     decl.name, decl.error_fallback);
         for (const auto &[source, target] : decl.error_aliases) {
-            writer.line("        {{::refrain::error_code::{}, "
-                        "static_cast<::refrain_status>({}::{})}},",
-                        source, decl.name, target);
+            const auto code{
+                source.starts_with("auth_")
+                    ? "::refrain::net::auth_code(::refrain::net::auth_error::" +
+                          source.substr(5) + ")"
+                    : "::refrain::error_code::" + source};
+            writer.line(
+                "        {{{}, static_cast<::refrain_status>({}::{})}},", code,
+                decl.name, target);
         }
         writer.line("    }}");
         writer.line("}};");

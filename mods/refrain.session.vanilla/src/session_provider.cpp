@@ -87,30 +87,6 @@ void publish_bytes(session_state &state, std::uint64_t type,
                          static_cast<std::uint64_t>(size));
 }
 
-auto offline_error(const refrain::error &error)
-    -> refrain_services_net_session_session_error {
-    if (refrain::net::auth_error_of(error) ==
-        refrain::net::auth_error::invalid_argument) {
-        return REFRAIN_SERVICES_NET_SESSION_SESSION_ERROR_INVALID_ARGUMENT;
-    }
-    return REFRAIN_SERVICES_NET_SESSION_SESSION_ERROR_UNAVAILABLE;
-}
-
-auto online_error(refrain::net::auth_error error)
-    -> refrain_services_net_session_session_error {
-    using refrain::net::auth_error;
-    switch (error) {
-    case auth_error::invalid_argument:
-        return REFRAIN_SERVICES_NET_SESSION_SESSION_ERROR_INVALID_ARGUMENT;
-    case auth_error::not_joined:
-        return REFRAIN_SERVICES_NET_SESSION_SESSION_ERROR_NOT_JOINED;
-    case auth_error::malformed_response:
-        return REFRAIN_SERVICES_NET_SESSION_SESSION_ERROR_MALFORMED_PROFILE;
-    default:
-        return REFRAIN_SERVICES_NET_SESSION_SESSION_ERROR_UNAVAILABLE;
-    }
-}
-
 auto fill_profile(session_state &state, const refrain::net::profile &profile,
                   refrain_services_net_session_session_profile *out) -> void {
     state.current_id = profile.id.to_string();
@@ -133,7 +109,8 @@ auto offline_profile(void *self, refrain_str name,
     auto &state{*static_cast<session_state *>(self)};
     auto profile{refrain::net::offline_profile(as_string_view(name))};
     if (!profile) {
-        return offline_error(profile.error());
+        return refrain::services::net_session::session_error_domain.status(
+            profile.error());
     }
     const std::lock_guard lock{state.mutex};
     fill_profile(state, *profile, out);
@@ -162,11 +139,8 @@ auto joined_profile(void *self, refrain_str name, refrain_str server_hash,
                                         as_string_view(server_hash),
                                         as_string_view(remote_ip))};
     if (!profile) {
-        const auto reason{refrain::net::auth_error_of(profile.error())};
-        if (reason) {
-            return online_error(*reason);
-        }
-        return REFRAIN_SERVICES_NET_SESSION_SESSION_ERROR_UNAVAILABLE;
+        return refrain::services::net_session::session_error_domain.status(
+            profile.error());
     }
     fill_profile(state, *profile, out);
     return REFRAIN_STATUS_OK;

@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: aa61f3addfc0471c
+// Schema hash: eec49579f2be44bc
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_NET_SESSION_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_NET_SESSION_HPP
@@ -39,7 +39,7 @@ enum class session_error : std::uint32_t { // enum 'session_error'
     unsupported = 7,
 };
 
-inline constexpr ::refrain::core::error_domain<session_error, 7, 5> session_error_domain{
+inline constexpr ::refrain::core::error_domain<session_error, 7, 13> session_error_domain{
     10U, {
         {session_error::invalid_argument, "session_error::invalid_argument"},
         {session_error::not_joined, "session_error::not_joined"},
@@ -51,6 +51,14 @@ inline constexpr ::refrain::core::error_domain<session_error, 7, 5> session_erro
     }, session_error::unavailable, {
         {::refrain::error_code::unknown, static_cast<::refrain_status>(session_error::unavailable)},
         {::refrain::error_code::already_exists, static_cast<::refrain_status>(session_error::already_open)},
+        {::refrain::net::auth_code(::refrain::net::auth_error::invalid_argument), static_cast<::refrain_status>(session_error::invalid_argument)},
+        {::refrain::net::auth_code(::refrain::net::auth_error::unsupported), static_cast<::refrain_status>(session_error::unavailable)},
+        {::refrain::net::auth_code(::refrain::net::auth_error::transport_failure), static_cast<::refrain_status>(session_error::unavailable)},
+        {::refrain::net::auth_code(::refrain::net::auth_error::tls_failure), static_cast<::refrain_status>(session_error::unavailable)},
+        {::refrain::net::auth_code(::refrain::net::auth_error::timeout), static_cast<::refrain_status>(session_error::unavailable)},
+        {::refrain::net::auth_code(::refrain::net::auth_error::not_joined), static_cast<::refrain_status>(session_error::not_joined)},
+        {::refrain::net::auth_code(::refrain::net::auth_error::remote_error), static_cast<::refrain_status>(session_error::unavailable)},
+        {::refrain::net::auth_code(::refrain::net::auth_error::malformed_response), static_cast<::refrain_status>(session_error::malformed_profile)},
         {::refrain::error_code::invalid_argument, static_cast<::refrain_status>(session_error::invalid_argument)},
         {::refrain::error_code::not_found, static_cast<::refrain_status>(session_error::not_found)},
         {::refrain::error_code::unsupported, static_cast<::refrain_status>(session_error::unsupported)},

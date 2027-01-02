@@ -24,7 +24,15 @@ import refrain::core;
 handle<session_menu>;
 
 #[error_domain(id=10, fallback=unavailable,
-    already_exists=already_open)]
+    already_exists=already_open,
+    auth_invalid_argument=invalid_argument,
+    auth_unsupported=unavailable,
+    auth_transport_failure=unavailable,
+    auth_tls_failure=unavailable,
+    auth_timeout=unavailable,
+    auth_not_joined=not_joined,
+    auth_remote_error=unavailable,
+    auth_malformed_response=malformed_profile)]
 enum session_error : u32 {
     invalid_argument = 1,
     not_joined = 2,

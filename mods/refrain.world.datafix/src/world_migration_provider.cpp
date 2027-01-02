@@ -36,9 +36,6 @@ namespace world = refrain::world;
 
 constexpr refrain::log::logger log_datafix{"world-datafix"};
 
-/// Status rows for the failure classes the contract distinguishes; every other
-/// error is an internal failure.
-
 struct world_migration_provider {
     static auto capabilities(
         void *self,
@@ -69,8 +66,8 @@ struct world_migration_provider {
                               "{} to {}: {}",
                               from_version, to_version,
                               planned.error().message);
-            return refrain::services::world_migration::world_migration_error_domain.status(
-                planned.error().code);
+            return refrain::services::world_migration::
+                world_migration_error_domain.status(planned.error().code);
         }
         out->from_version = planned->from_version;
         out->to_version = planned->to_version;
@@ -106,8 +103,8 @@ struct world_migration_provider {
                               "{} failed: {}",
                               path, request->from_version, request->to_version,
                               report.error().message);
-            return refrain::services::world_migration::world_migration_error_domain.status(
-                report.error().code);
+            return refrain::services::world_migration::
+                world_migration_error_domain.status(report.error().code);
         }
         out->from_version = report->from_version;
         out->to_version = report->to_version;

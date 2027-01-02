@@ -5,6 +5,7 @@
 #pragma once
 
 #include <refrain/core/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/net/base.hpp>
 
 #include <chrono>
@@ -62,32 +63,6 @@ inline constexpr std::size_t max_session_response_bytes = 1U << 20U;
 /// protocol's GameProfile property list is prefixed, and vanilla profiles carry
 /// one or two entries).
 inline constexpr std::size_t max_profile_properties = 16;
-
-/// Typed failure categories of the authentication service.
-///
-/// Authentication has a dedicated error segment. Local codes are the stable
-/// ordinals below plus one, reserving zero for success. Append new reasons.
-enum class auth_error : std::uint8_t {
-    /// The caller supplied an unusable name, hash, IP or session-server URL.
-    invalid_argument,
-    /// The requested transport/crypto is not compiled into this build.
-    unsupported,
-    /// DNS, connect, send or receive failed before an HTTP status arrived.
-    transport_failure,
-    /// TLS setup or certificate verification failed (the request was not
-    /// sent, or its response was not trusted).
-    tls_failure,
-    /// The request exceeded its deadline.
-    timeout,
-    /// The session server answered 204: the client has not joined this server.
-    not_joined,
-    /// The session server answered 5xx or another unexpected HTTP status; the
-    /// status is named in the error message.
-    remote_error,
-    /// The session server answered 200 with a body that is not a valid
-    /// profile for the protocol.
-    malformed_response,
-};
 
 /// Stable diagnostic name (lowercase snake case).
 [[nodiscard]] auto to_string(auth_error reason) noexcept -> std::string_view;

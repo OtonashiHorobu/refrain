@@ -6,9 +6,9 @@
 
 #include <schema/emitter_common.hpp>
 
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 #include <refrain/core/semver.hpp>
-#include <refrain/error.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1802,6 +1802,15 @@ class analyzer {
             sources.insert(to_string(static_cast<error_code>(n)));
         }
         std::set<std::string> seen;
+        std::set<std::string> auth_sources;
+        for (unsigned n = 0;
+             n <= std::to_underlying(net::auth_error::malformed_response);
+             ++n) {
+            auth_sources.insert("auth_" +
+                                std::string{net::auth_reason_name(
+                                    static_cast<net::auth_error>(n))});
+        }
+        std::size_t auth_count{};
         for (const auto &arg : domain.arguments) {
             if (!arg.name || !seen.insert(*arg.name).second) {
                 error(domain.location,
@@ -1827,11 +1836,18 @@ class analyzer {
                       "unknown error_domain target: " + arg.text);
             } else if (*arg.name == "fallback") {
                 decl.error_fallback = arg.text;
+            } else if (auth_sources.contains(*arg.name)) {
+                ++auth_count;
+                decl.error_aliases.emplace_back(*arg.name, arg.text);
             } else if (!sources.contains(*arg.name)) {
                 error(domain.location, "unknown kernel error: " + *arg.name);
             } else {
                 decl.error_aliases.emplace_back(*arg.name, arg.text);
             }
+        }
+        if (auth_count != 0 && auth_count != auth_sources.size()) {
+            error(domain.location,
+                  "error_domain must map every authentication reason");
         }
         if (!seen.contains("id") || !seen.contains("fallback")) {
             error(domain.location, "error_domain requires id and fallback");

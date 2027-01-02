@@ -235,29 +235,11 @@ namespace {
 } // namespace
 
 auto to_string(auth_error reason) noexcept -> std::string_view {
-    switch (reason) {
-    case auth_error::invalid_argument:
-        return "invalid_argument";
-    case auth_error::unsupported:
-        return "unsupported";
-    case auth_error::transport_failure:
-        return "transport_failure";
-    case auth_error::tls_failure:
-        return "tls_failure";
-    case auth_error::timeout:
-        return "timeout";
-    case auth_error::not_joined:
-        return "not_joined";
-    case auth_error::remote_error:
-        return "remote_error";
-    case auth_error::malformed_response:
-        return "malformed_response";
-    }
-    return "unknown";
+    return auth_reason_name(reason);
 }
 
 auto to_error_code(auth_error reason) noexcept -> error_code {
-    return segmented_error(auth_error_segment, std::to_underlying(reason) + 1U);
+    return auth_code(reason);
 }
 
 auto make_auth_error(auth_error reason, std::string_view detail,

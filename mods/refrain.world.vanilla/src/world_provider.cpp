@@ -15,8 +15,8 @@
 // produced them.
 
 #include <refrain/contracts/abi.hpp>
-#include <refrain/contracts/services/world_abi.h>
 #include <refrain/contracts/services/world.hpp>
+#include <refrain/contracts/services/world_abi.h>
 
 #include <refrain/core/error.hpp>
 #include <refrain/host/abi_bridge.hpp>
@@ -42,8 +42,6 @@ namespace {
 
 namespace abi = refrain::host::abi;
 
-/// Status rows for the codes the `refrain:world` contract distinguishes;
-/// every other error is an internal failure.
 auto world_failure(const refrain::error &error) -> refrain_status {
     return refrain::services::world::world_error_domain.status(error.code);
 }

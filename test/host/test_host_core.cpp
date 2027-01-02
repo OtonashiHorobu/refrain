@@ -247,6 +247,12 @@ const suite host_core_tests = [] {
         const auto message{api.last_error_message()};
         expect(message.has_value());
         expect(*message == "no such key");
+        const auto failure{
+            core::host_error_domain.failure(missing.error(), *message)};
+        expect(api.config_get_i64("demo", "answer").has_value());
+        expect(failure.message == "no such key");
+        expect(core::host_error_domain.status(failure) ==
+               REFRAIN_HOST_CORE_HOST_ERROR_NOT_FOUND);
     };
 
     "host/core query and register provider"_test = [] {

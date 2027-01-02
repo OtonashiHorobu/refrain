@@ -8,8 +8,8 @@
 
 #include <refrain/contracts/abi.h>
 #include <refrain/contracts/abi.hpp>
-#include <refrain/contracts/services/data_packs_abi.h>
 #include <refrain/contracts/services/data_packs.hpp>
+#include <refrain/contracts/services/data_packs_abi.h>
 #include <refrain/core/error.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/data/builtin_image.hpp>
@@ -39,13 +39,8 @@ constexpr std::uint32_t pack_not_found{
     REFRAIN_SERVICES_DATA_PACKS_PACK_ERROR_NOT_FOUND};
 constexpr std::uint32_t pack_invalid_format{
     REFRAIN_SERVICES_DATA_PACKS_PACK_ERROR_INVALID_FORMAT};
-constexpr std::uint32_t pack_io_error{
-    REFRAIN_SERVICES_DATA_PACKS_PACK_ERROR_IO_ERROR};
 constexpr std::uint32_t pack_already_mounted{
     REFRAIN_SERVICES_DATA_PACKS_PACK_ERROR_ALREADY_MOUNTED};
-
-/// Status rows for the codes the `refrain:data.packs` contract distinguishes;
-/// anything else is a malformed pack.
 
 class provider_impl {
   public:
