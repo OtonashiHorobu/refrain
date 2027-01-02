@@ -27,10 +27,8 @@
 
 #include <fmt/format.h>
 
-#include <cstdlib>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
+#include "support/golden_fixture.hpp"
+
 #include <string>
 #include <string_view>
 #include <vector>
@@ -38,22 +36,10 @@
 namespace {
 using namespace boost::ut;
 
-namespace fs = std::filesystem;
 namespace mod = refrain::mod;
+using refrain::test::freeze_golden;
 
 const std::string &source_root = REFRAIN_SOURCE_DIR;
-const std::string golden_root{
-    (fs::path{source_root} / "test/fixtures/golden").string()};
-
-[[nodiscard]] auto read_text(const fs::path &path) -> std::string {
-    std::ifstream in{path, std::ios::binary};
-    return std::string{std::istreambuf_iterator<char>{in},
-                       std::istreambuf_iterator<char>{}};
-}
-
-[[nodiscard]] auto update_mode() -> bool {
-    return std::getenv("REFRAIN_UPDATE_GOLDEN") != nullptr;
-}
 
 /// Replace the absolute source root with `<root>` so the golden text does not
 /// depend on the checkout location (`format_mod_lock()` prints host-local
@@ -78,27 +64,6 @@ const std::string golden_root{
     return text;
 }
 
-/// Compare `actual` with `test/fixtures/golden/<file>`; in update mode write
-/// the file instead. Returns false on drift and fills `message`.
-[[nodiscard]] auto freeze(std::string_view file, const std::string &actual,
-                          std::string &message) -> bool {
-    const fs::path path{fs::path{golden_root} / file};
-    if (update_mode()) {
-        std::ofstream out{path, std::ios::binary | std::ios::trunc};
-        out << actual;
-        return static_cast<bool>(out);
-    }
-    const auto expected{read_text(path)};
-    if (expected == actual) {
-        return true;
-    }
-    message = fmt::format(
-        "golden '{}' drifted; re-run with REFRAIN_UPDATE_GOLDEN=1 and review "
-        "the diff",
-        path.string());
-    return false;
-}
-
 [[nodiscard]] auto load_plan() -> refrain::result<mod::composition> {
     auto spec{mod::load_gamepack_spec(
         fmt::format("{}/gamepack/gamepack.toml", source_root), "server")};
@@ -116,8 +81,8 @@ suite<"mod/pipeline-golden"> pipeline_golden_tests = [] {
             return;
         }
         std::string message;
-        expect(freeze("startup-plan.txt", normalize_paths(plan->format()),
-                      message))
+        expect(freeze_golden("startup-plan.txt",
+                             normalize_paths(plan->format()), message))
             << message;
     };
 
@@ -160,15 +125,16 @@ suite<"mod/pipeline-golden"> pipeline_golden_tests = [] {
             }
 
             std::string message;
-            expect(freeze("mods-lock.canonical.txt", lock->canonical_text(),
-                          message))
+            expect(freeze_golden("mods-lock.canonical.txt",
+                                 lock->canonical_text(), message))
                 << message;
-            expect(freeze("mods-lock.fingerprint.txt",
-                          fmt::format("{}\n", lock->fingerprint()), message))
+            expect(freeze_golden("mods-lock.fingerprint.txt",
+                                 fmt::format("{}\n", lock->fingerprint()),
+                                 message))
                 << message;
-            expect(freeze("mods-lock.txt",
-                          normalize_paths(mod::format_mod_lock(*lock)),
-                          message))
+            expect(freeze_golden("mods-lock.txt",
+                                 normalize_paths(mod::format_mod_lock(*lock)),
+                                 message))
                 << message;
         };
 };

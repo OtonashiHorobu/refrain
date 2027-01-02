@@ -905,4 +905,269 @@ auto value::dump_pretty(std::size_t indent) const -> std::string {
     return out;
 }
 
+namespace {
+
+/// State of an ordered_writer call sequence; mutators record the first fault
+/// without allocating so finish() can report it as a value.
+struct ordered_writer_state {
+    enum class fault {
+        none,
+        multiple_root,
+        value_without_key,
+        key_outside_object,
+        missing_value,
+        container_mismatch,
+        out_of_memory,
+    };
+
+    struct frame {
+        bool object{false};
+        bool first{true};
+        bool expecting_value{false};
+    };
+
+    simdjson::builder::string_builder builder{};
+    std::vector<frame> stack{};
+    bool root_written{false};
+    bool finished{false};
+    fault fault_state{fault::none};
+};
+
+} // namespace
+
+struct ordered_writer::impl : ordered_writer_state {};
+
+ordered_writer::ordered_writer() {
+    try {
+        state_ = std::make_unique<impl>();
+    } catch (const std::bad_alloc &) {
+        // Defer the diagnostic to finish(): mutators never throw.
+        storage_failed_ = true;
+    }
+}
+ordered_writer::~ordered_writer() = default;
+ordered_writer::ordered_writer(ordered_writer &&other) noexcept = default;
+auto ordered_writer::operator=(ordered_writer &&other) noexcept
+    -> ordered_writer & = default;
+
+namespace {
+
+/// Prepare the next value position, inserting commas as needed. Returns false
+/// and records the first structural fault when the call is invalid.
+auto prepare_value(ordered_writer_state &state) -> bool {
+    if (state.fault_state != ordered_writer_state::fault::none) {
+        return false;
+    }
+    if (state.stack.empty()) {
+        if (state.root_written) {
+            state.fault_state = ordered_writer_state::fault::multiple_root;
+            return false;
+        }
+        state.root_written = true;
+        return true;
+    }
+    auto &top = state.stack.back();
+    if (top.object) {
+        if (!top.expecting_value) {
+            state.fault_state = ordered_writer_state::fault::value_without_key;
+            return false;
+        }
+        top.expecting_value = false;
+        return true;
+    }
+    if (!top.first) {
+        state.builder.append_comma();
+    }
+    top.first = false;
+    return true;
+}
+
+/// Push a container frame, recording an allocation failure as a value.
+auto push_frame(ordered_writer_state &state, bool object) -> void {
+    try {
+        state.stack.push_back(
+            {.object = object, .first = true, .expecting_value = false});
+    } catch (const std::bad_alloc &) {
+        state.fault_state = ordered_writer_state::fault::out_of_memory;
+    }
+}
+
+} // namespace
+
+void ordered_writer::start_object() {
+    if (!state_ || state_->finished) {
+        return;
+    }
+    if (!prepare_value(*state_)) {
+        return;
+    }
+    state_->builder.start_object();
+    push_frame(*state_, true);
+}
+
+void ordered_writer::end_object() {
+    if (!state_ || state_->finished) {
+        return;
+    }
+    if (state_->fault_state != ordered_writer_state::fault::none) {
+        return;
+    }
+    if (state_->stack.empty() || !state_->stack.back().object) {
+        state_->fault_state = ordered_writer_state::fault::container_mismatch;
+        return;
+    }
+    if (state_->stack.back().expecting_value) {
+        state_->fault_state = ordered_writer_state::fault::missing_value;
+        return;
+    }
+    state_->builder.end_object();
+    state_->stack.pop_back();
+}
+
+void ordered_writer::start_array() {
+    if (!state_ || state_->finished) {
+        return;
+    }
+    if (!prepare_value(*state_)) {
+        return;
+    }
+    state_->builder.start_array();
+    push_frame(*state_, false);
+}
+
+void ordered_writer::end_array() {
+    if (!state_ || state_->finished) {
+        return;
+    }
+    if (state_->fault_state != ordered_writer_state::fault::none) {
+        return;
+    }
+    if (state_->stack.empty() || state_->stack.back().object) {
+        state_->fault_state = ordered_writer_state::fault::container_mismatch;
+        return;
+    }
+    state_->builder.end_array();
+    state_->stack.pop_back();
+}
+
+void ordered_writer::key(std::string_view key_text) {
+    if (!state_ || state_->finished) {
+        return;
+    }
+    if (state_->fault_state != ordered_writer_state::fault::none) {
+        return;
+    }
+    if (state_->stack.empty() || !state_->stack.back().object) {
+        state_->fault_state = ordered_writer_state::fault::key_outside_object;
+        return;
+    }
+    auto &top = state_->stack.back();
+    if (top.expecting_value) {
+        state_->fault_state = ordered_writer_state::fault::value_without_key;
+        return;
+    }
+    if (!top.first) {
+        state_->builder.append_comma();
+    }
+    top.first = false;
+    top.expecting_value = true;
+    state_->builder.escape_and_append_with_quotes(key_text);
+    state_->builder.append_colon();
+}
+
+void ordered_writer::string(std::string_view text) {
+    if (!state_ || state_->finished || !prepare_value(*state_)) {
+        return;
+    }
+    state_->builder.escape_and_append_with_quotes(text);
+}
+
+void ordered_writer::integer(std::uint64_t number) {
+    if (!state_ || state_->finished || !prepare_value(*state_)) {
+        return;
+    }
+    state_->builder.append(number);
+}
+
+void ordered_writer::integer(std::int64_t number) {
+    if (!state_ || state_->finished || !prepare_value(*state_)) {
+        return;
+    }
+    state_->builder.append(number);
+}
+
+void ordered_writer::boolean(bool flag) {
+    if (!state_ || state_->finished || !prepare_value(*state_)) {
+        return;
+    }
+    state_->builder.append(flag);
+}
+
+void ordered_writer::null_value() {
+    if (!state_ || state_->finished || !prepare_value(*state_)) {
+        return;
+    }
+    state_->builder.append_null();
+}
+
+auto ordered_writer::finish() -> result<std::string> {
+    if (!state_) {
+        if (storage_failed_) {
+            return std::unexpected{make_error(
+                error_code::out_of_memory, "json: writer allocation failed")};
+        }
+        return std::unexpected{make_error(error_code::invalid_argument,
+                                          "json: writer is not engaged")};
+    }
+    if (state_->finished) {
+        return std::unexpected{make_error(error_code::invalid_argument,
+                                          "json: writer is already finished")};
+    }
+    state_->finished = true;
+    switch (state_->fault_state) {
+    case ordered_writer_state::fault::none:
+        break;
+    case ordered_writer_state::fault::multiple_root:
+        return std::unexpected{make_error(error_code::invalid_argument,
+                                          "json: multiple root values")};
+    case ordered_writer_state::fault::value_without_key:
+        return std::unexpected{make_error(
+            error_code::invalid_argument,
+            "json: object value is missing its key or key is missing its "
+            "value")};
+    case ordered_writer_state::fault::key_outside_object:
+        return std::unexpected{make_error(error_code::invalid_argument,
+                                          "json: key outside an object")};
+    case ordered_writer_state::fault::missing_value:
+        return std::unexpected{make_error(error_code::invalid_argument,
+                                          "json: object key is missing its "
+                                          "value")};
+    case ordered_writer_state::fault::container_mismatch:
+        return std::unexpected{make_error(error_code::invalid_argument,
+                                          "json: mismatched container "
+                                          "terminator")};
+    case ordered_writer_state::fault::out_of_memory:
+        return std::unexpected{make_error(error_code::out_of_memory,
+                                          "json: writer allocation failed")};
+    }
+    if (!state_->root_written || !state_->stack.empty()) {
+        return std::unexpected{make_error(error_code::invalid_argument,
+                                          "json: incomplete JSON document")};
+    }
+    if (!state_->builder.validate_unicode()) {
+        return std::unexpected{
+            make_error(error_code::parse_error,
+                       "json: key or string contains invalid UTF-8")};
+    }
+    std::string text{};
+    if (const auto error = state_->builder.move_to(text);
+        error != simdjson::SUCCESS) {
+        // Keep the allocation diagnostic untranslated so callers that add
+        // their own operation prefix preserve the underlying cause.
+        return std::unexpected{make_error(error_code::out_of_memory,
+                                          simdjson::error_message(error))};
+    }
+    return text;
+}
+
 } // namespace refrain::data::json

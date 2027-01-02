@@ -8,8 +8,6 @@
 #include <refrain/data/checksum.hpp>
 #include <refrain/data/json.hpp>
 
-#include <simdjson.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -48,58 +46,28 @@ auto quantize(double value) -> std::int32_t {
     return static_cast<std::int32_t>(static_cast<float>(value) * 10000.0F);
 }
 
-auto as_double(const simdjson::dom::element &element) -> std::optional<double> {
-    if (element.is_double()) {
-        double value = 0.0;
-        if (element.get_double().get(value) == simdjson::SUCCESS) {
-            return value;
-        }
+auto as_double(const json::value &element) -> std::optional<double> {
+    const auto parsed = element.as_double();
+    if (!parsed) {
         return std::nullopt;
     }
-    if (element.is_int64()) {
-        std::int64_t value = 0;
-        if (element.get_int64().get(value) == simdjson::SUCCESS) {
-            return static_cast<double>(value);
-        }
-        return std::nullopt;
-    }
-    if (element.is_uint64()) {
-        std::uint64_t value = 0;
-        if (element.get_uint64().get(value) == simdjson::SUCCESS) {
-            return static_cast<double>(value);
-        }
-        return std::nullopt;
-    }
-    return std::nullopt;
+    return *parsed;
 }
 
-auto member(const simdjson::dom::object &object, std::string_view key,
-            simdjson::dom::element &out) -> bool {
-    simdjson::dom::element found;
-    if (object[key].get(found) != simdjson::SUCCESS) {
-        return false;
-    }
-    out = found;
-    return true;
-}
-
-auto parse_range(const simdjson::dom::element &element, std::int32_t &min,
+auto parse_range(const json::value &element, std::int32_t &min,
                  std::int32_t &max) -> bool {
     if (const auto point = as_double(element); point.has_value()) {
         min = quantize(*point);
         max = min;
         return true;
     }
-    if (element.is_array()) {
-        simdjson::dom::array array;
-        if (element.get_array().get(array) != simdjson::SUCCESS ||
-            array.size() != 2) {
+    if (const auto array = element.as_array(); array.has_value()) {
+        const auto elements = *array;
+        if (elements.size() != 2) {
             return false;
         }
-        auto iterator = array.begin();
-        const auto first = as_double(*iterator);
-        ++iterator;
-        const auto second = as_double(*iterator);
+        const auto first = as_double(elements[0]);
+        const auto second = as_double(elements[1]);
         if (!first.has_value() || !second.has_value()) {
             return false;
         }
@@ -107,152 +75,155 @@ auto parse_range(const simdjson::dom::element &element, std::int32_t &min,
         max = quantize(*second);
         return true;
     }
-    if (element.is_object()) {
-        simdjson::dom::object object;
-        if (element.get_object().get(object) != simdjson::SUCCESS) {
+    if (const auto object = element.as_object(); object.has_value()) {
+        const auto &members = object->get();
+        const auto low = members.find("min");
+        const auto high = members.find("max");
+        if (low == members.end() || high == members.end()) {
             return false;
         }
-        simdjson::dom::element low_element;
-        simdjson::dom::element high_element;
-        if (!member(object, "min", low_element) ||
-            !member(object, "max", high_element)) {
+        const auto low_value = as_double(low->second);
+        const auto high_value = as_double(high->second);
+        if (!low_value.has_value() || !high_value.has_value()) {
             return false;
         }
-        const auto low = as_double(low_element);
-        const auto high = as_double(high_element);
-        if (!low.has_value() || !high.has_value()) {
-            return false;
-        }
-        min = quantize(*low);
-        max = quantize(*high);
+        min = quantize(*low_value);
+        max = quantize(*high_value);
         return true;
     }
     return false;
 }
 
-auto parse_blocks(std::string_view json, std::vector<block_spec> &blocks)
-    -> result<void> {
-    simdjson::dom::parser parser;
-    simdjson::dom::element document;
-    if (const auto error = parser.parse(json).get(document);
-        error != simdjson::SUCCESS) {
-        return std::unexpected{
-            parse_fail("blocks.json", simdjson::error_message(error))};
+auto parse_document(std::string_view file, std::string_view text)
+    -> result<json::value> {
+    auto document = json::value::parse(text);
+    if (!document) {
+        return std::unexpected{parse_fail(file, document.error().message)};
     }
-    simdjson::dom::object root;
-    if (document.get_object().get(root) != simdjson::SUCCESS) {
+    return document;
+}
+
+auto parse_blocks(std::string_view json_text, std::vector<block_spec> &blocks)
+    -> result<void> {
+    auto document = parse_document("blocks.json", json_text);
+    if (!document) {
+        return std::unexpected{document.error()};
+    }
+    const auto root_result = document->as_object();
+    if (!root_result) {
         return std::unexpected{
             parse_fail("blocks.json", "root is not an object")};
     }
+    const auto &root = root_result->get();
 
-    for (const auto block_field : root) {
+    for (const auto &[block_name, block_value] : root) {
         block_spec block;
-        block.name = std::string{block_field.key};
-        simdjson::dom::object entry;
-        if (block_field.value.get_object().get(entry) != simdjson::SUCCESS) {
+        block.name = std::string{block_name};
+        if (!block_value.is_object()) {
             return std::unexpected{parse_fail(
                 "blocks.json", "block entry is not an object: " + block.name)};
         }
 
-        simdjson::dom::element properties_element;
-        if (member(entry, "properties", properties_element)) {
-            simdjson::dom::object property_object;
-            if (properties_element.get_object().get(property_object) !=
-                simdjson::SUCCESS) {
+        if (const auto *properties_element = block_value.find("properties");
+            properties_element != nullptr) {
+            const auto properties = properties_element->as_object();
+            if (!properties) {
                 return std::unexpected{
                     parse_fail("blocks.json",
                                "properties is not an object: " + block.name)};
             }
-            for (const auto property_field : property_object) {
-                simdjson::dom::array values;
-                if (property_field.value.get_array().get(values) !=
-                    simdjson::SUCCESS) {
+            for (const auto &[property_name, property_value] :
+                 properties->get()) {
+                const auto values = property_value.as_array();
+                if (!values) {
                     return std::unexpected{parse_fail(
                         "blocks.json",
                         "property values is not an array: " + block.name)};
                 }
                 std::vector<std::string> texts;
-                for (const auto value : values) {
-                    std::string_view text;
-                    if (value.get_string().get(text) != simdjson::SUCCESS) {
+                for (const auto &value : *values) {
+                    const auto text = value.as_string();
+                    if (!text) {
                         return std::unexpected{parse_fail(
                             "blocks.json",
                             "property value is not a string: " + block.name)};
                     }
-                    texts.emplace_back(text);
+                    texts.emplace_back(*text);
                 }
-                block.property_names.emplace_back(property_field.key);
+                block.property_names.emplace_back(property_name);
                 block.property_values.push_back(std::move(texts));
             }
         }
 
-        simdjson::dom::element states_element;
-        simdjson::dom::array states;
-        if (!member(entry, "states", states_element) ||
-            states_element.get_array().get(states) != simdjson::SUCCESS) {
+        const auto *states_element = block_value.find("states");
+        if (states_element == nullptr) {
             return std::unexpected{parse_fail(
                 "blocks.json", "states is not an array: " + block.name)};
         }
-        for (const auto state_element : states) {
-            simdjson::dom::object state_object;
-            if (state_element.get_object().get(state_object) !=
-                simdjson::SUCCESS) {
+        const auto states = states_element->as_array();
+        if (!states) {
+            return std::unexpected{parse_fail(
+                "blocks.json", "states is not an array: " + block.name)};
+        }
+        for (const auto &state_element : *states) {
+            if (!state_element.is_object()) {
                 return std::unexpected{parse_fail(
                     "blocks.json", "state is not an object: " + block.name)};
             }
             state_spec state;
-            simdjson::dom::element id_element;
-            std::int64_t id = 0;
-            if (!member(state_object, "id", id_element) ||
-                id_element.get_int64().get(id) != simdjson::SUCCESS || id < 0 ||
-                id > 0xFFFF) {
+            const auto *id_element = state_element.find("id");
+            if (id_element == nullptr) {
                 return std::unexpected{parse_fail(
                     "blocks.json", "state id out of range: " + block.name)};
             }
-            state.vanilla_id = static_cast<std::uint16_t>(id);
+            const auto id = id_element->as_int64();
+            if (!id || *id < 0 || *id > 0xFFFF) {
+                return std::unexpected{parse_fail(
+                    "blocks.json", "state id out of range: " + block.name)};
+            }
+            state.vanilla_id = static_cast<std::uint16_t>(*id);
 
-            simdjson::dom::element default_element;
-            if (member(state_object, "default", default_element)) {
-                bool is_default = false;
-                if (default_element.get_bool().get(is_default) !=
-                    simdjson::SUCCESS) {
+            if (const auto *default_element = state_element.find("default");
+                default_element != nullptr) {
+                const auto is_default = default_element->as_bool();
+                if (!is_default) {
                     return std::unexpected{parse_fail(
                         "blocks.json",
                         "default marker is not a bool: " + block.name)};
                 }
-                state.is_default = is_default;
+                state.is_default = *is_default;
             }
 
             state.values.resize(block.property_names.size());
-            simdjson::dom::element state_properties_element;
-            if (member(state_object, "properties", state_properties_element)) {
-                simdjson::dom::object state_properties;
-                if (state_properties_element.get_object().get(
-                        state_properties) != simdjson::SUCCESS) {
+            if (const auto *state_properties_element =
+                    state_element.find("properties");
+                state_properties_element != nullptr) {
+                const auto state_properties =
+                    state_properties_element->as_object();
+                if (!state_properties) {
                     return std::unexpected{parse_fail(
                         "blocks.json",
                         "state properties is not an object: " + block.name)};
                 }
-                for (const auto value_field : state_properties) {
-                    const auto position =
-                        std::ranges::find(block.property_names,
-                                          std::string_view{value_field.key});
+                for (const auto &[value_name, value] :
+                     state_properties->get()) {
+                    const auto position = std::ranges::find(
+                        block.property_names, std::string_view{value_name});
                     if (position == block.property_names.end()) {
                         return std::unexpected{
                             parse_fail("blocks.json",
                                        "state uses an undeclared property: " +
                                            block.name)};
                     }
-                    std::string_view text;
-                    if (value_field.value.get_string().get(text) !=
-                        simdjson::SUCCESS) {
+                    const auto text = value.as_string();
+                    if (!text) {
                         return std::unexpected{parse_fail(
                             "blocks.json",
                             "state value is not a string: " + block.name)};
                     }
                     state.values[static_cast<std::size_t>(
                         position - block.property_names.begin())] =
-                        std::string{text};
+                        std::string{*text};
                 }
             }
             block.states.push_back(std::move(state));
@@ -262,44 +233,40 @@ auto parse_blocks(std::string_view json, std::vector<block_spec> &blocks)
     return status_ok();
 }
 
-auto parse_biomes(std::string_view name, std::string_view json,
+auto parse_biomes(std::string_view name, std::string_view json_text,
                   biome_preset_spec &preset) -> result<void> {
-    simdjson::dom::parser parser;
-    simdjson::dom::element document;
-    if (const auto error = parser.parse(json).get(document);
-        error != simdjson::SUCCESS) {
-        return std::unexpected{
-            parse_fail(name, simdjson::error_message(error))};
+    auto document = parse_document(name, json_text);
+    if (!document) {
+        return std::unexpected{document.error()};
     }
-    simdjson::dom::object root;
-    if (document.get_object().get(root) != simdjson::SUCCESS) {
+    if (!document->is_object()) {
         return std::unexpected{parse_fail(name, "root is not an object")};
     }
-    simdjson::dom::element entries_element;
-    simdjson::dom::array entries;
-    if (!member(root, "biomes", entries_element) ||
-        entries_element.get_array().get(entries) != simdjson::SUCCESS) {
+    const auto *entries_element = document->find("biomes");
+    if (entries_element == nullptr) {
+        return std::unexpected{parse_fail(name, "biomes is not an array")};
+    }
+    const auto entries = entries_element->as_array();
+    if (!entries) {
         return std::unexpected{parse_fail(name, "biomes is not an array")};
     }
     preset.name = std::string{name};
-    for (const auto entry_element : entries) {
-        simdjson::dom::object entry;
-        if (entry_element.get_object().get(entry) != simdjson::SUCCESS) {
+    for (const auto &entry_element : *entries) {
+        if (!entry_element.is_object()) {
             return std::unexpected{parse_fail(name, "entry is not an object")};
         }
         biome_parameter_spec spec;
-        simdjson::dom::element biome_element;
-        std::string_view biome;
-        if (!member(entry, "biome", biome_element) ||
-            biome_element.get_string().get(biome) != simdjson::SUCCESS) {
+        const auto *biome_element = entry_element.find("biome");
+        if (biome_element == nullptr) {
             return std::unexpected{parse_fail(name, "biome is not a string")};
         }
-        spec.biome = std::string{biome};
-        simdjson::dom::element parameters_element;
-        simdjson::dom::object parameters;
-        if (!member(entry, "parameters", parameters_element) ||
-            parameters_element.get_object().get(parameters) !=
-                simdjson::SUCCESS) {
+        const auto biome = biome_element->as_string();
+        if (!biome) {
+            return std::unexpected{parse_fail(name, "biome is not a string")};
+        }
+        spec.biome = std::string{*biome};
+        const auto *parameters_element = entry_element.find("parameters");
+        if (parameters_element == nullptr || !parameters_element->is_object()) {
             return std::unexpected{
                 parse_fail(name, "parameters is not an object")};
         }
@@ -307,17 +274,17 @@ auto parse_biomes(std::string_view name, std::string_view json,
             "temperature", "humidity", "continentalness",
             "erosion",     "depth",    "weirdness"};
         for (std::size_t i = 0; i < channels.size(); ++i) {
-            simdjson::dom::element range_element;
-            if (!member(parameters, channels[i], range_element) ||
-                !parse_range(range_element, spec.min[i], spec.max[i])) {
+            const auto *range_element = parameters_element->find(channels[i]);
+            if (range_element == nullptr ||
+                !parse_range(*range_element, spec.min[i], spec.max[i])) {
                 return std::unexpected{parse_fail(
                     name, "bad climate range: " + std::string{channels[i]})};
             }
         }
-        simdjson::dom::element offset_element;
-        const auto offset = member(parameters, "offset", offset_element)
-                                ? as_double(offset_element)
-                                : std::nullopt;
+        const auto *offset_element = parameters_element->find("offset");
+        const auto offset = offset_element == nullptr
+                                ? std::optional<double>{}
+                                : as_double(*offset_element);
         if (!offset.has_value()) {
             return std::unexpected{parse_fail(name, "missing offset")};
         }
@@ -327,61 +294,53 @@ auto parse_biomes(std::string_view name, std::string_view json,
     return status_ok();
 }
 
-auto parse_registries(std::string_view json, std::vector<registry_spec> &out)
-    -> result<void> {
-    simdjson::dom::parser parser;
-    simdjson::dom::element document;
-    if (const auto error = parser.parse(json).get(document);
-        error != simdjson::SUCCESS) {
-        return std::unexpected{
-            parse_fail("registries.json", simdjson::error_message(error))};
+auto parse_registries(std::string_view json_text,
+                      std::vector<registry_spec> &out) -> result<void> {
+    auto document = parse_document("registries.json", json_text);
+    if (!document) {
+        return std::unexpected{document.error()};
     }
-    simdjson::dom::object root;
-    if (document.get_object().get(root) != simdjson::SUCCESS) {
+    const auto root_result = document->as_object();
+    if (!root_result) {
         return std::unexpected{
             parse_fail("registries.json", "root is not an object")};
     }
-    for (const auto registry_field : root) {
+    const auto &root = root_result->get();
+    for (const auto &[registry_name, registry_value] : root) {
         registry_spec registry;
-        registry.name = std::string{registry_field.key};
-        simdjson::dom::element entries_element;
-        simdjson::dom::object entries;
-        if (registry_field.value.is_object()) {
-            simdjson::dom::object wrapper;
-            if (registry_field.value.get_object().get(wrapper) !=
-                    simdjson::SUCCESS ||
-                !member(wrapper, "entries", entries_element) ||
-                entries_element.get_object().get(entries) !=
-                    simdjson::SUCCESS) {
-                return std::unexpected{
-                    parse_fail("registries.json",
-                               "entries is not an object: " + registry.name)};
-            }
-        } else {
+        registry.name = std::string{registry_name};
+        if (!registry_value.is_object()) {
             return std::unexpected{
                 parse_fail("registries.json",
                            "registry is not an object: " + registry.name)};
         }
-        for (const auto entry_field : entries) {
+        const auto *entries_element = registry_value.find("entries");
+        if (entries_element == nullptr || !entries_element->is_object()) {
+            return std::unexpected{
+                parse_fail("registries.json",
+                           "entries is not an object: " + registry.name)};
+        }
+        const auto entries_result = entries_element->as_object();
+        const auto &entries = entries_result->get();
+        for (const auto &[entry_name, entry_value] : entries) {
             registry_entry_spec entry;
-            entry.name = std::string{entry_field.key};
-            simdjson::dom::element protocol_element;
-            std::int64_t protocol_id = 0;
-            if (!entry_field.value.is_object()) {
+            entry.name = std::string{entry_name};
+            if (!entry_value.is_object()) {
                 return std::unexpected{
                     parse_fail("registries.json",
                                "entry is not an object: " + entry.name)};
             }
-            simdjson::dom::object entry_object;
-            if (entry_field.value.get_object().get(entry_object) !=
-                    simdjson::SUCCESS ||
-                !member(entry_object, "protocol_id", protocol_element) ||
-                protocol_element.get_int64().get(protocol_id) !=
-                    simdjson::SUCCESS) {
+            const auto *protocol_element = entry_value.find("protocol_id");
+            if (protocol_element == nullptr) {
                 return std::unexpected{parse_fail(
                     "registries.json", "protocol_id missing: " + entry.name)};
             }
-            entry.protocol_id = static_cast<std::int32_t>(protocol_id);
+            const auto protocol_id = protocol_element->as_int64();
+            if (!protocol_id) {
+                return std::unexpected{parse_fail(
+                    "registries.json", "protocol_id missing: " + entry.name)};
+            }
+            entry.protocol_id = static_cast<std::int32_t>(*protocol_id);
             registry.entries.push_back(std::move(entry));
         }
         out.push_back(std::move(registry));
@@ -389,49 +348,45 @@ auto parse_registries(std::string_view json, std::vector<registry_spec> &out)
     return status_ok();
 }
 
-auto parse_item_defaults(std::string_view json, item_spec &out) -> status {
-    simdjson::dom::parser parser;
-    simdjson::dom::element document;
-    if (const auto error = parser.parse(json).get(document);
-        error != simdjson::SUCCESS) {
-        return std::unexpected{
-            parse_fail("item components", simdjson::error_message(error))};
+auto parse_item_defaults(std::string_view json_text, item_spec &out) -> status {
+    auto document = parse_document("item components", json_text);
+    if (!document) {
+        return std::unexpected{document.error()};
     }
-    simdjson::dom::object root;
-    if (document.get_object().get(root) != simdjson::SUCCESS) {
+    if (!document->is_object()) {
         return std::unexpected{
             parse_fail("item components", "root is not an object")};
     }
-    simdjson::dom::element components_element;
-    if (!member(root, "components", components_element)) {
+    const auto *components_element = document->find("components");
+    if (components_element == nullptr) {
         return status_ok();
     }
-    simdjson::dom::object components;
-    if (components_element.get_object().get(components) != simdjson::SUCCESS) {
+    if (!components_element->is_object()) {
         return std::unexpected{
             parse_fail("item components", "components is not an object")};
     }
-    simdjson::dom::element value;
-    if (member(components, "minecraft:max_stack_size", value)) {
-        std::int64_t stack_size = 0;
-        if (value.get_int64().get(stack_size) != simdjson::SUCCESS) {
+    if (const auto *value =
+            components_element->find("minecraft:max_stack_size");
+        value != nullptr) {
+        const auto stack_size = value->as_int64();
+        if (!stack_size) {
             return std::unexpected{parse_fail(
                 "item components", "max_stack_size is not an integer")};
         }
-        if (stack_size < 1 || stack_size > 99) {
+        if (*stack_size < 1 || *stack_size > 99) {
             return std::unexpected{parse_fail(
                 "item components", "max_stack_size is out of range")};
         }
-        out.max_stack_size = static_cast<std::uint16_t>(stack_size);
+        out.max_stack_size = static_cast<std::uint16_t>(*stack_size);
     }
-    if (member(components, "minecraft:max_damage", value)) {
-        std::int64_t max_damage = 0;
-        if (value.get_int64().get(max_damage) != simdjson::SUCCESS ||
-            max_damage < 0) {
+    if (const auto *value = components_element->find("minecraft:max_damage");
+        value != nullptr) {
+        const auto max_damage = value->as_int64();
+        if (!max_damage || *max_damage < 0) {
             return std::unexpected{parse_fail(
                 "item components", "max_damage is not a non-negative integer")};
         }
-        out.max_damage = static_cast<std::uint32_t>(max_damage);
+        out.max_damage = static_cast<std::uint32_t>(*max_damage);
     }
     return status_ok();
 }
@@ -481,94 +436,98 @@ auto manifest_json(const vanilla_import_options &options,
 /// The report is generated from the user's own jar by the light probe and is
 /// game-derived data. Every count and id is validated here; the table builder
 /// then checks that the records cover every state of the block list report.
-auto parse_block_light(std::string_view json, std::int32_t data_version,
+auto parse_block_light(std::string_view json_text, std::int32_t data_version,
                        std::vector<light_shape_spec> &shapes,
                        std::vector<block_light_spec> &lights) -> result<void> {
-    simdjson::dom::parser parser;
-    simdjson::dom::element document;
-    if (const auto error = parser.parse(json).get(document);
-        error != simdjson::SUCCESS) {
-        return std::unexpected{parse_fail("block_light/light.json",
-                                          simdjson::error_message(error))};
+    auto document = parse_document("block_light/light.json", json_text);
+    if (!document) {
+        return std::unexpected{document.error()};
     }
-    simdjson::dom::object root;
-    if (document.get_object().get(root) != simdjson::SUCCESS) {
+    if (!document->is_object()) {
         return std::unexpected{
             parse_fail("block_light/light.json", "root is not an object")};
     }
-    simdjson::dom::element field;
-    std::string_view format;
-    if (!member(root, "format", field) ||
-        field.get_string().get(format) != simdjson::SUCCESS ||
-        format != "refrain.block-light/1") {
+    const auto *field = document->find("format");
+    if (field == nullptr) {
         return std::unexpected{
             parse_fail("block_light/light.json", "unexpected report format")};
     }
-    std::int64_t version = 0;
-    if (!member(root, "data_version", field) ||
-        field.get_int64().get(version) != simdjson::SUCCESS ||
-        static_cast<std::int32_t>(version) != data_version) {
+    const auto format = field->as_string();
+    if (!format || *format != "refrain.block-light/1") {
+        return std::unexpected{
+            parse_fail("block_light/light.json", "unexpected report format")};
+    }
+    field = document->find("data_version");
+    if (field == nullptr) {
         return std::unexpected{
             parse_fail("block_light/light.json", "data version mismatch")};
     }
-    std::int64_t state_count = 0;
-    std::int64_t shape_count = 0;
-    if (!member(root, "state_count", field) ||
-        field.get_int64().get(state_count) != simdjson::SUCCESS ||
-        state_count < 0 || state_count > 0xFFFFFFFFLL) {
+    const auto version = field->as_int64();
+    if (!version || static_cast<std::int32_t>(*version) != data_version) {
+        return std::unexpected{
+            parse_fail("block_light/light.json", "data version mismatch")};
+    }
+    field = document->find("state_count");
+    if (field == nullptr) {
         return std::unexpected{
             parse_fail("block_light/light.json", "state count invalid")};
     }
-    if (!member(root, "shape_count", field) ||
-        field.get_int64().get(shape_count) != simdjson::SUCCESS ||
-        shape_count < 0 || shape_count > 0xFFFFLL) {
+    const auto state_count = field->as_int64();
+    if (!state_count || *state_count < 0 || *state_count > 0xFFFFFFFFLL) {
+        return std::unexpected{
+            parse_fail("block_light/light.json", "state count invalid")};
+    }
+    field = document->find("shape_count");
+    if (field == nullptr) {
+        return std::unexpected{
+            parse_fail("block_light/light.json", "shape count invalid")};
+    }
+    const auto shape_count = field->as_int64();
+    if (!shape_count || *shape_count < 0 || *shape_count > 0xFFFFLL) {
         return std::unexpected{
             parse_fail("block_light/light.json", "shape count invalid")};
     }
 
-    simdjson::dom::array shape_array;
-    if (!member(root, "shapes", field) ||
-        field.get_array().get(shape_array) != simdjson::SUCCESS) {
+    const auto *shapes_element = document->find("shapes");
+    if (shapes_element == nullptr || !shapes_element->is_array()) {
         return std::unexpected{
             parse_fail("block_light/light.json", "shapes is not an array")};
     }
-    if (static_cast<std::int64_t>(shape_array.size()) != shape_count) {
+    const auto shape_array = shapes_element->as_array();
+    if (static_cast<std::int64_t>(shape_array->size()) != *shape_count) {
         return std::unexpected{
             parse_fail("block_light/light.json", "shape count does not match")};
     }
     shapes.clear();
-    shapes.reserve(static_cast<std::size_t>(shape_count));
-    for (const auto shape_element : shape_array) {
-        simdjson::dom::array face_array;
-        if (shape_element.get_array().get(face_array) != simdjson::SUCCESS ||
-            face_array.size() != light_shape_faces) {
+    shapes.reserve(static_cast<std::size_t>(*shape_count));
+    for (const auto &shape_element : *shape_array) {
+        const auto faces = shape_element.as_array();
+        if (!faces || faces->size() != light_shape_faces) {
             return std::unexpected{parse_fail(
                 "block_light/light.json", "shape does not carry six faces")};
         }
         light_shape_spec shape;
         std::size_t face_index = 0;
-        for (const auto face_element : face_array) {
-            simdjson::dom::array box_array;
-            if (face_element.get_array().get(box_array) != simdjson::SUCCESS) {
+        for (const auto &face_element : *faces) {
+            const auto boxes = face_element.as_array();
+            if (!boxes) {
                 return std::unexpected{parse_fail("block_light/light.json",
                                                   "face is not a box array")};
             }
-            if (box_array.size() > max_light_boxes_per_face) {
+            if (boxes->size() > max_light_boxes_per_face) {
                 return std::unexpected{parse_fail(
                     "block_light/light.json", "face carries too many boxes")};
             }
-            for (const auto box_element : box_array) {
-                simdjson::dom::array coordinate_array;
-                if (box_element.get_array().get(coordinate_array) !=
-                        simdjson::SUCCESS ||
-                    coordinate_array.size() != 6) {
+            for (const auto &box_element : *boxes) {
+                const auto coordinates = box_element.as_array();
+                if (!coordinates || coordinates->size() != 6) {
                     return std::unexpected{
                         parse_fail("block_light/light.json",
                                    "box is not six coordinates")};
                 }
                 std::array<double, 6> bounds{};
                 std::size_t coordinate = 0;
-                for (const auto value : coordinate_array) {
+                for (const auto &value : *coordinates) {
                     const auto parsed = as_double(value);
                     if (!parsed.has_value() || !std::isfinite(*parsed)) {
                         return std::unexpected{parse_fail(
@@ -589,36 +548,35 @@ auto parse_block_light(std::string_view json, std::int32_t data_version,
         shapes.push_back(std::move(shape));
     }
 
-    simdjson::dom::array state_array;
-    if (!member(root, "states", field) ||
-        field.get_array().get(state_array) != simdjson::SUCCESS) {
+    const auto *states_element = document->find("states");
+    if (states_element == nullptr || !states_element->is_array()) {
         return std::unexpected{
             parse_fail("block_light/light.json", "states is not an array")};
     }
-    if (static_cast<std::int64_t>(state_array.size()) != state_count) {
+    const auto state_array = states_element->as_array();
+    if (static_cast<std::int64_t>(state_array->size()) != *state_count) {
         return std::unexpected{
             parse_fail("block_light/light.json", "state count does not match")};
     }
     lights.clear();
-    lights.reserve(static_cast<std::size_t>(state_count));
+    lights.reserve(static_cast<std::size_t>(*state_count));
     std::int64_t previous_id = -1;
-    for (const auto state_element : state_array) {
-        simdjson::dom::array record;
-        if (state_element.get_array().get(record) != simdjson::SUCCESS ||
-            record.size() != 5) {
+    for (const auto &state_element : *state_array) {
+        const auto record = state_element.as_array();
+        if (!record || record->size() != 5) {
             return std::unexpected{parse_fail(
                 "block_light/light.json", "state record is not five values")};
         }
         std::array<std::int64_t, 5> values{};
         std::size_t value_index = 0;
-        for (const auto value : record) {
-            if (value.get_int64().get(values[value_index]) !=
-                simdjson::SUCCESS) {
+        for (const auto &value : *record) {
+            const auto parsed = value.as_int64();
+            if (!parsed) {
                 return std::unexpected{
                     parse_fail("block_light/light.json",
                                "state record value is not an integer")};
             }
-            ++value_index;
+            values[value_index++] = *parsed;
         }
         const auto id = values[0];
         if (id <= previous_id || id > 0xFFFF) {
@@ -633,7 +591,7 @@ auto parse_block_light(std::string_view json, std::int32_t data_version,
                                               "light level out of range")};
         }
         if (values[3] < 0 || (values[3] & ~3LL) != 0 || values[4] < -1 ||
-            values[4] >= shape_count) {
+            values[4] >= *shape_count) {
             return std::unexpected{parse_fail("block_light/light.json",
                                               "state record flags or shape "
                                               "out of range")};
@@ -652,29 +610,30 @@ auto parse_block_light(std::string_view json, std::int32_t data_version,
 }
 
 /// Parses one string member of a report document.
-auto parse_text(const simdjson::dom::element &element, std::string_view file,
+auto parse_text(const json::value &element, std::string_view file,
                 std::string_view what, std::string &out) -> result<void> {
-    std::string_view text;
-    if (element.get_string().get(text) != simdjson::SUCCESS || text.empty()) {
+    const auto text = element.as_string();
+    if (!text || text->empty()) {
         return std::unexpected{parse_fail(file, std::string{what})};
     }
-    out = std::string{text};
+    out = std::string{*text};
     return status_ok();
 }
 
 /// Parses one integer member of a report document into `[lower, upper]`.
-auto parse_integer(const simdjson::dom::element &element, std::string_view file,
+auto parse_integer(const json::value &element, std::string_view file,
                    std::string_view what, std::int64_t lower,
                    std::int64_t upper, std::int64_t &out) -> result<void> {
-    if (element.get_int64().get(out) != simdjson::SUCCESS || out < lower ||
-        out > upper) {
+    const auto value = element.as_int64();
+    if (!value || *value < lower || *value > upper) {
         return std::unexpected{parse_fail(file, std::string{what})};
     }
+    out = *value;
     return status_ok();
 }
 
 /// Parses one finite number member of a report document.
-auto parse_number(const simdjson::dom::element &element, std::string_view file,
+auto parse_number(const json::value &element, std::string_view file,
                   std::string_view what, double &out) -> result<void> {
     const auto value = as_double(element);
     if (!value.has_value() || !std::isfinite(*value)) {
@@ -743,50 +702,48 @@ auto tool_material_from_name(std::string_view name)
 /// table; the rules and tags are parsed so a corrupt report cannot reach the
 /// container, and every count, id and enum is validated here.
 auto parse_block_mining(
-    std::string_view json, std::int32_t data_version,
+    std::string_view json_text, std::int32_t data_version,
     std::vector<std::pair<std::string, block_mining_spec>> &minings,
     std::vector<tool_mining_spec> &tools, std::int64_t &state_count)
     -> result<void> {
     constexpr std::string_view file = "block_mining/mining.json";
-    simdjson::dom::parser parser;
-    simdjson::dom::element document;
-    if (const auto error = parser.parse(json).get(document);
-        error != simdjson::SUCCESS) {
-        return std::unexpected{
-            parse_fail(file, simdjson::error_message(error))};
+    auto document = parse_document(file, json_text);
+    if (!document) {
+        return std::unexpected{document.error()};
     }
-    simdjson::dom::object root;
-    if (document.get_object().get(root) != simdjson::SUCCESS) {
+    if (!document->is_object()) {
         return std::unexpected{parse_fail(file, "root is not an object")};
     }
-    simdjson::dom::element field;
     std::string format;
-    if (!member(root, "format", field) ||
-        !parse_text(field, file, "report format", format) ||
+    const auto *field = document->find("format");
+    if (field == nullptr ||
+        !parse_text(*field, file, "report format", format) ||
         format != "refrain.block-mining/1") {
         return std::unexpected{parse_fail(file, "unexpected report format")};
     }
     std::int64_t version = 0;
-    if (!member(root, "data_version", field) ||
-        !parse_integer(field, file, "data version", 0, 0x7FFFFFFF, version) ||
+    field = document->find("data_version");
+    if (field == nullptr ||
+        !parse_integer(*field, file, "data version", 0, 0x7FFFFFFF, version) ||
         static_cast<std::int32_t>(version) != data_version) {
         return std::unexpected{parse_fail(file, "data version mismatch")};
     }
 
     std::int64_t block_count = 0;
-    if (!member(root, "block_count", field) ||
-        !parse_integer(field, file, "block count", 0, 0xFFFF, block_count)) {
+    field = document->find("block_count");
+    if (field == nullptr ||
+        !parse_integer(*field, file, "block count", 0, 0xFFFF, block_count)) {
         return std::unexpected{parse_fail(file, "block count invalid")};
     }
     std::int64_t tool_count = 0;
-    if (!member(root, "tool_count", field) ||
-        !parse_integer(field, file, "tool count", 0, 0xFFFFFFFFLL,
-                       tool_count)) {
+    field = document->find("tool_count");
+    if (field == nullptr || !parse_integer(*field, file, "tool count", 0,
+                                           0xFFFFFFFFLL, tool_count)) {
         return std::unexpected{parse_fail(file, "tool count invalid")};
     }
-    if (!member(root, "state_count", field) ||
-        !parse_integer(field, file, "state count", 0, 0xFFFFFFFFLL,
-                       state_count)) {
+    field = document->find("state_count");
+    if (field == nullptr || !parse_integer(*field, file, "state count", 0,
+                                           0xFFFFFFFFLL, state_count)) {
         return std::unexpected{parse_fail(file, "state count invalid")};
     }
 
@@ -794,14 +751,16 @@ auto parse_block_mining(
     // uses; a different order would silently move every bit.
     static constexpr std::array<std::string_view, 6> tool_type_names{
         "pickaxe", "axe", "shovel", "hoe", "shears", "sword"};
-    simdjson::dom::array type_array;
-    if (!member(root, "tool_types", field) ||
-        field.get_array().get(type_array) != simdjson::SUCCESS ||
-        type_array.size() != tool_type_names.size()) {
+    field = document->find("tool_types");
+    if (field == nullptr || !field->is_array()) {
+        return std::unexpected{parse_fail(file, "tool family list invalid")};
+    }
+    const auto type_array = field->as_array();
+    if (type_array->size() != tool_type_names.size()) {
         return std::unexpected{parse_fail(file, "tool family list invalid")};
     }
     std::size_t type_index = 0;
-    for (const auto element : type_array) {
+    for (const auto &element : *type_array) {
         std::string name;
         if (auto parsed = parse_text(element, file, "tool family", name);
             !parsed) {
@@ -816,24 +775,25 @@ auto parse_block_mining(
 
     static constexpr std::array<std::string_view, 7> material_names{
         "wood", "stone", "copper", "iron", "diamond", "netherite", "gold"};
-    simdjson::dom::array material_array;
-    if (!member(root, "materials", field) ||
-        field.get_array().get(material_array) != simdjson::SUCCESS ||
-        material_array.size() != material_names.size()) {
+    field = document->find("materials");
+    if (field == nullptr || !field->is_array()) {
+        return std::unexpected{parse_fail(file, "material list invalid")};
+    }
+    const auto material_array = field->as_array();
+    if (material_array->size() != material_names.size()) {
         return std::unexpected{parse_fail(file, "material list invalid")};
     }
     std::map<std::string, std::uint8_t, std::less<>> material_levels;
     std::size_t material_index = 0;
-    for (const auto element : material_array) {
-        simdjson::dom::object entry;
-        if (element.get_object().get(entry) != simdjson::SUCCESS) {
+    for (const auto &element : *material_array) {
+        if (!element.is_object()) {
             return std::unexpected{
                 parse_fail(file, "material is not an object")};
         }
-        simdjson::dom::element name_element;
         std::string name;
-        if (!member(entry, "name", name_element) ||
-            !parse_text(name_element, file, "material name", name)) {
+        const auto *name_element = element.find("name");
+        if (name_element == nullptr ||
+            !parse_text(*name_element, file, "material name", name)) {
             return std::unexpected{parse_fail(file, "material name invalid")};
         }
         if (name != material_names[material_index]) {
@@ -842,9 +802,9 @@ auto parse_block_mining(
         }
         ++material_index;
         std::int64_t level = 0;
-        simdjson::dom::element level_element;
-        if (!member(entry, "harvest_level", level_element) ||
-            !parse_integer(level_element, file, "material harvest level", 0,
+        const auto *level_element = element.find("harvest_level");
+        if (level_element == nullptr ||
+            !parse_integer(*level_element, file, "material harvest level", 0,
                            max_harvest_level, level)) {
             return std::unexpected{
                 parse_fail(file, "material harvest level invalid")};
@@ -855,31 +815,31 @@ auto parse_block_mining(
         }
     }
 
-    simdjson::dom::array block_array;
-    if (!member(root, "blocks", field) ||
-        field.get_array().get(block_array) != simdjson::SUCCESS ||
-        static_cast<std::int64_t>(block_array.size()) != block_count) {
+    field = document->find("blocks");
+    if (field == nullptr || !field->is_array()) {
+        return std::unexpected{parse_fail(file, "block table invalid")};
+    }
+    const auto block_array = field->as_array();
+    if (static_cast<std::int64_t>(block_array->size()) != block_count) {
         return std::unexpected{parse_fail(file, "block table invalid")};
     }
     std::unordered_map<std::string, std::size_t> mining_index;
     minings.clear();
     minings.reserve(static_cast<std::size_t>(block_count));
-    for (const auto element : block_array) {
-        simdjson::dom::array row;
-        if (element.get_array().get(row) != simdjson::SUCCESS ||
-            row.size() != 8) {
+    for (const auto &element : *block_array) {
+        const auto row = element.as_array();
+        if (!row || row->size() != 8) {
             return std::unexpected{parse_fail(file, "block row invalid")};
         }
-        auto iterator = row.begin();
+        const auto &values = *row;
         std::string name;
-        if (auto parsed = parse_text(*iterator, file, "block name", name);
+        if (auto parsed = parse_text(values[0], file, "block name", name);
             !parsed) {
             return std::unexpected{parsed.error()};
         }
-        ++iterator;
         double hardness = 0.0;
         if (auto parsed =
-                parse_number(*iterator, file, "block hardness", hardness);
+                parse_number(values[1], file, "block hardness", hardness);
             !parsed) {
             return std::unexpected{parsed.error()};
         }
@@ -887,32 +847,28 @@ auto parse_block_mining(
         if (!(hardness_value == -1.0F || hardness_value >= 0.0F)) {
             return std::unexpected{parse_fail(file, "block hardness invalid")};
         }
-        ++iterator;
         std::int64_t flags = 0;
-        if (auto parsed = parse_integer(*iterator, file, "block flags", 0,
+        if (auto parsed = parse_integer(values[2], file, "block flags", 0,
                                         (block_mining_requires_correct_tool |
                                          block_mining_air | block_mining_fluid),
                                         flags);
             !parsed) {
             return std::unexpected{parsed.error()};
         }
-        ++iterator;
         std::int64_t mask = 0;
-        if (auto parsed = parse_integer(*iterator, file, "block tool mask", 0,
+        if (auto parsed = parse_integer(values[3], file, "block tool mask", 0,
                                         all_tool_type_bits, mask);
             !parsed) {
             return std::unexpected{parsed.error()};
         }
-        ++iterator;
         std::int64_t needed = 0;
-        if (auto parsed = parse_integer(*iterator, file, "block needed tier", 0,
+        if (auto parsed = parse_integer(values[4], file, "block needed tier", 0,
                                         max_harvest_level, needed);
             !parsed) {
             return std::unexpected{parsed.error()};
         }
-        ++iterator;
         double shears_speed = 0.0;
-        if (auto parsed = parse_number(*iterator, file, "block shears speed",
+        if (auto parsed = parse_number(values[5], file, "block shears speed",
                                        shears_speed);
             !parsed) {
             return std::unexpected{parsed.error()};
@@ -921,10 +877,9 @@ auto parse_block_mining(
             return std::unexpected{
                 parse_fail(file, "block shears speed invalid")};
         }
-        ++iterator;
         double sword_speed = 0.0;
         if (auto parsed =
-                parse_number(*iterator, file, "block sword speed", sword_speed);
+                parse_number(values[6], file, "block sword speed", sword_speed);
             !parsed) {
             return std::unexpected{parsed.error()};
         }
@@ -932,10 +887,9 @@ auto parse_block_mining(
             return std::unexpected{
                 parse_fail(file, "block sword speed invalid")};
         }
-        ++iterator;
         std::int64_t direct = 0;
         if (auto parsed =
-                parse_integer(*iterator, file, "block direct-correct mask", 0,
+                parse_integer(values[7], file, "block direct-correct mask", 0,
                               all_tool_type_bits, direct);
             !parsed) {
             return std::unexpected{parsed.error()};
@@ -948,7 +902,9 @@ auto parse_block_mining(
         spec.tool_mask = static_cast<std::uint8_t>(mask);
         spec.needed_tier = static_cast<std::uint8_t>(needed);
         spec.direct_correct = static_cast<std::uint8_t>(direct);
-        mining_index.emplace(name, minings.size());
+        if (!mining_index.emplace(name, minings.size()).second) {
+            return std::unexpected{parse_fail(file, "duplicate block record")};
+        }
         minings.emplace_back(std::move(name), spec);
     }
     if (minings.size() != static_cast<std::size_t>(block_count)) {
@@ -958,66 +914,66 @@ auto parse_block_mining(
     // The report also carries the block tags its rules reference; they are
     // provenance for the packed values, so the importer only checks that every
     // name is a block of this content version.
-    simdjson::dom::object tags;
-    if (!member(root, "tags", field) ||
-        field.get_object().get(tags) != simdjson::SUCCESS) {
+    field = document->find("tags");
+    if (field == nullptr || !field->is_object()) {
         return std::unexpected{parse_fail(file, "tags is not an object")};
     }
+    const auto &tags = field->as_object()->get();
     std::set<std::string> tag_names;
-    for (const auto tag_field : tags) {
-        if (tag_field.key.empty() || !tag_names.emplace(tag_field.key).second) {
+    for (const auto &[tag_name, tag_value] : tags) {
+        if (tag_name.empty() || !tag_names.emplace(tag_name).second) {
             return std::unexpected{parse_fail(file, "tag name invalid")};
         }
-        simdjson::dom::array values;
-        if (tag_field.value.get_array().get(values) != simdjson::SUCCESS) {
+        const auto values = tag_value.as_array();
+        if (!values) {
             return std::unexpected{parse_fail(file, "tag entries invalid")};
         }
-        std::string_view previous;
-        for (const auto value : values) {
-            std::string_view name;
-            if (value.get_string().get(name) != simdjson::SUCCESS ||
-                name.empty()) {
+        std::optional<std::string_view> previous;
+        for (const auto &value : *values) {
+            const auto name = value.as_string();
+            if (!name || name->empty()) {
                 return std::unexpected{parse_fail(file, "tag entry invalid")};
             }
-            if (!previous.empty() && name <= previous) {
+            if (previous.has_value() && *name <= *previous) {
                 return std::unexpected{
                     parse_fail(file, "tag entries are not sorted")};
             }
-            previous = name;
-            if (mining_index.find(std::string{name}) == mining_index.end()) {
+            previous = *name;
+            if (mining_index.find(std::string{*name}) == mining_index.end()) {
                 return std::unexpected{
                     parse_fail(file, "tag names an unknown block")};
             }
         }
     }
 
-    simdjson::dom::array tool_array;
-    if (!member(root, "tools", field) ||
-        field.get_array().get(tool_array) != simdjson::SUCCESS ||
-        static_cast<std::int64_t>(tool_array.size()) != tool_count) {
+    field = document->find("tools");
+    if (field == nullptr || !field->is_array()) {
+        return std::unexpected{parse_fail(file, "tool table invalid")};
+    }
+    const auto tool_array = field->as_array();
+    if (static_cast<std::int64_t>(tool_array->size()) != tool_count) {
         return std::unexpected{parse_fail(file, "tool table invalid")};
     }
     tools.clear();
     tools.reserve(static_cast<std::size_t>(tool_count));
     std::set<std::string> tool_names;
-    for (const auto element : tool_array) {
-        simdjson::dom::object entry;
-        if (element.get_object().get(entry) != simdjson::SUCCESS) {
+    for (const auto &element : *tool_array) {
+        if (!element.is_object()) {
             return std::unexpected{parse_fail(file, "tool is not an object")};
         }
-        simdjson::dom::element id_element;
         std::string id;
-        if (!member(entry, "id", id_element) ||
-            !parse_text(id_element, file, "tool id", id)) {
+        const auto *id_element = element.find("id");
+        if (id_element == nullptr ||
+            !parse_text(*id_element, file, "tool id", id)) {
             return std::unexpected{parse_fail(file, "tool id invalid")};
         }
         if (!tool_names.insert(id).second) {
             return std::unexpected{parse_fail(file, "duplicate tool")};
         }
-        simdjson::dom::element type_element;
         std::string type_name;
-        if (!member(entry, "tool_type", type_element) ||
-            !parse_text(type_element, file, "tool family", type_name)) {
+        const auto *type_element = element.find("tool_type");
+        if (type_element == nullptr ||
+            !parse_text(*type_element, file, "tool family", type_name)) {
             return std::unexpected{parse_fail(file, "tool family invalid")};
         }
         const auto type = tool_type_from_name(type_name);
@@ -1030,10 +986,10 @@ auto parse_block_mining(
         const bool tiered = static_cast<std::uint8_t>(spec.type) <=
                             static_cast<std::uint8_t>(tool_type::hoe);
         if (tiered) {
-            simdjson::dom::element material_element;
             std::string material_name;
-            if (!member(entry, "material", material_element) ||
-                !parse_text(material_element, file, "tool material",
+            const auto *material_element = element.find("material");
+            if (material_element == nullptr ||
+                !parse_text(*material_element, file, "tool material",
                             material_name)) {
                 return std::unexpected{
                     parse_fail(file, "tool material invalid")};
@@ -1044,10 +1000,10 @@ auto parse_block_mining(
                     parse_fail(file, "unknown tool material")};
             }
             spec.material = *material;
-            simdjson::dom::element level_element;
             std::int64_t level = 0;
-            if (!member(entry, "harvest_level", level_element) ||
-                !parse_integer(level_element, file, "tool harvest level", 0,
+            const auto *level_element = element.find("harvest_level");
+            if (level_element == nullptr ||
+                !parse_integer(*level_element, file, "tool harvest level", 0,
                                max_harvest_level, level)) {
                 return std::unexpected{
                     parse_fail(file, "tool harvest level invalid")};
@@ -1059,10 +1015,10 @@ auto parse_block_mining(
                     parse_fail(file, "tool harvest level mismatch")};
             }
             spec.harvest_level = static_cast<std::uint8_t>(level);
-            simdjson::dom::element speed_element;
             double speed = 0.0;
-            if (!member(entry, "tier_speed", speed_element) ||
-                !parse_number(speed_element, file, "tool tier speed", speed) ||
+            const auto *speed_element = element.find("tier_speed");
+            if (speed_element == nullptr ||
+                !parse_number(*speed_element, file, "tool tier speed", speed) ||
                 speed <= 0.0) {
                 return std::unexpected{
                     parse_fail(file, "tool tier speed invalid")};
@@ -1071,17 +1027,16 @@ auto parse_block_mining(
         } else {
             for (const auto name :
                  {"material", "harvest_level", "tier_speed"}) {
-                simdjson::dom::element ignored;
-                if (member(entry, name, ignored)) {
+                if (element.find(name) != nullptr) {
                     return std::unexpected{
                         parse_fail(file, "a non-tiered tool names a material")};
                 }
             }
         }
-        simdjson::dom::element value_element;
         double default_speed = 0.0;
-        if (!member(entry, "default_mining_speed", value_element) ||
-            !parse_number(value_element, file, "tool default speed",
+        const auto *value_element = element.find("default_mining_speed");
+        if (value_element == nullptr ||
+            !parse_number(*value_element, file, "tool default speed",
                           default_speed) ||
             default_speed < 0.0) {
             return std::unexpected{
@@ -1089,30 +1044,38 @@ auto parse_block_mining(
         }
         spec.default_mining_speed = static_cast<float>(default_speed);
         std::int64_t damage = 0;
-        if (!member(entry, "damage_per_block", value_element) ||
-            !parse_integer(value_element, file, "tool damage per block", 0,
+        value_element = element.find("damage_per_block");
+        if (value_element == nullptr ||
+            !parse_integer(*value_element, file, "tool damage per block", 0,
                            0xFFFF, damage)) {
             return std::unexpected{
                 parse_fail(file, "tool damage per block invalid")};
         }
         spec.damage_per_block = static_cast<std::uint16_t>(damage);
-        bool creative = false;
-        if (!member(entry, "can_destroy_blocks_in_creative", value_element) ||
-            value_element.get_bool().get(creative) != simdjson::SUCCESS) {
+        const auto *creative_element =
+            element.find("can_destroy_blocks_in_creative");
+        if (creative_element == nullptr) {
             return std::unexpected{
                 parse_fail(file, "tool creative flag invalid")};
         }
-        spec.can_destroy_blocks_in_creative = creative;
+        const auto creative = creative_element->as_bool();
+        if (!creative) {
+            return std::unexpected{
+                parse_fail(file, "tool creative flag invalid")};
+        }
+        spec.can_destroy_blocks_in_creative = *creative;
         std::int64_t max_damage = 0;
-        if (!member(entry, "max_damage", value_element) ||
-            !parse_integer(value_element, file, "tool max damage", 0,
+        value_element = element.find("max_damage");
+        if (value_element == nullptr ||
+            !parse_integer(*value_element, file, "tool max damage", 0,
                            0xFFFFFFFFLL, max_damage)) {
             return std::unexpected{parse_fail(file, "tool max damage invalid")};
         }
         spec.max_damage = static_cast<std::uint32_t>(max_damage);
         std::int64_t max_stack = 0;
-        if (!member(entry, "max_stack_size", value_element) ||
-            !parse_integer(value_element, file, "tool stack size", 1, 99,
+        value_element = element.find("max_stack_size");
+        if (value_element == nullptr ||
+            !parse_integer(*value_element, file, "tool stack size", 1, 99,
                            max_stack)) {
             return std::unexpected{parse_fail(file, "tool stack size invalid")};
         }
@@ -1121,20 +1084,20 @@ auto parse_block_mining(
         // The ordered rules are the source of the compressed fields. The
         // container does not store them, but a report with a malformed rule
         // list must not be accepted.
-        simdjson::dom::array rules;
-        if (!member(entry, "rules", value_element) ||
-            value_element.get_array().get(rules) != simdjson::SUCCESS) {
+        value_element = element.find("rules");
+        if (value_element == nullptr || !value_element->is_array()) {
             return std::unexpected{parse_fail(file, "tool rules invalid")};
         }
-        for (const auto rule_element : rules) {
-            simdjson::dom::object rule;
-            if (rule_element.get_object().get(rule) != simdjson::SUCCESS) {
+        const auto rules = value_element->as_array();
+        for (const auto &rule_element : *rules) {
+            if (!rule_element.is_object()) {
                 return std::unexpected{
                     parse_fail(file, "tool rule is not an object")};
             }
-            simdjson::dom::element blocks_element;
-            const bool has_tag = member(rule, "tag", blocks_element);
-            const bool has_blocks = member(rule, "blocks", blocks_element);
+            const auto *tag_element = rule_element.find("tag");
+            const auto *blocks_element = rule_element.find("blocks");
+            const bool has_tag = tag_element != nullptr;
+            const bool has_blocks = blocks_element != nullptr;
             if (has_tag == has_blocks) {
                 return std::unexpected{
                     parse_fail(file, "tool rule names no block set")};
@@ -1142,7 +1105,7 @@ auto parse_block_mining(
             if (has_tag) {
                 std::string tag;
                 if (auto parsed =
-                        parse_text(blocks_element, file, "tool rule tag", tag);
+                        parse_text(*tag_element, file, "tool rule tag", tag);
                     !parsed) {
                     return std::unexpected{parsed.error()};
                 }
@@ -1151,28 +1114,25 @@ auto parse_block_mining(
                         parse_fail(file, "tool rule names an unknown tag")};
                 }
             } else {
-                simdjson::dom::array blocks;
-                if (blocks_element.get_array().get(blocks) !=
-                    simdjson::SUCCESS) {
+                const auto blocks = blocks_element->as_array();
+                if (!blocks) {
                     return std::unexpected{
                         parse_fail(file, "tool rule blocks invalid")};
                 }
-                for (const auto block_element : blocks) {
-                    std::string_view block;
-                    if (block_element.get_string().get(block) !=
-                            simdjson::SUCCESS ||
-                        block.empty() ||
-                        mining_index.find(std::string{block}) ==
+                for (const auto &block_element : *blocks) {
+                    const auto block = block_element.as_string();
+                    if (!block || block->empty() ||
+                        mining_index.find(std::string{*block}) ==
                             mining_index.end()) {
                         return std::unexpected{
                             parse_fail(file, "tool rule block invalid")};
                     }
                 }
             }
-            simdjson::dom::element speed_element;
-            if (member(rule, "speed", speed_element)) {
+            const auto *speed_element = rule_element.find("speed");
+            if (speed_element != nullptr) {
                 double speed = 0.0;
-                if (auto parsed = parse_number(speed_element, file,
+                if (auto parsed = parse_number(*speed_element, file,
                                                "tool rule speed", speed);
                     !parsed) {
                     return std::unexpected{parsed.error()};
@@ -1182,10 +1142,9 @@ auto parse_block_mining(
                         parse_fail(file, "tool rule speed invalid")};
                 }
             }
-            simdjson::dom::element correct_element;
-            bool correct = false;
-            if (member(rule, "correct_for_drops", correct_element) &&
-                correct_element.get_bool().get(correct) != simdjson::SUCCESS) {
+            const auto *correct_element =
+                rule_element.find("correct_for_drops");
+            if (correct_element != nullptr && !correct_element->as_bool()) {
                 return std::unexpected{
                     parse_fail(file, "tool rule correct flag invalid")};
             }

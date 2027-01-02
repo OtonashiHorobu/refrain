@@ -1,0 +1,44 @@
+{
+  "data_version": 5023,
+  "format": "refrain.vanilla-tables/1",
+  "format_version": 1,
+  "game_version": "26.3",
+  "generator": "refrain-tools vanilla import",
+  "inputs": [
+    {
+      "blake3": "2d8aa4f90432b5ac6c1e3070b4b415b0ab723d0258174e55d02ad3598aa5710b",
+      "path": "blocks.json"
+    },
+    {
+      "blake3": "3a4a6a527edadd5dc8c29260eea8b20991a86b9c82d7006a096bbbbbd26686f3",
+      "path": "registries.json"
+    },
+    {
+      "blake3": "b96d77f3519b3f1c80bd6e9af6b3e722eaae2e2fe9de2a945288936b683bbe0d",
+      "path": "block_light/light.json"
+    },
+    {
+      "blake3": "1622da7d0ae4ad6bb19fb1a903964f894a2b443e1bac55926e443e863edc5d1e",
+      "path": "block_mining/mining.json"
+    },
+    {
+      "blake3": "2bb85a8e8b9fe88988fdc2c52c5e982197289cffa3520a4cfc2ab63871276a8a",
+      "path": "biome_parameters/minecraft/overworld.json"
+    },
+    {
+      "blake3": "fad158d7cee9ff8e9c604cb982c97bc7e7f9dc7003d2a2f48f92b5a9ac3bc4af",
+      "path": "minecraft/components/item/diamond_sword.json"
+    },
+    {
+      "blake3": "69070facd57152f4de65fa91acadca453f7a4eb714ba2f8581e93735c69d154c",
+      "path": "minecraft/components/item/stone.json"
+    }
+  ],
+  "tables": [
+    {
+      "blake3": "d7489538cf8fbe1f218ee7d4f4a1961f2ce50b79cb50b3344abc46ac300e9519",
+      "bytes": 1400,
+      "path": "tables.rvtb"
+    }
+  ]
+}

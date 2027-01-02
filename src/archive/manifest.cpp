@@ -5,8 +5,7 @@
 #include <refrain/archive/manifest.hpp>
 
 #include <refrain/core/io.hpp>
-
-#include <simdjson.h>
+#include <refrain/data/json.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -174,81 +173,71 @@ auto build_manifest(const zip_reader &reader, extract_filter filter)
 } // namespace refrain::archive
 
 // ---------------------------------------------------------------------------
-// JSON (simdjson builder)
+// JSON
 // ---------------------------------------------------------------------------
 
 namespace refrain::archive {
 
 auto manifest_to_json(const data_manifest &manifest) -> result<std::string> {
-    // simdjson owns the JSON layer (ADR update): the builder writes JSON
-    // without a schema/reflection dependency, keeping the output stable and
-    // allocation-light. Field order is part of the manifest format.
-    simdjson::builder::string_builder builder;
+    // Field order is part of the manifest output contract.
+    data::json::ordered_writer builder;
     builder.start_object();
-    builder.append_key_value("schema", manifest.schema);
-    builder.append_comma();
-    builder.append_key_value("source", manifest.source);
-    builder.append_comma();
-    builder.append_key_value("source_size", manifest.source_size);
-    builder.append_comma();
-    builder.append_key_value("generator", manifest.generator);
-    builder.append_comma();
-    builder.append_key_value("total_entries", manifest.total_entries);
-    builder.append_comma();
-    builder.append_key_value("total_files", manifest.total_files);
-    builder.append_comma();
-    builder.append_key_value("total_bytes", manifest.total_bytes);
-    builder.append_comma();
-
-    builder.escape_and_append_with_quotes("categories");
-    builder.append_colon();
+    builder.key("schema");
+    builder.string(manifest.schema);
+    builder.key("source");
+    builder.string(manifest.source);
+    builder.key("source_size");
+    builder.integer(manifest.source_size);
+    builder.key("generator");
+    builder.string(manifest.generator);
+    builder.key("total_entries");
+    builder.integer(manifest.total_entries);
+    builder.key("total_files");
+    builder.integer(manifest.total_files);
+    builder.key("total_bytes");
+    builder.integer(manifest.total_bytes);
+    builder.key("categories");
     builder.start_array();
-    for (std::size_t index = 0; index < manifest.categories.size(); ++index) {
-        builder.escape_and_append_with_quotes(manifest.categories[index]);
-        if (index + 1 < manifest.categories.size()) {
-            builder.append_comma();
-        }
+    for (const auto &category : manifest.categories) {
+        builder.string(category);
     }
     builder.end_array();
-    builder.append_comma();
-
-    builder.escape_and_append_with_quotes("entries");
-    builder.append_colon();
+    builder.key("entries");
     builder.start_array();
-    for (std::size_t index = 0; index < manifest.entries.size(); ++index) {
-        const auto &entry{manifest.entries[index]};
+    for (const auto &entry : manifest.entries) {
         builder.start_object();
-        builder.append_key_value("path", entry.path);
-        builder.append_comma();
-        builder.append_key_value("size", entry.size);
-        builder.append_comma();
-        builder.append_key_value("compressed_size", entry.compressed_size);
-        builder.append_comma();
-        builder.append_key_value("crc32", entry.crc32);
-        builder.append_comma();
-        builder.append_key_value("category", entry.category);
+        builder.key("path");
+        builder.string(entry.path);
+        builder.key("size");
+        builder.integer(entry.size);
+        builder.key("compressed_size");
+        builder.integer(entry.compressed_size);
+        builder.key("crc32");
+        builder.integer(static_cast<std::uint64_t>(entry.crc32));
+        builder.key("category");
+        builder.string(entry.category);
         builder.end_object();
-        if (index + 1 < manifest.entries.size()) {
-            builder.append_comma();
-        }
     }
     builder.end_array();
     builder.end_object();
 
-    if (!builder.validate_unicode()) {
-        return std::unexpected{make_error(
-            error_code::parse_error,
-            "extract: manifest JSON contains invalid UTF-8 (unsafe entry "
-            "name)")};
+    auto text = builder.finish();
+    if (!text) {
+        if (text.error().code == error_code::parse_error) {
+            return std::unexpected{make_error(
+                error_code::parse_error,
+                "extract: manifest JSON contains invalid UTF-8 (unsafe entry "
+                "name)")};
+        }
+        if (text.error().code == error_code::out_of_memory) {
+            return std::unexpected{
+                make_error(error_code::out_of_memory,
+                           std::string{"extract: JSON serialization failed: "} +
+                               text.error().message)};
+        }
+        return std::unexpected{text.error()};
     }
-    std::string_view text{};
-    if (auto error = builder.view().get(text); error != simdjson::SUCCESS) {
-        return std::unexpected{
-            make_error(error_code::out_of_memory,
-                       std::string{"extract: JSON serialization failed: "} +
-                           simdjson::error_message(error))};
-    }
-    return std::string{text};
+    return std::move(*text);
 }
 
 } // namespace refrain::archive

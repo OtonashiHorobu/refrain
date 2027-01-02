@@ -31,6 +31,10 @@
 #   `refrain-server-runtime` for runtime symbols, but neither their public
 #   headers nor their sources may include `refrain/server/*`; mod-facing server
 #   declarations are published under `include/refrain/mod/handoff/`.
+# - The JSON facade `refrain/data/json.hpp` (and its implementation
+#   `src/data/json.cpp`) belongs to the lower `refrain-json` target shared by
+#   archive and data. Archive may include the facade without gaining access to
+#   other `refrain/data/*` headers.
 #
 # The app/server ownership is one-way: `refrain-server-runtime` links
 # `refrain-app`, never the reverse.
@@ -69,6 +73,7 @@ LAYER_OWNERS = {
     "refrain/schema": "refrain-contracts",
     "schema": "refrain-schema",
     "refrain/archive": "refrain-archive",
+    "refrain/data/json.hpp": "refrain-json",
     "refrain/data": "refrain-data",
     "refrain/world": "refrain-world",
     "refrain/worldgen": "refrain-worldgen",
@@ -362,6 +367,8 @@ def owner_of(rel: str) -> str | None:
         return "refrain-error-foundation"
     if rel == "src/script/wasm.cpp":
         return "refrain-script-wasm"
+    if rel == "src/data/json.cpp":
+        return "refrain-json"
     if rel.startswith("src/script/") and rel.endswith("_loader.cpp"):
         return "refrain-script-loaders"
     if rel.startswith("include/refrain/mod/handoff/"):
@@ -648,11 +655,17 @@ def self_test() -> int:
             "platform": root / "include/refrain/platform/file.hpp",
             "contracts_event": root / "include/refrain/contracts/event.hpp",
             "net_base": root / "include/refrain/net/base.hpp",
+            "archive_header": root / "include/refrain/archive/manifest.hpp",
+            "data_json": root / "include/refrain/data/json.hpp",
+            "data_pack": root / "include/refrain/data/pack.hpp",
             "generated_common": root / "sdk/generated/cpp/refrain/schema/protocol/777/common.hpp",
             "handoff": root / "include/refrain/mod/handoff/server_runtime.hpp",
             "app": root / "include/refrain/app/server_properties.hpp",
             "server": root / "include/refrain/server/world_port.hpp",
             "platform_src": root / "src/platform/file.cpp",
+            "archive_src": root / "src/archive/archive.cpp",
+            "json_src": root / "src/data/json.cpp",
+            "data_src": root / "src/data/pack.cpp",
             "app_src": root / "src/app/props.cpp",
             "server_src": root / "src/server/runtime.cpp",
             "mod_src": root / "mods/m/src/provider.cpp",
@@ -663,7 +676,11 @@ def self_test() -> int:
         paths["cmake"].write_text(
             "target_link_libraries(refrain-server-runtime PUBLIC refrain-app)\n"
             "target_link_libraries(refrain-app PUBLIC refrain-kernel)\n"
+            "target_link_libraries(refrain-json PUBLIC refrain-kernel PRIVATE simdjson::simdjson)\n"
+            "target_link_libraries(refrain-archive PUBLIC refrain-kernel refrain-json)\n"
             "target_link_libraries(refrain-net PUBLIC refrain-kernel refrain-data)\n"
+            "target_link_libraries(refrain-data PUBLIC refrain-kernel refrain-json "
+            "PRIVATE refrain-archive)\n"
             "target_link_libraries(refrain-first-party-mods PUBLIC refrain-kernel "
             "refrain-server-runtime)\n"
             "target_link_libraries(refrain-test-objects-sim-core PRIVATE refrain-kernel)\n"
@@ -680,17 +697,22 @@ def self_test() -> int:
             paths["cmake"].read_text(encoding="utf-8") + misc_links, encoding="utf-8"
         )
         for key in ("error", "core_error", "platform", "contracts_event", "net_base",
-                    "generated_common", "handoff", "app", "server", "test_support"):
+                    "archive_header", "data_json", "data_pack", "generated_common",
+                    "handoff", "app", "server", "test_support"):
             paths[key].parent.mkdir(parents=True, exist_ok=True)
             paths[key].write_text("#pragma once\n", encoding="utf-8")
         paths["generated_common"].write_text(
             "#include <refrain/net/base.hpp>\n", encoding="utf-8"
         )
         paths["test_support"].write_text("#pragma once\n", encoding="utf-8")
-        for key in ("platform_src", "app_src", "server_src", "mod_src",
+        for key in ("platform_src", "archive_src", "json_src", "data_src",
+                    "app_src", "server_src", "mod_src",
                     "test_src", "test_misc"):
             paths[key].parent.mkdir(parents=True, exist_ok=True)
         paths["platform_src"].write_text("#include <refrain/platform/file.hpp>\n", encoding="utf-8")
+        paths["archive_src"].write_text("#include <refrain/data/json.hpp>\n", encoding="utf-8")
+        paths["json_src"].write_text("#include <refrain/data/json.hpp>\n", encoding="utf-8")
+        paths["data_src"].write_text("#include <refrain/data/json.hpp>\n", encoding="utf-8")
         paths["app_src"].write_text("#include <refrain/app/server_properties.hpp>\n", encoding="utf-8")
         paths["server_src"].write_text("#include <refrain/app/server_properties.hpp>\n", encoding="utf-8")
         paths["mod_src"].write_text("#include <refrain/error.hpp>\n", encoding="utf-8")
@@ -711,6 +733,24 @@ def self_test() -> int:
         assert declared_prefixes(public, all_graph, "refrain-test-objects-sim-core", False) == \
             frozenset({"refrain/core", "refrain/kernel", "montage"}), \
             "declared prefixes do not match the CMake target closure"
+
+        paths["archive_src"].write_text(
+            "#include <refrain/data/pack.hpp>\n", encoding="utf-8"
+        )
+        assert any(v["kind"] == "direct-include" for v in scan(root)), \
+            "archive -> refrain-data header was not rejected"
+        paths["json_src"].write_text(
+            "#include <refrain/data/pack.hpp>\n", encoding="utf-8"
+        )
+        assert any(v["kind"] == "direct-include" for v in scan(root)), \
+            "refrain-json -> refrain-data header was not rejected"
+        paths["archive_src"].write_text(
+            "#include <refrain/data/json.hpp>\n", encoding="utf-8"
+        )
+        paths["json_src"].write_text(
+            "#include <refrain/data/json.hpp>\n", encoding="utf-8"
+        )
+        assert scan(root) == [], "archive -> refrain-json facade was rejected"
 
         paths["platform"].write_text("#include <refrain/core/error.hpp>\n", encoding="utf-8")
         found = {v["kind"] for v in scan(root)}
