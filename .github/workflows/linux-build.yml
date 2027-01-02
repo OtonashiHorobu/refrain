@@ -30,9 +30,12 @@ on:
 permissions:
   contents: read
 
+# A push to the default branch must never cancel an earlier commit gate:
+# main-push runs record the merge result, so each run gets its own group
+# and nothing is cancelled. Pull requests still cancel superseded heads.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CONAN_VERSION: "2.31.2"
@@ -115,7 +118,37 @@ jobs:
       - name: Policy gates
         env:
           REFRAIN_POLICY_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          # Ceiling raises are cross-checked against the formal review when
+          # the ceiling map changed; the review gate reads it read-only.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: scripts/ci.sh --policy-only
+
+  # ---------------------------------------------------------------------------
+  # Pre-merge main-health gate: a failed or still-running latest main push run
+  # blocks non-revert merges until main is triaged (label 'main-health'), while
+  # emergency reverts and main fixes stay allowed so the path back to green is
+  # never gated. Runs on the two merge-gate events only; a push run to main
+  # records the merge result and is the thing this gate reads, not a gate.
+  # ---------------------------------------------------------------------------
+  main-health:
+    name: main health
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Check main health
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 tools/check_main_health.py
+
 
   # ---------------------------------------------------------------------------
   # Formatting gate: fast, no compilation, same check as `scripts/ci.sh`.
@@ -151,7 +184,7 @@ jobs:
     container:
       image: gcc:16
     timeout-minutes: 90
-    needs: [vendor-guard, policy-guard]
+    needs: [vendor-guard, policy-guard, main-health]
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 1G
@@ -574,7 +607,10 @@ jobs:
   debug-asserts:
     name: debug+assert
     # Like the sanitizer jobs, this runs on the default branch and on demand.
+    # Not a merge blocker: runs on the default branch and on demand so
+    # a queue entry never waits on sanitizer or debug builds.
     if: github.event_name != 'pull_request'
+      && github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
     container:
       image: gcc:16
@@ -690,7 +726,10 @@ jobs:
     name: asan+ubsan
     # Sanitizer coverage runs on the default branch and on demand; a pull
     # request pays for the Linux build, the policy gates and the ABI checks.
+    # Not a merge blocker: runs on the default branch and on demand so
+    # a queue entry never waits on sanitizer or debug builds.
     if: github.event_name != 'pull_request'
+      && github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
     container:
       image: gcc:16
@@ -800,7 +839,10 @@ jobs:
     name: tsan
     # Sanitizer coverage runs on the default branch and on demand; a pull
     # request pays for the Linux build, the policy gates and the ABI checks.
+    # Not a merge blocker: runs on the default branch and on demand so
+    # a queue entry never waits on sanitizer or debug builds.
     if: github.event_name != 'pull_request'
+      && github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
     container:
       image: gcc:16

@@ -23,9 +23,11 @@ permissions:
   packages: read
   actions: read
 
+# A main-push analysis must not cancel an earlier commit's analysis:
+# the schedule and pushes record merge results, not proposals.
 concurrency:
-  group: codeql-${{ github.ref }}
-  cancel-in-progress: true
+  group: codeql-${{ github.run_id }}
+  cancel-in-progress: false
 
 env:
   CONAN_VERSION: "2.31.2"

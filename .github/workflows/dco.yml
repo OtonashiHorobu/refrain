@@ -11,13 +11,18 @@ name: dco
 
 on:
   pull_request:
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
 
+# Pull-request and merge-group gates; a superseded pull-request head may
+# cancel its check, a merge-group run records the merge result and never does.
 concurrency:
-  group: dco-${{ github.ref }}
-  cancel-in-progress: true
+  group: dco-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 
 jobs:
   dco:
@@ -42,5 +47,5 @@ jobs:
       - name: Check sign-offs
         if: github.actor != 'dependabot[bot]'
         env:
-          COMMIT_RANGE: ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}
+          COMMIT_RANGE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}..${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         run: python3 tools/check_dco.py "$COMMIT_RANGE"

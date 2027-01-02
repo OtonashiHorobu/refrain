@@ -27,9 +27,11 @@ on:
 permissions:
   contents: read
 
+# Main-push runs record the merge result of a landed commit: never
+# cancel an earlier commit gate. Each run gets its own group.
 concurrency:
-  group: api-docs-${{ github.ref }}
-  cancel-in-progress: true
+  group: api-docs-${{ github.run_id }}
+  cancel-in-progress: false
 
 # Container jobs default to `sh`; the steps use bash-only syntax.
 defaults:
