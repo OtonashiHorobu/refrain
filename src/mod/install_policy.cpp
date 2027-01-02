@@ -4,6 +4,8 @@
 
 #include <refrain/mod/install_policy.hpp>
 
+#include "install_policy_internal.hpp"
+
 #include <refrain/core/config.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/data/signature.hpp>
@@ -231,7 +233,10 @@ namespace data = refrain::data;
 
 } // namespace
 
-auto load_install_policy(std::string_view path)
+namespace detail {
+
+auto load_install_policy_with_schema(std::string_view path,
+                                     config::schema_ptr schema)
     -> result<install_policy_config> {
     if (path.empty()) {
         return std::unexpected{make_error(error_code::invalid_argument,
@@ -248,12 +253,13 @@ auto load_install_policy(std::string_view path)
             policy_error(path, std::move(document.error()).message)};
     }
 
-    const auto schema{config::runtime_schema("mods")};
-    if (schema != nullptr) {
-        if (auto validated{document->validate(*schema)}; !validated) {
-            return std::unexpected{
-                policy_error(path, std::move(validated.error()).message)};
-        }
+    if (schema == nullptr) {
+        return std::unexpected{
+            policy_error(path, "runtime schema 'mods' is unavailable")};
+    }
+    if (auto validated{document->validate(*schema)}; !validated) {
+        return std::unexpected{
+            policy_error(path, std::move(validated.error()).message)};
     }
 
     install_policy_config policy;
@@ -265,6 +271,14 @@ auto load_install_policy(std::string_view path)
         }
     }
     return policy;
+}
+
+} // namespace detail
+
+auto load_install_policy(std::string_view path)
+    -> result<install_policy_config> {
+    return detail::load_install_policy_with_schema(
+        path, config::runtime_schema("mods"));
 }
 
 void apply_install_policy_overrides(install_policy_config &policy,

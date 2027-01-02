@@ -24,6 +24,8 @@
 #include <refrain/mod/rfmod.hpp>
 #include <refrain/platform/process.hpp>
 
+#include "../../src/mod/install_policy_internal.hpp"
+
 #include <boost/ut.hpp>
 
 #include <algorithm>
@@ -1314,6 +1316,24 @@ const suite mod_policy_tests = [] {
         expect(!missing);
         if (!missing) {
             expect(missing.error().code == error_code::not_found);
+        }
+    };
+
+    "policy/an unavailable runtime schema fails closed"_test = [] {
+        temp_workspace work{"policy-no-schema"};
+        const auto path{work.path("mods.toml").string()};
+        expect(work.write("mods.toml", "[signature]\nrequire = true\n"));
+        auto loaded{
+            mod::detail::load_install_policy_with_schema(path, nullptr)};
+        expect(!loaded);
+        if (!loaded) {
+            expect(loaded.error().code == error_code::parse_error);
+            expect(loaded.error().message.find(
+                       "runtime schema 'mods' is unavailable") !=
+                   std::string::npos)
+                << loaded.error().message;
+            expect(loaded.error().message.find(path) != std::string::npos)
+                << loaded.error().message;
         }
     };
 

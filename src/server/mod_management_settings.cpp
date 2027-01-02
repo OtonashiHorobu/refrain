@@ -4,10 +4,14 @@
 
 #include <refrain/server/mod_management_settings.hpp>
 
+#include "mod_management_settings_internal.hpp"
+
 #include <refrain/core/config.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/core/log.hpp>
 #include <refrain/data/path.hpp>
+
+#include <fmt/format.h>
 
 #include <algorithm>
 #include <array>
@@ -24,11 +28,22 @@ constexpr std::string_view admin_filename{"mods_admin.toml"};
 constexpr refrain::log::logger log_mods{"mods"};
 
 /// Read an optional boolean gate. Missing keys keep the safe default (off);
-/// the generated schema has already rejected wrong types and unknown keys.
+/// the generated schema has already rejected wrong types and unknown keys,
+/// and a typed lookup failure is still returned instead of being ignored.
 [[nodiscard]] auto read_gate(const refrain::core::config::document &document,
                              std::span<const std::string_view> path, bool &out)
     -> refrain::status {
-    out = document.get_bool_at(path).value_or(out);
+    if (!document.contains_at(path)) {
+        return refrain::status_ok();
+    }
+    auto value{document.get_bool_at(path)};
+    if (!value) {
+        return std::unexpected{refrain::make_error(
+            refrain::error_code::parse_error,
+            fmt::format("mods_admin: '{}': {}", document.origin(),
+                        value.error().message))};
+    }
+    out = *value;
     return refrain::status_ok();
 }
 
@@ -36,7 +51,10 @@ constexpr refrain::log::logger log_mods{"mods"};
 
 namespace refrain::server {
 
-auto load_mod_management_settings(std::string_view config_dir)
+namespace detail {
+
+auto load_mod_management_settings_with_schema(
+    std::string_view config_dir, refrain::core::config::schema_ptr admin_schema)
     -> result<mod_management_settings> {
     mod_management_settings settings{};
     if (config_dir.empty()) {
@@ -68,13 +86,17 @@ auto load_mod_management_settings(std::string_view config_dir)
     if (!document) {
         return std::unexpected{document.error()};
     }
-    const auto schema{refrain::core::config::runtime_schema("mods_admin")};
-    if (schema != nullptr) {
-        if (auto validated{document->validate(*schema)}; !validated) {
-            return std::unexpected{
-                refrain::make_error(refrain::error_code::parse_error,
-                                    std::move(validated.error()).message)};
-        }
+    if (admin_schema == nullptr) {
+        return std::unexpected{
+            refrain::make_error(refrain::error_code::parse_error,
+                                fmt::format("mods_admin: '{}': runtime schema "
+                                            "'mods_admin' is unavailable",
+                                            admin_path))};
+    }
+    if (auto validated{document->validate(*admin_schema)}; !validated) {
+        return std::unexpected{
+            refrain::make_error(refrain::error_code::parse_error,
+                                std::move(validated.error()).message)};
     }
     constexpr std::array<std::string_view, 2> hot_install_key{"lifecycle",
                                                               "hot_install"};
@@ -107,6 +129,14 @@ auto load_mod_management_settings(std::string_view config_dir)
     }
     settings.admin_source = admin_path;
     return settings;
+}
+
+} // namespace detail
+
+auto load_mod_management_settings(std::string_view config_dir)
+    -> result<mod_management_settings> {
+    return detail::load_mod_management_settings_with_schema(
+        config_dir, refrain::core::config::runtime_schema("mods_admin"));
 }
 
 } // namespace refrain::server

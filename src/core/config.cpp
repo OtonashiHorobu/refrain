@@ -1697,6 +1697,32 @@ struct store::impl {
         state->table = std::move(merged);
         value.snapshot = std::move(state);
     }
+
+    // Programmatic updates validate the effective table across every layer,
+    // so a partial update can rely on keys already supplied by another layer
+    // while a change that leaves the merged result invalid is rejected before
+    // any layer or snapshot changes.
+    [[nodiscard]] static auto
+    validate_effective(const entry &value, const flat_table &defaults,
+                       const flat_table &fallback, const flat_table &user,
+                       const flat_table &overrides,
+                       std::string_view origin_override = {}) -> status {
+        if (value.schema == nullptr) {
+            return status_ok();
+        }
+        auto merged{defaults};
+        merge_flat(merged, fallback);
+        merge_flat(merged, user);
+        merge_flat(merged, overrides);
+        const auto parsed{unflatten(merged)};
+        std::vector<std::string> field_path{};
+        const auto origin{std::string{
+            !origin_override.empty()
+                ? origin_override
+                : (value.path.empty() ? std::string_view{value.name}
+                                      : std::string_view{value.path})}};
+        return validate_table(parsed, *value.schema, origin, field_path);
+    }
 };
 
 store::store() : impl_{std::make_unique<impl>()} {}
@@ -1772,11 +1798,6 @@ auto store::apply_document(std::string_view name, const document &source)
     const auto schema{entry != nullptr && entry->schema != nullptr
                           ? entry->schema
                           : runtime_schema(name)};
-    if (schema != nullptr) {
-        if (auto validated{source.validate(*schema)}; !validated) {
-            return validated;
-        }
-    }
     flat_table values{};
     flatten_table(source.impl_->table, values);
     if (entry == nullptr) {
@@ -1784,6 +1805,12 @@ auto store::apply_document(std::string_view name, const document &source)
         entry = &impl_->entries.back();
         entry->name = std::string{name};
         entry->schema = schema;
+    }
+    if (auto validated{impl::validate_effective(*entry, entry->defaults,
+                                                entry->fallback, entry->user,
+                                                values, source.origin())};
+        !validated) {
+        return validated;
     }
     entry->overrides = std::move(values);
     // An in-memory overlay layer never changes the file-backed user layer, so
@@ -1797,6 +1824,12 @@ auto store::clear_document(std::string_view name) -> status {
     auto *entry{impl_->find(name)};
     if (entry == nullptr) {
         return status_ok();
+    }
+    const auto cleared{flat_table{}};
+    if (auto validated{impl::validate_effective(
+            *entry, entry->defaults, entry->fallback, entry->user, cleared)};
+        !validated) {
+        return validated;
     }
     entry->overrides.clear();
     impl::rebuild(*entry);
@@ -1843,26 +1876,30 @@ auto store::impl::set(std::string_view name, std::string_view key,
             error_code::not_found,
             "config: namespace '" + std::string{name} + "' is not mounted")};
     }
-    if (target_entry->schema != nullptr) {
-        flat_table candidate{};
-        candidate.insert_or_assign(std::string{key}, value);
-        const auto parsed{unflatten(candidate)};
-        std::vector<std::string> field_path{};
-        const auto origin{target_entry->path.empty() ? target_entry->name
-                                                     : target_entry->path};
-        auto validated{
-            validate_table(parsed, *target_entry->schema, origin, field_path)};
-        if (!validated) {
-            return validated;
-        }
-    }
-    auto &table{target == layer::fallback
-                    ? target_entry->fallback
-                    : (target == layer::user ? target_entry->user
-                                             : target_entry->overrides)};
-    auto status{set_flat(table, key, std::move(value))};
-    if (!status) {
+    auto candidate{target == layer::fallback
+                       ? target_entry->fallback
+                       : (target == layer::user ? target_entry->user
+                                                : target_entry->overrides)};
+    if (auto status{set_flat(candidate, key, std::move(value))}; !status) {
         return status;
+    }
+    const auto &defaults{target_entry->defaults};
+    const auto &fallback{target == layer::fallback ? candidate
+                                                   : target_entry->fallback};
+    const auto &user{target == layer::user ? candidate : target_entry->user};
+    const auto &overrides{target == layer::override ? candidate
+                                                    : target_entry->overrides};
+    if (auto validated{validate_effective(*target_entry, defaults, fallback,
+                                          user, overrides)};
+        !validated) {
+        return validated;
+    }
+    if (target == layer::fallback) {
+        target_entry->fallback = std::move(candidate);
+    } else if (target == layer::user) {
+        target_entry->user = std::move(candidate);
+    } else {
+        target_entry->overrides = std::move(candidate);
     }
     if (target == layer::user) {
         target_entry->dirty = true;
@@ -1911,12 +1948,29 @@ auto store::erase(std::string_view name, std::string_view key, layer target)
             error_code::not_found,
             "config: namespace '" + std::string{name} + "' is not mounted")};
     }
-    auto &table{target == layer::fallback
-                    ? entry->fallback
-                    : (target == layer::user ? entry->user : entry->overrides)};
-    auto status{erase_flat(table, key)};
-    if (!status) {
+    auto candidate{
+        target == layer::fallback
+            ? entry->fallback
+            : (target == layer::user ? entry->user : entry->overrides)};
+    if (auto status{erase_flat(candidate, key)}; !status) {
         return status;
+    }
+    const auto &fallback{target == layer::fallback ? candidate
+                                                   : entry->fallback};
+    const auto &user{target == layer::user ? candidate : entry->user};
+    const auto &overrides{target == layer::override ? candidate
+                                                    : entry->overrides};
+    if (auto validated{impl::validate_effective(*entry, entry->defaults,
+                                                fallback, user, overrides)};
+        !validated) {
+        return validated;
+    }
+    if (target == layer::fallback) {
+        entry->fallback = std::move(candidate);
+    } else if (target == layer::user) {
+        entry->user = std::move(candidate);
+    } else {
+        entry->overrides = std::move(candidate);
     }
     if (target == layer::user) {
         entry->dirty = true;
@@ -1988,6 +2042,15 @@ auto store::impl::reload_entry(entry &value) -> status {
 }
 
 auto store::impl::save_entry(entry &value) -> status {
+    // A persisted namespace must stand on its own when the next start reads it,
+    // so values that only validate because another in-memory layer supplies a
+    // required sibling are not written to disk.
+    const auto empty{flat_table{}};
+    if (auto validated{validate_effective(value, empty, empty, value.user,
+                                          empty, value.path)};
+        !validated) {
+        return validated;
+    }
     auto text{std::string{}};
     auto document_value{unflatten(value.user)};
     if (glz::write_toml(document_value, text)) {

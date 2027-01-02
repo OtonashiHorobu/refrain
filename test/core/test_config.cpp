@@ -704,6 +704,43 @@ name = "x"
             expect(reloaded->get_int64("port", 0) == 25567);
         }
 
+        const auto network_path{(dir / "network.toml").string()};
+        write_text_file(dir / "network.toml", "mystery = 1\nport = 25568\n");
+        auto unknown{store.reload("network")};
+        expect(!unknown);
+        if (!unknown) {
+            expect(unknown.error().code ==
+                   refrain::error_code::invalid_argument);
+            expect(unknown.error().message.find("config '" + network_path +
+                                                "': mystery: unknown field") !=
+                   std::string::npos)
+                << unknown.error().message;
+        }
+        auto kept_after_unknown{store.module("network")};
+        expect(static_cast<bool>(kept_after_unknown));
+        if (kept_after_unknown) {
+            expect(kept_after_unknown->get_int64("port", 0) == 25567);
+            expect(!kept_after_unknown->contains("mystery"));
+        }
+
+        write_text_file(dir / "network.toml", "port = 70000\n");
+        auto out_of_range{store.reload("network")};
+        expect(!out_of_range);
+        if (!out_of_range) {
+            expect(out_of_range.error().code ==
+                   refrain::error_code::invalid_argument);
+            expect(out_of_range.error().message.find(
+                       "config '" + network_path +
+                       "': port: integer 70000 is out of range [0, 65535]") !=
+                   std::string::npos)
+                << out_of_range.error().message;
+        }
+        auto kept_after_range{store.module("network")};
+        expect(static_cast<bool>(kept_after_range));
+        if (kept_after_range) {
+            expect(kept_after_range->get_int64("port", 0) == 25567);
+        }
+
         write_text_file(dir / "network.toml", "port = [\n");
         auto failure{store.reload("network")};
         expect(!failure);
@@ -1667,6 +1704,131 @@ unknown = 1
                 expect(after->get_int64("port", 0) == 25567);
             }
         };
+
+    "config/store validates the effective merged table on updates"_test = [] {
+        const auto dir{make_temp_dir()};
+        const auto path{dir / "mods.toml"};
+        const auto path_string{path.string()};
+        write_text_file(path, "[rotation.primary]\n"
+                              "old_key_id = \"old\"\n"
+                              "new_key_id = \"new\"\n");
+        config::store store;
+        expect(static_cast<bool>(
+            store.mount({.name = "mods", .path = path_string})));
+        expect(static_cast<bool>(store.load_all()));
+
+        // A single key in an overlay layer is valid because the user layer
+        // already supplies its required sibling.
+        const auto partial{
+            store.set_string("mods", "rotation.primary.new_key_id", "override",
+                             config::layer::override)};
+        expect(static_cast<bool>(partial))
+            << (partial ? std::string{} : partial.error().message);
+        const auto updated{store.module("mods")};
+        expect(static_cast<bool>(updated));
+        if (updated) {
+            expect(updated->get_string("rotation.primary.old_key_id", "") ==
+                   "old");
+            expect(updated->get_string("rotation.primary.new_key_id", "") ==
+                   "override");
+        }
+
+        // Removing a required field from the user layer is rejected when the
+        // merged result no longer supplies it.
+        const auto erase_old{store.erase("mods", "rotation.primary.old_key_id",
+                                         config::layer::user)};
+        expect(!erase_old);
+        if (!erase_old) {
+            expect(erase_old.error().code ==
+                   refrain::error_code::invalid_argument);
+            expect(
+                erase_old.error().message.find(
+                    "config '" + path_string +
+                    "': rotation.primary.old_key_id: missing required field") !=
+                std::string::npos)
+                << erase_old.error().message;
+        }
+
+        // Removing the other required key is valid while the overlay supplies
+        // it, but clearing the overlay or erasing it would make the merged view
+        // invalid and must be rejected.
+        expect(static_cast<bool>(store.erase(
+            "mods", "rotation.primary.new_key_id", config::layer::user)));
+        const auto cleared{store.clear_document("mods")};
+        expect(!cleared);
+        if (!cleared) {
+            expect(cleared.error().code ==
+                   refrain::error_code::invalid_argument);
+            expect(cleared.error().message.find(
+                       "rotation.primary.new_key_id: missing required field") !=
+                   std::string::npos)
+                << cleared.error().message;
+        }
+        const auto erase_override{store.erase(
+            "mods", "rotation.primary.new_key_id", config::layer::override)};
+        expect(!erase_override);
+        if (!erase_override) {
+            expect(erase_override.error().message.find(
+                       "rotation.primary.new_key_id: missing required field") !=
+                   std::string::npos)
+                << erase_override.error().message;
+        }
+        const auto kept{store.module("mods")};
+        expect(static_cast<bool>(kept));
+        if (kept) {
+            expect(kept->get_string("rotation.primary.old_key_id", "") ==
+                   "old");
+            expect(kept->get_string("rotation.primary.new_key_id", "") ==
+                   "override");
+        }
+
+        // The user layer cannot be persisted while it only validates because
+        // the in-memory overlay supplies the required sibling.
+        const auto saved{store.save("mods")};
+        expect(!saved);
+        if (!saved) {
+            expect(saved.error().code == refrain::error_code::invalid_argument);
+            expect(saved.error().message.find(
+                       "rotation.primary.new_key_id: missing required field") !=
+                   std::string::npos)
+                << saved.error().message;
+        }
+        const auto file_text{read_text_file(path)};
+        expect(file_text.find("old_key_id") != std::string::npos);
+        expect(file_text.find("new_key_id") != std::string::npos);
+
+        // A fresh mount cannot add one half of a required pair on its own.
+        const auto partial_path{dir / "mods_partial.toml"};
+        const auto partial_path_string{partial_path.string()};
+        write_text_file(partial_path, "[signature]\nrequire = true\n");
+        config::store fresh;
+        expect(static_cast<bool>(
+            fresh.mount({.name = "mods", .path = partial_path_string})));
+        expect(static_cast<bool>(fresh.load_all()));
+        const auto invalid_set{
+            fresh.set_string("mods", "rotation.primary.old_key_id", "old",
+                             config::layer::override)};
+        expect(!invalid_set);
+        if (!invalid_set) {
+            expect(invalid_set.error().code ==
+                   refrain::error_code::invalid_argument);
+            expect(
+                invalid_set.error().message.find(
+                    "config '" + partial_path_string +
+                    "': rotation.primary.new_key_id: missing required field") !=
+                std::string::npos)
+                << invalid_set.error().message;
+        }
+        const auto fresh_view{fresh.module("mods")};
+        expect(static_cast<bool>(fresh_view));
+        if (fresh_view) {
+            expect(!fresh_view->contains("rotation.primary.old_key_id"));
+            expect(fresh_view->get_bool("signature.require", false));
+        }
+
+        std::error_code error;
+        std::filesystem::remove_all(dir, error);
+    };
 };
 
 } // namespace
