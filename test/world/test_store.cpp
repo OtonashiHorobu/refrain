@@ -5,6 +5,7 @@
 #include <refrain/core/error.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/data/nbt.hpp>
+#include <refrain/platform/process.hpp>
 #include <refrain/world/chunk_codec.hpp>
 #include <refrain/world/store.hpp>
 
@@ -149,6 +150,44 @@ void set(value &parent, std::string key, value child) {
 } // namespace
 
 suite world_store_gameplay = [] {
+    "world lock survives moves and excludes writers until the last reader closes"_test =
+        [] {
+            const temp_directory directory;
+            const auto root{directory.sub("world")};
+            auto writer{world::world_store::create(root)};
+            expect(writer.has_value());
+            if (!writer)
+                return;
+            auto moved{std::move(*writer)};
+            const auto denied{world::world_store::open(root + "/.")};
+            expect(!denied &&
+                   denied.error().code == refrain::error_code::already_exists);
+            expect(!world::world_store::open_read_only(root));
+            moved = {};
+            const auto sidecar{root + ".rwf.lock"};
+            const std::string stale{"pid=999999999\nstarted=0\n"};
+            expect(io::write_text(sidecar, stale).has_value());
+            auto first{world::world_store::open_read_only(root)};
+            auto second{world::world_store::open_read_only(root)};
+            expect(first.has_value() && second.has_value());
+            if (!first || !second)
+                return;
+            expect(first->stats().has_value());
+            expect(!first->write_meta({}));
+            expect(!first->check(true));
+            first = {};
+            expect(!world::world_store::open(root));
+            second = {};
+            expect(io::read_text(sidecar).value_or("") == stale);
+            expect(world::world_store::open(root).has_value());
+            const auto started{refrain::platform::process_start_id()};
+            expect(started.has_value());
+            const auto owner{
+                "pid=" + std::to_string(refrain::platform::process_id()) +
+                "\nstarted=" + std::to_string(started.value_or(0)) + "\n"};
+            expect(io::read_text(sidecar).value_or("") == owner);
+        };
+
     "a missing regions directory is recreated by the next write"_test = [] {
         const temp_directory directory;
         const auto root{directory.sub("world-regions")};

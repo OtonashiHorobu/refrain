@@ -62,6 +62,7 @@ namespace world_ns = refrain::world;
     if (!store->commit()) {
         return std::nullopt;
     }
+    store = {};
     auto opened{sim::world::open(directory.string())};
     if (!opened) {
         return std::nullopt;

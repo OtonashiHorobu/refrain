@@ -1623,7 +1623,8 @@ suite world_storage = [] {
         }
     };
 
-    "parallel_import_export_is_deterministic"_test = [] {
+    boost::ut::tag("slow") /
+        "parallel_import_export_is_deterministic"_test = [] {
         const temp_directory directory;
         const auto source{build_world(directory)};
         write_region_file(
@@ -1975,6 +1976,14 @@ suite world_storage = [] {
         expect(!refused);
         if (!refused) {
             expect(refused.error().code == refrain::error_code::already_exists);
+        }
+        {
+            auto live{world::world_store::open(target)};
+            expect(live.has_value());
+            const auto busy{anvil::import_world(source, target, true)};
+            expect(!busy &&
+                   busy.error().code == refrain::error_code::already_exists);
+            expect(io::exists(target + "/keep.txt"));
         }
         const auto replaced{anvil::import_world(source, target, true)};
         expect(static_cast<bool>(replaced));

@@ -159,6 +159,7 @@ struct harness {
         if (!store->write_chunk({0, 0}, chunk) || !store->commit()) {
             return false;
         }
+        store = {};
         auto opened{sim::world::open((directory.path() / "world").string())};
         if (!opened) {
             return false;
@@ -435,8 +436,9 @@ struct harness {
 suite<"net/mining"> mining_protocol_tests = [] {
     "net/a survival break reports stages, air and tool wear"_test = [] {
         auto state{std::make_unique<harness>()};
-        expect(state->open());
-        if (!state->view) {
+        const bool ready{state->open()};
+        expect(ready);
+        if (!ready) {
             return;
         }
         std::atomic<bool> ticking{true};
@@ -580,8 +582,9 @@ suite<"net/mining"> mining_protocol_tests = [] {
     "net/creative breaks on start and rejects out-of-reach and unloaded "
     "targets"_test = [] {
         auto state{std::make_unique<harness>()};
-        expect(state->open());
-        if (!state->view) {
+        const bool ready{state->open()};
+        expect(ready);
+        if (!ready) {
             return;
         }
         std::atomic<bool> ticking{true};

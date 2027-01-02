@@ -318,11 +318,11 @@ class contract_world_port final : public world_port {
         if (!storage) {
             if (static_cast<refrain_status>(storage.error()) ==
                 REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_ALREADY_OPEN) {
-                return std::unexpected{
-                    make_error(error_code::already_exists,
-                               fmt::format("world '{}' is already open or "
-                                           "locked by another process",
-                                           path))};
+                return std::unexpected{make_error(
+                    error_code::already_exists,
+                    fmt::format("refrain:storage world '{}' is already open or "
+                                "locked by another process",
+                                path))};
             }
             return std::unexpected{make_error(
                 error_code::io_error,

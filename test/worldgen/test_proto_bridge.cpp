@@ -437,6 +437,7 @@ suite<"worldgen/proto-bridge"> proto_bridge_tests = [] {
             expect(read->sections.size() == 24U);
         }
         expect(store->commit().has_value());
+        store = {};
         const auto export_path = scratch.path() / "anvil";
         const auto exported_result =
             anvil::export_world(root.string(), export_path.string(), true);
@@ -845,6 +846,7 @@ suite<"worldgen/proto-bridge"> proto_bridge_tests = [] {
         }
         expect(store->commit().has_value());
 
+        store = {};
         const auto export_path = scratch.path() / "anvil";
         const auto exported =
             anvil::export_world(root.string(), export_path.string(), true);
