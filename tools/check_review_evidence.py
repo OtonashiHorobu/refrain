@@ -31,6 +31,7 @@ configuration could not be read.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -41,19 +42,29 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 from review_gate_common import (  # noqa: E402
+    CEILING_GUARD_PATH,
+    FILE_SIZE_TIER,
     GateInputError,
     REVIEW_FIELDS,
     SHA_RE,
     Snapshot,
     add_gate_arguments,
+    ceiling_changes,
+    extract_ceilings,
     is_placeholder,
     load_snapshot,
+    locate_file_size_block,
+    parse_file_size_block,
     parse_review_fields,
     print_failures,
+    read_blob,
     reviewer_login,
     reviewer_status,
     short_sha,
 )
+
+CEILING_BASE_ENV = "REFRAIN_CEILING_BASE_FILE"
+CEILING_HEAD_ENV = "REFRAIN_CEILING_HEAD_FILE"
 
 SEVERITY_RE = re.compile(
     r"\b(?:blocker|blocking|critical|high|major|medium|minor|low|nit)\b",
@@ -170,13 +181,79 @@ def validate_review_body(snapshot: Snapshot, review_body: str) -> list[str]:
     return failures
 
 
-def validate_review_evidence(snapshot: Snapshot, reviewer: str) -> list[str]:
+def read_ceiling_source(source: str, path_hint: str) -> str:
+    """Read a ceiling-map source from a file override or a git blob."""
+    override = os.environ.get(source)
+    if override:
+        try:
+            with open(override, encoding="utf-8") as handle:
+                return handle.read()
+        except OSError as error:
+            raise GateInputError(f"cannot read {source} file {override}: {error}") from error
+    return read_blob(path_hint, CEILING_GUARD_PATH)
+
+
+def ceiling_changes_for(snapshot: Snapshot) -> tuple[dict, dict]:
+    """Merge-result view of the ceiling map: base head vs head head."""
+    base_source = read_ceiling_source(CEILING_BASE_ENV, snapshot.base_sha)
+    head_source = read_ceiling_source(CEILING_HEAD_ENV, snapshot.head_sha)
+    return ceiling_changes(extract_ceilings(base_source), extract_ceilings(head_source))
+
+
+def validate_ceiling_evidence(
+    snapshot: Snapshot, review_body: str, raises: dict, additions: dict
+) -> list[str]:
+    """Require the File-size justification block for every ceiling change."""
+    changes = {
+        **{path: f"{old} -> {new}" for path, (old, new) in raises.items()},
+        **{path: "new ceiling" for path in additions},
+    }
+    if not changes:
+        return []
+    failures: list[str] = []
+    block = locate_file_size_block(review_body)
+    if block is None:
+        summary = "; ".join(f"{path} ({kind})" for path, kind in sorted(changes.items()))
+        return [
+            f"ceiling changes need the File-size justification block in the "
+            f"formal review: {summary}"
+        ]
+    fields, block_errors = parse_file_size_block(block)
+    failures.extend(block_errors)
+    tier = fields.get("Tier", "").strip().strip("`")
+    if tier and tier.upper() != FILE_SIZE_TIER.upper():
+        failures.append(
+            f"File-size block Tier must be {FILE_SIZE_TIER} for a ceiling "
+            f"raise (found {tier!r})"
+        )
+    paths = fields.get("Paths", "")
+    for path in changes:
+        if path not in paths:
+            failures.append(
+                f"File-size block Paths does not name the changed ceiling "
+                f"'{path}'"
+            )
+    return failures
+
+
+def validate_review_evidence(
+    snapshot: Snapshot, reviewer: str
+) -> list[str]:
     status = reviewer_status(snapshot.reviews, reviewer, snapshot.head_sha)
     failures = list(status.errors)
     if status.approval is None:
         return failures
     review_body = str(status.approval.get("body") or "")
     failures.extend(validate_review_body(snapshot, review_body))
+    if CEILING_GUARD_PATH in snapshot.changed_files:
+        try:
+            raises, additions = ceiling_changes_for(snapshot)
+        except GateInputError as error:
+            failures.append(f"ceiling map could not be diffed: {error}")
+        else:
+            failures.extend(
+                validate_ceiling_evidence(snapshot, review_body, raises, additions)
+            )
     return failures
 
 

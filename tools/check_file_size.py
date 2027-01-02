@@ -26,10 +26,20 @@ check could not run (no source files found).
 from __future__ import annotations
 
 import argparse
+import os
 import pathlib
 import sys
 import tempfile
 from dataclasses import dataclass
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from review_gate_common import (  # noqa: E402
+    GateInputError,
+    ceiling_changes,
+    extract_ceilings,
+    read_blob,
+)
 
 THRESHOLD = 2500
 
@@ -359,6 +369,51 @@ def audit(
     return stats, errors
 
 
+GUARD_PATH = "tools/check_file_size.py"
+EVIDENCE_ENV = "REFRAIN_CEILING_EVIDENCE_APPROVED"
+
+
+def check_raises(base_ref: str, root: pathlib.Path) -> int:
+    """Fail when the tree raises a ceiling against base_ref without evidence."""
+    try:
+        base_source = read_blob(base_ref, GUARD_PATH, str(root))
+    except GateInputError as error:
+        print(f"file-size guard: cannot read {GUARD_PATH} at {base_ref}: {error}",
+              file=sys.stderr)
+        return 2
+    head_source = (root / GUARD_PATH).read_text(encoding="utf-8")
+    raises, additions = ceiling_changes(extract_ceilings(base_source),
+                                        extract_ceilings(head_source))
+    if not raises and not additions:
+        print(f"file-size guard: no ceiling raise or addition against {base_ref}")
+        return 0
+    approved = os.environ.get(EVIDENCE_ENV, "").strip().lower() in {"1", "true", "yes"}
+    parts = [f"{path}: {old} -> {new}" for path, (old, new) in sorted(raises.items())]
+    parts += [f"{path}: new ceiling {new}" for path, new in sorted(additions.items())]
+    if approved:
+        print(
+            "file-size guard: "
+            f"{len(raises) + len(additions)} ceiling change(s) against {base_ref} "
+            f"accepted with reviewer evidence ({EVIDENCE_ENV}): "
+            + "; ".join(parts)
+        )
+        return 0
+    print(
+        f"file-size guard: {len(raises)} ceiling raise(s) and "
+        f"{len(additions)} addition(s) against {base_ref} without reviewer "
+        f"evidence ({EVIDENCE_ENV} unset): " + "; ".join(parts),
+        file=sys.stderr,
+    )
+    print(
+        "file-size guard: a raise needs an independent review carrying the "
+        "justification block; the review-evidence gate validates it and the "
+        "policy run sets REFRAIN_CEILING_EVIDENCE_APPROVED only for "
+        "merge-result runs whose pull request carries that block",
+        file=sys.stderr,
+    )
+    return 1
+
+
 def self_test() -> int:
     def write_fixture(root: pathlib.Path, rel: str, lines: int) -> None:
         path = root / rel
@@ -452,9 +507,80 @@ def self_test() -> int:
         if errors != ["src/oversized.cpp: duplicate reviewed exemption entry"]:
             raise AssertionError(f"self-test duplicate entry failed: {errors}")
 
+        link_root = pathlib.Path(temporary) / "link-tree"
+        target = link_root / "src"
+        target.mkdir(parents=True)
+        (target / "real.cpp").write_text(
+            "".join(f"// line {index}\n" for index in range(THRESHOLD + 1)),
+            encoding="utf-8",
+        )
+        (target / "link.cpp").symlink_to(target / "real.cpp")
+        (target / "dangling.cpp").symlink_to(target / "missing.cpp")
+        _, link_errors = audit(link_root, ())
+        if not any("link.cpp" in e for e in link_errors):
+            raise AssertionError(
+                f"self-test symlink must count through to its target: {link_errors}"
+            )
+        if any("dangling.cpp" in e for e in link_errors):
+            raise AssertionError(
+                f"self-test dangling symlink must be skipped: {link_errors}"
+            )
+
+        edge = pathlib.Path(temporary) / "edge-tree"
+        edge_src = edge / "src"
+        edge_src.mkdir(parents=True)
+        (edge_src / "no_final_newline.cpp").write_bytes(b"a\nb\nc")
+        if physical_lines(edge_src / "no_final_newline.cpp") != 3:
+            raise AssertionError("self-test unterminated final line not counted")
+        (edge_src / "crlf.cpp").write_bytes(b"a\r\nb\r\n")
+        if physical_lines(edge_src / "crlf.cpp") != 2:
+            raise AssertionError("self-test CRLF lines miscounted")
+        (edge_src / "empty.cpp").write_bytes(b"")
+        if physical_lines(edge_src / "empty.cpp") != 0:
+            raise AssertionError("self-test empty file miscounted")
+        (edge_src / "single.cpp").write_bytes(b"\n")
+        if physical_lines(edge_src / "single.cpp") != 1:
+            raise AssertionError("self-test single newline miscounted")
+
+        def ceiling_source(entries: str) -> str:
+            return "REVIEWED_EXEMPTIONS = (\n" + entries + ")\n"
+
+        def ceiling_entry(path: str, maximum: int, why: str) -> str:
+            return (
+                "    ReviewedExemption(\n"
+                f'        "{path}",\n'
+                f"        {maximum},\n"
+                f'        "{why}"),\n'
+            )
+
+        server = ceiling_entry("src/net/server.cpp", 5655, "legacy")
+        base_map = ceiling_source(server)
+        branch_a = ceiling_source(ceiling_entry("src/net/server.cpp", 5700, "legacy"))
+        branch_b = ceiling_source(
+            server + ceiling_entry("src/world/region.cpp", 3100, "new")
+        )
+        merged = ceiling_source(
+            ceiling_entry("src/net/server.cpp", 5700, "legacy")
+            + ceiling_entry("src/world/region.cpp", 3100, "new")
+        )
+        raises, additions = ceiling_changes(
+            extract_ceilings(base_map), extract_ceilings(merged)
+        )
+        if raises != {"src/net/server.cpp": (5655, 5700)}:
+            raise AssertionError(f"self-test merge simulation raises: {raises}")
+        if additions != {"src/world/region.cpp": 3100}:
+            raise AssertionError(f"self-test merge simulation additions: {additions}")
+        lowered, extra = ceiling_changes(
+            extract_ceilings(branch_a), extract_ceilings(branch_b)
+        )
+        if lowered or extra != {"src/world/region.cpp": 3100}:
+            raise AssertionError("self-test ceiling lowering must not need evidence")
+
+
     print(
-        "file-size guard self-test: threshold, exemptions, stale entries "
-        "and exclusions OK"
+        "file-size guard self-test: threshold, exemptions, stale entries, "
+        "exclusions, symlinks, physical lines and the merge-result "
+        "ceiling simulation OK"
     )
     return 0
 
@@ -472,9 +598,20 @@ def main() -> int:
         action="store_true",
         help="run synthetic threshold, exemption and exclusion checks",
     )
+    parser.add_argument(
+        "--check-raises",
+        metavar="BASE_REF",
+        help=(
+            "diff the ceiling map against BASE_REF and fail on raises or "
+            "additions without reviewer evidence"
+        ),
+    )
     args = parser.parse_args()
     if args.self_test:
         return self_test()
+    root = args.root.resolve()
+    if args.check_raises:
+        return check_raises(args.check_raises, root)
     root = args.root.resolve()
     if not root.is_dir():
         print(f"file-size guard: root {root} is not a directory", file=sys.stderr)

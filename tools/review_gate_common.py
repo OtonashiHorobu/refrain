@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 #
 # SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
-"""Shared pull-request snapshot loading and review parsing for merge gates.
+"""Shared plumbing for the merge gates: snapshots, review parsing and policy.
 
 The acceptance-mapping and review-evidence gates validate the same
 pull-request snapshot: the pull-request body and head commit, its changed
@@ -10,6 +10,12 @@ files, the linked issue bodies and the formal pull-request reviews. In CI the
 snapshot is loaded through the GitHub REST API using GITHUB_TOKEN or
 GH_TOKEN. Local runs and self-tests supply the same structure as a JSON file
 through --input so they never touch the network.
+
+The same module carries the merge-policy constants (the required-check list,
+the merge-queue ruleset contract, the file-size ceiling justification block
+format and the main-health rule) so the ceiling-raise gate, the protection
+reporter, the merge gate and the file-size guard read one definition instead
+of parallel copies.
 
 Pull-request number resolution order is --pr, REFRAIN_PR_NUMBER, the event
 payload (pull_request.number, then merge_group.head_ref), and finally the
@@ -70,6 +76,184 @@ ANGLE_PLACEHOLDER_RE = re.compile(r"^<[^>]*>$")
 API_TIMEOUT_SECONDS = 30
 API_MAX_BYTES = 16 * 1024 * 1024
 API_MAX_PAGES = 30
+
+
+# --- Merge-policy constants -------------------------------------------------
+#
+# The required status checks are the job display names that must be green on
+# the current head (pull request) or on the merge-group commit. They are
+# documented in docs/testing.md; tools/check_required_checks.py reports the
+# live protection state against this list and prints the ruleset payload the
+# default branch is configured with.
+REQUIRED_CHECKS: tuple[str, ...] = (
+    "dco",
+    "vendor guard",
+    "policy guard",
+    "main health",
+    "format",
+    "build",
+    "profile minimal",
+    "profile dynamic",
+    "acceptance mapping",
+    "review evidence",
+)
+
+# The default-branch ruleset contract: every pull request must carry all
+# REQUIRED_CHECKS on an up-to-date head (strict policy) and reach main through
+# the merge queue, so the combined merge result is tested before it lands.
+# Only merge commits are allowed: the merge queue validates the merge commit
+# it records on main, and a squash or rebase would land untested content.
+RULESET_NAME = "Restrict Main"
+RULESET_ID = 26919334
+MERGE_METHODS = ("merge",)
+STRICT_REQUIRED_CHECKS = True
+MERGE_QUEUE_ENABLED = True
+TRIAGE_LABEL = "main-health"
+
+# File-size ceiling governance. The formal review of a pull request that
+# raises a ceiling or adds an exemption in tools/check_file_size.py must
+# carry a File-size block: Tier, Paths, Why (why the file cannot be split
+# now) and Owner (the follow-up owner who splits it or justifies the next
+# ceiling). A raise without the block fails the review-evidence gate even
+# when the ceiling itself still covers the file.
+FILE_SIZE_FIELD = "File-size"
+CEILING_GUARD_PATH = "tools/check_file_size.py"
+FILE_SIZE_TIER = "independent"
+
+
+CEILING_ENTRY_RE = re.compile(
+    r"ReviewedExemption\(\s*['\"]([^'\"]+)['\"]\s*,\s*(\d+)\s*,",
+    re.DOTALL,
+)
+
+
+def extract_ceilings(source: str) -> dict[str, int]:
+    """Map every reviewed ceiling path to its maximum from the guard source.
+
+    Parses `ReviewedExemption("path", max_lines, ...)` entries in order; a
+    repeated path keeps its last maximum, the same view `audit` builds from
+    the tuple. This is the single ceiling-map reader shared by the file-size
+    guard, the ceiling-raise check and the review-evidence gate.
+    """
+    ceilings: dict[str, int] = {}
+    for match in CEILING_ENTRY_RE.finditer(source):
+        ceilings[match.group(1)] = int(match.group(2))
+    return ceilings
+
+
+FILE_SIZE_KEY_RE = re.compile(
+    r"^\s*(?:[-*+]\s+)?(?:#{1,6}\s*)?(?:\*\*)?(Tier|Paths|Why|Owner)(?:\*\*)?\s*[:=]\s*(.*)$",
+    re.IGNORECASE,
+)
+FILE_SIZE_FIELD_KEYS = ("Tier", "Paths", "Why", "Owner")
+
+
+def parse_file_size_block(content: str) -> tuple[dict[str, str], list[str]]:
+    """Parse the File-size justification block from a formal review body.
+
+    The block is the content of the `File-size:` field of the review:
+    key lines `Tier:`, `Paths:`, `Why:` (why the file cannot be split now)
+    and `Owner:` (the follow-up owner). Returns the field map (Paths keeps
+    its comma-separated text) and structural errors; the caller decides
+    whether a raise needs the block at all.
+    """
+    collected: dict[str, list[str]] = {}
+    errors: list[str] = []
+    current: str | None = None
+    for raw in strip_html_comments(content).splitlines():
+        match = FILE_SIZE_KEY_RE.match(raw)
+        if match:
+            key = next(
+                name
+                for name in FILE_SIZE_FIELD_KEYS
+                if name.lower() == match.group(1).lower()
+            )
+            if key in collected:
+                errors.append(f"File-size block key '{key}' appears more than once")
+            collected.setdefault(key, []).append(match.group(2))
+            current = key
+        elif current is not None and raw.strip():
+            collected[current].append(raw.strip())
+    fields = {
+        key: " ".join(part for part in values if part).strip()
+        for key, values in collected.items()
+    }
+    for key in FILE_SIZE_FIELD_KEYS:
+        if key not in fields:
+            errors.append(f"File-size block is missing '{key}:'")
+        elif not fields[key] or is_placeholder(fields[key]):
+            errors.append(f"File-size block field '{key}' is empty or a placeholder")
+    return fields, errors
+
+
+def ceiling_changes(
+    base: dict[str, int], head: dict[str, int]
+) -> tuple[dict[str, tuple[int, int]], dict[str, int]]:
+    """Diff two ceiling maps: raises (path -> (old, new)) and additions.
+
+    A raise is an increased maximum for a path present in both maps; an
+    addition is a path only in head. A lowering or an unchanged entry needs
+    no reviewer evidence. The maps come from extract_ceilings applied to
+    the merged text, so two branches editing the same map are governed by
+    the union of their changes (the merge-result view).
+    """
+    raises = {
+        path: (base[path], head[path])
+        for path in head
+        if path in base and base[path] < head[path]
+    }
+    additions = {path: maximum for path, maximum in head.items() if path not in base}
+    return raises, additions
+
+
+FILE_SIZE_BLOCK_RE = re.compile(
+    r"^\s*(?:#{1,6}\s*)?(?:\*\*)?File-size(?:\*\*)?\s*:\s*(.*)$",
+    re.IGNORECASE,
+)
+
+
+def locate_file_size_block(body: str) -> str | None:
+    """Return the File-size block content from a review body, or None.
+
+    FIELD_RE does not match File-size, so parse_review_fields would fold the
+    block into the previous field; this helper extracts it explicitly:
+    everything from the File-size marker line until the next review field
+    key line (or end of body).
+    """
+    lines = strip_html_comments(body).splitlines()
+    start = None
+    first: list[str] = []
+    for index, line in enumerate(lines):
+        match = FILE_SIZE_BLOCK_RE.match(line)
+        if match:
+            start = index
+            if match.group(1).strip():
+                first.append(match.group(1).strip())
+            break
+    if start is None:
+        return None
+    collected = list(first)
+    for line in lines[start + 1:]:
+        if FIELD_RE.match(line):
+            break
+        collected.append(line)
+    return "\n".join(collected)
+
+
+def read_blob(rev: str, path: str, root: str | None = None) -> str:
+    """Read one tracked blob through git; raise GateInputError on any failure."""
+    import subprocess  # local import keeps the common module network-free first
+
+    proc = subprocess.run(
+        ["git", *( ["-C", root] if root else [] ), "show", f"{rev}:{path}"],
+        capture_output=True, text=True, errors="replace", check=False,
+    )
+    if proc.returncode != 0:
+        raise GateInputError(
+            f"cannot read {path} at {rev[:12]}: "
+            f"{proc.stderr.strip() or 'no such object in this checkout'}"
+        )
+    return proc.stdout
 
 
 class GateInputError(RuntimeError):
@@ -191,16 +375,27 @@ def parse_review_fields(body: str) -> tuple[dict[str, str], list[str]]:
         current_name = None
         current_lines = []
 
+    in_file_size_block = False
     for line in strip_html_comments(body).splitlines():
         match = FIELD_RE.match(line)
         if match:
             flush()
+            in_file_size_block = False
             raw_name = match.group(1)
             current_name = next(
                 name for name in REVIEW_FIELDS if name.lower() == raw_name.lower()
             )
             current_lines = [match.group(2)]
-        elif current_name is not None:
+            continue
+        if FILE_SIZE_BLOCK_RE.match(line):
+            # The File-size justification block is its own region; its lines
+            # must not fold into the preceding review field.
+            flush()
+            in_file_size_block = True
+            continue
+        if in_file_size_block:
+            continue
+        if current_name is not None:
             current_lines.append(line)
     flush()
 
@@ -413,6 +608,49 @@ class GitHubClient:
 
     def get(self, path: str, params: dict[str, Any] | None = None) -> Any:
         return self._get(path, params)
+
+    def graphql(self, query: str, variables: dict[str, Any] | None = None) -> Any:
+        """One POST to /graphql for read-only queries (merge-queue state)."""
+        body = json.dumps({"query": query, "variables": variables or {}}).encode("utf-8")
+        request = urllib.request.Request(
+            self.api_url + "/graphql",
+            data=body,
+            method="POST",
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {self.token}",
+                "Content-Type": "application/json",
+                "User-Agent": "refrain-review-gates",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=API_TIMEOUT_SECONDS) as response:
+                payload = response.read(API_MAX_BYTES + 1)
+        except urllib.error.HTTPError as error:
+            detail = ""
+            try:
+                detail = error.read(500).decode("utf-8", "replace").strip()
+            except OSError:
+                pass
+            raise GateInputError(
+                f"GitHub GraphQL API returned HTTP {error.code}: {detail}"
+            ) from error
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            raise GateInputError(f"GitHub GraphQL API failed: {error}") from error
+        if len(payload) > API_MAX_BYTES:
+            raise GateInputError("GitHub GraphQL API response exceeds size limit")
+        try:
+            decoded = json.loads(payload.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise GateInputError(
+                f"GitHub GraphQL API returned invalid JSON: {error}"
+            ) from error
+        if isinstance(decoded, dict) and decoded.get("errors"):
+            first = decoded["errors"][0] if isinstance(decoded["errors"], list) else {}
+            message = first.get("message") if isinstance(first, dict) else str(first)
+            raise GateInputError(f"GitHub GraphQL API error: {message}")
+        return decoded.get("data") if isinstance(decoded, dict) else None
 
     def get_paginated(self, path: str, params: dict[str, Any] | None = None) -> list[Any]:
         items: list[Any] = []
