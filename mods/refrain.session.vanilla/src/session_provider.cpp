@@ -352,6 +352,12 @@ const refrain_services_net_session_vtable &vtable() {
 
 auto make_net_session(refrain::mod::host &host) -> refrain::status {
     static session_state state{};
+    // Clear pointers captured from a previous host before binding the current
+    // one: a composition without a kernel service must not publish through a
+    // destroyed host context, and a new kernel provider replaces the old
+    // pointers wholesale.
+    state.kernel_vtable = nullptr;
+    state.kernel_self = nullptr;
     // The kernel service is sealed and registered before any mod factory runs;
     // when the embedding registers it, menu events also reach C ABI
     // subscribers.
