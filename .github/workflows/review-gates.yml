@@ -24,9 +24,11 @@ permissions:
   issues: read
   pull-requests: read
 
+# Merge-group and push runs are merge-result records: never cancel them.
+# Only superseded pull-request heads cancel.
 concurrency:
-  group: review-gates-${{ github.ref }}
-  cancel-in-progress: true
+  group: review-gates-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   acceptance-mapping:
@@ -52,6 +54,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # The ceiling-map diff reads the base commit blob; the review
+          # evidence gate needs the base object available.
+          fetch-depth: 0
       - name: Check review evidence
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

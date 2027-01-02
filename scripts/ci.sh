@@ -101,6 +101,28 @@ python3 tools/check_file_size.py
 say "[2f/12] review gate self-test (test/scripts/review_gates_self_test.py)"
 python3 test/scripts/review_gates_self_test.py
 
+say "[2g/12] ceiling-raise governance (tools/check_file_size.py --check-raises)"
+# A raise or addition in the reviewed ceiling map must carry reviewer
+# evidence: the formal independent review with a File-size justification
+# block naming every changed path. When the diff shows a change, consult
+# the pull-request review evidence; without a base ref (plain local run)
+# the diff is skipped
+# because there is nothing to diff against.
+if [[ -n "${REFRAIN_POLICY_BASE_REF:-}" ]]; then
+    if python3 tools/check_file_size.py --check-raises "$REFRAIN_POLICY_BASE_REF"; then
+        :
+    elif [[ -n "${GITHUB_TOKEN:-}" ]] && python3 tools/check_review_evidence.py; then
+        say "ceiling changes accepted: the formal review carries the File-size block"
+    else
+        die "ceiling change(s) against $REFRAIN_POLICY_BASE_REF lack reviewer evidence: the independent review must post the File-size justification block (docs/testing.md)"
+    fi
+else
+    say "no REFRAIN_POLICY_BASE_REF: ceiling diff skipped"
+fi
+
+say "[2h/12] merge gate self-tests (main health, required checks)"
+python3 tools/check_main_health.py --self-test
+python3 tools/check_required_checks.py --self-test
 if [[ -n "$POLICY_ONLY" ]]; then
     say "policy gates OK (--policy-only: no configure, build or smoke step ran)"
     exit 0

@@ -21,9 +21,11 @@ on:
 permissions:
   contents: read
 
+# Main-push runs record the merge result: never cancel an earlier
+# commit's gate. Each run gets its own group.
 concurrency:
-  group: msvc-build-${{ github.ref }}
-  cancel-in-progress: true
+  group: msvc-build-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   msvc:

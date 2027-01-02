@@ -90,16 +90,27 @@ scripts/ci.sh --offline
 ```
 
 The pipeline checks, in order: vendored recipes against the lock, the platform
-abstraction boundary, the large-file threshold with reviewed exemptions, a
-review gate self-test, a lockfile-pinned Conan install, a full configure and
-build, the unit tests, schema generation drift, the C ABI headers as C11, the
-command-line contract, the runtime replay smoke, archive extraction, the block
-light and block mining report packers and tracked-report checks, the crash
-reporter smoke, the server diagnostics smoke (default log and crash database, a
-forced crash, and the console-only fallback when the log directory is
-unwritable) and `clang-format` over first-party sources.
+abstraction boundary, the large-file threshold with reviewed exemptions and its
+ceiling-raise diff against the base commit, a review gate self-test, the merge
+gate self-tests (main health, required checks), a lockfile-pinned Conan
+install, a full configure and build, the unit tests, schema generation drift,
+the C ABI headers as C11, the command-line contract, the runtime replay smoke,
+archive extraction, the block light and block mining report packers and
+tracked-report checks, the crash reporter smoke, the server diagnostics smoke
+(default log and crash database, a forced crash, and the console-only fallback
+when the log directory is unwritable) and `clang-format` over first-party
+sources.
 
 `--skip-configure` and `--skip-build` reuse an existing build directory.
+`--policy-only` stops after the policy gates, the review gate self-test and the
+merge gate self-tests; it needs no compiler and no network.
+
+Every workflow that runs on the default branch keys its concurrency group by
+event: pull requests cancel superseded heads of the same ref, while pushes to
+the default branch and merge-queue runs get a unique per-run group and are
+never cancelled. A push run to the default branch records the merge result and
+its history is the main-health signal, so cancelling an earlier commit's gate
+would erase the attribution the merge gates read.
 
 ### Source file size threshold
 
@@ -127,11 +138,97 @@ An exemption is reviewed with the change that adds or grows the file. When a
 split brings the file back to the threshold or removes it, delete the entry in
 the same change.
 
+Ceiling changes are governance events, not incidental edits. Any raise of an
+existing maximum or any newly exempted path must come from a change that
+was reviewed independently, whose formal review carries a `File-size`
+justification block:
+
+```markdown
+File-size:
+  Tier: independent
+  Paths: src/net/server.cpp
+  Why: the dispatcher and its framing share one write-order invariant
+  Owner: net lead
+```
+
+`Paths` names every changed entry, `Why` states why the file cannot be split
+now, and `Owner` names who carries the follow-up split. The gate
+`tools/check_review_evidence.py` diffs the ceiling map between the base and
+head commits of the pull request — a merge-result view, so a raise produced by
+combining two concurrent branches is caught even when neither branch raised it
+alone — and fails an approval that lacks the block, omits a changed path, or
+does not record an independent review. `scripts/ci.sh --policy-only` runs
+the same diff through
+`tools/check_file_size.py --check-raises BASE_REF`; a raise bundled into a
+a default-branch repair or a conflict-resolution-only commit fails because
+the formal review on the head carries no File-size block. Lowering a
+maximum or
+deleting an entry never needs the block.
+
 Run the check and its synthetic fixtures directly:
 
 ```bash
 python3 tools/check_file_size.py --self-test
 python3 tools/check_file_size.py
+```
+
+### Required checks and the merge queue
+
+A merge into the default branch happens through the merge queue with strict
+required status checks: every entry is built and tested against a fresh
+base, and an entry whose checks fall behind the branch re-validates before it
+merges. Merge commits only: squash and rebase are not offered, so every
+landing records its pull-request ancestry. The required checks, exactly as the
+protection API reports their contexts:
+
+1. `dco` — sign-off trailer on every commit (pull-request and merge-queue events).
+2. `vendor guard` — vendoring rules and pin manifest.
+3. `policy guard` — the `scripts/ci.sh --policy-only` gate set, including the
+   ceiling-raise diff against the entry's base commit.
+4. `main health` — the latest default-branch push run is green (see below).
+5. `format` — `clang-format` over first-party sources.
+6. `build` — GCC build, unit tests, schema drift, C ABI, CLI contract, smokes.
+7. `profile minimal` — the minimal mod profile smoke.
+8. `profile dynamic` — the dynamic mod profile smoke.
+9. `acceptance mapping` — the pull-request acceptance body matches the issue.
+10. `review evidence` — a formal approval review on the current head.
+
+Sanitizer, debug, Windows and CodeQL jobs are not merge blockers: they run on
+the default branch and the schedule, so a queue entry never waits on them and
+their failures land as default-branch repairs.
+
+`tools/check_required_checks.py` reads the branch protection and ruleset APIs
+and fails when the live configuration drifts from this contract — a dropped
+required context, strict mode off, a merge method beyond merge commits, the
+merge queue disabled, or the ruleset enforcement loosened. It also prints the
+exact ruleset payload that would restore the contract
+(`--emit-ruleset-payload`), so a settings change is a reviewed artifact rather
+than a click. Its offline self-test needs no token:
+
+```bash
+python3 tools/check_required_checks.py --self-test
+python3 tools/check_required_checks.py --emit-ruleset-payload
+```
+
+### Main health before merge
+
+`tools/check_main_health.py` runs on pull-request and merge-queue events and
+reads the latest workflow run of the default branch. A failed or still-running
+latest run blocks non-revert feature merges: merging on top of a broken base
+lands a merge result nobody has seen pass and blurs which commit broke the
+branch. The block clears when main returns to green, when the run in flight
+completes, or when someone triages main and applies the `main-health` label to
+the pull request — the label means the base failure is understood and
+unrelated to this change.
+
+Emergency reverts and main fixes stay allowed without the label: a pull
+request whose title starts with `Revert `, `revert:`, `fix: main` or
+`emergency:` is itself the repair, and gating it would keep the default branch
+red longer. The gate prints the state it read and the escape it accepted, so
+an override is visible in the merge record.
+
+```bash
+python3 tools/check_main_health.py --self-test
 ```
 
 ### Review gates
@@ -142,6 +239,11 @@ accept `--input snapshot.json` for offline fixtures, or read the pull request
 through the GitHub REST API using `GITHUB_TOKEN` or `GH_TOKEN`. The reviewer
 identity defaults to `refrain-reviewer[bot]` and can be overridden with
 `REFRAIN_REVIEWER_LOGIN` or `--reviewer`.
+
+When the pull request touches the ceiling map
+(`tools/check_file_size.py`), the evidence gate additionally requires the
+File-size justification block described above in the approval body, naming
+every raised or newly exempted path.
 
 On pull requests the snapshot uses the API's current head commit; on merge
 queue entries the pull request is derived from the `merge_group.head_ref`
