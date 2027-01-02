@@ -11,6 +11,7 @@
 #include <refrain/server/entity_type_table.hpp>
 
 #include <cstdint>
+#include <cstdlib>
 #include <initializer_list>
 #include <optional>
 #include <vector>
@@ -79,6 +80,9 @@ struct synthetic_entity_types {
 /// Table containing the vanilla player and a few synthetic non-player types.
 inline auto test_entity_types() -> const server::entity_type_table & {
     static const synthetic_entity_types fixture{};
+    if (!fixture.table.has_value()) {
+        std::abort();
+    }
     return *fixture.table;
 }
 

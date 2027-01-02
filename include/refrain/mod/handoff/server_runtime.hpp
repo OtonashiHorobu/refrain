@@ -36,8 +36,9 @@ struct server_run_options {
     /// RWF world directory the world port opens.
     std::string world_path{};
     /// Resolved game data directory: it holds `data/`, the cache marker and
-    /// the extracted structure templates. Empty falls back to the checkout
-    /// snapshot at `content/vanilla/<version>`.
+    /// the extracted structure templates. Empty resolves the installed or
+    /// checkout snapshot through install-layout discovery, preferring the
+    /// checkout path `content/vanilla/<version>` when it exists.
     std::string data_dir{};
     /// Datapack `data` directory the bootstrap generator reads when the world
     /// has no chunks yet. Empty is `<data_dir>/data`.
@@ -47,8 +48,8 @@ struct server_run_options {
     /// generates procedural pieces.
     std::string templates_root{};
     /// Tracked block/item table container. Empty is
-    /// `<data_dir>/tables.rvtb`; a missing file leaves the runtime without an
-    /// item table and logs a warning.
+    /// `<data_dir>/tables.rvtb`; an unavailable file fails startup because
+    /// entity types cannot be validated.
     std::string tables_path{};
     /// Protocol registry catalog. Empty is
     /// `<data_dir>/protocol_registry.json`.

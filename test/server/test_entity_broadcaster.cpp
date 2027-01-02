@@ -603,6 +603,61 @@ suite<"server/entity-broadcaster"> entity_broadcaster_tests = [] {
                    packet_id);
     };
 
+    "respawn resets the viewer's tracked player entities"_test = [] {
+        sim::player_table table{};
+        session::play_session players{table};
+        join(players, 1, 0.0, 0.0);
+        join(players, 2, 16.0, 0.0);
+        const auto first_id{players.player_of(1)->entity_id};
+        const auto second_id{players.player_of(2)->entity_id};
+        support::fake_play_gateway gateway{};
+        entity_broadcaster broadcaster{gateway, support::test_entity_types(),
+                                       16};
+        broadcaster.tick(players);
+        gateway.sent.clear();
+        broadcaster.tick(players);
+        gateway.sent.clear();
+
+        broadcaster.respawn(players, 1);
+        expect(gateway.sent.size() == 1U);
+        if (gateway.sent.size() == 1U) {
+            expect(gateway.sent[0].connection == 1U);
+            expect(packet_id(gateway.sent[0].body) ==
+                   refrain::protocol::current::play::clientbound::set_health::
+                       packet_id);
+        }
+        gateway.sent.clear();
+
+        broadcaster.tick(players);
+        std::vector<emitted_packet> for_one;
+        std::vector<emitted_packet> for_two;
+        bool decoded{true};
+        for (const auto &entry : gateway.sent) {
+            if (entry.connection == 1U) {
+                decoded = decoded && decode_tick_body(entry.body, for_one);
+            } else if (entry.connection == 2U) {
+                decoded = decoded && decode_tick_body(entry.body, for_two);
+            }
+        }
+        expect(decoded);
+        bool spawned_second{false};
+        for (const auto &packet : for_one) {
+            if (packet.kind == tick_packet::spawn &&
+                packet.entity_id == static_cast<std::uint32_t>(second_id)) {
+                spawned_second = true;
+            }
+        }
+        expect(spawned_second);
+        bool respawned_spawned{false};
+        for (const auto &packet : for_two) {
+            if (packet.kind == tick_packet::spawn &&
+                packet.entity_id == static_cast<std::uint32_t>(first_id)) {
+                respawned_spawned = true;
+            }
+        }
+        expect(!respawned_spawned);
+    };
+
     "the indexed tick emits the same packets as a brute-force scan"_test = [] {
         constexpr std::uint64_t player_count{60};
         constexpr std::int32_t tracking_chunks{6};

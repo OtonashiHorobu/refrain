@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <random>
 #include <span>
 #include <string_view>
@@ -229,6 +230,107 @@ suite<"server/player-visibility"> player_visibility_tests = [] {
             out);
         expect(out.empty());
         index.viewers("nether", 0.0, 0.0, out);
+        expect(out.empty());
+    };
+
+    "bounded candidates page through the viewport in entity order"_test = [] {
+        constexpr std::int32_t tracking_chunks{6};
+        std::mt19937 engine{0x5EED5EEDU};
+        const auto entities{random_entities(engine)};
+        player_visibility_index index{tracking_chunks};
+        index.rebuild(entities);
+
+        std::vector<std::size_t> page;
+        for (std::size_t viewer_position{0}; viewer_position < entities.size();
+             ++viewer_position) {
+            const auto &source{entities[viewer_position]};
+            const visibility_query query{
+                .world = source.world,
+                .x = source.x,
+                .z = source.z,
+                .view_distance = source.view_distance,
+            };
+            const auto expected{brute_force_candidates(
+                entities, viewer_position, tracking_chunks)};
+            for (const std::size_t limit : {std::size_t{1}, std::size_t{3},
+                                            std::size_t{7}, std::size_t{64}}) {
+                std::vector<std::size_t> paged;
+                std::size_t from{0};
+                for (;;) {
+                    const auto complete{
+                        index.candidates_bounded(query, from, limit, page)};
+                    expect(page.size() <= limit);
+                    expect(std::is_sorted(page.begin(), page.end()));
+                    paged.insert(paged.end(), page.begin(), page.end());
+                    if (complete) {
+                        break;
+                    }
+                    expect(!page.empty());
+                    from = page.back() + 1U;
+                }
+                expect(paged == expected)
+                    << "viewer " << viewer_position << " limit " << limit;
+            }
+
+            // A cursor in the middle returns only the tail at or after it.
+            const std::size_t middle{expected.empty() ? 0U : expected.back()};
+            std::vector<std::size_t> tail;
+            std::copy_if(
+                expected.begin(), expected.end(), std::back_inserter(tail),
+                [&](std::size_t position) { return position >= middle; });
+            const auto complete{
+                index.candidates_bounded(query, middle, 5U, page)};
+            const auto expected_end{
+                tail.begin() + static_cast<std::ptrdiff_t>(
+                                   std::min<std::size_t>(tail.size(), 5U))};
+            expect(std::vector<std::size_t>(tail.begin(), expected_end) ==
+                   page);
+            expect(complete == (tail.size() <= 5U));
+        }
+    };
+
+    "bounded candidates reject zero limits and exhausted cursors"_test = [] {
+        std::vector<visibility_entity> entities{
+            visibility_entity{
+                .entity_id = 1,
+                .world = "overworld",
+                .x = 0.0,
+                .z = 0.0,
+                .view_distance = 8,
+            },
+            visibility_entity{
+                .entity_id = 2,
+                .world = "overworld",
+                .x = 4.0,
+                .z = 0.0,
+                .view_distance = 8,
+            },
+        };
+        player_visibility_index index{8};
+        index.rebuild(entities);
+        const visibility_query query{
+            .world = "overworld", .x = 0.0, .z = 0.0, .view_distance = 8};
+        std::vector<std::size_t> out{99U};
+        // Zero limit reports remaining work without returning candidates.
+        expect(!index.candidates_bounded(query, 0U, 0U, out));
+        expect(out.empty());
+        expect(index.candidates_bounded(query, 2U, 0U, out));
+        expect(out.empty());
+
+        // A cursor past the snapshot is already exhausted.
+        expect(index.candidates_bounded(query, 2U, 4U, out));
+        expect(out.empty());
+        expect(index.candidates_bounded(query, 0U, 4U, out));
+        expect(out == std::vector<std::size_t>{0U, 1U});
+
+        // Another world and an empty index have nothing to return.
+        const visibility_query nether{
+            .world = "nether", .x = 0.0, .z = 0.0, .view_distance = 8};
+        out = {7U};
+        expect(index.candidates_bounded(nether, 0U, 4U, out));
+        expect(out.empty());
+        player_visibility_index empty{8};
+        expect(empty.candidates_bounded(query, 0U, 1U, out));
         expect(out.empty());
     };
 };

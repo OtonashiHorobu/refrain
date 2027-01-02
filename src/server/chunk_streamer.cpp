@@ -43,12 +43,6 @@ constexpr std::size_t max_batch_packets{8};
 /// A column position as the streamer's sets key it.
 using column_key = std::pair<std::int32_t, std::int32_t>;
 
-/// The reference entity rotation encoding: degrees scaled into a signed byte.
-[[nodiscard]] auto pack_degrees(float degrees) -> std::int8_t {
-    const auto scaled{static_cast<std::int32_t>(degrees * 256.0F / 360.0F)};
-    return static_cast<std::int8_t>(static_cast<std::uint8_t>(scaled & 0xFF));
-}
-
 /// The `data` field of the spawn packet. The reference derives it from the
 /// entity type: an item frame carries the direction it hangs from, which its
 /// template NBT keeps as `Facing`. Other types carried by world generation
@@ -164,8 +158,8 @@ void chunk_streamer::encode_column_entities(std::uint64_t connection,
         auto body{encode_add_entity_body(
             static_cast<std::int32_t>(entity.id),
             entity_uuid(entity, x, z, index), *type, entity.record.x,
-            entity.record.y, entity.record.z, pack_degrees(entity.record.pitch),
-            pack_degrees(entity.record.yaw), pack_degrees(entity.record.yaw),
+            entity.record.y, entity.record.z, angle_byte(entity.record.pitch),
+            angle_byte(entity.record.yaw), angle_byte(entity.record.yaw),
             entity_spawn_data(entity.record))};
         if (body.empty()) {
             continue;

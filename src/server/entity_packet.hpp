@@ -10,6 +10,7 @@
 
 #include <refrain/protocol/current.hpp>
 
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -33,6 +34,10 @@ template <typename Packet, typename Encoder>
 }
 
 /// Quantise degrees to the signed byte angle used by entity packets.
+///
+/// Non-finite input packs to zero. Finite input wraps into [0, 360) and
+/// floors the scaled angle, matching the reference rotation encoding, then
+/// wraps the byte into a signed value.
 [[nodiscard]] inline auto angle_byte(float degrees) -> std::int8_t {
     if (!std::isfinite(degrees)) {
         return 0;
@@ -41,7 +46,10 @@ template <typename Packet, typename Encoder>
     if (wrapped < 0.0) {
         wrapped += 360.0;
     }
-    return static_cast<std::int8_t>(std::lround(wrapped * (256.0 / 360.0)));
+    const auto quantised{static_cast<std::uint8_t>(
+        static_cast<std::uint32_t>(std::floor(wrapped * (256.0 / 360.0))) &
+        0xFFU)};
+    return std::bit_cast<std::int8_t>(quantised);
 }
 
 [[nodiscard]] inline auto encode_add_entity_body(

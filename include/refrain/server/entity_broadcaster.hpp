@@ -225,6 +225,10 @@ class entity_broadcaster {
     void refresh_viewer(std::size_t viewer_position);
     /// Re-evaluate what every viewer sees of one entity that changed chunk.
     void refresh_entity(std::uint64_t connection);
+    /// Drop one connection's viewer-side tracking so its next pass starts
+    /// from an empty viewport. The reverse tracking of its own entity stays
+    /// intact: other viewers still see it across the connection's respawn.
+    void reset_viewer_tracking(std::uint64_t connection);
     /// True when this tick has spent its pair or spawn budget.
     [[nodiscard]] auto visibility_budget_spent() const -> bool {
         return pair_work_ >= limits_.max_visibility_pairs_per_tick ||

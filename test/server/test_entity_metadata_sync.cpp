@@ -663,6 +663,213 @@ suite<"server/entity-metadata-sync"> entity_metadata_sync_tests = [] {
             }
         };
 
+    "respawn resets a viewer's tracked set and resends full spawns"_test = [] {
+        const support::synthetic_entity_types fixture{};
+        sim::player_table table{};
+        session::play_session players{table};
+        join(players, 1U);
+        join(players, 2U);
+        support::fake_play_gateway gateway{};
+        entity_metadata_sync sync{gateway, *fixture.table, 16};
+        std::vector<sim::entity_state> states{pig(3U)};
+        expect(sync.tick(players, states, "").has_value());
+        expect(bodies_for(gateway, 1U).size() == 2U);
+        expect(bodies_for(gateway, 2U).size() == 2U);
+        gateway.sent.clear();
+
+        sync.respawned(1U);
+        expect(sync.tick(players, states, "").has_value());
+        const auto respawned{bodies_for(gateway, 1U)};
+        expect(respawned.size() == 2U);
+        if (respawned.size() == 2U) {
+            play_cb::add_entity add{};
+            expect(decode_add(respawned[0], add));
+            expect(add.id == 3);
+            play_cb::set_entity_data metadata{};
+            expect(decode_metadata(respawned[1], metadata));
+            expect(metadata.entity_id == 3U);
+            expect(metadata.values.values.size() == 2U);
+        }
+        expect(bodies_for(gateway, 2U).empty());
+        gateway.sent.clear();
+        expect(sync.tick(players, states, "").has_value());
+        expect(bodies_for(gateway, 1U).empty());
+        expect(bodies_for(gateway, 2U).empty());
+
+        gateway.sent.clear();
+        expect(sync.tick(players, std::span<const sim::entity_state>{}, "")
+                   .has_value());
+        for (const auto connection : {1U, 2U}) {
+            const auto removed{bodies_for(gateway, connection)};
+            expect(removed.size() == 1U);
+            if (removed.size() == 1U) {
+                play_cb::remove_entities value{};
+                expect(decode_remove(removed[0], value));
+                expect(value.entity_ids == std::vector<std::uint32_t>{3U});
+            }
+        }
+    };
+
+    "visibility pair budget bounds metadata sweep work per tick"_test = [] {
+        const support::synthetic_entity_types fixture{};
+        sim::player_table table{};
+        session::play_session players{table};
+        join(players, 1U);
+        support::fake_play_gateway gateway{};
+        entity_broadcaster::budgets limits{};
+        limits.max_visibility_pairs_per_tick = 1;
+        entity_metadata_sync sync{gateway, *fixture.table, 16, limits};
+        std::vector<sim::entity_state> states{cow(1U), cow(2U), cow(3U),
+                                              cow(4U), cow(5U)};
+        for (std::uint32_t expected{1}; expected <= 5U; ++expected) {
+            gateway.sent.clear();
+            expect(sync.tick(players, states, "").has_value());
+            const auto bodies{bodies_for(gateway, 1U)};
+            expect(bodies.size() == 2U);
+            if (bodies.size() != 2U) {
+                return;
+            }
+            play_cb::add_entity add{};
+            expect(decode_add(bodies[0], add));
+            expect(add.id == static_cast<std::int32_t>(expected));
+        }
+        gateway.sent.clear();
+        expect(sync.tick(players, states, "").has_value());
+        expect(bodies_for(gateway, 1U).empty());
+
+        states.resize(4U);
+        bool removed{false};
+        for (int tick{0}; tick < 64 && !removed; ++tick) {
+            gateway.sent.clear();
+            expect(sync.tick(players, states, "").has_value());
+            expect(gateway.sent.size() <= 2U);
+            for (const auto &entry : gateway.sent) {
+                play_cb::remove_entities removal{};
+                if (decode_remove(entry.body, removal) &&
+                    removal.entity_ids == std::vector<std::uint32_t>{5U}) {
+                    removed = true;
+                }
+            }
+        }
+        expect(removed);
+    };
+
+    "spawn budget bounds metadata spawn packets per tick"_test = [] {
+        const support::synthetic_entity_types fixture{};
+        sim::player_table table{};
+        session::play_session players{table};
+        join(players, 1U);
+        support::fake_play_gateway gateway{};
+        entity_broadcaster::budgets limits{};
+        limits.max_spawns_per_tick = 1;
+        entity_metadata_sync sync{gateway, *fixture.table, 16, limits};
+        std::vector<sim::entity_state> states{cow(1U), cow(2U), cow(3U)};
+        for (std::uint32_t expected{1}; expected <= 3U; ++expected) {
+            gateway.sent.clear();
+            expect(sync.tick(players, states, "").has_value());
+            const auto bodies{bodies_for(gateway, 1U)};
+            expect(bodies.size() == 2U);
+            if (bodies.size() != 2U) {
+                return;
+            }
+            play_cb::add_entity add{};
+            expect(decode_add(bodies[0], add));
+            expect(add.id == static_cast<std::int32_t>(expected));
+        }
+        gateway.sent.clear();
+        expect(sync.tick(players, states, "").has_value());
+        expect(bodies_for(gateway, 1U).empty());
+    };
+
+    "info byte budget bounds metadata packets per tick"_test = [] {
+        const support::synthetic_entity_types fixture{};
+        sim::player_table table{};
+        session::play_session players{table};
+        join(players, 1U);
+        support::fake_play_gateway gateway{};
+        entity_broadcaster::budgets limits{};
+        limits.max_info_bytes_per_tick = 1;
+        entity_metadata_sync sync{gateway, *fixture.table, 16, limits};
+        std::vector<sim::entity_state> states{cow(1U), cow(2U)};
+        for (std::uint32_t expected{1}; expected <= 2U; ++expected) {
+            gateway.sent.clear();
+            expect(sync.tick(players, states, "").has_value());
+            const auto bodies{bodies_for(gateway, 1U)};
+            expect(bodies.size() == 2U);
+            if (bodies.size() != 2U) {
+                return;
+            }
+            play_cb::add_entity add{};
+            expect(decode_add(bodies[0], add));
+            expect(add.id == static_cast<std::int32_t>(expected));
+        }
+        gateway.sent.clear();
+        expect(sync.tick(players, states, "").has_value());
+        expect(bodies_for(gateway, 1U).empty());
+    };
+
+    "a bounded metadata tick rotates across viewers"_test = [] {
+        const support::synthetic_entity_types fixture{};
+        sim::player_table table{};
+        session::play_session players{table};
+        join(players, 1U);
+        join(players, 2U);
+        support::fake_play_gateway gateway{};
+        entity_broadcaster::budgets limits{};
+        limits.max_visibility_pairs_per_tick = 2;
+        entity_metadata_sync sync{gateway, *fixture.table, 16, limits};
+        std::vector<sim::entity_state> states{cow(1U), cow(2U)};
+        expect(sync.tick(players, states, "").has_value());
+        expect(bodies_for(gateway, 1U).size() == 4U);
+        expect(bodies_for(gateway, 2U).empty());
+        gateway.sent.clear();
+        expect(sync.tick(players, states, "").has_value());
+        expect(bodies_for(gateway, 1U).empty());
+        expect(bodies_for(gateway, 2U).size() == 4U);
+    };
+
+    "dense metadata synchronization completes within per-tick budgets"_test =
+        [] {
+            const support::synthetic_entity_types fixture{};
+            sim::player_table table{};
+            session::play_session players{table};
+            for (std::uint64_t connection{1}; connection <= 8U; ++connection) {
+                join(players, connection);
+            }
+            support::fake_play_gateway gateway{};
+            entity_broadcaster::budgets limits{};
+            limits.max_visibility_pairs_per_tick = 128;
+            limits.max_spawns_per_tick = 32;
+            entity_metadata_sync sync{gateway, *fixture.table, 16, limits};
+            std::vector<sim::entity_state> states;
+            states.reserve(64U);
+            for (std::uint64_t id{1}; id <= 64U; ++id) {
+                states.push_back(cow(id));
+            }
+            std::size_t spawned{0};
+            std::size_t ticks{0};
+            while (spawned < 8U * 64U && ticks < 128U) {
+                gateway.sent.clear();
+                expect(sync.tick(players, states, "").has_value());
+                ++ticks;
+                std::size_t tick_spawns{0};
+                for (const auto &entry : gateway.sent) {
+                    net::reader in{entry.body};
+                    const auto id{read_id(in)};
+                    expect(id.has_value());
+                    if (id && *id == play_cb::add_entity::packet_id) {
+                        ++tick_spawns;
+                    }
+                }
+                expect(tick_spawns <= limits.max_spawns_per_tick);
+                expect(gateway.sent.size() <= 2U * limits.max_spawns_per_tick);
+                spawned += tick_spawns;
+            }
+            expect(spawned == 8U * 64U);
+            expect(ticks >= 16U);
+            expect(ticks < 128U);
+        };
+
     "the player broadcaster reads the player type id from the registry "
     "table"_test = [] {
         const support::synthetic_entity_types fixture{{}, 200U};

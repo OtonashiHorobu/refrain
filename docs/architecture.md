@@ -600,18 +600,26 @@ whose values changed, in ascending index order. Entity removal is sent before
 new spawns in a tick, and both removals and spawns are ordered by ascending
 entity id. A late joiner starts with no sent entities and receives the full
 spawn and metadata sequence for every entity currently in view. Leaving the
-server drops that viewer's tracked state. The projection skips pinned column
-entities and player entities, which the chunk streamer and the player
-broadcaster own respectively.
+server or respawning resets that viewer's tracked state, so the first tick
+after a respawn sends full spawns instead of diffs against the previous life.
+The projection skips pinned column entities and player entities, which the
+chunk streamer and the player broadcaster own respectively.
+
+Free entities are indexed by world and chunk through the player visibility
+index. A viewer walks only the candidates in its chunk viewport, and a bounded
+cursor resumes its scan and stale-entry removal on later ticks within the
+configured visibility pair, spawn and information-byte budgets. Exhausting a
+tick's budget rotates unfinished viewers behind the others, so no tick scans
+every entity for every viewer or emits an unbounded batch of spawn or metadata
+packets.
 
 Player broadcasts resolve the player entity type id from the same registry
 table by name instead of using a literal protocol id. The table is built from
 the tracked `minecraft:entity_type` registry plus contributions supplied by
-the runtime provider; malformed names, negative ids, name or id collisions and
-a registry without the player type fail startup rather than being ignored.
-Tables without the entity type registry leave entity type lookup unavailable
-with a warning when no contributions are supplied, and reject supplied
-contributions during startup.
+the runtime provider; malformed names, protocol ids outside the signed 32-bit
+packet range, name or id collisions, unavailable vanilla tables, a missing
+entity type registry and a registry without the player type fail startup
+rather than being ignored.
 
 ### Chunk streaming
 

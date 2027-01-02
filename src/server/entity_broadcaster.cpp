@@ -75,9 +75,9 @@ encode_player_add_entity_body(const refrain::session::player &value,
     -> std::vector<std::byte> {
     const auto type{types.find("minecraft:player")};
     if (!type) {
-        // Startup warns when the registry cannot provide the player type; a
-        // valid built table always contains it, so this only avoids emitting
-        // a guessed id for an unavailable registry.
+        // Startup refuses a registry without the player type, so every table
+        // attached to a running server contains it; never fabricate an id for
+        // a table passed without that startup validation.
         return {};
     }
     return encode_add_entity_body(static_cast<std::int32_t>(value.entity_id),
@@ -709,29 +709,33 @@ void entity_broadcaster::joined(std::uint64_t connection) {
     pending_joins_.push_back(connection);
 }
 
-void entity_broadcaster::left(const refrain::session::player &value) {
-    // Drop the tracking state now so the visibility pass of this tick does not
-    // consider the connection; the packets go out with the rest of the tick's
-    // leaves.
-    last_moves_.erase(value.connection);
-    tracked_by_.erase(value.connection);
-    const auto leaving{visible_.find(value.connection)};
+void entity_broadcaster::reset_viewer_tracking(std::uint64_t connection) {
+    last_moves_.erase(connection);
+    const auto leaving{visible_.find(connection)};
     if (leaving != visible_.end()) {
         for (const auto tracked : leaving->second) {
             const auto reverse{tracked_by_.find(tracked)};
             if (reverse == tracked_by_.end()) {
                 continue;
             }
-            reverse->second.erase(value.connection);
+            reverse->second.erase(connection);
             if (reverse->second.empty()) {
                 tracked_by_.erase(reverse);
             }
         }
         visible_.erase(leaving);
     }
-    anchors_.erase(value.connection);
-    dirty_viewers_.erase(value.connection);
-    dirty_entities_.erase(value.connection);
+    anchors_.erase(connection);
+    dirty_viewers_.erase(connection);
+    dirty_entities_.erase(connection);
+}
+
+void entity_broadcaster::left(const refrain::session::player &value) {
+    // Drop the tracking state now so the visibility pass of this tick does not
+    // consider the connection; the packets go out with the rest of the tick's
+    // leaves.
+    reset_viewer_tracking(value.connection);
+    tracked_by_.erase(value.connection);
     for (auto &[viewer, seen] : visible_) {
         if (seen.erase(value.connection) > 0) {
             pending_removals_[viewer].push_back(
@@ -917,6 +921,10 @@ void entity_broadcaster::play_ready(
 
 void entity_broadcaster::respawn(refrain::session::play_session &players,
                                  std::uint64_t connection) {
+    // The client discards every spawned entity on respawn. Drop the viewer's
+    // tracked set and anchor so the next tick re-adds every visible player to
+    // it; other viewers keep tracking this connection's own entity.
+    reset_viewer_tracking(connection);
     const auto value{players.player_of(connection)};
     send_session_health(gateway_, connection,
                         value == nullptr ? 20.0F : value->health,

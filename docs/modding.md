@@ -1477,11 +1477,12 @@ and from contributions the runtime provider supplies for the run. A provider of
 `refrain:runtime` populates `server_run_options::entity_types` in
 `refrain/mod/handoff/server_runtime.hpp` with `entity_type_contribution`
 entries declared in `refrain/mod/handoff/entity_type_contribution.hpp`, each a
-namespaced resource location and a non-negative protocol id.
+namespaced resource location and an unsigned 32-bit protocol id.
 The runtime builds one table from the vanilla entries and these contributions
-before the listener starts; a malformed name, a negative id, a name or id that
-collides with another entry, or a vanilla registry without the player type
-fails startup and names the rejected entry.
+before the listener starts; a malformed name, a protocol id above the signed
+32-bit packet range, a name or id that collides with another entry, unavailable
+vanilla tables, a missing entity type registry, or a vanilla registry without
+the player type fails startup.
 Player broadcasts and free-entity metadata synchronization resolve their
 protocol type ids from this table, and entities of a contributed type use the
 same spawn, metadata and removal projection as vanilla free entities.
