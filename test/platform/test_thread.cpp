@@ -69,7 +69,7 @@ using namespace boost::ut;
         }
         expect(::sched_getcpu() == static_cast<int>(cpu));
         static_cast<void>(::sched_setaffinity(0, sizeof(original), &original));
-#elif defined(__unix__)
+#elif !defined(_WIN32)
         // Non-Linux POSIX platforms have no thread-affinity interface; the
         // best-effort hint must report failure instead of succeeding silently.
         const std::array<std::uint32_t, 2> cpus{0U, 1U};
