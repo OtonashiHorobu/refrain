@@ -90,7 +90,8 @@ scripts/ci.sh --offline
 ```
 
 The pipeline checks, in order: vendored recipes against the lock, the platform
-abstraction boundary, a lockfile-pinned Conan install, a full configure and
+abstraction boundary, the large-file threshold with reviewed exemptions, a
+lockfile-pinned Conan install, a full configure and
 build, the unit tests, schema generation drift, the C ABI headers as C11, the
 command-line contract, the runtime replay smoke, archive extraction, the block
 light and block mining report packers and tracked-report checks, the crash
@@ -99,6 +100,39 @@ forced crash, and the console-only fallback when the log directory is
 unwritable) and `clang-format` over first-party sources.
 
 `--skip-configure` and `--skip-build` reuse an existing build directory.
+
+### Source file size threshold
+
+The policy gate `tools/check_file_size.py` limits hand-written source and test
+files to 2500 physical lines. A file at or below the threshold passes; a
+larger file must be split by responsibility or carry a reviewed exemption.
+`scripts/ci.sh` runs the gate and its self-test both with `--policy-only` and
+in the full pipeline.
+
+The scan covers hand-written code under `bench`, `cmake`, `demo`, `include`,
+`mods`, `scripts`, `src`, `test` and `tools`, plus root-level build files
+(`CMakeLists.txt`, `conanfile.py`). Generated code under `sdk/generated/` and
+data tables under `content/vanilla/` are excluded.
+
+A reviewed exemption in `REVIEWED_EXEMPTIONS` in `tools/check_file_size.py`
+records the file path, the maximum permitted size and the rationale that keeps
+its parts together. The exemption is a ceiling: the file must stay above 2500
+lines and at or below its maximum. The gate fails for a new or growing file
+above the threshold, growth past a reviewed maximum, and any stale, duplicate,
+out-of-scope or rationale-free exemption. Each failure names the file, its
+line count and whether to split it, add an exemption, raise the reviewed
+maximum or remove the stale entry.
+
+An exemption is reviewed with the change that adds or grows the file. When a
+split brings the file back to the threshold or removes it, delete the entry in
+the same change.
+
+Run the check and its synthetic fixtures directly:
+
+```bash
+python3 tools/check_file_size.py --self-test
+python3 tools/check_file_size.py
+```
 
 The default job builds and tests the `vanilla` build profile. A second CI job
 builds one non-default profile per matrix entry and runs that profile's checks:

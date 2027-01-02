@@ -87,6 +87,10 @@ if [[ -z "${REFRAIN_CI_NESTED_GUARD_TEST:-}" ]]; then
     bash "$ROOT/test/scripts/ci_nested_build_guard.sh"
 fi
 
+say "[2e/12] large-file threshold guard (tools/check_file_size.py)"
+python3 tools/check_file_size.py --self-test
+python3 tools/check_file_size.py
+
 if [[ -n "$POLICY_ONLY" ]]; then
     say "policy gates OK (--policy-only: no configure, build or smoke step ran)"
     exit 0
