@@ -46,6 +46,22 @@
 
 namespace refrain::data::json {
 
+namespace detail {
+
+namespace {
+thread_local const ordered_writer_fault_injection *active_injection = nullptr;
+} // namespace
+
+auto set_ordered_writer_fault_injection(
+    const ordered_writer_fault_injection *injection) noexcept
+    -> const ordered_writer_fault_injection * {
+    const auto *previous = active_injection;
+    active_injection = injection;
+    return previous;
+}
+
+} // namespace detail
+
 namespace {
 
 constexpr auto npos{std::string_view::npos};
@@ -939,6 +955,10 @@ struct ordered_writer::impl : ordered_writer_state {};
 
 ordered_writer::ordered_writer() {
     try {
+        if (const auto *faults = detail::active_injection;
+            faults != nullptr && faults->state_allocation) {
+            throw std::bad_alloc{};
+        }
         state_ = std::make_unique<impl>();
     } catch (const std::bad_alloc &) {
         // Defer the diagnostic to finish(): mutators never throw.
@@ -985,6 +1005,10 @@ auto prepare_value(ordered_writer_state &state) -> bool {
 /// Push a container frame, recording an allocation failure as a value.
 auto push_frame(ordered_writer_state &state, bool object) -> void {
     try {
+        if (const auto *faults = detail::active_injection;
+            faults != nullptr && faults->frame_allocation) {
+            throw std::bad_alloc{};
+        }
         state.stack.push_back(
             {.object = object, .first = true, .expecting_value = false});
     } catch (const std::bad_alloc &) {
@@ -1160,8 +1184,14 @@ auto ordered_writer::finish() -> result<std::string> {
                        "json: key or string contains invalid UTF-8")};
     }
     std::string text{};
-    if (const auto error = state_->builder.move_to(text);
-        error != simdjson::SUCCESS) {
+    simdjson::error_code error{simdjson::SUCCESS};
+    if (const auto *faults = detail::active_injection;
+        faults != nullptr && faults->output_allocation) {
+        error = simdjson::MEMALLOC;
+    } else {
+        error = state_->builder.move_to(text);
+    }
+    if (error != simdjson::SUCCESS) {
         // Keep the allocation diagnostic untranslated so callers that add
         // their own operation prefix preserve the underlying cause.
         return std::unexpected{make_error(error_code::out_of_memory,

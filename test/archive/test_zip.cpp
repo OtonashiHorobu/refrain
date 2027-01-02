@@ -8,6 +8,7 @@
 #include <refrain/core/io.hpp>
 
 #include "support/golden_fixture.hpp"
+#include "support/ordered_writer_fault_scope.hpp"
 
 #include <boost/ut.hpp>
 
@@ -469,6 +470,45 @@ const suite archive_tests = [] {
                    "entry name)");
         }
     };
+
+    "archive/manifest JSON maps writer allocation failure to out_of_memory"_test =
+        [] {
+            const data_manifest manifest{};
+            {
+                refrain::test::ordered_writer_fault_scope fault{
+                    {.state_allocation = true}};
+                const auto json{manifest_to_json(manifest)};
+                expect(!json);
+                if (!json) {
+                    expect(json.error().code ==
+                           refrain::error_code::out_of_memory);
+                    expect(json.error().message ==
+                           "extract: JSON serialization failed: json: writer "
+                           "allocation failed");
+                }
+            }
+            {
+                refrain::test::ordered_writer_fault_scope fault{
+                    {.output_allocation = true}};
+                const auto json{manifest_to_json(manifest)};
+                expect(!json);
+                if (!json) {
+                    constexpr std::string_view prefix{
+                        "extract: JSON serialization failed: "};
+                    expect(json.error().code ==
+                           refrain::error_code::out_of_memory);
+                    expect(json.error().message.starts_with(prefix));
+                    expect(json.error().message.size() > prefix.size());
+                }
+            }
+
+            const auto json{manifest_to_json(manifest)};
+            expect(static_cast<bool>(json));
+            if (json) {
+                expect(json->starts_with(
+                    "{\"schema\":\"refrain.data-manifest/1\""));
+            }
+        };
 
     "archive/game jar reports empty version for missing or malformed metadata"_test =
         [] {

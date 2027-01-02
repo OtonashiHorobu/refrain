@@ -75,6 +75,22 @@ namespace refrain::data::json {
 
 namespace detail {
 class writer;
+
+/// Deterministic allocation-failure injection for ordered_writer.
+/// Thread-local and disabled by default; production code leaves it unset.
+/// Setting a flag routes the matching allocation step through its failure
+/// path so negative tests can exercise the reported error without real OOM.
+struct ordered_writer_fault_injection {
+    bool state_allocation{false};
+    bool frame_allocation{false};
+    bool output_allocation{false};
+};
+
+/// Install an injection for the calling thread and return the previous one.
+/// Pass nullptr to disable. Callers restore the returned pointer when done.
+auto set_ordered_writer_fault_injection(
+    const ordered_writer_fault_injection *injection) noexcept
+    -> const ordered_writer_fault_injection *;
 } // namespace detail
 
 /// JSON value kind.

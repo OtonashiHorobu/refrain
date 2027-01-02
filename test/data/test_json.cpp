@@ -5,6 +5,8 @@
 #include <refrain/core/io.hpp>
 #include <refrain/data/json.hpp>
 
+#include "support/ordered_writer_fault_scope.hpp"
+
 #include <boost/ut.hpp>
 
 #include <array>
@@ -1097,6 +1099,71 @@ const suite json_tests = [] {
                     expect(finished.error().message ==
                            "json: key or string contains invalid UTF-8");
                 }
+            }
+        };
+
+    "json/ordered writer reports allocation failures as out_of_memory"_test =
+        [] {
+            const auto expect_allocation_failure =
+                [](auto &&write, std::string_view message) {
+                    json::ordered_writer writer;
+                    write(writer);
+                    const auto finished{writer.finish()};
+                    expect(!finished);
+                    if (!finished) {
+                        expect(finished.error().code ==
+                               refrain::error_code::out_of_memory);
+                        if (message.empty()) {
+                            expect(!finished.error().message.empty());
+                        } else {
+                            expect(finished.error().message == message);
+                        }
+                    }
+                };
+
+            {
+                refrain::test::ordered_writer_fault_scope fault{
+                    {.state_allocation = true}};
+                expect_allocation_failure(
+                    [](json::ordered_writer &writer) {
+                        writer.start_object();
+                        writer.key("ignored");
+                        writer.string("ignored");
+                    },
+                    "json: writer allocation failed");
+            }
+            {
+                refrain::test::ordered_writer_fault_scope fault{
+                    {.frame_allocation = true}};
+                expect_allocation_failure(
+                    [](json::ordered_writer &writer) {
+                        writer.start_object();
+                        writer.key("ignored");
+                        writer.string("ignored");
+                    },
+                    "json: writer allocation failed");
+                expect_allocation_failure(
+                    [](json::ordered_writer &writer) {
+                        writer.start_array();
+                        writer.string("ignored");
+                        writer.end_array();
+                    },
+                    "json: writer allocation failed");
+            }
+            {
+                refrain::test::ordered_writer_fault_scope fault{
+                    {.output_allocation = true}};
+                expect_allocation_failure(
+                    [](json::ordered_writer &writer) { writer.null_value(); },
+                    std::string_view{});
+            }
+
+            json::ordered_writer writer;
+            writer.string("ok");
+            const auto finished{writer.finish()};
+            expect(finished.has_value());
+            if (finished) {
+                expect(*finished == R"("ok")");
             }
         };
 };
