@@ -234,16 +234,19 @@ REVIEWED_EXEMPTIONS: tuple[ReviewedExemption, ...] = (
     ),
     ReviewedExemption(
         "tools/schema/emit_ridl.cpp",
-        3109,
+        3143,
         "RIDL emitter: declaration layout, slices, service tables and "
-        "dispatch wrappers are emitted in one pass over the analysed model",
+        "dispatch wrappers are emitted in one pass over the analysed model; "
+        "runtime schema range and default annotations stay in this shared "
+        "emitter so every generated header follows one output path",
     ),
     ReviewedExemption(
         "tools/schema/sema.cpp",
-        3100,
+        3182,
         "schema analyzer: type resolution, declaration validation, "
         "versioning and layout computation feed every emitter from one "
-        "semantic model",
+        "semantic model; RSC range and default constraint checks stay here "
+        "because they share the resolved type model",
     ),
 )
 

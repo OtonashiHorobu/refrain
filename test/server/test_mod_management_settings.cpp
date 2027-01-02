@@ -9,6 +9,8 @@
 
 #include <refrain/core/io.hpp>
 
+#include "../../src/server/mod_management_settings_internal.hpp"
+
 #include <boost/ut.hpp>
 
 #include <chrono>
@@ -186,5 +188,26 @@ const suite mod_management_settings_tests = [] {
             expect(!settings->hot_install);
             expect(!settings->hot_reload_data);
         }
+    };
+
+    "mod settings/an unavailable admin schema fails closed"_test = [] {
+        const auto directory{scratch_directory("no-admin-schema")};
+        expect(write_file(directory, "mods_admin.toml",
+                          "[lifecycle]\nhot_install = true\n"));
+        auto settings{server::detail::load_mod_management_settings_with_schema(
+            directory.string(), nullptr)};
+        expect(!settings);
+        if (!settings) {
+            expect(settings.error().code == refrain::error_code::parse_error);
+            expect(settings.error().message.find(
+                       "runtime schema 'mods_admin' is unavailable") !=
+                   std::string::npos)
+                << settings.error().message;
+            expect(settings.error().message.find("mods_admin.toml") !=
+                   std::string::npos)
+                << settings.error().message;
+        }
+        std::error_code error;
+        fs::remove_all(directory, error);
     };
 };

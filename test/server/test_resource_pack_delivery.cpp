@@ -357,7 +357,7 @@ suite<"server/resource-pack-delivery"> resource_pack_delivery_tests = [] {
     };
 
     "the operator keys reach the delivery settings"_test = [] {
-        const auto blank{network_view("server_name = \"plain\"")};
+        const auto blank{network_view("port = 25565")};
         expect(blank.has_value());
         if (!blank) {
             return;
@@ -427,15 +427,10 @@ suite<"server/resource-pack-delivery"> resource_pack_delivery_tests = [] {
                           << " is not read";
         }
 
-        // An unlisted key is ignored rather than rejected, so an operator
-        // editing a shared file cannot break the server with an unrelated typo.
+        // An unlisted key is rejected at the schema boundary rather than
+        // ignored, so a typo in the shared network file fails startup.
         const auto extra{network_view("resource_pack_unlisted = \"x\"")};
-        expect(extra.has_value());
-        if (extra) {
-            const auto ignored{resource_pack_settings_from_config(*extra)};
-            expect(ignored.directory == defaults.directory);
-            expect(ignored.base_url == defaults.base_url);
-        }
+        expect(!extra.has_value());
     };
 
     "an empty composition announces nothing"_test = [] {

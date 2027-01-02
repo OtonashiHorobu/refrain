@@ -418,7 +418,24 @@ config/
 ```
 
 Precedence, high to low: CLI overrides, user TOML, imported properties, code
-defaults. A missing file is an empty layer. The console log level comes from
+defaults. A missing file is an empty layer. The eight runtime namespaces
+(`host`, `runtime`, `network`, `world`, `storage`, `permissions`, `mods` and
+`mods_admin`) are validated against generated RSC schemas when loaded,
+reloaded or changed through the configuration store. Each schema declares field
+types, documented defaults and numeric ranges; an unknown field, a wrong type,
+an out-of-range value or a missing required field fails loading with the
+configuration origin, field path and reason. A failed startup load stops
+startup; a rejected reload keeps the previous snapshot. Programmatic updates
+validate the effective configuration merged across defaults, fallback, user
+and overlay layers, so a partial update is accepted when another layer supplies
+the required sibling keys and rejected when the merged result would be invalid;
+a rejected update or overlay reset leaves the previous layers and published
+values unchanged. Saving also validates the user layer on its own, because the file
+must pass the same validation on the next start. The `mods` and `mods_admin`
+policy loaders fail when their generated schema is unavailable. Schema
+defaults document the value used when a key is absent; a namespace file may
+still omit optional tables and keys. The console log
+level comes from
 `--log-level`; when the flag is absent it is read from `[logging].level` in
 `refrain.toml` before the logger starts. The top-level `banner` key in
 `refrain.toml` is written by the first start with `banner = "auto"` before any

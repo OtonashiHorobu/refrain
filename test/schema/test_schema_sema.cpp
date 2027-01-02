@@ -56,6 +56,91 @@ void expect_rejected(const refrain::test::compile_result &result,
 }
 
 const suite schema_sema_tests = [] {
+    "schema/sema resolves RSC ranges and defaults"_test = [] {
+        const auto valid{compile({schema_source{"schema/test/constraints.rsc",
+                                                refrain::schema::dialect::rsc,
+                                                R"(module refrain::constraints;
+version 1;
+struct config {
+    #[range(-10, 20)] offset: i32 = -5;
+    #[range(1, 8)] credits: u32 = 8;
+    enabled: bool = false;
+    label: string = "";
+    name: string = "x";
+}
+)"}})};
+        expect(valid.program.has_value()) << valid.diagnostics;
+        if (!valid.program || valid.program->modules.empty() ||
+            valid.program->modules.front().declarations.empty()) {
+            return;
+        }
+        const auto &fields{
+            valid.program->modules.front().declarations.front().fields};
+        expect(fields.size() == 5U);
+        if (fields.size() != 5U) {
+            return;
+        }
+        expect(fields[0].bounds.has_value());
+        if (fields[0].bounds) {
+            expect(fields[0].bounds->minimum == -10);
+            expect(fields[0].bounds->maximum == 20);
+        }
+        expect(fields[0].default_value == std::optional<std::string>{"-5"});
+        expect(fields[1].bounds.has_value());
+        if (fields[1].bounds) {
+            expect(fields[1].bounds->minimum == 1);
+            expect(fields[1].bounds->maximum == 8);
+        }
+        expect(fields[1].default_value == std::optional<std::string>{"8"});
+        expect(fields[2].default_value == std::optional<std::string>{"false"});
+        expect(!fields[2].bounds.has_value());
+        expect(fields[3].default_value.has_value());
+        expect(fields[3].default_value.value_or("x").empty());
+        expect(fields[4].default_value == std::optional<std::string>{"x"});
+    };
+
+    "schema/sema rejects invalid RSC ranges and defaults"_test = [] {
+        const auto reject_rsc = [](std::string_view body,
+                                   std::string_view marker) {
+            expect_rejected(compile({schema_source{
+                                "schema/test/badconstraint.rsc",
+                                refrain::schema::dialect::rsc,
+                                std::string{"module refrain::badconstraint;\n"
+                                            "version 1;\nstruct config { "} +
+                                    std::string{body} + " }\n"}}),
+                            marker);
+        };
+        expect_rejected(
+            compile_ridl(ridl_module("#[range(1, 8)] struct s { u32 x; }")),
+            "#[range] is only valid on RSC fields");
+        reject_rsc("#[range(1, 2)] name: string;",
+                   "#[range] requires an integer field and two integer bounds");
+        reject_rsc("#[range(1)] credits: u32;",
+                   "#[range] requires an integer field and two integer bounds");
+        reject_rsc("#[range(one, 2)] credits: u32;",
+                   "#[range] requires an integer field and two integer bounds");
+        reject_rsc("#[range(8, 1)] credits: u32;",
+                   "#[range] bounds must be ordered and fit the field type");
+        reject_rsc("#[range(0, 300)] small: u8;",
+                   "#[range] bounds must be ordered and fit the field type");
+        reject_rsc("#[range(1, 8)] credits: u32 = 9;",
+                   "integer default is outside the field range");
+        reject_rsc("small: u8 = -1;",
+                   "integer default is outside the field range");
+        reject_rsc("credits: u32 = \"5\";",
+                   "expected an integer, boolean or string default matching "
+                   "the field type");
+        reject_rsc("enabled: bool = \"true\";",
+                   "expected an integer, boolean or string default matching "
+                   "the field type");
+        reject_rsc("name: string = 3;",
+                   "expected an integer, boolean or string default matching "
+                   "the field type");
+        reject_rsc("name: string = true;",
+                   "expected an integer, boolean or string default matching "
+                   "the field type");
+    };
+
     "schema/sema rejects invalid error domains"_test = [] {
         const auto reject = [](std::string_view args, std::string_view reason) {
             expect_rejected(

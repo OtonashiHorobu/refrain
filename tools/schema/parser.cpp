@@ -286,6 +286,7 @@ class parser_impl {
             argument.kind = attribute_argument_kind::string;
         } else if (at(token_kind::integer)) {
             argument.kind = attribute_argument_kind::integer;
+            argument.integer = current_.integer;
         } else if (at(token_kind::floating)) {
             argument.kind = attribute_argument_kind::floating;
         } else if (at(token_kind::identifier)) {
@@ -453,7 +454,14 @@ class parser_impl {
             field.name = expect_identifier("field name").text;
         }
         if (consume(token_kind::equals)) {
-            field.default_value = parse_value_text();
+            attribute_argument literal;
+            if (!parse_attribute_value(literal)) {
+                error_here("expected a default value");
+            } else {
+                field.default_value = std::move(literal.text);
+                field.default_kind = literal.kind;
+                field.default_integer = literal.integer;
+            }
         }
         expect(token_kind::semicolon, "';' after the field");
         if (current_.line == line && current_.column == column) {
@@ -845,22 +853,6 @@ class parser_impl {
             expect(token_kind::r_angle, "'>' closing the type arguments");
         }
         return type;
-    }
-
-    [[nodiscard]] auto parse_value_text() -> std::string {
-        if (at(token_kind::integer) || at(token_kind::floating) ||
-            at(token_kind::string)) {
-            auto text{current_.text};
-            advance();
-            return text;
-        }
-        if (at(token_kind::identifier)) {
-            auto text{current_.text};
-            advance();
-            return text;
-        }
-        error_here("expected a default value");
-        return {};
     }
 
     /// Skip a malformed declaration: consume tokens until the current
