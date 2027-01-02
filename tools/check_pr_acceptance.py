@@ -66,8 +66,13 @@ CLOSING_RE = re.compile(
 )
 WAIVED_RE = re.compile(r"\bwaive(?:d)?\b", re.IGNORECASE)
 WAIVER_NEGATION_RE = re.compile(
-    r"(?:\b(?:not|no|never|without|cannot|can't|isn't|aren't|won't)\b|\bnon)"
-    r"[-\s]*(?:\w+[-\s]+){0,3}$",
+    r"(?:"
+    r"\b(?:not|no|never|without|cannot|neither|nor|none|nothing|nobody|nowhere"
+    r"|hardly|scarcely|barely|seldom|rarely)\b"
+    r"|\b\w+n['’ʼ]t\b"
+    r"|\bnon\b"
+    r")"
+    r"(?:[^\w.!?]*\w+){0,5}[^\w.!?]*$",
     re.IGNORECASE,
 )
 BACKTICK_RE = re.compile(r"`([^`\n]+)`")

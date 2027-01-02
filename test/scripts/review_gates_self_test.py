@@ -153,6 +153,17 @@ def set_waiver(snapshot, annotated=True, checked=True, mapping="Waived", review_
     replace_review(snapshot, "- #100 AC2: Pass", f"- #100 AC2: {review_verdict}")
 
 
+def set_waiver_annotation(snapshot, annotation):
+    replace_issue(
+        snapshot,
+        "- [x] Incomplete criteria with a closing keyword fail validation.",
+        "- [x] Incomplete criteria with a closing keyword fail validation "
+        f"{annotation}.",
+    )
+    replace_pr(snapshot, "| #100 AC2 | Pass |", "| #100 AC2 | Waived |")
+    replace_review(snapshot, "- #100 AC2: Pass", "- #100 AC2: Waived")
+
+
 def check_specs(label, validator, specs):
     passed = 0
     for name, snapshot, needle in specs:
@@ -360,6 +371,40 @@ def acceptance_specs():
         snapshot,
         "waiver for #100 AC2 requires the linked issue criterion to be checked and annotated waived",
     )
+
+    for annotation in (
+        "(wasn't waived)",
+        "(wasn’t waived)",
+        "(hasn't been waived)",
+        "(hasn’t been waived)",
+        "(not, however, waived)",
+        "(isn't, however, going to be waived)",
+        "(won't be waived)",
+        "(cannot, however, be waived)",
+        "(never, under any circumstances, waived)",
+        "(hasn't been, and will not be, waived)",
+        "(not, however, under any circumstances, ever waived)",
+        "(no longer waived)",
+    ):
+        snapshot = fresh()
+        set_waiver_annotation(snapshot, annotation)
+        add(
+            f"negated waiver annotation {annotation} does not allow waiver",
+            snapshot,
+            "waiver for #100 AC2 requires the linked issue criterion to be checked and annotated waived",
+        )
+
+    for annotation in (
+        "(waived)",
+        "(waived: tracked separately)",
+        "(waived, not deferred)",
+        "(waived without follow-up)",
+        "(not deferred; waived)",
+        "(was waived, not rejected)",
+    ):
+        snapshot = fresh()
+        set_waiver_annotation(snapshot, annotation)
+        add(f"positive waiver annotation {annotation} passes", snapshot)
 
     snapshot = fresh()
     set_waiver(snapshot, annotated=True, checked=True)
