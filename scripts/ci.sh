@@ -64,7 +64,14 @@ python3 tools/vendor_check.py
 python3 tools/check_action_pins.py
 python3 tools/check_licenses.py
 python3 tools/check_protocol_boundary.py
-python3 tools/check_contract_versions.py
+# Pull-request and merge-group runs provide the base commit so changed
+# contracts are checked against history along with the docs table.
+CONTRACT_VERSION_ARGS=(--check-docs)
+if [[ -n "${REFRAIN_POLICY_BASE_REF:-}" ]]; then
+    CONTRACT_VERSION_ARGS+=(--base-ref "$REFRAIN_POLICY_BASE_REF")
+fi
+python3 tools/check_contract_versions.py "${CONTRACT_VERSION_ARGS[@]}"
+python3 tools/check_contract_versions.py --self-test
 test -s NOTICE.md || { echo "NOTICE.md is missing or empty" >&2; exit 1; }
 
 say "[1b/12] datapack literal-table guard (tools/check_literal_tables.py)"
