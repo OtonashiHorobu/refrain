@@ -91,6 +91,25 @@ set_fallback_dump_directory(std::string_view utf8_directory) noexcept -> bool;
 /// is a lease: a held native lock, not the record, decides ownership.
 [[nodiscard]] auto process_start_id() -> result<std::uint64_t>;
 
+/// Resident set size of this process in bytes, or 0 when the host cannot
+/// report it.
+///
+/// Linux reads `VmRSS` from `/proc/self/status` under an 8 KiB read cap and
+/// validates the parsed value. Windows queries the current process's working
+/// set through `GetProcessMemoryInfo`. Other POSIX hosts report 0. A zero
+/// result always means no reading is available, never a zero-byte process, so
+/// callers treat it as an unknown memory sample.
+[[nodiscard]] auto process_resident_bytes() noexcept -> std::uint64_t;
+
+/// Parse `VmRSS` from a bounded procfs status snapshot into bytes, or 0 when
+/// the field is absent, malformed or overflows.
+///
+/// Linux uses this parser on the buffer read by `process_resident_bytes`.
+/// Windows and POSIX hosts without procfs have no status text to parse and
+/// return 0. Exposed so the bounded parser can be tested with synthetic input.
+[[nodiscard]] auto parse_procfs_resident_bytes(std::string_view status) noexcept
+    -> std::uint64_t;
+
 /// Set and clear an environment variable for the current process.
 ///
 /// The platform layer owns the environment API so callers never branch on the
