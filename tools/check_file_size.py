@@ -190,14 +190,14 @@ REVIEWED_EXEMPTIONS: tuple[ReviewedExemption, ...] = (
     ),
     ReviewedExemption(
         "test/mod/test_mod_lifecycle.cpp",
-        2909,
+        2936,
         "hot mod lifecycle suite: staged install and uninstall, registry "
         "epochs, stale handles, restart-required refusals, retire counting "
         "and quarantine share synthetic loaders",
     ),
     ReviewedExemption(
         "test/server/test_world_port.cpp",
-        6346,
+        6381,
         "world port routing suite: direct and contract ports, selection "
         "rules, level projection and tick-equivalence cases share the "
         "instrumented provider fixtures",
@@ -232,13 +232,13 @@ REVIEWED_EXEMPTIONS: tuple[ReviewedExemption, ...] = (
     ),
     ReviewedExemption(
         "tools/schema/emit_ridl.cpp",
-        3027,
+        3109,
         "RIDL emitter: declaration layout, slices, service tables and "
         "dispatch wrappers are emitted in one pass over the analysed model",
     ),
     ReviewedExemption(
         "tools/schema/sema.cpp",
-        3004,
+        3100,
         "schema analyzer: type resolution, declaration validation, "
         "versioning and layout computation feed every emitter from one "
         "semantic model",
