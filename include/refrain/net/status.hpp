@@ -52,7 +52,11 @@ struct status_info {
 [[nodiscard]] auto build_status_json(const status_info &info) -> std::string;
 
 /// Parse a status response payload. Unknown component shapes are kept as their
-/// compact JSON text in `description`; a malformed document is `parse_error`.
+/// compact JSON text in `description`. When present, `players` and `version`
+/// must be objects and `players.max`, `players.online` and `version.protocol`
+/// must be non-negative integers within the int32 range; absent fields keep
+/// the defaults in `status_info`. Invalid types or out-of-range numbers are
+/// `parse_error`.
 [[nodiscard]] auto parse_status_json(std::string_view json)
     -> result<status_info>;
 
