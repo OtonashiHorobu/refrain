@@ -1801,10 +1801,21 @@ auto store::apply_document(std::string_view name, const document &source)
     flat_table values{};
     flatten_table(source.impl_->table, values);
     if (entry == nullptr) {
-        impl_->entries.emplace_back();
-        entry = &impl_->entries.back();
-        entry->name = std::string{name};
-        entry->schema = schema;
+        impl::entry candidate{};
+        candidate.name = std::string{name};
+        candidate.schema = schema;
+        if (auto validated{impl::validate_effective(
+                candidate, candidate.defaults, candidate.fallback,
+                candidate.user, values, source.origin())};
+            !validated) {
+            return validated;
+        }
+        auto &created{impl_->entries.emplace_back()};
+        created.name = std::move(candidate.name);
+        created.schema = std::move(candidate.schema);
+        created.overrides = std::move(values);
+        impl::rebuild(created);
+        return status_ok();
     }
     if (auto validated{impl::validate_effective(*entry, entry->defaults,
                                                 entry->fallback, entry->user,

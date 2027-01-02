@@ -1705,6 +1705,75 @@ unknown = 1
             }
         };
 
+    "config/apply_document leaves an unmounted namespace absent when validation fails"_test =
+        [] {
+            struct invalid_case {
+                std::string_view name;
+                std::string_view text;
+                std::string_view message;
+            };
+            const std::array invalid{
+                invalid_case{"network", "mystery = 1\n",
+                             "config 'invalid.toml': mystery: unknown field"},
+                invalid_case{"network", "port = \"bad\"\n",
+                             "config 'invalid.toml': port: expected integer, "
+                             "found string"},
+                invalid_case{"network", "port = 70000\n",
+                             "config 'invalid.toml': port: integer 70000 is "
+                             "out of range [0, 65535]"},
+                invalid_case{
+                    "mods", "[rotation.primary]\nold_key_id = \"old\"\n",
+                    "config 'invalid.toml': rotation.primary.new_key_id: "
+                    "missing required field"},
+            };
+            for (const auto &item : invalid) {
+                config::store store;
+                auto source{
+                    config::document::parse_text(item.text, "invalid.toml")};
+                expect(static_cast<bool>(source)) << item.name;
+                if (!source) {
+                    continue;
+                }
+                const auto applied{store.apply_document(item.name, *source)};
+                expect(!applied) << item.name;
+                if (!applied) {
+                    expect(applied.error().code ==
+                           refrain::error_code::invalid_argument)
+                        << item.name;
+                    expect(applied.error().message.find(item.message) !=
+                           std::string::npos)
+                        << applied.error().message;
+                }
+                expect(store.names().empty()) << item.name;
+                const auto mounted{store.module(item.name)};
+                expect(!mounted) << item.name;
+                if (!mounted) {
+                    expect(mounted.error().code ==
+                           refrain::error_code::not_found)
+                        << item.name;
+                }
+            }
+
+            auto valid{
+                config::document::parse_text("port = 25567\n", "valid.toml")};
+            expect(static_cast<bool>(valid));
+            if (!valid) {
+                return;
+            }
+            config::store store;
+            expect(store.apply_document("network", *valid).has_value());
+            const auto names{store.names()};
+            expect(names.size() == 1U);
+            if (names.size() == 1U) {
+                expect(names.front() == "network");
+            }
+            const auto mounted{store.module("network")};
+            expect(static_cast<bool>(mounted));
+            if (mounted) {
+                expect(mounted->get_int64("port", 0) == 25567);
+            }
+        };
+
     "config/store validates the effective merged table on updates"_test = [] {
         const auto dir{make_temp_dir()};
         const auto path{dir / "mods.toml"};
