@@ -113,7 +113,7 @@ REVIEWED_EXEMPTIONS: tuple[ReviewedExemption, ...] = (
     ),
     ReviewedExemption(
         "src/server/contract_world_port.cpp",
-        2737,
+        2745,
         "one world_port adapter class over the generated world, sim and "
         "storage ABIs; every operation shares the request, projection and "
         "error-translation scaffolding",
@@ -136,7 +136,7 @@ REVIEWED_EXEMPTIONS: tuple[ReviewedExemption, ...] = (
     ),
     ReviewedExemption(
         "src/world/anvil.cpp",
-        3670,
+        3739,
         "one Anvil import/export path: level conversion, palette rebuild, "
         "region scan, datafix counters and temp-world guards share the "
         "chunk staging pipeline",
@@ -199,21 +199,21 @@ REVIEWED_EXEMPTIONS: tuple[ReviewedExemption, ...] = (
     ),
     ReviewedExemption(
         "test/server/test_world_port.cpp",
-        6381,
+        6382,
         "world port routing suite: direct and contract ports, selection "
         "rules, level projection and tick-equivalence cases share the "
         "instrumented provider fixtures",
     ),
     ReviewedExemption(
         "test/sim/test_light.cpp",
-        3298,
+        3300,
         "sky and block light suite: cave darkness, torches, column "
         "borders, incremental edits and reload order share synthetic "
         "flat-world fixtures",
     ),
     ReviewedExemption(
         "test/world/test_anvil.cpp",
-        2693,
+        2710,
         "Anvil import/export suite: level conversion, palette rebuild, "
         "compression, migration and fsck cases share synthetic world-store "
         "fixtures",

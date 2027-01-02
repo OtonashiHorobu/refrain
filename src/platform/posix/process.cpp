@@ -6,15 +6,19 @@
 
 #if !defined(_WIN32)
 
+#include <refrain/platform/file.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cerrno>
+#include <charconv>
 #include <cstddef>
 #include <cstdlib>
 #include <format>
 #include <limits>
 #include <new>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -312,6 +316,47 @@ auto native_signal_for(fault_kind kind) noexcept -> int {
 
 auto process_id() noexcept -> std::uint64_t {
     return static_cast<std::uint64_t>(::getpid());
+}
+
+auto process_start_id() -> result<std::uint64_t> {
+#if defined(__linux__)
+    auto stat{file::read_only_file::open("/proc/self/stat", false)};
+    if (!stat) {
+        return std::unexpected{stat.error()};
+    }
+    std::array<char, 4096> buffer{};
+    auto count{stat->read(std::as_writable_bytes(std::span{buffer}))};
+    if (!count) {
+        return std::unexpected{count.error()};
+    }
+    // comm (field 2) can contain spaces and closing parentheses. The last
+    // closing parenthesis precedes state (field 3); starttime is field 22.
+    std::string_view fields{buffer.data(), *count};
+    auto end{fields.rfind(") ")};
+    if (end != std::string_view::npos) {
+        fields.remove_prefix(end + 2);
+        for (int field{3}; field < 22; ++field) {
+            end = fields.find(' ');
+            if (end == std::string_view::npos) {
+                break;
+            }
+            fields.remove_prefix(end + 1);
+        }
+        std::uint64_t ticks{};
+        const auto [ptr, ec]{std::from_chars(
+            fields.data(), fields.data() + fields.size(), ticks)};
+        if (ec == std::errc{} && ptr != fields.data() + fields.size() &&
+            *ptr == ' ') {
+            return ticks;
+        }
+    }
+    return std::unexpected{
+        make_error(error_code::io_error,
+                   "cannot read the process start time from /proc/self/stat")};
+#else
+    return std::unexpected{make_error(error_code::unsupported,
+                                      "process start time is unavailable")};
+#endif
 }
 
 auto executable_path() -> result<std::string> {

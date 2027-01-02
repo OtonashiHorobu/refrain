@@ -430,6 +430,7 @@ struct owned_block_tables {
         !store->commit()) {
         return std::nullopt;
     }
+    store = {};
     auto opened{sim::world::open(directory.string())};
     if (!opened) {
         return std::nullopt;

@@ -58,8 +58,15 @@ namespace {
 struct random_access_file::impl {
     HANDLE handle{INVALID_HANDLE_VALUE};
     std::string path;
+    // Lock a byte beyond the owner record. Windows byte-range locks are
+    // mandatory; diagnostics must still be able to read the record.
+    OVERLAPPED range{};
+    bool locked{false};
     ~impl() {
         if (handle != INVALID_HANDLE_VALUE) {
+            if (locked) {
+                ::UnlockFileEx(handle, 0, 1, 0, &range);
+            }
             ::CloseHandle(handle);
         }
     }
@@ -85,6 +92,10 @@ auto random_access_file::open(std::string_view path, open_mode mode,
     auto access{mode == open_mode::read_only ? GENERIC_READ
                                              : (GENERIC_READ | GENERIC_WRITE)};
     const auto native{native_path(path)};
+    if (options.lock && options.truncate) {
+        return simple_error(error_code::invalid_argument,
+                            "cannot truncate a file before locking it");
+    }
     if (options.no_follow) {
         const DWORD attributes{::GetFileAttributesW(native.c_str())};
         if (attributes != INVALID_FILE_ATTRIBUTES &&
@@ -110,11 +121,13 @@ auto random_access_file::open(std::string_view path, open_mode mode,
     // a handle is alive (world reopening, fsck over a live store, atomic
     // replace). A narrower share mode turns those paths into a sharing
     // violation on Windows only.
-    constexpr DWORD share_mode{FILE_SHARE_READ | FILE_SHARE_WRITE |
-                               FILE_SHARE_DELETE};
+    const DWORD share_mode{FILE_SHARE_READ | FILE_SHARE_WRITE |
+                           (options.lock ? 0U : FILE_SHARE_DELETE)};
+    const DWORD attributes{options.lock ? FILE_FLAG_OPEN_REPARSE_POINT
+                                        : FILE_ATTRIBUTE_NORMAL};
     const HANDLE handle{::CreateFileW(native.c_str(), access, share_mode,
-                                      nullptr, disposition,
-                                      FILE_ATTRIBUTE_NORMAL, nullptr)};
+                                      nullptr, disposition, attributes,
+                                      nullptr)};
     if (handle == INVALID_HANDLE_VALUE) {
         const DWORD native_error{::GetLastError()};
         return std::unexpected{native_failure(failure_code(native_error),
@@ -124,6 +137,37 @@ auto random_access_file::open(std::string_view path, open_mode mode,
     auto state{std::make_unique<impl>()};
     state->handle = handle;
     state->path = std::string{path};
+    if (options.lock) {
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (::GetFileInformationByHandle(handle, &info) == 0) {
+            const DWORD native_error{::GetLastError()};
+            return std::unexpected{native_failure(failure_code(native_error),
+                                                  "cannot stat lock file", path,
+                                                  native_error)};
+        }
+        if (::GetFileType(handle) != FILE_TYPE_DISK ||
+            info.nNumberOfLinks != 1 ||
+            (info.dwFileAttributes &
+             (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) {
+            return simple_error(
+                error_code::permission_denied,
+                fmt::format("lock file '{}' must be a single-link regular file",
+                            path));
+        }
+        state->range.OffsetHigh = 1;
+        const DWORD flags{
+            LOCKFILE_FAIL_IMMEDIATELY |
+            (mode == open_mode::read_write ? LOCKFILE_EXCLUSIVE_LOCK : 0U)};
+        if (::LockFileEx(handle, flags, 0, 1, 0, &state->range) == 0) {
+            const DWORD native_error{::GetLastError()};
+            const auto code{native_error == ERROR_LOCK_VIOLATION
+                                ? error_code::already_exists
+                                : failure_code(native_error)};
+            return std::unexpected{
+                native_failure(code, "cannot lock file", path, native_error)};
+        }
+        state->locked = true;
+    }
     return random_access_file{std::move(state)};
 }
 

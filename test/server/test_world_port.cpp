@@ -2501,6 +2501,7 @@ const refrain_services_storage_vtable recording_storage_vtable{
     if (!store->commit()) {
         return std::nullopt;
     }
+    store = {};
     auto opened{sim::world::open(directory.string())};
     if (!opened) {
         return std::nullopt;

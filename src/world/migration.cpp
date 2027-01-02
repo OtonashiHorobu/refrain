@@ -108,7 +108,8 @@ auto migrate_world_data(std::string_view root, std::int32_t from_version,
         return std::unexpected{std::move(plan.error())};
     }
     const std::string base{root};
-    auto opened{world_store::open(base)};
+    auto opened{options.dry_run ? world_store::open_read_only(base)
+                                : world_store::open(base)};
     if (!opened) {
         return std::unexpected{std::move(opened.error())};
     }

@@ -4,6 +4,7 @@
 
 #include <refrain/platform/file.hpp>
 #include <refrain/platform/process.hpp>
+#include <refrain/world/store.hpp>
 
 #include "support/scratch_directory.hpp"
 
@@ -302,6 +303,42 @@ suite<"platform/process"> process_tests = [] {
     };
 
 #if !defined(_WIN32) && !defined(REFRAIN_SANITIZE_BUILD)
+    "world lock excludes competing processes and survives an abrupt restart"_test =
+        [] {
+            using refrain::world::world_store;
+            const refrain::test_support::scratch_directory scratch;
+            const auto root{(scratch.path() / "world").string()};
+            auto holder{world_store::create(root)};
+            expect(holder.has_value());
+            if (!holder)
+                return;
+            const auto probe = [&](bool writer, bool reader) {
+                const auto child{::fork()};
+                if (child == 0) {
+                    if (world_store::open_read_only(root).has_value() != reader)
+                        ::_exit(1);
+                    auto attempt{world_store::open(root)};
+                    // Skip destructors: the kernel must release a dead writer.
+                    ::_exit(attempt.has_value() == writer ? 0 : 2);
+                }
+                expect(child > 0);
+                if (child <= 0)
+                    return;
+                int status{};
+                expect(::waitpid(child, &status, 0) == child);
+                expect(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+            };
+            probe(false, false);
+            holder = {};
+            {
+                auto shared{world_store::open_read_only(root)};
+                expect(shared.has_value());
+                probe(false, true);
+            }
+            probe(true, true);
+            expect(world_store::open(root).has_value());
+        };
+
     // The fallback fault handler must die by signal instead of calling _exit
     // while the fault signal is still blocked: _exit(128 + sig) makes the child
     // exit *normally* and never produce a core dump. Dying by signal keeps the

@@ -50,6 +50,12 @@ struct open_options {
     /// readers use this so a crafted world directory cannot redirect writes
     /// or reads outside its root.
     bool no_follow{false};
+    /// Take a nonblocking handle-scoped lock on a dedicated regular file:
+    /// shared for read_only, exclusive for read_write. Refuse links and
+    /// truncation on open; the caller can update owner bytes after acquisition.
+    /// Contention is already_exists. All participants must keep the same
+    /// file in place and lock it before inspecting the protected store.
+    bool lock{false};
 };
 
 class random_access_file {
