@@ -1366,9 +1366,8 @@ template <typename Table>
         if (*value < expected.integer_min || *value > expected.integer_max) {
             return schema_failure(
                 origin, path,
-                fmt::format("integer {} is outside the allowed range [{}, {}]",
-                            *value, expected.integer_min,
-                            expected.integer_max));
+                fmt::format("integer {} is out of range [{}, {}]", *value,
+                            expected.integer_min, expected.integer_max));
         }
         if (!expected.integer_allowed.empty() &&
             std::find(expected.integer_allowed.begin(),

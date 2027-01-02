@@ -974,7 +974,7 @@ port = "http"
         }
     };
 
-    "config/validate rejects an integer outside the allowed range"_test = [] {
+    "config/validate rejects an out-of-range integer"_test = [] {
         auto doc{document::parse_text("port = 70000\n", "unit.toml")};
         expect(static_cast<bool>(doc));
         if (!doc) {
@@ -1512,8 +1512,8 @@ unknown = 1
                        "': " + std::string{entry.field} + ": integer ") !=
                    std::string::npos)
                 << validated.error().message;
-            expect(validated.error().message.find(
-                       "outside the allowed range") != std::string::npos)
+            expect(validated.error().message.find("out of range") !=
+                   std::string::npos)
                 << validated.error().message;
             expect(validated.error().message.find(entry.range) !=
                    std::string::npos)
@@ -1599,8 +1599,8 @@ unknown = 1
                        refrain::error_code::invalid_argument);
                 expect(out_of_range.error().message.find(
                            "config '" + path_string +
-                           "': port: integer 70000 is outside the allowed "
-                           "range [0, 65535]") != std::string::npos)
+                           "': port: integer 70000 is out of range "
+                           "[0, 65535]") != std::string::npos)
                     << out_of_range.error().message;
             }
 
@@ -1618,8 +1618,8 @@ unknown = 1
                        refrain::error_code::invalid_argument);
                 expect(bad_port.error().message.find(
                            "config '" + path_string +
-                           "': port: integer 70000 is outside the allowed "
-                           "range [0, 65535]") != std::string::npos)
+                           "': port: integer 70000 is out of range "
+                           "[0, 65535]") != std::string::npos)
                     << bad_port.error().message;
             }
             const auto bad_status{
@@ -1627,8 +1627,8 @@ unknown = 1
             expect(!bad_status);
             if (!bad_status) {
                 expect(bad_status.error().message.find(
-                           "status.max_players: integer -1 is outside the "
-                           "allowed range [0, 1000000]") != std::string::npos)
+                           "status.max_players: integer -1 is out of range "
+                           "[0, 1000000]") != std::string::npos)
                     << bad_status.error().message;
             }
             const auto bad_key{store.set_string("network", "mystery", "x")};
