@@ -54,6 +54,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # The ceiling-map diff reads the base commit blob; the review
+          # evidence gate needs the base object available.
+          fetch-depth: 0
       - name: Check review evidence
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
