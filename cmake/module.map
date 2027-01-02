@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MIT
+#
+# SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
+
+{ global: refrain_first_party_module_v2; local: *; };

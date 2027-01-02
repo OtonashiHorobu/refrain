@@ -758,10 +758,8 @@ class host {
         refrain_mod_apply apply{nullptr};
     };
 
-    /// One external native mod instance. The shared library is never
-    /// `dlclose`d while the process runs: retiring an instance stops its
-    /// Montage activations, unwinds their effects last-in-first-out, and moves
-    /// the mapping to the host's retired list.
+    /// Bundled instances borrow process-lifetime mappings; external instances
+    /// own their libraries until retirement. Both use native effect scopes.
     struct external_mod_state {
         std::unique_ptr<platform::dynamic_library> library{};
         const refrain_mod_desc *descriptor{nullptr};
@@ -988,6 +986,11 @@ class host {
     /// by the first load and by a staged reload (the old instance is not
     /// touched here; the host retires it after the commit).
     auto open_native_instance(std::uint64_t &handle) -> status;
+    auto
+    activate_native_entry(std::uint64_t &handle, refrain_mod_main_fn main_fn,
+                          std::string_view symbol_name,
+                          std::unique_ptr<platform::dynamic_library> library)
+        -> status;
 
     /// Implementations behind the builtin loader's ABI slots. They run with
     /// `current_manifest_` / `current_candidate_` set by `load_one`.

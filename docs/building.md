@@ -160,19 +160,26 @@ profile/build identity from `refrain-tools version`, `mods check --profile
 compared byte-for-byte, and a composition start. CI runs it for `minimal` and
 `dynamic`; the default `vanilla` job builds and tests the full suite.
 
-Dynamic profiles build the selected mods as shared modules under
-`<build>/bin/modules`. Only ELF targets are supported; the module links against
-no project library and resolves the host runtime from the executable, which is
-linked with `-rdynamic`. On startup the loader opens every module this binary
-was built with, validates its descriptor and registers its factory before the
-composition loads, so the mod behaves like a statically linked one.
+The `dynamic` profile builds `refrain.data.vanilla` under `<build>/bin/modules`
+on ELF targets. This provider owns its pack state and registers `refrain:data.packs`
+through the sealed `refrain:host.core` table. It copies the built-in image during
+activation. External native modules do not receive this image through their scope.
 
-The runtime objects the module calls must be part of the host executable. A
-module that references a runtime function no host code pulls in fails to load
-with an undefined-symbol diagnostic; a shared runtime library that removes that
-restriction is not built yet. `REFRAIN_MOD_LINK=dynamic` (build every mod as a
-module) therefore fails at configure time; select the modules explicitly with a
-profile's `dynamic` list instead.
+Keep all other bundled mods static. The permissions, protocol, runtime, session,
+simulation, storage, transport, migration and world providers use C++ factories.
+Admin, content and worldgen have no standalone module entry. Selecting any of
+these in `dynamic`, or setting `REFRAIN_MOD_LINK=dynamic`, fails at configure
+time. Use `mixed` for the data provider or `static` for the entire profile.
+
+The bundled module exports only `refrain_first_party_module_v2`. Its factory
+has the same `refrain_mod_main_fn` signature as the external native entry.
+The server and tools pass service tables by pointer, not by symbol lookup.
+ELF version scripts and post-link checks limit host exports to runtime copy
+relocations and replacement `operator new` and `operator delete` overloads.
+Shared libraries must see those overloads to use the same heap as the host.
+
+See [native and WASM trust](modding.md#native-and-wasm-trust) before loading
+a module.
 
 The resolved profile is written to `<build>/generated/mod_profile.toml` with the
 profile name, link mode, mod list and a build id. The build id and the profile

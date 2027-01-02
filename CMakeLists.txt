@@ -681,13 +681,25 @@ refrain_apply_warnings(refrain-first-party-mods)
 add_library(Refrain::FirstPartyMods ALIAS refrain-first-party-mods)
 
 # --- first-party dynamic mods ----------------------------------------------
-# A profile's `dynamic` list builds the same mod sources as a shared module
-# loaded by the native loader. The module is compiled against the headers but
-# links no project library: its references resolve against the host executable
-# (`-rdynamic` below), so exactly one copy of the runtime state (loggers,
-# service registry, allocator) exists in the process. The module exports the
-# first-party module descriptor (see mod/static_mod.hpp) and the host registers
-# it before replaying the composition.
+# Host contracts travel by pointer, not by name. Only the module needs an
+# exported entry. Apply the same policy to static profiles and test hosts.
+function(refrain_limit_exports target surface)
+    if(CMAKE_EXECUTABLE_FORMAT STREQUAL "ELF")
+        set(map "${PROJECT_SOURCE_DIR}/cmake/${surface}.map")
+        set(check "${PROJECT_SOURCE_DIR}/cmake/check_exports.cmake")
+        target_link_options(${target} PRIVATE
+                           "LINKER:--version-script=${map}"
+                           $<$<STREQUAL:${surface},host>:LINKER:--export-dynamic>)
+        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${map}" "${check}")
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" "-DIMAGE=$<TARGET_FILE:${target}>"
+                    "-DNM=${CMAKE_NM}" "-DSURFACE=${surface}"
+                    "-DGLOBAL_NEW=$<AND:$<BOOL:${REFRAIN_WITH_MIMALLOC}>,$<BOOL:${REFRAIN_MIMALLOC_OVERRIDE_NEW}>>"
+                    -P "${check}"
+            VERBATIM)
+    endif()
+endfunction()
+
 if(REFRAIN_MOD_HAS_DYNAMIC)
     foreach(reform_id IN LISTS REFRAIN_RESOLVED_DYNAMIC)
         file(GLOB reform_sources CONFIGURE_DEPENDS
@@ -706,13 +718,19 @@ if(REFRAIN_MOD_HAS_DYNAMIC)
         target_compile_definitions(refrain-mod-${reform_id} PRIVATE
                                    REFR_MOD_DYNAMIC_BUILD=1)
         refrain_apply_warnings(refrain-mod-${reform_id})
-        # The module entry point must be exported (the surrounding build may
-        # hide symbols); the module's own unresolved references are expected to
-        # come from the host executable at load time.
-        target_compile_options(refrain-mod-${reform_id} PRIVATE
-                               -fvisibility=default)
-        set_property(TARGET refrain-mod-${reform_id} PROPERTY
-                     POSITION_INDEPENDENT_CODE ON)
+        # The data provider owns its pack implementation. It must not import
+        # any host implementation, even in builds without hidden visibility.
+        # Resolve operators from the shared C++ runtime before scanning the
+        # kernel archive. Pulling its replacement operators into the module
+        # would bind deletes to a private heap instead of the process heap.
+        if("stdc++" IN_LIST CMAKE_CXX_IMPLICIT_LINK_LIBRARIES)
+            target_link_libraries(refrain-mod-${reform_id} PRIVATE stdc++)
+        elseif("c++" IN_LIST CMAKE_CXX_IMPLICIT_LINK_LIBRARIES)
+            target_link_libraries(refrain-mod-${reform_id} PRIVATE c++)
+        endif()
+        target_link_libraries(refrain-mod-${reform_id} PRIVATE refrain-data)
+        target_link_options(refrain-mod-${reform_id} PRIVATE "LINKER:-z,defs")
+        refrain_limit_exports(refrain-mod-${reform_id} module)
         # LTO cannot optimize across the dlopen boundary, and a cross-module
         # link-time pass is not worth the risk for a module whose pointers cross
         # the host ABI.
@@ -789,12 +807,8 @@ add_executable(refrain-tools src/main/tools.cpp)
 target_link_libraries(refrain-tools PRIVATE refrain-app refrain-net
                                         refrain-first-party-mods CLI11::CLI11)
 refrain_apply_warnings(refrain-tools)
+refrain_limit_exports(refrain-tools host)
 if(REFRAIN_MOD_HAS_DYNAMIC)
-    # The host executable exports the runtime symbols that dynamically linked
-    # first-party modules resolve at load time, and tools can run with the same
-    # profile as the server.
-    target_link_options(refrain-tools PRIVATE -rdynamic)
-    target_compile_options(refrain-tools PRIVATE -fvisibility=default)
     add_dependencies(refrain-tools ${REFRAIN_DYNAMIC_MODULE_TARGETS})
 endif()
 
@@ -859,9 +873,8 @@ if(REFRAIN_BUILD_SERVER)
                                                refrain-server-runtime
                                                CLI11::CLI11)
     refrain_apply_warnings(refrain-server)
+    refrain_limit_exports(refrain-server host)
     if(REFRAIN_MOD_HAS_DYNAMIC)
-        target_link_options(refrain-server PRIVATE -rdynamic)
-        target_compile_options(refrain-server PRIVATE -fvisibility=default)
         add_dependencies(refrain-server ${REFRAIN_DYNAMIC_MODULE_TARGETS})
     endif()
 endif()
@@ -907,8 +920,7 @@ if(REFRAIN_BUILD_TESTS)
     target_compile_definitions(refrain-test-dynamic-mod PRIVATE
                                REFR_MOD_DYNAMIC_BUILD=1)
     refrain_apply_warnings(refrain-test-dynamic-mod)
-    target_compile_options(refrain-test-dynamic-mod PRIVATE
-                           -fvisibility=default)
+    refrain_limit_exports(refrain-test-dynamic-mod module)
     set_target_properties(refrain-test-dynamic-mod PROPERTIES
                           PREFIX ""
                           SUFFIX ".so"
@@ -1079,6 +1091,9 @@ if(REFRAIN_BUILD_TESTS)
                        $<TARGET_OBJECTS:refrain-test-objects-${group}>
                        $<TARGET_OBJECTS:refrain-test-objects-main>)
         refrain_configure_test_target(refrain-tests-${group} ${group})
+        if(group STREQUAL "misc" OR group STREQUAL "mod")
+            refrain_limit_exports(refrain-tests-${group} host)
+        endif()
         add_dependencies(refrain-tests-${group} refrain-test-external-mod
                          refrain-test-dynamic-mod)
         add_test(NAME refrain-tests-${group} COMMAND refrain-tests-${group})
@@ -1097,6 +1112,7 @@ if(REFRAIN_BUILD_TESTS)
     list(REMOVE_DUPLICATES REFRAIN_TEST_MONOLITHIC_LIBS)
     set(REFRAIN_TEST_GROUP_LIBS_all ${REFRAIN_TEST_MONOLITHIC_LIBS})
     refrain_configure_test_target(refrain-tests all)
+    refrain_limit_exports(refrain-tests host)
     add_dependencies(refrain-tests refrain-test-external-mod
                      refrain-test-dynamic-mod)
 endif()
