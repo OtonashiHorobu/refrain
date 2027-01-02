@@ -37,7 +37,7 @@ static_assert(sizeof(chunk_pos) == 12);
 static_assert(offsetof(chunk_pos, struct_size) == 0);
 static_assert(offsetof(chunk_pos, x) == 4);
 static_assert(refrain::services::worldgen::abi_major == 1);
-static_assert(refrain::services::worldgen::abi_minor == 0);
+static_assert(refrain::services::worldgen::abi_minor == 1);
 static_assert(refrain::services::worldgen::abi_patch == 0);
 static_assert(refrain::services::worldgen::composition ==
               refrain::contracts::composition_kind::exclusive);
@@ -55,8 +55,8 @@ static_assert(std::string_view{refrain::services::worldgen::service_id} ==
 // describes a slot independently of how many slots came after it.
 namespace world_service = refrain::services::world;
 static_assert(world_service::abi_major == 1);
-static_assert(world_service::abi_minor == 6);
-static_assert(REFRAIN_SERVICES_WORLD_ABI_MINOR == 6);
+static_assert(world_service::abi_minor == 7);
+static_assert(REFRAIN_SERVICES_WORLD_ABI_MINOR == 7);
 // The v1.5.0 prefix must be frozen: a minor bump may only append. Pinning the
 // probe last and the previous last slot second-to-last catches any insertion
 // before dispatch-time offsets were already compiled in elsewhere.
@@ -386,8 +386,8 @@ static_assert(refrain::contracts::contract_event<sim_tick_event>);
 // version, which is why a consumer checks `abi_minor` before using one.
 namespace sim_service = refrain::services::sim;
 static_assert(sim_service::abi_major == 1);
-static_assert(sim_service::abi_minor == 4);
-static_assert(REFRAIN_SERVICES_SIM_ABI_MINOR == 4);
+static_assert(sim_service::abi_minor == 5);
+static_assert(REFRAIN_SERVICES_SIM_ABI_MINOR == 5);
 static_assert(sizeof(sim_service::inventory_enchantment) == 32);
 static_assert(sizeof(sim_service::inventory_item) == 64);
 static_assert(alignof(sim_service::inventory_item) == 8);
@@ -581,7 +581,7 @@ static_assert(std::string_view{refrain::services::net_translator::service_id} ==
 // path. The fake provider exercises registration, success, missing extension,
 // version mismatch and malformed/undersized vtable handling.
 
-static_assert(refrain::services::net_protocol::abi_minor == 2);
+static_assert(refrain::services::net_protocol::abi_minor == 3);
 static_assert(std::string_view{
                   refrain::services::net_protocol::tab_codec::extension_id} ==
               "refrain:net.protocol/tab_codec");

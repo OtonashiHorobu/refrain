@@ -14,6 +14,7 @@
 #include <utility>
 
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -60,6 +61,12 @@ namespace {
 struct random_access_file::impl {
     int descriptor{-1};
     std::string path;
+
+    ~impl() {
+        if (descriptor >= 0) {
+            ::close(descriptor);
+        }
+    }
 };
 
 random_access_file::random_access_file() noexcept = default;
@@ -80,6 +87,13 @@ auto random_access_file::open(std::string_view path, open_mode mode,
                                           "cannot open an empty path")};
     }
     auto flags{mode == open_mode::read_only ? O_RDONLY : O_RDWR};
+    if (options.lock) {
+        if (options.truncate) {
+            return simple_error(error_code::invalid_argument,
+                                "cannot truncate a file before locking it");
+        }
+        flags |= O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
+    }
     if (options.create) {
         flags |= O_CREAT;
     }
@@ -106,6 +120,29 @@ auto random_access_file::open(std::string_view path, open_mode mode,
     auto state{std::make_unique<impl>()};
     state->descriptor = descriptor;
     state->path = std::string{path};
+    if (options.lock) {
+        struct stat info{};
+        if (::fstat(descriptor, &info) != 0) {
+            return std::unexpected{
+                native_error(failure_code(), "cannot stat lock file", path)};
+        }
+        if (!S_ISREG(info.st_mode) || info.st_nlink != 1) {
+            return simple_error(
+                error_code::permission_denied,
+                fmt::format("lock file '{}' must be a single-link regular file",
+                            path));
+        }
+        const int operation{mode == open_mode::read_only ? LOCK_SH : LOCK_EX};
+        while (::flock(descriptor, operation | LOCK_NB) != 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            const auto code{errno == EWOULDBLOCK ? error_code::already_exists
+                                                 : failure_code()};
+            return std::unexpected{
+                native_error(code, "cannot lock file", path)};
+        }
+    }
     return random_access_file{std::move(state)};
 }
 

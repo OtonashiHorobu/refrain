@@ -16,6 +16,16 @@ namespace detail {
 class entity_store;
 } // namespace detail
 
+/// Visual and sound properties of a free runtime entity. These do not
+/// participate in physics, persistence or the simulation state hash.
+struct entity_presentation {
+    bool invisible{false};
+    bool glowing{false};
+    bool silent{false};
+    friend auto operator==(const entity_presentation &,
+                           const entity_presentation &) -> bool = default;
+};
+
 /// Flat read projection of one runtime entity.
 ///
 /// The simulation stores an entity as a set of components; this struct is the
@@ -41,6 +51,7 @@ struct entity_state {
     /// structure placed it instead of falling; it is spawned when its column
     /// loads and removed when the column unloads.
     bool pinned{false};
+    entity_presentation presentation{};
 };
 
 /// Ascending logical-id view over the live runtime entities.

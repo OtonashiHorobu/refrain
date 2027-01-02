@@ -677,19 +677,15 @@ watchdog_timeout_ms = 5000
 a dot-separated lowercase path such as `refrain.command.gamemode` or
 `refrain.mods.admin`; a rule may end in `.*` to cover a namespace and may start
 with `!` to deny, and a deny wins over every grant. Subjects are
-`player:<uuid>` (a profile name also matches as a fallback and warns at load),
-`entity:<uuid>` and `plugin:<mod id>`; a grant may list `@<group>` to join a
-group declared in `[groups]`.
+`player:<uuid>`, `entity:<uuid>` and `plugin:<mod id>`; a grant may list
+`@<group>` to join a group declared in `[groups]`.
 
 Profile names are mutable. Online mode identifies an account by its profile
 uuid, and a player who renames releases the old name for another account to
-claim. A name-keyed entry (`player:<profile name>` in `[grants]` or a profile
-name in `[ops].players`) follows the name, so a rename can transfer the grant
-or the operator status to the account that claims the old name.
-
-The resolver keeps the name fallback for compatibility and loading the policy
-writes one warning for each name-keyed entry, naming the entry and recommending
-the uuid form. Prefer the canonical lowercase profile uuid in online mode. The
+claim. The policy therefore identifies accounts only by canonical lowercase
+profile uuid: a `player:<profile name>` key in `[grants]` or `[context_grants]`
+and a profile name in `[ops].players` are rejected with an error naming the
+uuid replacement, so a rename cannot transfer a grant or operator status. The
 join log line `player joined with id <uuid> as <name>` prints the profile uuid
 of a joining player, and `permissions grant <name> <node>` resolves an online
 name to that uuid before it writes the entry.
@@ -709,8 +705,8 @@ nodes = ["*"]           # nodes every operator holds
 
 [ops]
 # Players treated as operators, by canonical lowercase profile uuid. A profile
-# name is accepted for compatibility and warns at load. The server console
-# always holds every node.
+# name is rejected because it can move to another account after a rename. The
+# server console always holds every node.
 players = []
 
 [grants]
@@ -848,27 +844,24 @@ override can reach it.
 
 | Command | Effect |
 |---|---|
-| `permissions check <subject> <node>` | Answer allowed, denied or not-handled for one subject and node, name the deciding rule set (console, grant, deny, group, context, operator, public default or fallback) and print the player's world and game mode context; a node a chain wrapper decided is reported as such with the base resolver's own answer |
+| `permissions check <subject> <node> [<op-level>]` | Answer allowed, denied or not-handled for one subject and node, name the deciding rule set (console, grant, deny, group, context, operator, public default or fallback) and print the player's world and game mode context; an optional operator ladder level from 0 to 4 (default 0) is passed to the policy query and explanation; a node a chain wrapper decided is reported as such with the base resolver's own answer |
 | `permissions grant <subject> <node>` | Add one rule to the subject's `[grants]` entry, write the configuration file and report the new revision |
 | `permissions revoke <subject> <node>` | Remove one rule from the subject's `[grants]` entry, write the configuration file and report the new revision |
 | `permissions groups` | List every `[groups]` entry with its rules and the subjects that joined it; a membership contributed by `[context_grants]` is listed with its context |
 | `permissions reload` | Re-read `config/permissions.toml` and every chain wrapper, and report the old and new revision |
 
 A `<subject>` is `console`, a player name, or one configured subject key:
-`player:<uuid>`, `player:<profile name>`, `entity:<uuid>` or `plugin:<mod id>`.
+`player:<uuid>`, `entity:<uuid>` or `plugin:<mod id>`. An explicit
+`player:<profile name>` key is rejected with an error naming the uuid form.
 A name resolves to the canonical account uuid: first through a live session,
 then, on a server running with online mode disabled, through the deterministic
-offline profile the login would create. A `player:<profile name>` key is
-canonicalised the same way, so a change follows the account instead of the
-mutable name; a name that resolves through the offline profile does not
-authenticate anything, it only names the account a change targets. `grant`
-refuses a subject whose name does not resolve to an account, so a new rule never
-targets a mutable profile name; `revoke` still accepts the literal
-`player:<profile name>` key, and prefers it when the policy holds one, so a
-legacy name-keyed rule can be removed. An
-online-mode server cannot map a name to an account without the account, so a
-player who is not online is addressed by `player:<uuid>` there, and an unknown
-bare name is an error. A `<node>` is a rule: a concrete node, a namespace
+offline profile the login would create. A name that resolves through the
+offline profile does not authenticate anything, it only names the account a
+change targets. Changes refuse a subject whose name does not resolve to an
+account, so a rule never targets a mutable profile name. An online-mode server
+cannot map a name to an account without the account, so a player who is not
+online is addressed by `player:<uuid>` there, and an unknown bare name is an
+error. A `<node>` is a rule: a concrete node, a namespace
 wildcard such as `refrain.command.*`, a bare `*`, or one of those prefixed with
 `!` for an explicit deny. Granting a rule that is already present and revoking
 one that is absent report the unchanged revision and write nothing.
@@ -1325,6 +1318,82 @@ The server owns the viewport: it streams `view_distance` chunks around the
 player and tells the client to unload the chunks that leave that square, so a
 client with a larger render distance still sees only the server viewport.
 
+## Persistence and recovery
+
+### Autosave and backups
+
+The default recovery point objective (RPO) for dirty chunks is one autosave
+interval: 6,000 ticks, or five minutes at 20 ticks per second, plus time to
+finish the write. Set `autosave_interval_ticks` in `storage.toml` or pass
+`--autosave-interval-ticks`; zero disables periodic saves. A crash can lose
+changes since the last successful commit. Slow ticks, a full writer queue
+or repeated I/O failures can extend that window without a fixed limit.
+A queued snapshot is not a commit. Run the console `storage` command to see
+whether autosave is healthy, and check the storage log for skipped saves and
+failures; correct disk space or permission errors before retrying.
+
+Use the console `save` command to drain the writer and flush dirty chunks.
+Wait for `saved all dirty chunks`, then stop the server cleanly and check
+for shutdown errors. Copy or snapshot the entire world directory while it
+is closed. Keep metadata, palettes, dimensions, players and auxiliary stores
+together: a live file copy or a single region can mix revisions. Keep the
+matching configuration, mods and data packs separately. Test a restore in
+a fresh directory before relying on the backup.
+
+### Palette maintenance
+
+Back up first. Budget roughly twice the world size for the original and
+rebuilt worlds combined, plus room for the intermediate Anvil export and
+any backups. This is an estimate, not a ceiling. With the server stopped,
+`refrain-tools world palette-gc --from rwf-world --to compact-world` writes
+a separate world. Check the result before switching paths.
+
+The console `palette-gc` command instead drains writes, pauses simulation
+and swaps in a rebuilt sibling directory. Reserve a quiet maintenance
+window for the entire rebuild and reload. If the store cannot reopen, the
+server stops. After an interruption, preserve the sibling directories and
+`<world>.palette-maintenance.json` alongside the world. Opening the store
+uses that marker to finish or roll back the swap; do not delete it or run
+another writer during recovery.
+
+### Crash recovery
+
+An RWF region with a readable header selects the newest readable index
+slot. Losing the latest slot can roll that region back independently of
+others. If the world fails to open or reports damage, stop all writers and
+preserve the failed state before attempting recovery.
+
+1. Run `refrain-tools world fsck rwf-world` offline. Resolve any pending
+   palette swap at its original location before moving the world.
+2. On a working copy, `refrain-tools world fsck rwf-copy --repair` can
+   rebuild damaged region indexes from surviving records. A chunk may
+   revert to older data or be missing. Run `world fsck` again and inspect
+   the result before serving it.
+3. If the store cannot open, metadata or auxiliary records are damaged, or
+   salvage is incomplete, restore the last verified whole-world backup.
+   In the worst case, allow for a full scan, restore and recheck. Downtime
+   depends on world size and disk speed. Changes since the backup may be
+   lost; without a backup, unreadable records may be unrecoverable.
+
+### World generation cache
+
+Directory snapshots are read in place. For ZIP snapshots, use a trusted,
+writable local data directory without symbolic links, separate for each
+server account. The server creates an owner-private `.refrain-worldgen`
+directory beside the ZIP. Processes on the same host serialize publication
+by the full BLAKE3 digest of the archive. A miss stages the ZIP (up to
+256 MiB) and its extracted files (up to 1 GiB total, 512 MiB per entry).
+A lock wait can time out after 60 seconds. No system temporary directory
+is used as a fallback.
+
+A matching `.ready` marker and data directory allow reuse without checking
+every file. A missing or invalid marker starts a new generation without
+replacing paths held by readers. After 16 unusable generations for one
+digest, materialization fails. Old digests and generations remain on disk.
+The cache is disposable: to reclaim space or recover from damaged files,
+stop every server using the cache and remove `.refrain-worldgen` offline.
+Keep the source ZIP, not the cache, in backups.
+
 ## World conversion
 
 ```bash
@@ -1353,10 +1422,6 @@ build/Release/bin/refrain-tools world import --from vanilla-world --to rwf-world
 ```
 
 Export writes the vanilla Anvil layout expected by the matching DataVersion.
-
-`world palette-gc` rewrites a closed world into a sibling directory with a
-compacted palette and swaps it in; the source world is left untouched if the
-rebuild fails.
 
 ## World data version migration
 

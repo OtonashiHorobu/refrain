@@ -17,6 +17,47 @@ own notice, not by the repository license.
 4. Update the documentation that the change makes stale.
 5. Open a pull request with a subject in the commit convention below.
 
+## Pull requests
+
+Pull requests use `.github/pull_request_template.md` and keep its five sections
+in this order: `## Linked issue`, `## Acceptance mapping`,
+`## Tests and gates`, `## Docs/contracts`, `## Review evidence`. Keep every
+section populated; do not reorder or duplicate them.
+
+- `Linked issue`: reference every issue the pull request addresses, for
+  example `Closes #123` or `Refs #123`. A `Closes`, `Fixes` or `Resolves`
+  keyword requires every acceptance criterion in the linked issues to be
+  checked in the issue body.
+- `Acceptance mapping`: a markdown table with columns `Criterion`, `Verdict`
+  and `Evidence`. Every acceptance checkbox in every linked issue needs one
+  row keyed `#<issue> AC<n>`, where `n` is the 1-based checkbox index.
+  `Pass` rows must cite a changed file or test path and a concrete
+  verification command in backticks, such as
+  `python3 test/scripts/review_gates_self_test.py`. `Waived` rows are allowed
+  only when the linked issue criterion is checked and annotated as waived,
+  with a waiver reason in the evidence cell.
+- `Tests and gates`: state the commands run and their results.
+- `Docs/contracts`: list updated documentation and contract checks, or why
+  none apply.
+- `Review evidence`: the formal reviewer records the decision in a pull-request
+  review, not an issue comment.
+
+The formal reviewer identity defaults to `refrain-reviewer[bot]`; fixtures may
+override it with `REFRAIN_REVIEWER_LOGIN`. The latest current-head `APPROVED`
+review must include `Reviewed-head: <40-character head SHA>`, `Acceptance:`
+with a `Pass` or `Waived` verdict for every mapped criterion matching the
+pull-request table, `Findings:` with a severity and `file:line` per finding or
+`none`, `Evidence:`, `Origin:` with `none` or historical-origin details, and
+`Decision: MERGE`. An unresolved `CHANGES_REQUESTED` review from the reviewer,
+approval on an older commit, a comment-only verdict, or a missing or malformed
+section fails the gate. Structural validation checks the record only; the
+reviewer remains responsible for the judgment.
+
+The required statuses are `acceptance mapping` and `review evidence`. Both run
+on pull requests, pull-request reviews and merge queue entries. Keep the branch
+up to date with the base branch before merge; required statuses must pass on
+the current head commit.
+
 ## Coding rules
 
 - C++26, GCC 16 on Linux x86_64. Keep the code warning-clean under the project

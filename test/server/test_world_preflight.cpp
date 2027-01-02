@@ -12,6 +12,7 @@
 // the migration a separable mod rather than a hidden storage behaviour.
 
 #include <refrain/builtin/image.hpp>
+#include <refrain/contracts/services/world_migration.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/mod/discovery.hpp>
 #include <refrain/mod/gamepack.hpp>
@@ -141,7 +142,13 @@ const suite world_preflight_tests = [] {
             server::prepare_world_open(root, server::world_migration_handle{})};
         expect(!prepared);
         if (!prepared) {
-            expect(prepared.error().code == refrain::error_code::unsupported);
+            expect(prepared.error() ==
+                   refrain::services::world_migration::world_migration_error::
+                       unsupported_version);
+            expect(
+                refrain::error_segment(prepared.error().code) ==
+                refrain::services::world_migration::world_migration_error_domain
+                    .segment);
             const auto message{prepared.error().message};
             expect(message.find(std::to_string(fixture_version)) !=
                    std::string::npos);
@@ -207,8 +214,12 @@ const suite world_preflight_tests = [] {
                 server::prepare_world_open(root, composition->migration)};
             expect(!prepared);
             if (!prepared) {
-                expect(prepared.error().code ==
-                       refrain::error_code::unsupported);
+                expect(prepared.error() ==
+                       refrain::services::world_migration::
+                           world_migration_error::unsupported_version);
+                expect(refrain::error_segment(prepared.error().code) ==
+                       refrain::services::world_migration::
+                           world_migration_error_domain.segment);
                 const auto message{prepared.error().message};
                 expect(message.find("5012") != std::string::npos);
                 expect(message.find(std::to_string(

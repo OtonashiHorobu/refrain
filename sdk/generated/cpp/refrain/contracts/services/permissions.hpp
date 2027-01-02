@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: 978ef42b4c41252f
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_PERMISSIONS_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_PERMISSIONS_HPP
@@ -21,6 +21,8 @@
 #include <string>
 #include <string_view>
 #include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::permissions {
@@ -51,6 +53,30 @@ enum class permission_error : std::uint32_t { // enum 'permission_error'
     not_initialized = 3,
     unavailable = 4,
 };
+
+inline constexpr ::refrain::core::error_domain<permission_error, 4, 8> permission_error_domain{
+    12U, {
+        {permission_error::invalid_argument, "permission_error::invalid_argument"},
+        {permission_error::parse_error, "permission_error::parse_error"},
+        {permission_error::not_initialized, "permission_error::not_initialized"},
+        {permission_error::unavailable, "permission_error::unavailable"},
+    }, permission_error::unavailable, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(permission_error::unavailable)},
+        {::refrain::error_code::io_error, static_cast<::refrain_status>(permission_error::unavailable)},
+        {::refrain::error_code::not_found, static_cast<::refrain_status>(permission_error::unavailable)},
+        {::refrain::error_code::stale, static_cast<::refrain_status>(permission_error::unavailable)},
+        {::refrain::error_code::unsupported, static_cast<::refrain_status>(permission_error::unavailable)},
+        {::refrain::error_code::invalid_argument, static_cast<::refrain_status>(permission_error::invalid_argument)},
+        {::refrain::error_code::parse_error, static_cast<::refrain_status>(permission_error::parse_error)},
+        {::refrain::error_code::not_initialized, static_cast<::refrain_status>(permission_error::not_initialized)},
+    }
+};
+[[nodiscard]] constexpr auto operator==(const ::refrain::error &failure, permission_error value) noexcept -> bool {
+    return failure.code == permission_error_domain.code(value);
+}
+[[nodiscard]] constexpr auto operator==(permission_error value, const ::refrain::error &failure) noexcept -> bool {
+    return failure == value;
+}
 
 /// One key/value pair of the extensible query context.
 using permission_context_entry = ::refrain_services_permissions_permission_context_entry;
@@ -118,7 +144,7 @@ static_assert(offsetof(permission_query, op_level) == 120);
 
 inline constexpr std::string_view service_id = "refrain:permissions";
 inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 0;
+inline constexpr std::uint32_t abi_minor = 1;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::server;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::any;
@@ -187,10 +213,11 @@ class provider final {
     /// when a later wrapper fails, the links that already reloaded keep their
     /// new snapshot because a provider has no rollback, and the error names
     /// the failing link.
-    [[nodiscard]] auto reload() const -> std::expected<std::uint64_t, ::refrain::services::permissions::permission_error> {
+    [[nodiscard]] auto reload() const -> ::refrain::result<std::uint64_t> {
         ::uint64_t value{};
         if (const auto code = table_->reload(self_, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::permissions::permission_error>(code));
+            auto failure = ::refrain::services::permissions::permission_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return static_cast<std::uint64_t>(value);
     }

@@ -23,6 +23,8 @@ on:
   push:
     branches: [main, master]
   pull_request:
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions:
@@ -107,8 +109,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: Policy gates
+        env:
+          REFRAIN_POLICY_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: scripts/ci.sh --policy-only
 
   # ---------------------------------------------------------------------------

@@ -117,6 +117,23 @@ annotated `#[schedule(interval=N, phase=pre_tick|post_tick)]` must take no
 parameters and return `void` or `result<void, E>`; the generator emits a
 descriptor table that the host scheduler runs on the tick grid.
 
+An error enumeration carries `#[error_domain(...)]` to bind its values to a
+segmented contract error code. The attribute is valid only on a RIDL `u32`
+enum, and every entry status must be in `1..65535`. It requires unique named
+arguments `id` and `fallback`: `id` is the contract segment in `2..32767` and
+must be unique across all contracts, and `fallback` names one of the enum
+entries. Every other argument maps a source error name to an enum entry: the
+source is either a kernel error name from `invalid_argument` through
+`limit_exceeded` or an `auth_<reason>` name for the eight authentication
+reasons. Each target value must name an enum entry, and providing any
+`auth_<reason>` alias requires mapping all eight authentication reasons. An
+enum entry whose name matches a kernel error name automatically maps that
+kernel error to itself unless an explicit alias overrides it; any unmapped
+kernel error, including `unknown`, maps to `fallback`. The generated domain
+exposes the segment, entry table, fallback, alias table, `code`, `status`,
+`alias_code`, `failure` and `from_status` helpers, and compares an error value
+against an enum value by the segment and local status.
+
 Events are declared at module scope. Their fields are limited to scalars,
 `string`, `bytes` and `slice<scalar>`. An event annotated `#[batch]` carries
 exactly one `slice<scalar>` field. The generator emits a deterministic layout,
@@ -316,6 +333,14 @@ vtable slot or an appended struct field bumps the minor, and a fix bumps the
 patch. A version never decreases, and a released number is never reused for
 different content.
 
+Every service contract is listed once in the version record below. The
+contract identity is each `provides` entry on the service declaration, the
+contract version is that service declaration's version (separate from the
+module `version` at the top of the file), and an omitted `composition` means
+`exclusive`. A module that declares no service, such as the shared
+primitives, has no contract row. Each contract has exactly one row with the
+same version and composition as its service declaration.
+
 Changing the dispatch mode of an existing event is a breaking contract change:
 the generator compares the event catalog being written with the committed
 catalog and refuses a mode change until the declaring module's major version
@@ -441,34 +466,34 @@ version produced.
 
 | Contract | Version | Composition |
 |---|---|---|
-| `refrain:data.packs` | 1.0.0 | exclusive |
-| `refrain:mod.loader` | 1.3.0 | instanced |
-| `refrain:script.host` | 1.2.0 | sealed |
-| `refrain:net.protocol` | 2.2.0 | instanced |
-| `refrain:net.session` | 1.1.0 | exclusive |
-| `refrain:net.translator` | 1.0.0 | exclusive |
-| `refrain:permissions` | 1.0.0 | chain |
-| `refrain:runtime` | 2.1.0 | exclusive |
+| `refrain:data.packs` | 1.1.0 | exclusive |
+| `refrain:mod.loader` | 1.4.0 | instanced |
+| `refrain:script.host` | 1.3.0 | sealed |
+| `refrain:net.protocol` | 2.3.0 | instanced |
+| `refrain:net.session` | 1.2.0 | exclusive |
+| `refrain:net.translator` | 1.1.0 | exclusive |
+| `refrain:permissions` | 1.1.0 | chain |
+| `refrain:runtime` | 2.2.0 | exclusive |
 | `refrain:session.lifecycle` | 1.1.0 | instanced |
 | `refrain:session.status` | 1.1.0 | instanced |
 | `refrain:session.tab` | 1.1.0 | instanced |
-| `refrain:sim` | 1.4.0 | exclusive |
-| `refrain:storage` | 2.0.0 | exclusive |
-| `refrain:transport` | 1.2.0 | instanced |
-| `refrain:worldgen` | 1.0.0 | exclusive |
-| `refrain:world.migration` | 1.0.0 | exclusive |
-| `refrain:world` | 1.6.0 | exclusive |
-| `refrain:host.core` | 1.2.0 | sealed |
-| `refrain:host.kernel` | 1.2.0 | sealed |
-| `refrain:host.metadata` | 1.1.0 | sealed |
-| `refrain:host.platform` | 1.1.0 | sealed |
+| `refrain:sim` | 1.5.0 | exclusive |
+| `refrain:storage` | 2.1.0 | exclusive |
+| `refrain:transport` | 1.3.0 | instanced |
+| `refrain:worldgen` | 1.1.0 | exclusive |
+| `refrain:world.migration` | 1.1.0 | exclusive |
+| `refrain:world` | 1.7.0 | exclusive |
+| `refrain:host.core` | 1.4.0 | sealed |
+| `refrain:host.kernel` | 1.3.0 | sealed |
+| `refrain:host.metadata` | 1.2.0 | sealed |
+| `refrain:host.platform` | 1.2.0 | sealed |
 
 `refrain:data.packs` is deprecated as a runtime dependency. The first-party
 server reads its configured data roots directly and does not resolve the
 service; the contract remains published for out-of-tree providers, and new
 in-tree code must not call it.
 
-The shared primitives module `refrain:core` is at 1.0.0; it declares no
+The shared primitives module `refrain:core` is at 1.1.0; it declares no
 service, so it has no composition mode.
 
 `refrain:permissions` is the first contract with `composition = chain`. Its
@@ -505,6 +530,64 @@ bounded identifier and the argument payload is a bounded byte view, so the
 contract cannot carry a host handle or a vtable across the boundary. Appending
 imports or callbacks to the guest surface bumps the script host's minor version;
 changing the call method or its request layout bumps the major version.
+
+### Contract version checks
+
+`tools/check_contract_versions.py` is the executable version policy. It
+validates the version of every RIDL module and mod manifest against SemVer
+2.0.0, requires every service contract to start at major one, and with
+`--check-docs` compares the service declarations in `sdk/idl` with the version
+record above. A missing row, duplicate row, malformed version, wrong
+composition or version difference fails the check. Each failure reports the
+RIDL path and declared version together with the `docs/schema.md` row and its
+version. `--self-test` runs the negative fixtures for these cases and the
+history cases below without touching the checkout. `scripts/ci.sh --offline
+--policy-only` runs the docs check and the self-tests without a build or
+network access.
+
+With `--base-ref <ref>`, the checker reads every RIDL file under `sdk/idl` and
+`docs/schema.md` from the git objects at `<ref>`, not from a working tree, and
+compares that snapshot with the current tree. A changed service contract must
+bump its service version: keeping the old version fails even when the docs row
+matches, and a lower version fails. A new contract must add exactly one docs
+row and is classified `added`; a removed contract must remove its docs row and
+is classified `removed`. Every service contract version must be a release
+SemVer at least `1.0.0` without a prerelease suffix. The module version and the
+service contract version are separate declarations and are both checked; any
+byte change to a RIDL file that declares a service contract counts as a change
+to that contract for the base comparison.
+
+The semantic classification comes from commit trailers in `<ref>..HEAD`. A
+changed contract declares exactly one class in a `Contract-Change` trailer in
+the final trailer block of a commit:
+
+    Contract-Change: <contract-id> <fix|additive|breaking|added|removed>
+
+The class fixes the required next version: `fix` increments the patch
+(`1.2.3` to `1.2.4`), `additive` increments the minor and resets the patch
+(`1.2.3` to `1.3.0`), and `breaking` increments the major and resets the minor
+and patch (`1.2.3` to `2.0.0`). `added` applies only to a contract absent from
+the base snapshot, and `removed` applies only to a contract present there and
+absent from the current tree. A missing trailer, conflicting classes or a
+version that does not match the class fails the check; a trailer naming an
+unchanged or unknown contract also fails. The pull-request and merge-group
+workflow runs pass the base commit to `--base-ref`; local runs use the same
+flag.
+
+Contributors update the service version in the RIDL file and the matching row
+in the version record, then add the trailer together with the sign-off in the
+commit message. For a single contract:
+
+    git commit -s \
+      -m "feat(net): add capability query" \
+      -m "Contract-Change: refrain:net.protocol additive"
+
+Put all `Contract-Change` lines for one commit in the same final trailer block
+so `git log` reads every class; independent `-m` paragraphs would leave earlier
+lines outside that block. Then run the checker locally before pushing:
+
+    python3 tools/check_contract_versions.py --check-docs
+    python3 tools/check_contract_versions.py --check-docs --base-ref origin/main
 
 ## See also
 

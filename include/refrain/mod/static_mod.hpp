@@ -4,7 +4,9 @@
 
 #pragma once
 
+#include <refrain/contracts/abi.hpp>
 #include <refrain/core/error.hpp>
+#include <refrain/mod/entry.h>
 #include <refrain/mod/manifest.hpp>
 #include <refrain/platform/export.h>
 
@@ -48,7 +50,8 @@ struct static_mod_descriptor {
     std::string_view id{};
     std::string_view version{};
     std::uint32_t abi{0};
-    static_mod_factory factory{nullptr}; ///< nullptr for data-only mods
+    static_mod_factory factory{nullptr};
+    refrain_mod_main_fn native_entry{nullptr}; // Both null for data-only mods.
 };
 
 /// Process-wide registry populated by REFR_MOD_STATIC() registrars.
@@ -117,26 +120,18 @@ class static_mod_registry {
     bool frozen_{false};
 };
 
-/// Descriptor exported by a first-party mod built as a shared module.
-///
-/// A module is compiled from the same sources as its static counterpart, but
-/// with `REFR_MOD_DYNAMIC_BUILD` defined; the registration macro then exports
-/// `refrain_first_party_module` instead of registering during static
-/// initialization. The host opens the module, reads this descriptor and adds it
-/// to the static registry, after which the normal composition load calls the
-/// factory exactly as it does for statically linked code.
+/// Profile metadata has a separate symbol from the legacy C++ descriptor.
+/// A stale library must fail lookup before any incompatible fields are read.
 struct dynamic_module_descriptor {
-    std::string_view id{};
-    std::string_view version{};
-    std::uint32_t abi{0};
-    static_mod_factory factory{nullptr};
+    std::uint32_t struct_size{};
+    std::uint32_t abi{};
+    refrain_str id{};
+    refrain_str version{};
+    refrain_mod_main_fn factory{};
 };
 
-/// Entry symbol every dynamically built first-party module exports.
 inline constexpr std::string_view dynamic_module_entry_symbol{
-    "refrain_first_party_module"};
-
-/// Signature of the exported entry point.
+    "refrain_first_party_module_v2"};
 using dynamic_module_entry_fn = auto (*)() -> const dynamic_module_descriptor *;
 
 /// Register one first-party mod.
@@ -149,17 +144,16 @@ using dynamic_module_entry_fn = auto (*)() -> const dynamic_module_descriptor *;
 /// freeze(), so a bad descriptor surfaces at host startup instead of during
 /// static initialization.
 ///
-/// With `REFR_MOD_DYNAMIC_BUILD` defined (a shared module target) the same call
-/// site exports the module descriptor; the host registers it before loading the
-/// composition, so one mod source supports both link shapes.
+/// A shared module supplies a refrain_mod_main_fn instead of a C++ factory.
 #if defined(REFR_MOD_DYNAMIC_BUILD)
 #define REFR_MOD_STATIC(id_literal, version_literal, abi_value, factory_fn)    \
-    extern "C" REFRAIN_EXPORT auto refrain_first_party_module()                \
+    extern "C" REFRAIN_EXPORT auto refrain_first_party_module_v2()             \
         -> const ::refrain::mod::dynamic_module_descriptor * {                 \
         static const ::refrain::mod::dynamic_module_descriptor descriptor{     \
-            .id = (id_literal),                                                \
-            .version = (version_literal),                                      \
+            .struct_size = sizeof(descriptor),                                 \
             .abi = static_cast<std::uint32_t>(abi_value),                      \
+            .id = ::refrain::contracts::to_borrowed(id_literal),               \
+            .version = ::refrain::contracts::to_borrowed(version_literal),     \
             .factory = (factory_fn)};                                          \
         return &descriptor;                                                    \
     }

@@ -465,25 +465,11 @@ struct runtime_provider {
                     const auto joined{
                         session.joined_profile(name, server_hash, {}, profile)};
                     if (!joined) {
-                        auto code{refrain::error_code::io_error};
-                        switch (joined.error()) {
-                        case refrain::services::net_session::session_error::
-                            invalid_argument:
-                            code = refrain::error_code::invalid_argument;
-                            break;
-                        case refrain::services::net_session::session_error::
-                            not_joined:
-                            code = refrain::error_code::not_found;
-                            break;
-                        case refrain::services::net_session::session_error::
-                            malformed_profile:
-                            code = refrain::error_code::parse_error;
-                            break;
-                        default:
-                            break;
-                        }
-                        return std::unexpected{refrain::make_error(
-                            code, "session server rejected the login")};
+                        auto failure{joined.error()};
+                        failure.message =
+                            fmt::format("session server rejected the login: {}",
+                                        failure.message);
+                        return std::unexpected{std::move(failure)};
                     }
                     auto id{refrain::net::uuid::parse(
                         refrain::contracts::as_string_view(profile.id))};

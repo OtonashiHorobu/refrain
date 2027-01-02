@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: MIT
+#
+# SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
+#
+# Pull-request acceptance mapping and formal review evidence gates. The job
+# names are the required status checks: `acceptance mapping` and
+# `review evidence`. Pull-request reviews re-run both jobs so a stale-head
+# approval or a dismissed approval updates the status. On merge_group events
+# the pull request number is derived from the synthetic head_ref branch or the
+# commit's associated pull requests, then verified against the pull request
+# head by the scripts.
+
+name: review-gates
+
+on:
+  pull_request:
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: review-gates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  acceptance-mapping:
+    name: acceptance mapping
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Check acceptance mapping
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 tools/check_pr_acceptance.py
+
+  review-evidence:
+    name: review evidence
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Check review evidence
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 tools/check_review_evidence.py

@@ -7,6 +7,7 @@
 #include <refrain/app/dynamic_modules.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/data/path.hpp>
+#include <refrain/host/core_api.hpp>
 #include <refrain/mod/loader.hpp>
 #include <refrain/script/loaders.hpp>
 
@@ -264,6 +265,19 @@ auto load_server_mods(const mod::gamepack_spec &spec,
         return std::unexpected{std::move(composition.error())};
     }
     loaded->composition = std::move(*composition);
+    loaded->context = std::make_unique<host_context>(loaded->host);
+    const auto &table{refrain::host::core_vtable()};
+    if (auto registered{loaded->host.register_sealed_provider(
+            REFRAIN_HOST_CORE_SERVICE_ID,
+            {.vtable = &table,
+             .self =
+                 static_cast<refrain::host::context *>(loaded->context.get()),
+             .abi_major = table.abi_major},
+            fmt::format("{}.{}.{}", table.abi_major, table.abi_minor,
+                        table.abi_patch))};
+        !registered) {
+        return std::unexpected{std::move(registered.error())};
+    }
     if (auto activated{activate_server_mods(loaded->host, loaded->composition,
                                             options.builtin_image)};
         !activated) {

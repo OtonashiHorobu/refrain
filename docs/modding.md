@@ -84,6 +84,19 @@ loader when the build links the WebAssembly runtime; [WASM mods](#wasm-mods)
 describes the guest ABI, the budgets and the build switch. [Mod
 loaders](#mod-loaders) describes the contract and the dispatch rules.
 
+### Native and WASM trust
+
+Only load native code from sources you trust. Bundled and external native
+modules run with the full privileges of the process that loads them, including
+during library initialization. The loader checks contract versions and tracks
+activation effects, but neither symbol visibility nor service permissions can
+isolate native code from process memory or operating system calls.
+
+There is no intermediate native trust tier. Sandboxed native execution would
+require an isolation boundary outside the current process. For restricted code,
+use [WASM mods](#wasm-mods): the runtime enforces import capabilities and
+resource budgets, and the guest receives no native pointers.
+
 ## Language tables
 
 A mod ships client translations as source files under
@@ -1001,11 +1014,10 @@ min_level = 1           # vanilla ladder level that counts as an operator
 nodes = ["refrain.mods.admin"]
 
 [ops]
-players = ["<uuid>", "Notch"]   # player identities that count as operators
+players = ["069a79f4-44e9-4726-a5be-fca90e38aaf5"]   # account uuids that count as operators
 
 [grants]
 "player:069a79f4-44e9-4726-a5be-fca90e38aaf5" = ["refrain.command.*", "!refrain.command.stop"]
-"player:Notch" = ["@moderators"]
 "plugin:com.example.mymod" = ["refrain.world.edit"]
 
 [groups]
@@ -1015,8 +1027,10 @@ moderators = ["refrain.permissions.admin"]
 Rules resolve in this order: the console holds every node; a matching deny
 denies; a matching grant allows; an operator's `[op].nodes` set allows; a grant
 in `[defaults].nodes` allows; `[defaults].default` decides. An operator is a
-player listed in `[ops].players` (canonical lowercase uuid or profile name) or
+player whose canonical lowercase account uuid is listed in `[ops].players` or
 one at or above `[op].min_level` on the vanilla ladder supplied in the query.
+Profile names are mutable and are rejected in `[ops].players`, `[grants]` and
+`[context_grants]`; use the account uuid instead.
 `[defaults].nodes` is the public surface every subject holds; it is how the
 built-in command tree keeps `/help` and `/list` available on a fresh install
 while management commands stay grant-only. A grant joins a group with `@name`;
@@ -1455,6 +1469,30 @@ startup, so that class is refused with `restart required` and the changed files
 are named; a pack that changes both classes is refused as one unit. Mod code and
 the provider composition are the other half of a reload and go through
 `mods reload <id>` and `hot_reload`, not `hot_reload_data`.
+
+### Entity type contributions
+
+Protocol entity type ids come from the tracked `minecraft:entity_type` registry
+and from contributions the runtime provider supplies for the run. A provider of
+`refrain:runtime` populates `server_run_options::entity_types` in
+`refrain/mod/handoff/server_runtime.hpp` with `entity_type_contribution`
+entries declared in `refrain/mod/handoff/entity_type_contribution.hpp`, each a
+namespaced resource location and an unsigned 32-bit protocol id.
+The runtime builds one table from the vanilla entries and these contributions
+before the listener starts; a malformed name, a protocol id above the signed
+32-bit packet range, a name or id that collides with another entry, unavailable
+vanilla tables, a missing entity type registry, or a vanilla registry without
+the player type fails startup.
+Player broadcasts and free-entity metadata synchronization resolve their
+protocol type ids from this table, and entities of a contributed type use the
+same spawn, metadata and removal projection as vanilla free entities.
+
+A different runtime provider is a restart-required service, so changing its
+contributions takes a server restart. A data pack's entity registry documents
+are data-layer generations and do not add protocol entity types. The
+first-party runtime provider leaves the contribution list empty; a mod that
+adds an entity type must also provide the matching client registry so the
+client resolves the same numeric id.
 
 ### Native retire and quarantine
 

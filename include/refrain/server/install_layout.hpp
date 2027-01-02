@@ -79,9 +79,10 @@ struct install_layout_options {
 ///
 /// A missing gamepack is a `not_found` error naming the paths that were
 /// searched, because without a composition the server cannot start at all. A
-/// missing content root is not an error: the first-run data acquisition can
-/// still unpack the datapack, and the tracked tables then fall back to the
-/// binary's built-in behaviour with a warning.
+/// missing content root is not an error for discovery itself: the first-run
+/// data acquisition can still unpack the datapack. A server run that requires
+/// tracked tables and entity type validation fails startup when no usable
+/// content root provides them.
 [[nodiscard]] auto
 discover_install_layout(const install_layout_options &options)
     -> result<install_layout>;

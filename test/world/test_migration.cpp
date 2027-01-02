@@ -383,6 +383,7 @@ const suite migration_tests = [] {
             std::vector<std::byte>{std::byte{0xFF}, std::byte{0xFF}});
         expect(store->write_chunk(world::chunk_pos{0, 0}, value).has_value());
         expect(store->commit().has_value());
+        store = {};
 
         auto report{world::migrate_world_data(root, fixture_version, 5023)};
         expect(!report);

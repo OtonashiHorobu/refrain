@@ -7,6 +7,7 @@
 #include <refrain/core/log.hpp>
 #include <refrain/core/time.hpp>
 #include <refrain/data/checksum.hpp>
+#include <refrain/server/command_bridge.hpp>
 #include <refrain/server/console_service.hpp>
 #include <refrain/sim/item.hpp>
 #include <refrain/sim/player.hpp>
@@ -23,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -36,6 +38,7 @@ using namespace boost::ut;
 namespace data = refrain::data;
 namespace fs = std::filesystem;
 namespace sim = refrain::sim;
+namespace command = refrain::command;
 namespace server = refrain::server;
 
 [[nodiscard]] auto scratch_directory() -> fs::path {
@@ -63,6 +66,7 @@ namespace server = refrain::server;
     if (!store->commit()) {
         return std::nullopt;
     }
+    store = {};
     auto opened{sim::world::open(directory.string())};
     if (!opened) {
         return std::nullopt;
@@ -128,6 +132,27 @@ namespace server = refrain::server;
 [[nodiscard]] auto find_player(sim::world &world, std::string_view name)
     -> sim::player_state * {
     return world.players().find_by_name(name);
+}
+
+/// The shared dispatcher and environment a console frontend routes through.
+struct shared_commands {
+    std::shared_ptr<server::command_environment> environment{
+        std::make_shared<server::command_environment>()};
+    refrain::net::command_bridge bridge{};
+};
+
+[[nodiscard]] auto install_shared_commands(sim::world &world,
+                                           server::world_port *port,
+                                           shared_commands &shared,
+                                           command::permission_level ladder)
+    -> server::command_environment * {
+    sim::item_table items{};
+    items.insert("minecraft:dirt", {.max_stack_size = 64});
+    world.set_item_table(std::move(items));
+    shared.environment->world = port;
+    shared.environment->permission = ladder;
+    shared.bridge = server::make_command_bridge(shared.environment);
+    return shared.environment.get();
 }
 
 } // namespace
@@ -297,9 +322,14 @@ suite console_player_tests = [] {
             return;
         }
         auto port{server::make_borrowed_world_port(*world)};
+        shared_commands shared{};
+        auto *environment{install_shared_commands(*world, port.get(), shared,
+                                                  command::level::gamemode)};
         server::tick_metrics metrics{};
         server::console_commands commands{
-            server::console_dependencies{.world = port.get()}, metrics};
+            server::console_dependencies{.world = port.get(),
+                                         .commands = environment},
+            metrics};
         const refrain::core::tick_info tick{};
         auto *console_player{find_player(*world, "@console")};
         auto *alice{find_player(*world, "Alice")};
@@ -351,7 +381,7 @@ suite console_player_tests = [] {
             const auto second_directory{scratch_directory()};
             const std::vector<sim::replay_step> steps{
                 {.tick = 0, .command = "walk 2 0"},
-                {.tick = 1, .command = "give minecraft:dirt 5"},
+                {.tick = 1, .command = "give Alice minecraft:dirt 5"},
                 {.tick = 2, .command = "jump"},
                 {.tick = 3, .command = "hash"},
                 {.tick = 4, .command = "move 1 0 0"},
@@ -362,6 +392,7 @@ suite console_player_tests = [] {
                 double console_x{0.0};
                 std::uint32_t console_items{0};
                 double alice_x{0.0};
+                std::uint32_t alice_items{0};
             };
             const auto run =
                 [&steps](
@@ -371,9 +402,14 @@ suite console_player_tests = [] {
                     return std::nullopt;
                 }
                 auto port{server::make_borrowed_world_port(*world)};
+                shared_commands shared{};
+                auto *environment{install_shared_commands(
+                    *world, port.get(), shared, command::level::owner)};
                 server::tick_metrics metrics{};
                 server::console_commands commands{
-                    server::console_dependencies{.world = port.get()}, metrics};
+                    server::console_dependencies{.world = port.get(),
+                                                 .commands = environment},
+                    metrics};
                 server::console_service console{
                     [&commands](std::string_view line,
                                 const refrain::core::tick_info &tick) {
@@ -399,6 +435,8 @@ suite console_player_tests = [] {
                 result.console_items =
                     world->item_count(*console_player, "minecraft:dirt");
                 result.alice_x = alice->x;
+                result.alice_items =
+                    world->item_count(*alice, "minecraft:dirt");
                 return result;
             };
 
@@ -415,14 +453,116 @@ suite console_player_tests = [] {
             expect(first->console_x == second->console_x);
             expect(first->console_items == second->console_items);
             expect(first->alice_x == second->alice_x);
-            // The script names no player, so it must keep addressing the
-            // synthetic record even with two clients registered.
+            expect(first->alice_items == second->alice_items);
             expect(first->console_x == 3.5) << first->console_x;
-            expect(first->console_items == 5U) << first->console_items;
+            expect(first->console_items == 0U) << first->console_items;
             expect(first->alice_x == 1.5) << first->alice_x;
+            expect(first->alice_items == 5U) << first->alice_items;
             expect(data::to_hex(first->hash) == data::to_hex(second->hash));
             std::error_code error;
             fs::remove_all(first_directory, error);
             fs::remove_all(second_directory, error);
         };
+
+    "server/console and player give share dispatch"_test = [] {
+        const auto directory{scratch_directory()};
+        auto world{make_world_with_players(directory)};
+        expect(world.has_value());
+        if (!world) {
+            std::error_code error;
+            fs::remove_all(directory, error);
+            return;
+        }
+        auto port{server::make_borrowed_world_port(*world)};
+        shared_commands shared{};
+        auto *environment{install_shared_commands(*world, port.get(), shared,
+                                                  command::level::gamemode)};
+        auto *alice{find_player(*world, "Alice")};
+        auto *bob{find_player(*world, "Bob")};
+        expect(alice != nullptr);
+        expect(bob != nullptr);
+        if (alice == nullptr || bob == nullptr) {
+            std::error_code error;
+            fs::remove_all(directory, error);
+            return;
+        }
+
+        server::tick_metrics metrics{};
+        server::console_commands commands{
+            server::console_dependencies{.world = port.get(),
+                                         .commands = environment},
+            metrics};
+        const refrain::core::tick_info tick{};
+        const auto log_path{directory / "console.log"};
+        refrain::log::shutdown();
+        refrain::log::config cfg{};
+        cfg.console_level = refrain::log::level::off;
+        cfg.file_path = log_path.string();
+        cfg.file_level = refrain::log::level::debug;
+        expect(static_cast<bool>(refrain::log::init(cfg)));
+        commands.execute("give Alice minecraft:dirt 5", tick);
+        expect(world->item_count(*alice, "minecraft:dirt") == 5U);
+        command::console_source direct_source{command::level::owner};
+        const auto rejected{environment->dispatcher.execute(
+            "give minecraft:dirt 5", direct_source)};
+        expect(!rejected.has_value());
+        alice->inventory.clear();
+        commands.execute("give minecraft:dirt 5", tick);
+        expect(world->item_count(*alice, "minecraft:dirt") == 0U);
+        refrain::log::shutdown();
+        const auto console_log{read_text(log_path)};
+        if (rejected) {
+            expect(false);
+        } else {
+            expect(rejected.error().message.empty() == false);
+            expect(console_log.find(rejected.error().message) !=
+                   std::string::npos)
+                << console_log;
+        }
+
+        std::vector<std::string> player_replies{};
+        const auto parsed{
+            refrain::net::uuid::parse("069a79f4-44e9-4726-a5be-fca90e38aaf5")};
+        expect(parsed.has_value());
+        const auto identity{refrain::net::player_identity{
+            .connection = 1,
+            .id = parsed.value_or(refrain::net::uuid{}),
+            .name = "Alice",
+            .world = "minecraft:overworld",
+        }};
+        command::player_source player{
+            "Alice", server::player_identity_key(identity.id),
+            command::level::gamemode,
+            [&player_replies](const command::message &feedback) {
+                const auto rendered{refrain::net::render_english(
+                    server::net_message(feedback))};
+                player_replies.push_back(rendered.value_or(feedback.fallback));
+            }};
+        alice->inventory.clear();
+        const auto executed{environment->dispatcher.execute(
+            "give Alice minecraft:dirt 5", player)};
+        expect(executed.has_value());
+        if (executed) {
+            expect(executed->success);
+        }
+        expect(world->item_count(*alice, "minecraft:dirt") == 5U);
+        expect(player_replies.size() == 1U);
+        if (!player_replies.empty()) {
+            expect(player_replies.front().empty() == false);
+            expect(console_log.find(player_replies.front()) !=
+                   std::string::npos)
+                << player_replies.front() << "\n"
+                << console_log;
+        }
+
+        alice->inventory.clear();
+        const auto bridged{
+            shared.bridge.execute(identity, "give Alice minecraft:dirt 5")};
+        expect(bridged.handled);
+        expect(bridged.success);
+        expect(world->item_count(*alice, "minecraft:dirt") == 5U);
+        expect(world->item_count(*bob, "minecraft:dirt") == 0U);
+        std::error_code error;
+        fs::remove_all(directory, error);
+    };
 };

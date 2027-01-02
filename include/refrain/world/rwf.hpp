@@ -99,6 +99,7 @@ struct region_options {
     /// Optional zstd dictionary; its id is written to the region header.
     /// Non-owning: the caller keeps it alive for the region handle's lifetime.
     const zstd_dictionary *dictionary{nullptr};
+    bool read_only{false};
 };
 
 /// One 32-byte index entry.
@@ -241,7 +242,7 @@ struct region_check {
 /// store implements the RFOS index + RFSG segment/commit protocol.
 class blob_store {
   public:
-    explicit blob_store(std::string root);
+    explicit blob_store(std::string root, bool read_only = false);
     ~blob_store();
 
     blob_store(const blob_store &) = delete;

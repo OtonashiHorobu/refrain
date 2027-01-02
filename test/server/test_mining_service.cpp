@@ -152,6 +152,7 @@ struct fixture {
         if (!store->write_chunk({0, 0}, chunk) || !store->commit()) {
             return false;
         }
+        store = {};
         auto opened{sim::world::open(directory.string())};
         if (!opened) {
             return false;

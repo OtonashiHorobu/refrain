@@ -89,6 +89,22 @@ class player_visibility_index {
     void candidates(const visibility_query &viewer,
                     std::vector<std::size_t> &out) const;
 
+    /// Append at most `limit` snapshot positions at or after `from_position`
+    /// whose chunk is inside `viewer`'s chunk viewport, in ascending snapshot
+    /// order, and clear `out` first. Returns true when no candidate at or
+    /// after `from_position` was left out, so a caller can resume with the
+    /// next position after the last appended one. A zero limit clears `out`
+    /// and reports whether any candidate exists. The query walks the same
+    /// bucket rows as `candidates`, then merges the selected buckets by
+    /// ascending position with a heap, so its work is bounded by the viewport
+    /// buckets and `limit` instead of the number of candidates in the
+    /// viewport.
+    [[nodiscard]] auto candidates_bounded(const visibility_query &viewer,
+                                          std::size_t from_position,
+                                          std::size_t limit,
+                                          std::vector<std::size_t> &out) const
+        -> bool;
+
     /// Append the snapshot positions inside the largest chunk viewport of any
     /// indexed player around the point (x, z) in `world`, ascending entity id.
     /// This is a superset of the viewers that can see the point; the caller

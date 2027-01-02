@@ -26,6 +26,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <set>
@@ -429,6 +430,7 @@ struct owned_block_tables {
         !store->commit()) {
         return std::nullopt;
     }
+    store = {};
     auto opened{sim::world::open(directory.string())};
     if (!opened) {
         return std::nullopt;
@@ -1022,6 +1024,69 @@ suite<"server/chunk-streamer"> chunk_streamer_tests = [] {
             announced.push_back(packet.id);
         }
         expect(announced == std::vector<std::int32_t>{5, 7, 9});
+    };
+
+    "chunk entity rotations wrap and reject non-finite angles"_test = [] {
+        entity_type_tables tables{};
+        expect(tables.tables.has_value());
+        if (!tables.tables) {
+            return;
+        }
+        recording_gateway gateway;
+        gateway.active = {14};
+        auto state{std::make_shared<fake_encoder>()};
+        server::chunk_packet_source source{};
+        source.tables = &*tables.tables;
+        auto streamer{make_streamer(gateway, source)};
+        streamer.set_encoder(make_encoder(state));
+        streamer.set_entity_source(
+            [](sim::chunk_pos pos) -> std::vector<sim::chunk_entity> {
+                if (pos.x != 0 || pos.z != 0) {
+                    return {};
+                }
+                return {
+                    make_chunk_entity(10, "minecraft:shulker", 0.5, 65.0, 0.5,
+                                      -90.0F, entity_components(std::nullopt)),
+                    make_chunk_entity(11, "minecraft:shulker", 1.5, 65.0, 0.5,
+                                      359.0F, entity_components(std::nullopt)),
+                    make_chunk_entity(12, "minecraft:shulker", 2.5, 65.0, 0.5,
+                                      std::numeric_limits<float>::quiet_NaN(),
+                                      entity_components(std::nullopt)),
+                    make_chunk_entity(13, "minecraft:shulker", 3.5, 65.0, 0.5,
+                                      -std::numeric_limits<float>::infinity(),
+                                      entity_components(std::nullopt)),
+                };
+            });
+        session::chunk_tracker views;
+        static_cast<void>(views.update(14, 0, 0, 0));
+        streamer.tick(views);
+
+        struct rotation {
+            std::int32_t id;
+            int y_rot;
+            int y_head_rot;
+            bool operator==(const rotation &) const = default;
+        };
+        std::vector<rotation> rotations{};
+        for (const auto &body : gateway.raw) {
+            if (raw_packet_id(body.body) !=
+                std::optional<std::uint32_t>{play_cb::add_entity::packet_id}) {
+                continue;
+            }
+            refrain::net::reader in{body.body};
+            expect(in.read_varint().has_value());
+            play_cb::add_entity packet{};
+            expect(static_cast<bool>(play_cb::decode_add_entity(in, packet)));
+            rotations.push_back(rotation{packet.id,
+                                         static_cast<int>(packet.y_rot),
+                                         static_cast<int>(packet.y_head_rot)});
+        }
+        expect(rotations == std::vector<rotation>{
+                                {10, -64, -64},
+                                {11, -1, -1},
+                                {12, 0, 0},
+                                {13, 0, 0},
+                            });
     };
 };
 

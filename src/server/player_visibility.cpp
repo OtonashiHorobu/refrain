@@ -4,6 +4,7 @@
 
 #include <refrain/server/player_visibility.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -92,6 +93,67 @@ void player_visibility_index::candidates(const visibility_query &viewer,
         }
     }
     std::sort(out.begin(), out.end());
+}
+
+auto player_visibility_index::candidates_bounded(
+    const visibility_query &viewer, std::size_t from_position,
+    std::size_t limit, std::vector<std::size_t> &out) const -> bool {
+    out.clear();
+    const auto world{worlds_.find(viewer.world)};
+    if (world == worlds_.end()) {
+        return true;
+    }
+    const auto chunks{
+        effective_tracking_chunks(tracking_chunks_, viewer.view_distance)};
+    const auto centre_x{chunk_coordinate(viewer.x)};
+    const auto centre_z{chunk_coordinate(viewer.z)};
+    const auto x_min{centre_x - chunks};
+    const auto x_max{centre_x + chunks};
+    const auto z_max{centre_z + chunks};
+
+    struct bucket_cursor {
+        const std::vector<std::size_t> *positions{nullptr};
+        std::size_t index{0};
+    };
+    std::vector<bucket_cursor> heap;
+    for (auto row{centre_z - chunks}; row <= z_max; ++row) {
+        const auto &buckets{world->second};
+        auto bucket{buckets.lower_bound(chunk_position{.z = row, .x = x_min})};
+        for (; bucket != buckets.end() && bucket->first.z == row &&
+               bucket->first.x <= x_max;
+             ++bucket) {
+            const auto &positions{bucket->second};
+            const auto first{std::lower_bound(positions.begin(),
+                                              positions.end(), from_position)};
+            if (first != positions.end()) {
+                heap.push_back(bucket_cursor{
+                    .positions = &positions,
+                    .index =
+                        static_cast<std::size_t>(first - positions.begin()),
+                });
+            }
+        }
+    }
+    if (limit == 0) {
+        return heap.empty();
+    }
+    const auto later = [](const bucket_cursor &left,
+                          const bucket_cursor &right) {
+        return (*left.positions)[left.index] > (*right.positions)[right.index];
+    };
+    std::make_heap(heap.begin(), heap.end(), later);
+    while (out.size() < limit && !heap.empty()) {
+        std::pop_heap(heap.begin(), heap.end(), later);
+        auto cursor{heap.back()};
+        heap.pop_back();
+        out.push_back((*cursor.positions)[cursor.index]);
+        ++cursor.index;
+        if (cursor.index < cursor.positions->size()) {
+            heap.push_back(cursor);
+            std::push_heap(heap.begin(), heap.end(), later);
+        }
+    }
+    return heap.empty();
 }
 
 void player_visibility_index::viewers(std::string_view world_name, double x,

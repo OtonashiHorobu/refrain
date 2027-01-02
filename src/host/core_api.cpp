@@ -65,44 +65,7 @@ void set_error(std::string_view message) noexcept {
 }
 
 [[nodiscard]] auto to_host_error(error_code code) noexcept -> core::host_error {
-    switch (code) {
-    case error_code::success:
-    case error_code::unknown:
-        return core::host_error::internal;
-    case error_code::invalid_argument:
-        return core::host_error::invalid_argument;
-    case error_code::not_found:
-        return core::host_error::not_found;
-    case error_code::already_exists:
-        return core::host_error::already_exists;
-    case error_code::permission_denied:
-        return core::host_error::permission_denied;
-    case error_code::io_error:
-        return core::host_error::io_error;
-    case error_code::parse_error:
-        return core::host_error::internal;
-    case error_code::version_mismatch:
-        return core::host_error::version_mismatch;
-    case error_code::unsupported:
-        return core::host_error::unsupported;
-    case error_code::not_initialized:
-        return core::host_error::not_initialized;
-    case error_code::timeout:
-    case error_code::cancelled:
-        return core::host_error::internal;
-    case error_code::out_of_memory:
-        return core::host_error::out_of_memory;
-    case error_code::stale:
-        // A stale handle is a composition-state answer, not a missing service:
-        // the ABI carries a dedicated code so a caller can tell "re-query this
-        // slot" from "there is no such service".
-        return core::host_error::stale;
-    case error_code::mod_error:
-        return core::host_error::internal;
-    case error_code::limit_exceeded:
-        return core::host_error::limit_exceeded;
-    }
-    return core::host_error::internal;
+    return static_cast<core::host_error>(core::host_error_domain.status(code));
 }
 
 [[nodiscard]] auto log_level(std::uint32_t level) noexcept -> log::level {

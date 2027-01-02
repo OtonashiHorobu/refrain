@@ -73,24 +73,9 @@ valid_query_context(const contract::permission_context &context) noexcept
 
 [[nodiscard]] auto reload_error(const provider_link &link, refrain_status code)
     -> error {
-    auto reason{error_code::unknown};
-    switch (static_cast<contract::permission_error>(code)) {
-    case contract::permission_error::invalid_argument:
-        reason = error_code::invalid_argument;
-        break;
-    case contract::permission_error::parse_error:
-        reason = error_code::parse_error;
-        break;
-    case contract::permission_error::not_initialized:
-        reason = error_code::not_initialized;
-        break;
-    case contract::permission_error::unavailable:
-        reason = error_code::unsupported;
-        break;
-    }
-    return make_error(reason, fmt::format("permission provider '{}' failed to "
-                                          "reload (error {})",
-                                          link.id, code));
+    return contract::permission_error_domain.from_status(
+        static_cast<std::uint32_t>(code),
+        fmt::format("permission provider '{}' failed to reload", link.id));
 }
 
 } // namespace

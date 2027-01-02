@@ -4,6 +4,8 @@
 
 #include <refrain/world/create.hpp>
 
+#include "store.hpp"
+
 #include <refrain/core/io.hpp>
 #include <refrain/data/nbt.hpp>
 #include <refrain/data/path.hpp>
@@ -77,11 +79,14 @@ void set_child(data::nbt::value &parent, std::string key,
 
 auto create_world(std::string_view root, std::int64_t seed,
                   std::string_view level_name) -> status {
-    if (root.empty()) {
-        return std::unexpected{
-            make_error(error_code::invalid_argument, "world path is empty")};
+    auto world{locked_world::acquire(root, false, true)};
+    if (!world) {
+        return std::unexpected{world.error()};
     }
-    const std::string base{root};
+    if (auto recovered{world->recover()}; !recovered) {
+        return std::unexpected{recovered.error()};
+    }
+    const auto &base{world->root};
     if (core::io::exists(data::join_path(base, "meta.rfw"))) {
         return std::unexpected{
             make_error(error_code::already_exists,
@@ -112,7 +117,7 @@ auto create_world(std::string_view root, std::int64_t seed,
     }
     // The generator seed lives in the object store, so the store has to be
     // open before it can be written.
-    auto store{world_store::open(base)};
+    auto store{world->open()};
     if (!store) {
         return std::unexpected{store.error()};
     }

@@ -13,10 +13,12 @@
 // contracts is future work.
 
 module refrain::services::runtime;
-version 1.0.0;
+version 1.1.0;
 
 import refrain::core;
 
+#[error_domain(id=13, fallback=internal,
+    invalid_argument=invalid_config)]
 enum runtime_error : u32 {
     invalid_config = 1,
     io_error = 2,
@@ -68,7 +70,7 @@ struct runtime_config {
     string config_dir;
 }
 
-service runtime : 2.1.0 {
+service runtime : 2.2.0 {
     side = server;
     thread = main;
     provides = [ "refrain:runtime" ];

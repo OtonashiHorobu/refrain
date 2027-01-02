@@ -13,10 +13,9 @@
 //
 // The subject a command names is one of:
 //   - `console`, the server console;
-//   - an online player name, resolved to the player's canonical uuid;
-//   - `player:<uuid>`, `player:<profile name>`, `entity:<uuid>` or
-//     `plugin:<mod id>`, the configured subject keys, so an offline player or a
-//     plugin can be granted a node without being online.
+//   - a bare name resolved to a player uuid by a session or profile service;
+//   - `player:<uuid>`, `entity:<uuid>` or `plugin:<mod id>`, the configured
+//     subject keys. An explicit player key never resolves by name.
 
 #pragma once
 
@@ -124,7 +123,7 @@ struct permissions_admin_state {
     /// service.
     std::function<services::permissions::permission_result(
         const permissions::subject_view &, std::string_view node,
-        const permissions::context_view &)>
+        std::uint32_t op_level, const permissions::context_view &)>
         query{};
     /// Audit sink. Empty writes the formatted record through the
     /// `permissions-audit` logger.

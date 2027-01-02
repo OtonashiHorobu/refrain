@@ -188,33 +188,8 @@ void drain_guest_logs(runtime &guest, std::string_view mod_id) {
 /// the operator whether the package is damaged or missing.
 [[nodiscard]] auto package_error_code(error_code code) noexcept
     -> loader_abi::mod_loader_error {
-    switch (code) {
-    case error_code::not_found:
-        return loader_abi::mod_loader_error::not_found;
-    case error_code::already_exists:
-    case error_code::invalid_argument:
-    case error_code::parse_error:
-        return loader_abi::mod_loader_error::invalid_argument;
-    case error_code::permission_denied:
-        return loader_abi::mod_loader_error::permission_denied;
-    case error_code::version_mismatch:
-        return loader_abi::mod_loader_error::version_mismatch;
-    case error_code::unsupported:
-        return loader_abi::mod_loader_error::unsupported;
-    case error_code::success:
-    case error_code::unknown:
-    case error_code::io_error:
-    case error_code::not_initialized:
-    case error_code::timeout:
-    case error_code::cancelled:
-    case error_code::out_of_memory:
-    case error_code::mod_error:
-    case error_code::stale:
-        return loader_abi::mod_loader_error::io_error;
-    case error_code::limit_exceeded:
-        return loader_abi::mod_loader_error::internal;
-    }
-    return loader_abi::mod_loader_error::internal;
+    return static_cast<loader_abi::mod_loader_error>(
+        loader_abi::mod_loader_error_domain.status(code));
 }
 
 #endif // REFRAIN_WITH_WASM
@@ -1035,42 +1010,15 @@ namespace {
 namespace script_host_abi = refrain::services::script_host;
 namespace contracts = refrain::contracts;
 
-/// Map a script host failure onto the host's error vocabulary. The loader
-/// diagnostic carries the detail the provider published.
-[[nodiscard]] auto map_script_failure(script_host_abi::script_error code,
-                                      std::string detail) -> error {
-    auto mapped{error_code::mod_error};
-    switch (code) {
-    case script_host_abi::script_error::invalid_argument:
-        mapped = error_code::invalid_argument;
-        break;
-    case script_host_abi::script_error::not_found:
-        mapped = error_code::not_found;
-        break;
-    case script_host_abi::script_error::permission_denied:
-    case script_host_abi::script_error::quarantined:
-        mapped = error_code::permission_denied;
-        break;
-    case script_host_abi::script_error::unsupported:
-        mapped = error_code::unsupported;
-        break;
-    case script_host_abi::script_error::budget_exceeded:
-        mapped = error_code::permission_denied;
-        break;
-    case script_host_abi::script_error::deadline_exceeded:
-        mapped = error_code::timeout;
-        break;
-    case script_host_abi::script_error::guest_trapped:
-        mapped = error_code::mod_error;
-        break;
-    case script_host_abi::script_error::internal:
-        mapped = error_code::unknown;
-        break;
+/// Attach the detail the provider published to a script host failure while
+/// keeping the segmented contract code the generated wrapper reconstructed.
+[[nodiscard]] auto map_script_failure(const error &failure, std::string detail)
+    -> error {
+    auto mapped{failure};
+    if (!detail.empty()) {
+        mapped.message = std::move(detail);
     }
-    if (detail.empty()) {
-        detail = "refrain:script.host call failed";
-    }
-    return make_error(mapped, std::move(detail));
+    return mapped;
 }
 
 } // namespace

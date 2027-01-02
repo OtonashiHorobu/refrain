@@ -38,6 +38,9 @@
 #include <refrain/server/content_reload_inputs.hpp>
 #include <refrain/server/entity_broadcast.hpp>
 #include <refrain/server/entity_broadcaster.hpp>
+#include <refrain/server/entity_metadata_sync.hpp>
+#include <refrain/server/entity_type_table.hpp>
+#include <refrain/server/install_layout.hpp>
 #include <refrain/server/inventory_sync.hpp>
 #include <refrain/server/maintenance_service.hpp>
 #include <refrain/server/mining_service.hpp>
@@ -106,6 +109,22 @@ using app::report_error;
     -> std::int32_t {
     const auto upper{std::max(configured, std::int32_t{2})};
     return std::clamp(requested, std::int32_t{2}, upper);
+}
+
+/// Dispatch one server tick hook and carry its failure with the phase name so
+/// the caller can report which stage failed. The scope still runs every hook
+/// registered for the phase and aggregates their statuses.
+[[nodiscard]] auto
+dispatch_server_tick_hook(montage::scope &scope, std::string_view phase,
+                          montage::dispatch_payload payload = {}) -> status {
+    auto dispatched{scope.dispatch_tick_hook(phase, std::move(payload))};
+    if (!dispatched) {
+        return std::unexpected{refrain::make_error(
+            dispatched.error().code,
+            fmt::format("failed to dispatch the {} tick hook: {}", phase,
+                        dispatched.error().message))};
+    }
+    return status_ok();
 }
 
 namespace {
@@ -290,6 +309,7 @@ struct runtime_context {
     double spawn_y{};
     double spawn_z{};
     std::optional<refrain::net::registry_catalog> registries{};
+    refrain::server::entity_type_table entity_types{};
     std::optional<refrain::app::mod_lifecycle> mod_lifecycle_service{};
     std::string lifecycle_unavailable_reason{};
     std::optional<refrain::app::content_reload> content_reload_service{};
@@ -308,6 +328,7 @@ struct runtime_context {
     refrain::server::entity_broadcaster::budgets broadcast_limits{};
     refrain::server::server_gateway gateway{};
     std::optional<refrain::server::entity_broadcaster> broadcaster{};
+    std::optional<refrain::server::entity_metadata_sync> metadata_sync{};
     std::map<std::uint64_t, survival_sent_record> survival_sent{};
     bool join_accepted{};
     std::optional<refrain::session::player> last_left{};
@@ -334,6 +355,7 @@ struct runtime_context {
     std::int64_t ticks_run{};
     bool player_projection_failed{};
     bool provider_validation_failed{};
+    bool tick_hook_failed{};
     // Declared last so a destruction path that skipped the explicit shutdown
     // still stops the network listener and drains its lifecycle events before
     // the composition scope that owns the session observers goes away.
@@ -436,6 +458,15 @@ struct runtime_context {
     return 0;
 }
 
+[[nodiscard]] auto resolve_default_data_root() -> std::string {
+    const std::string base{"content/vanilla/26.3"};
+    if (refrain::core::io::is_directory(base)) {
+        return base;
+    }
+    const auto root{discover_install_layout(install_layout_options{})};
+    return root && !root->content_root.empty() ? root->content_root : base;
+}
+
 [[nodiscard]] auto
 open_world_and_tables([[maybe_unused]] runtime_context &rt,
                       [[maybe_unused]] const server_run_options &options,
@@ -447,9 +478,8 @@ open_world_and_tables([[maybe_unused]] runtime_context &rt,
     // Resolved game data paths. The defaults keep a checkout usable for tests
     // and embedders that only set `world_path`; the composition root passes the
     // paths the first-run data directory actually resolved.
-    rt.data_root = options.data_dir.empty()
-                       ? std::string{"content/vanilla/26.3"}
-                       : options.data_dir;
+    rt.data_root = options.data_dir.empty() ? resolve_default_data_root()
+                                            : options.data_dir;
     rt.datapack_root = options.datapack_root.empty() ? rt.data_root + "/data"
                                                      : options.datapack_root;
     rt.templates_root = options.templates_root.empty()
@@ -887,10 +917,12 @@ void seed_spawn_tickets([[maybe_unused]] runtime_context &rt,
                    world.loaded_chunks());
 }
 
-void load_registries([[maybe_unused]] runtime_context &rt,
-                     [[maybe_unused]] const server_run_options &options,
-                     [[maybe_unused]] const server_service_handles &services,
-                     [[maybe_unused]] world_port &world) {
+[[nodiscard]] auto load_registries(runtime_context &rt,
+                                   const server_run_options &options,
+                                   const server_service_handles &services,
+                                   world_port &world) -> int {
+    (void)services;
+    (void)world;
     auto loaded_registries{
         refrain::net::registry_catalog::load(rt.protocol_registry_path)};
     if (!loaded_registries) {
@@ -901,6 +933,23 @@ void load_registries([[maybe_unused]] runtime_context &rt,
         rt.packet_source.registries = &*rt.registries;
     }
     (void)refrain::server::prepare_chunk_encode_tables(rt.packet_source);
+    if (!rt.tables.has_value()) {
+        return report_error(make_error(
+            error_code::not_initialized,
+            "entity types cannot be validated without the vanilla tables"));
+    }
+    if (!rt.tables->find_registry("minecraft:entity_type").has_value()) {
+        return report_error(make_error(
+            error_code::not_found,
+            "entity types cannot be validated: no entity type registry"));
+    }
+    auto entity_types{
+        entity_type_table::build(*rt.tables, options.entity_types)};
+    if (!entity_types) {
+        return report_error(entity_types.error());
+    }
+    rt.entity_types = std::move(*entity_types);
+    return 0;
 }
 
 void initialize_mod_lifecycle(
@@ -1100,7 +1149,7 @@ void initialize_mod_management(
         rt.command_environment->permissions.query =
             [permission_client](
                 const refrain::permissions::subject_view &subject,
-                std::string_view node,
+                std::string_view node, std::uint32_t op_level,
                 const refrain::permissions::context_view &context)
             -> refrain::services::permissions::permission_result {
             const std::string id{subject.id};
@@ -1115,7 +1164,7 @@ void initialize_mod_management(
                                                     .id = id,
                                                     .profile_name =
                                                         profile_name,
-                                                    .op_level = 0};
+                                                    .op_level = op_level};
             const refrain::permissions::context query_context{
                 .world = context.world,
                 .gamemode = context.gamemode,
@@ -1251,7 +1300,10 @@ create_session_services([[maybe_unused]] runtime_context &rt,
         rt.broadcast_limits.max_queued_info_bytes,
         rt.broadcast_limits.max_visibility_pairs_per_tick,
         rt.broadcast_limits.max_spawns_per_tick);
-    rt.broadcaster.emplace(rt.gateway, rt.tracking_chunks, rt.broadcast_limits);
+    rt.metadata_sync.emplace(rt.gateway, rt.entity_types, rt.tracking_chunks,
+                             rt.broadcast_limits);
+    rt.broadcaster.emplace(rt.gateway, rt.entity_types, rt.tracking_chunks,
+                           rt.broadcast_limits);
     return 0;
 }
 
@@ -1477,6 +1529,9 @@ void install_join_leave_callbacks(
                            : std::optional<refrain::session::player>{*leaving};
         static_cast<void>((*rt.players).remove_player(identity.connection));
         static_cast<void>(rt.views.remove(identity.connection));
+        if (rt.metadata_sync) {
+            rt.metadata_sync->left(identity.connection);
+        }
         rt.survival_sent.erase(identity.connection);
     };
     rt.wiring.broadcast_leave = [&rt](const net::player_identity &) {
@@ -1724,6 +1779,9 @@ void install_view_and_combat_callbacks(
         };
     rt.wiring.broadcast_respawn = [&rt](std::uint64_t connection) {
         (*rt.broadcaster).respawn((*rt.players), connection);
+        if (rt.metadata_sync) {
+            rt.metadata_sync->respawned(connection);
+        }
     };
     rt.network_inputs.view_distance =
         [&rt](const refrain::net::view_distance_event &event) {
@@ -2093,17 +2151,37 @@ void configure_chunk_streaming_wiring(
     };
 }
 
-void define_world_state_publisher(
+[[nodiscard]] auto define_world_state_publisher(
     [[maybe_unused]] runtime_context &rt,
     [[maybe_unused]] const server_run_options &options,
     [[maybe_unused]] const server_service_handles &services,
-    [[maybe_unused]] world_port &world) {
+    [[maybe_unused]] world_port &world) -> status {
     // Publish the world clock and weather the login burst reads. The clock
     // lives in the simulation thread; the listener copies the values under its
     // own lock.
     rt.have_published_weather = false;
-    rt.wiring.broadcast_tick = [&rt]() {
+    rt.wiring.broadcast_tick = [&rt, &world]() {
         (*rt.broadcaster).tick((*rt.players));
+        auto *sim_level{world.sim_world()};
+        if (sim_level == nullptr || !rt.metadata_sync) {
+            return;
+        }
+        const auto entities{sim_level->entities()};
+        std::vector<sim::entity_state> states;
+        states.reserve(entities.size());
+        entities.each(
+            [&states](auto &&state) { states.push_back(std::move(state)); });
+        // Network players arrive with an empty world name; the runtime world
+        // is the single dimension they all occupy.
+        if (auto synced{rt.metadata_sync->tick(*rt.players, states, {})};
+            !synced) {
+            log_server.error("failed to synchronize entity metadata: {}",
+                             synced.error().message);
+            rt.tick_hook_failed = true;
+            if (rt.state) {
+                rt.state->stop->store(true, std::memory_order_release);
+            }
+        }
     };
     rt.wiring.broadcast_world_time = [&rt]() {
         if (rt.listener) {
@@ -2149,9 +2227,8 @@ void define_world_state_publisher(
         rt.published_world_state.thunder_level = weather.thunder_level;
         rt.have_published_weather = true;
     };
-    (void)(*rt.composed)
-        .root()
-        .dispatch_tick_hook(server_wiring_events::world_publish);
+    return dispatch_server_tick_hook((*rt.composed).root(),
+                                     server_wiring_events::world_publish);
 }
 
 [[nodiscard]] auto initialize_inventory_and_maintenance(
@@ -2248,7 +2325,8 @@ start_console([[maybe_unused]] runtime_context &rt,
                              .stop = rt.state->stop.get(),
                              .mods = &*rt.mods_management,
                              .permissions =
-                                 &rt.command_environment->permissions},
+                                 &rt.command_environment->permissions,
+                             .commands = rt.command_environment.get()},
         rt.metrics);
     // The console submod registered its command on the composition scope when
     // the composition was mounted; its handler reads this callback at dispatch
@@ -2407,20 +2485,23 @@ commit_tick_boundary([[maybe_unused]] runtime_context &rt,
     return 0;
 }
 
-void run_tick_systems([[maybe_unused]] runtime_context &rt,
-                      [[maybe_unused]] const server_run_options &options,
-                      [[maybe_unused]] const server_service_handles &services,
-                      [[maybe_unused]] world_port &world,
-                      [[maybe_unused]] const refrain::core::tick_info &tick,
-                      [[maybe_unused]] std::int64_t tick_start_ns) {
+[[nodiscard]] auto
+run_tick_systems([[maybe_unused]] runtime_context &rt,
+                 [[maybe_unused]] const server_run_options &options,
+                 [[maybe_unused]] const server_service_handles &services,
+                 [[maybe_unused]] world_port &world,
+                 [[maybe_unused]] const refrain::core::tick_info &tick,
+                 [[maybe_unused]] std::int64_t tick_start_ns) -> status {
     rt.maintenance.collect_completed();
     (*rt.console).tick(tick, rt.ticks_run, *rt.state->stop);
     rt.maintenance.pre_tick(rt.ticks_run);
     if (rt.listener) {
         rt.listener->tick();
-        (void)(*rt.composed)
-            .root()
-            .dispatch_tick_hook(server_wiring_events::broadcast_tick);
+        if (auto dispatched{dispatch_server_tick_hook(
+                (*rt.composed).root(), server_wiring_events::broadcast_tick)};
+            !dispatched) {
+            return dispatched;
+        }
     }
     // Break progress advances after this tick's play packets were applied
     // and before the block updates are broadcast, so a break that finishes
@@ -2431,11 +2512,15 @@ void run_tick_systems([[maybe_unused]] runtime_context &rt,
     montage::dispatch_payload chunk_payload{
         .number = static_cast<std::int64_t>(tick_start_ns),
     };
-    (void)(*rt.composed)
-        .root()
-        .dispatch_tick_hook(server_wiring_events::chunk_tick, chunk_payload);
+    if (auto dispatched{dispatch_server_tick_hook(
+            (*rt.composed).root(), server_wiring_events::chunk_tick,
+            std::move(chunk_payload))};
+        !dispatched) {
+        return dispatched;
+    }
     (*rt.inventory).tick((*rt.players));
     world.tick();
+    return status_ok();
 }
 
 void sync_survival_state(
@@ -2564,18 +2649,29 @@ finish_tick([[maybe_unused]] runtime_context &rt,
             [[maybe_unused]] world_port &world,
             [[maybe_unused]] const refrain::core::tick_info &tick,
             [[maybe_unused]] std::int64_t tick_start_ns) -> bool {
-    (void)(*rt.composed)
-        .root()
-        .dispatch_tick_hook(server_wiring_events::world_publish);
+    const auto stop_on_hook_failure = [&rt](const status &dispatched) -> bool {
+        log_server.error("{}", dispatched.error().message);
+        rt.tick_hook_failed = true;
+        rt.state->stop->store(true, std::memory_order_release);
+        return true;
+    };
+    if (auto published{dispatch_server_tick_hook(
+            (*rt.composed).root(), server_wiring_events::world_publish)};
+        !published) {
+        return stop_on_hook_failure(published);
+    }
     // The reference re-synchronises the world clock once per second; the
     // client interpolates the clock in between from the game time it
     // receives with every sync.
     montage::dispatch_payload time_payload{
         .number = rt.ticks_run,
     };
-    (void)(*rt.composed)
-        .root()
-        .dispatch_tick_hook(server_wiring_events::world_time, time_payload);
+    if (auto dispatched{dispatch_server_tick_hook(
+            (*rt.composed).root(), server_wiring_events::world_time,
+            std::move(time_payload))};
+        !dispatched) {
+        return stop_on_hook_failure(dispatched);
+    }
     ++rt.ticks_run;
     rt.maintenance.post_tick(rt.ticks_run);
     const auto work_ns{
@@ -2682,8 +2778,10 @@ auto shutdown_runtime([[maybe_unused]] runtime_context &rt,
         }
     }
     log_server.info("ran {} ticks", rt.ticks_run);
-    return rt.player_projection_failed || rt.provider_validation_failed ? 1 : 0;
-    return 0;
+    return rt.player_projection_failed || rt.provider_validation_failed ||
+                   rt.tick_hook_failed
+               ? 1
+               : 0;
 }
 
 auto run_server(const server_run_options &options,
@@ -2712,7 +2810,9 @@ auto run_server(const server_run_options &options,
         return code;
     }
     seed_spawn_tickets(rt, options, services, world);
-    load_registries(rt, options, services, world);
+    if (auto code{load_registries(rt, options, services, world)}; code != 0) {
+        return code;
+    }
     initialize_mod_lifecycle(rt, options, services, world);
     initialize_content_reload(rt, options, services, world);
     initialize_mod_management(rt, options, services, world);
@@ -2747,7 +2847,12 @@ auto run_server(const server_run_options &options,
         stop_listener_and_composition(rt);
         return report_error(activated.error());
     }
-    define_world_state_publisher(rt, options, services, world);
+    if (auto published{
+            define_world_state_publisher(rt, options, services, world)};
+        !published) {
+        stop_listener_and_composition(rt);
+        return report_error(published.error());
+    }
     if (auto code{
             initialize_inventory_and_maintenance(rt, options, services, world)};
         code != 0) {
@@ -2774,7 +2879,13 @@ auto run_server(const server_run_options &options,
             code != 0) {
             break;
         }
-        run_tick_systems(rt, options, services, world, *tick, tick_start_ns);
+        if (auto dispatched{run_tick_systems(rt, options, services, world,
+                                             *tick, tick_start_ns)};
+            !dispatched) {
+            rt.tick_hook_failed = true;
+            log_server.error("{}", dispatched.error().message);
+            break;
+        }
         sync_survival_state(rt, options, services, world);
         if (finish_tick(rt, options, services, world, *tick, tick_start_ns)) {
             break;

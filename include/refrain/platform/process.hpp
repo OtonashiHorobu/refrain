@@ -86,6 +86,11 @@ set_fallback_dump_directory(std::string_view utf8_directory) noexcept -> bool;
 
 [[nodiscard]] auto process_id() noexcept -> std::uint64_t;
 
+/// Kernel start identity of this process for diagnostics alongside its PID.
+/// Linux counts ticks since boot; Windows uses the creation FILETIME. Neither
+/// is a lease: a held native lock, not the record, decides ownership.
+[[nodiscard]] auto process_start_id() -> result<std::uint64_t>;
+
 /// Set and clear an environment variable for the current process.
 ///
 /// The platform layer owns the environment API so callers never branch on the

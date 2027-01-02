@@ -218,7 +218,8 @@ class reclaim_guard {
 } // namespace
 
 store_lock::store_lock(store_lock &&other) noexcept
-    : path_{std::move(other.path_)}, owner_path_{std::move(other.owner_path_)},
+    : file_{std::move(other.file_)}, path_{std::move(other.path_)},
+      owner_path_{std::move(other.owner_path_)},
       owner_record_{std::move(other.owner_record_)},
       owner_written_{other.owner_written_}, held_{other.held_} {
     other.held_ = false;
@@ -227,6 +228,7 @@ store_lock::store_lock(store_lock &&other) noexcept
 auto store_lock::operator=(store_lock &&other) noexcept -> store_lock & {
     if (this != &other) {
         release();
+        file_ = std::move(other.file_);
         path_ = std::move(other.path_);
         owner_path_ = std::move(other.owner_path_);
         owner_record_ = std::move(other.owner_record_);
@@ -361,6 +363,39 @@ auto store_lock::acquire(std::string_view store_root, int timeout_ms,
     }
 }
 
+auto store_lock::acquire_file(std::string_view path, bool read_only)
+    -> result<store_lock> {
+    using platform::file::open_mode;
+    auto file{platform::file::random_access_file::open(
+        path, read_only ? open_mode::read_only : open_mode::read_write,
+        {.create = true, .lock = true})};
+    if (!file) {
+        return std::unexpected{file.error()};
+    }
+    store_lock lock;
+    lock.path_ = path;
+    if (!read_only) {
+        auto started{platform::process_start_id()};
+        if (!started) {
+            return std::unexpected{started.error()};
+        }
+        // Update in place: replacing or unlinking this inode would let a
+        // second writer lock its successor before the first handle closes.
+        const auto record{fmt::format("pid={}\nstarted={}\n",
+                                      platform::process_id(), *started)};
+        if (auto written{file->write_at(0, std::as_bytes(std::span{record}))};
+            !written) {
+            return std::unexpected{written.error()};
+        }
+        if (auto resized{file->truncate(record.size())}; !resized) {
+            return std::unexpected{resized.error()};
+        }
+    }
+    lock.file_ = std::move(*file);
+    lock.held_ = true;
+    return lock;
+}
+
 void store_lock::release() noexcept {
     // Teardown must not throw (destructor + `noexcept` move assignment), but
     // reading the owner record and building the paths allocate: contain a
@@ -370,6 +405,10 @@ void store_lock::release() noexcept {
             return;
         }
         held_ = false;
+        if (file_.valid()) {
+            file_ = {};
+            return;
+        }
         // A failed acquire may leave the lock directory without an owner file;
         // we still own it, so remove it instead of wedging the store until the
         // stale-lock grace expires.

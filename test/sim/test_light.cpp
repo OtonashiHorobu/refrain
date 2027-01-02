@@ -205,7 +205,6 @@ void write_columns(
     }
     auto committed{created->commit()};
     expect(committed.has_value());
-    fixture.store.emplace(std::move(*created));
 }
 
 /// Light table of the synthetic fixture. The values are the behaviour the
@@ -272,6 +271,7 @@ void write_columns(
 
 [[nodiscard]] auto open_world(world_fixture &fixture)
     -> std::optional<sim::world> {
+    fixture.store.reset();
     auto opened{sim::world::open(fixture.directory.string())};
     expect(opened.has_value()) << (opened ? "" : opened.error().message);
     if (!opened) {
@@ -704,6 +704,7 @@ suite<"sim/light"> light_tests = [] {
             }
             auto first_bytes{light_bytes_of(*first, world::chunk_pos{0, 0})};
 
+            first.reset();
             auto second{open_world(fixture)};
             expect(second.has_value());
             if (!second) {
@@ -1426,7 +1427,7 @@ suite<"sim/light"> light_tests = [] {
         // The initial passes complete before these records are saved, so this
         // is the complete light both columns settle on.
         expect(world->flush().has_value());
-        auto complete_record{read_stored_column(fixture, edited)};
+        auto complete_record{world->store().read_chunk(edited)};
         expect(complete_record.has_value());
         if (!complete_record) {
             return;
@@ -1460,7 +1461,7 @@ suite<"sim/light"> light_tests = [] {
 
         // A save taken now must not hand out the partial arrays as complete.
         expect(world->flush().has_value());
-        auto partial_record{read_stored_column(fixture, edited)};
+        auto partial_record{world->store().read_chunk(edited)};
         expect(partial_record.has_value());
         if (!partial_record) {
             return;
@@ -1478,7 +1479,7 @@ suite<"sim/light"> light_tests = [] {
         expect(column->storage.light_correct);
         expect(light_bytes_of(*world, edited) == complete);
         expect(world->flush().has_value());
-        auto corrected{read_stored_column(fixture, edited)};
+        auto corrected{world->store().read_chunk(edited)};
         expect(corrected.has_value());
         if (!corrected) {
             return;
@@ -1518,6 +1519,7 @@ suite<"sim/light"> light_tests = [] {
             expect(
                 world->insert_chunk(pos, make_column(overrides)).has_value());
             expect(world->flush().has_value());
+            world.reset();
             lit = read_stored_column(source_fixture, pos);
             expect(lit.has_value());
             if (!lit) {
@@ -2234,7 +2236,7 @@ suite<"sim/light"> light_tests = [] {
         expect(!world->find_chunk(edited)->storage.light_correct);
         expect(light_bytes_of(*world, edited) != complete);
         expect(world->flush().has_value());
-        auto partial{read_stored_column(fixture, edited)};
+        auto partial{world->store().read_chunk(edited)};
         expect(partial.has_value());
         if (partial) {
             expect(!partial->light_correct);
@@ -2247,7 +2249,7 @@ suite<"sim/light"> light_tests = [] {
         expect(world->find_chunk(edited)->storage.light_correct);
         expect(light_bytes_of(*world, edited) == complete);
         expect(world->flush().has_value());
-        auto corrected{read_stored_column(fixture, edited)};
+        auto corrected{world->store().read_chunk(edited)};
         expect(corrected.has_value());
         if (corrected) {
             expect(corrected->light_correct);

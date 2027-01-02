@@ -24,40 +24,16 @@ constexpr refrain::log::logger log_world{"world"};
 namespace migration = refrain::services::world_migration;
 namespace world = refrain::world;
 
-[[nodiscard]] auto to_error_code(migration::world_migration_error code)
-    -> refrain::error_code {
-    using enum migration::world_migration_error;
-    switch (code) {
-    case unsupported_version:
-        return refrain::error_code::unsupported;
-    case invalid_request:
-        return refrain::error_code::invalid_argument;
-    case io_error:
-        return refrain::error_code::io_error;
-    case corrupt_world:
-        return refrain::error_code::parse_error;
-    case migration_failed:
-        return refrain::error_code::io_error;
+/// Attach the world and operation to a migration contract error while keeping
+/// the segmented status code and provider diagnostic.
+[[nodiscard]] auto annotate_failure(const refrain::error &failure,
+                                    std::string message) -> refrain::error {
+    auto mapped{failure};
+    if (!failure.message.empty()) {
+        message += fmt::format(": {}", failure.message);
     }
-    return refrain::error_code::unknown;
-}
-
-[[nodiscard]] auto to_text(migration::world_migration_error code)
-    -> std::string_view {
-    using enum migration::world_migration_error;
-    switch (code) {
-    case unsupported_version:
-        return "unsupported data version";
-    case invalid_request:
-        return "invalid migration request";
-    case io_error:
-        return "world read or write failed";
-    case corrupt_world:
-        return "the world is not a readable save of the recorded version";
-    case migration_failed:
-        return "a migration step failed";
-    }
-    return "unknown migration failure";
+    mapped.message = std::move(message);
+    return mapped;
 }
 
 } // namespace
@@ -84,8 +60,8 @@ auto prepare_world_open(std::string_view world_path,
         return status_ok();
     }
     if (migration.vtable == nullptr || migration.self == nullptr) {
-        return std::unexpected{make_error(
-            error_code::unsupported,
+        return std::unexpected{migration::world_migration_error_domain.failure(
+            migration::world_migration_error::unsupported_version,
             fmt::format(
                 "world '{}' records data version {} but this build reads {}; "
                 "no world migration provider is active, so enable the built-in "
@@ -97,18 +73,17 @@ auto prepare_world_open(std::string_view world_path,
     const migration::provider provider{*migration.vtable, migration.self};
     auto capabilities{provider.capabilities()};
     if (!capabilities) {
-        return std::unexpected{make_error(
-            to_error_code(capabilities.error()),
+        return std::unexpected{annotate_failure(
+            capabilities.error(),
             fmt::format("world '{}': migration provider '{}' failed to report "
-                        "its data version window ({})",
-                        base, migration.provider,
-                        to_text(capabilities.error())))};
+                        "its data version window",
+                        base, migration.provider))};
     }
     const auto window_min{capabilities->min_version};
     const auto window_target{capabilities->target_version};
     if (window_target != target) {
-        return std::unexpected{make_error(
-            error_code::unsupported,
+        return std::unexpected{migration::world_migration_error_domain.failure(
+            migration::world_migration_error::unsupported_version,
             fmt::format("world '{}' records data version {}; migration "
                         "provider '{}' upgrades to data version {} but this "
                         "build reads {}",
@@ -117,8 +92,8 @@ auto prepare_world_open(std::string_view world_path,
     }
     auto planned{provider.plan(*recorded, target)};
     if (!planned) {
-        return std::unexpected{make_error(
-            to_error_code(planned.error()),
+        return std::unexpected{annotate_failure(
+            planned.error(),
             fmt::format("world '{}' records data version {}, outside the "
                         "source window [{}, {}] the active migration provider "
                         "'{}' supports; upgrade the world in Minecraft 26.3 "
@@ -137,11 +112,11 @@ auto prepare_world_open(std::string_view world_path,
     request.dry_run = 0;
     auto report{provider.migrate(request)};
     if (!report) {
-        return std::unexpected{make_error(
-            to_error_code(report.error()),
+        return std::unexpected{annotate_failure(
+            report.error(),
             fmt::format("world '{}' migration from data version {} to {} "
-                        "failed: {}",
-                        base, *recorded, target, to_text(report.error())))};
+                        "failed",
+                        base, *recorded, target))};
     }
     if (report->no_op) {
         log_world.info("world '{}' already recorded data version {}", base,
