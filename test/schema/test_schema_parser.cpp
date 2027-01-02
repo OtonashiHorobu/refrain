@@ -275,6 +275,53 @@ struct block { #[max(10)] x: u32; }
         expect(!named_sink.empty());
     };
 
+    "schema/parser reads RSC integer, boolean and string field defaults"_test =
+        [] {
+            diagnostics sink;
+            const auto unit{
+                refrain::schema::parse_schema({dialect::rsc, "rscdefaults.rsc"},
+                                              R"(module refrain::rscdefaults;
+version 1;
+struct config {
+    #[range(-10, 20)] offset: i32 = -5;
+    enabled: bool = true;
+    label: string = "";
+    note: string = "hello";
+}
+)",
+                                              sink)};
+            expect(sink.empty());
+            expect(unit.has_value());
+            if (!unit || unit->declarations.size() != 1U ||
+                unit->declarations.front().fields.size() != 4U) {
+                return;
+            }
+            const auto &fields{unit->declarations.front().fields};
+            expect(fields[0].default_value == std::optional<std::string>{"-5"});
+            expect(fields[0].default_kind ==
+                   refrain::schema::attribute_argument_kind::integer);
+            expect(fields[0].default_integer == -5);
+            expect(fields[1].default_value ==
+                   std::optional<std::string>{"true"});
+            expect(fields[1].default_kind ==
+                   refrain::schema::attribute_argument_kind::identifier);
+            expect(fields[2].default_value == std::optional<std::string>{""});
+            expect(fields[2].default_kind ==
+                   refrain::schema::attribute_argument_kind::string);
+            expect(fields[3].default_value ==
+                   std::optional<std::string>{"hello"});
+
+            diagnostics bad_sink;
+            const auto bad{refrain::schema::parse_schema(
+                {dialect::rsc, "rscbaddefault.rsc"},
+                "module refrain::rscbaddefault;\nversion 1;\n"
+                "struct bad { x: u32 = ; }\n",
+                bad_sink)};
+            expect(!bad.has_value());
+            expect(bad_sink.format().find("expected a default value") !=
+                   std::string::npos);
+        };
+
     // Event declarations need a body, and a named attribute argument needs a
     // value.
     "schema/parser rejects malformed event and attribute syntax"_test = [] {

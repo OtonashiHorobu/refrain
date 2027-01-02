@@ -164,6 +164,11 @@ struct resolved_type {
     }
 };
 
+struct integer_bounds {
+    std::int64_t minimum;
+    std::int64_t maximum;
+};
+
 struct field_model {
     std::string name;
     std::string documentation;
@@ -171,6 +176,12 @@ struct field_model {
     resolved_type type;
     bool out{false};
     std::optional<std::string> default_value;
+    std::optional<integer_bounds> bounds;
+
+    /// Keep the schema key verbatim in metadata and reflection.
+    [[nodiscard]] auto cpp_name() const -> std::string {
+        return name == "default" ? "default_" : name;
+    }
     source_location location;
 
     /// Wire encoding selected by `#[varint]`/`#[varlong]`/`#[fixed]`.

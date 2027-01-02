@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 978ef42b4c41252f
+// Schema hash: 8d1fec304c2c9a5d
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_METADATA_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_METADATA_HPP
@@ -14,6 +14,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -28,12 +29,15 @@ struct enum_value_entry {
     std::int64_t value;
 };
 
+struct integer_bounds { std::int64_t minimum, maximum; };
 struct field_entry {
     std::string_view name;
     std::string_view type_id;
     std::uint32_t offset;
     std::uint32_t size;
     std::uint32_t flags;
+    std::optional<std::string_view> default_value{};
+    std::optional<integer_bounds> bounds{};
 };
 
 struct type_entry {
@@ -1634,6 +1638,144 @@ inline constexpr std::array<field_entry, 3> refrain_protocol_v777_wire_wire_vec3
     field_entry{"y" , "i32", 0, 0, 0},
     field_entry{"z" , "i32", 0, 0, 0},
 };
+inline constexpr std::array<field_entry, 1> refrain_server_config_log_options_fields{
+    field_entry{"level" , "string", 0, 0, 0, std::string_view{"info", 4}},
+};
+inline constexpr std::array<field_entry, 2> refrain_server_config_host_fields{
+    field_entry{"banner" , "string", 0, 0, 0, std::string_view{"auto", 4}},
+    field_entry{"logging" , "optional<refrain::server::config::log_options>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_server_config_runtime_fields{
+    field_entry{"watchdog_timeout_ms" , "u32", 0, 0, 0, std::string_view{"5000", 4}},
+    field_entry{"generation_min_credits" , "u32", 0, 0, 0, std::string_view{"1", 1}, integer_bounds{1, 4294967295}},
+    field_entry{"generation_max_credits" , "u32", 0, 0, 0, std::string_view{"8", 1}, integer_bounds{1, 4294967295}},
+};
+inline constexpr std::array<field_entry, 3> refrain_server_config_world_fields{
+    field_entry{"path" , "string", 0, 0, 0, std::string_view{"world", 5}},
+    field_entry{"level_name" , "string", 0, 0, 0, std::string_view{"world", 5}},
+    field_entry{"allow_nether" , "bool", 0, 0, 0, std::string_view{"true", 4}},
+};
+inline constexpr std::array<field_entry, 11> refrain_server_config_storage_fields{
+    field_entry{"zstd_level" , "i32", 0, 0, 0, std::string_view{"3", 1}, integer_bounds{1, 19}},
+    field_entry{"zstd_near_level" , "i32", 0, 0, 0, std::string_view{"1", 1}, integer_bounds{1, 19}},
+    field_entry{"zstd_mid_level" , "i32", 0, 0, 0, std::string_view{"3", 1}, integer_bounds{1, 19}},
+    field_entry{"zstd_far_level" , "i32", 0, 0, 0, std::string_view{"6", 1}, integer_bounds{1, 19}},
+    field_entry{"zstd_near_radius" , "i32", 0, 0, 0, std::string_view{"2", 1}, integer_bounds{0, 2147483647}},
+    field_entry{"zstd_mid_radius" , "i32", 0, 0, 0, std::string_view{"8", 1}, integer_bounds{0, 2147483647}},
+    field_entry{"autosave_interval_ticks" , "u64", 0, 0, 0, std::string_view{"6000", 4}},
+    field_entry{"compact_interval_ticks" , "u64", 0, 0, 0, std::string_view{"0", 1}},
+    field_entry{"store_compact_interval_ticks" , "u64", 0, 0, 0, std::string_view{"0", 1}},
+    field_entry{"compact_min_bytes" , "u64", 0, 0, 0, std::string_view{"1048576", 7}},
+    field_entry{"compact_garbage_percent" , "u32", 0, 0, 0, std::string_view{"40", 2}, integer_bounds{0, 100}},
+};
+inline constexpr std::array<field_entry, 3> refrain_server_config_status_options_fields{
+    field_entry{"enabled" , "bool", 0, 0, 0, std::string_view{"true", 4}},
+    field_entry{"motd" , "string", 0, 0, 0, std::string_view{"A Refrain Server", 16}},
+    field_entry{"max_players" , "i32", 0, 0, 0, std::string_view{"20", 2}, integer_bounds{0, 1000000}},
+};
+inline constexpr std::array<field_entry, 4> refrain_server_config_broadcast_options_fields{
+    field_entry{"info_bytes_per_tick" , "i64", 0, 0, 0, std::string_view{"1048576", 7}},
+    field_entry{"queued_info_bytes" , "i64", 0, 0, 0, std::string_view{"33554432", 8}},
+    field_entry{"visibility_pairs_per_tick" , "i64", 0, 0, 0, std::string_view{"100000", 6}},
+    field_entry{"spawns_per_tick" , "i64", 0, 0, 0, std::string_view{"8000", 4}},
+};
+inline constexpr std::array<field_entry, 2> refrain_server_config_stream_options_fields{
+    field_entry{"max_connection_backlog" , "i64", 0, 0, 0, std::string_view{"1048576", 7}},
+    field_entry{"max_total_backlog" , "i64", 0, 0, 0, std::string_view{"67108864", 8}},
+};
+inline constexpr std::array<field_entry, 40> refrain_server_config_network_fields{
+    field_entry{"bind_host" , "string", 0, 0, 0, std::string_view{"0.0.0.0", 7}},
+    field_entry{"port" , "u16", 0, 0, 0, std::string_view{"25565", 5}},
+    field_entry{"online_mode" , "bool", 0, 0, 0, std::string_view{"true", 4}},
+    field_entry{"prevent_proxy_connections" , "bool", 0, 0, 0, std::string_view{"false", 5}},
+    field_entry{"enforce_secure_profile" , "bool", 0, 0, 0, std::string_view{"false", 5}},
+    field_entry{"compression_threshold" , "i32", 0, 0, 0, std::string_view{"256", 3}, integer_bounds{-1, 2147483647}},
+    field_entry{"view_distance" , "i32", 0, 0, 0, std::string_view{"10", 2}, integer_bounds{2, 32}},
+    field_entry{"simulation_distance" , "i32", 0, 0, 0, std::string_view{"10", 2}, integer_bounds{2, 32}},
+    field_entry{"entity_tracking_range" , "i32", 0, 0, 0, std::string_view{"512", 3}, integer_bounds{1, 2147483647}},
+    field_entry{"transport_instance" , "string", 0, 0, 0, std::string_view{"asio_tcp", 8}},
+    field_entry{"protocol_instance" , "optional<string>", 0, 0, 0},
+    field_entry{"session_server" , "string", 0, 0, 0, std::string_view{"https://sessionserver.mojang.com", 32}},
+    field_entry{"auth_timeout_ms" , "i32", 0, 0, 0, std::string_view{"5000", 4}, integer_bounds{1, 60000}},
+    field_entry{"rate_limit" , "i32", 0, 0, 0, std::string_view{"500", 3}, integer_bounds{0, 2147483647}},
+    field_entry{"player_idle_timeout" , "i32", 0, 0, 0, std::string_view{"0", 1}, integer_bounds{0, 35791394}},
+    field_entry{"teleport_confirmation" , "string", 0, 0, 0, std::string_view{"vanilla", 7}},
+    field_entry{"login_timeout_ms" , "i32", 0, 0, 0, std::string_view{"30000", 5}, integer_bounds{1000, 600000}},
+    field_entry{"max_connections" , "optional<u32>", 0, 0, 0, std::nullopt, integer_bounds{1, 1000000}},
+    field_entry{"pre_play_buffer_bytes" , "u32", 0, 0, 0, std::string_view{"65536", 5}, integer_bounds{1024, 2097154}},
+    field_entry{"max_inbound_packets" , "u32", 0, 0, 0, std::string_view{"256", 3}, integer_bounds{1, 1000000}},
+    field_entry{"max_inbound_bytes" , "u32", 0, 0, 0, std::string_view{"1048576", 7}, integer_bounds{1, 268435456}},
+    field_entry{"max_inbound_packets_total" , "u32", 0, 0, 0, std::string_view{"8192", 4}, integer_bounds{1, 10000000}},
+    field_entry{"max_inbound_bytes_total" , "u32", 0, 0, 0, std::string_view{"8388608", 7}, integer_bounds{1, 1073741824}},
+    field_entry{"max_connection_tasks" , "u32", 0, 0, 0, std::string_view{"64", 2}, integer_bounds{1, 1000000}},
+    field_entry{"max_connection_task_bytes" , "u32", 0, 0, 0, std::string_view{"1048576", 7}, integer_bounds{1, 268435456}},
+    field_entry{"connection_task_drain_ms" , "u32", 0, 0, 0, std::string_view{"1000", 4}, integer_bounds{1, 600000}},
+    field_entry{"resource_pack_directory" , "string", 0, 0, 0, std::string_view{"", 0}},
+    field_entry{"resource_pack_base_url" , "string", 0, 0, 0, std::string_view{"", 0}},
+    field_entry{"resource_pack_host" , "string", 0, 0, 0, std::string_view{"", 0}},
+    field_entry{"resource_pack_required" , "bool", 0, 0, 0, std::string_view{"false", 5}},
+    field_entry{"resource_pack_prompt" , "string", 0, 0, 0, std::string_view{"", 0}},
+    field_entry{"resource_pack_description" , "string", 0, 0, 0, std::string_view{"", 0}},
+    field_entry{"resource_pack_format" , "i32", 0, 0, 0, std::string_view{"0", 1}, integer_bounds{0, 2147483647}},
+    field_entry{"resource_pack_min_format" , "i32", 0, 0, 0, std::string_view{"0", 1}, integer_bounds{0, 2147483647}},
+    field_entry{"resource_pack_max_format" , "i32", 0, 0, 0, std::string_view{"0", 1}, integer_bounds{0, 2147483647}},
+    field_entry{"resource_pack_max_archive_bytes" , "u64", 0, 0, 0, std::string_view{"0", 1}},
+    field_entry{"resource_pack_max_content_bytes" , "u64", 0, 0, 0, std::string_view{"0", 1}},
+    field_entry{"status" , "optional<refrain::server::config::status_options>", 0, 0, 0},
+    field_entry{"broadcast" , "optional<refrain::server::config::broadcast_options>", 0, 0, 0},
+    field_entry{"chunk_stream" , "optional<refrain::server::config::stream_options>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_server_config_permission_defaults_fields{
+    field_entry{"default" , "string", 0, 0, 0, std::string_view{"deny", 4}},
+    field_entry{"nodes" , "optional<array<string>>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_server_config_operator_rules_fields{
+    field_entry{"min_level" , "u8", 0, 0, 0, std::string_view{"1", 1}, integer_bounds{0, 4}},
+    field_entry{"nodes" , "optional<array<string>>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 1> refrain_server_config_operator_list_fields{
+    field_entry{"players" , "optional<array<string>>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 7> refrain_server_config_permissions_fields{
+    field_entry{"defaults" , "optional<refrain::server::config::permission_defaults>", 0, 0, 0},
+    field_entry{"op" , "optional<refrain::server::config::operator_rules>", 0, 0, 0},
+    field_entry{"ops" , "optional<refrain::server::config::operator_list>", 0, 0, 0},
+    field_entry{"grants" , "optional<map<string,array<string>>>", 0, 0, 0},
+    field_entry{"groups" , "optional<map<string,array<string>>>", 0, 0, 0},
+    field_entry{"contexts" , "optional<map<string,map<string,string>>>", 0, 0, 0},
+    field_entry{"context_grants" , "optional<map<string,map<string,array<string>>>>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_server_config_signature_options_fields{
+    field_entry{"require" , "bool", 0, 0, 0, std::string_view{"true", 4}},
+    field_entry{"policy" , "string", 0, 0, 0, std::string_view{"strict", 6}},
+};
+inline constexpr std::array<field_entry, 3> refrain_server_config_install_options_fields{
+    field_entry{"allow_downgrade" , "bool", 0, 0, 0, std::string_view{"false", 5}},
+    field_entry{"replace_same_version" , "bool", 0, 0, 0, std::string_view{"false", 5}},
+    field_entry{"keep_signer_pin" , "bool", 0, 0, 0, std::string_view{"false", 5}},
+};
+inline constexpr std::array<field_entry, 2> refrain_server_config_key_rotation_fields{
+    field_entry{"old_key_id" , "string", 0, 0, 0},
+    field_entry{"new_key_id" , "string", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 4> refrain_server_config_mods_fields{
+    field_entry{"signature" , "optional<refrain::server::config::signature_options>", 0, 0, 0},
+    field_entry{"install" , "optional<refrain::server::config::install_options>", 0, 0, 0},
+    field_entry{"trust" , "optional<map<string,string>>", 0, 0, 0},
+    field_entry{"rotation" , "optional<map<string,refrain::server::config::key_rotation>>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 3> refrain_server_config_lifecycle_options_fields{
+    field_entry{"hot_install" , "bool", 0, 0, 0, std::string_view{"false", 5}},
+    field_entry{"hot_reload" , "bool", 0, 0, 0, std::string_view{"false", 5}},
+    field_entry{"hot_reload_data" , "bool", 0, 0, 0, std::string_view{"false", 5}},
+};
+inline constexpr std::array<field_entry, 1> refrain_server_config_legacy_admin_fields{
+    field_entry{"operators" , "optional<array<string>>", 0, 0, 0},
+};
+inline constexpr std::array<field_entry, 2> refrain_server_config_mods_admin_fields{
+    field_entry{"lifecycle" , "optional<refrain::server::config::lifecycle_options>", 0, 0, 0},
+    field_entry{"admin" , "optional<refrain::server::config::legacy_admin>", 0, 0, 0},
+};
 inline constexpr std::array<field_entry, 1> refrain_server_submods_console_config_fields{
     field_entry{"register_command" , "optional<bool>", 0, 0, 0},
 };
@@ -2388,7 +2530,7 @@ inline constexpr std::array<field_entry, 8> refrain_storage_entity_record_fields
     field_entry{"data" , "bytes", 0, 0, 0},
 };
 inline constexpr std::array<field_entry, 19> refrain_storage_chunk_fields{
-    field_entry{"format_version" , "u16", 0, 0, 0},
+    field_entry{"format_version" , "u16", 0, 0, 0, std::string_view{"1", 1}},
     field_entry{"status" , "refrain::storage::chunk_status", 0, 0, 0},
     field_entry{"last_update" , "i64", 0, 0, 0},
     field_entry{"inhabited_time" , "i64", 0, 0, 0},
@@ -2405,12 +2547,12 @@ inline constexpr std::array<field_entry, 19> refrain_storage_chunk_fields{
     field_entry{"y_pos" , "i32", 0, 0, 0},
     field_entry{"light_sections" , "array<refrain::storage::light_section>", 0, 0, 0},
     field_entry{"entities" , "array<refrain::storage::entity_record>", 0, 0, 0},
-    field_entry{"light_correct" , "bool", 0, 0, 0},
-    field_entry{"light_table" , "u64", 0, 0, 0},
+    field_entry{"light_correct" , "bool", 0, 0, 0, std::string_view{"false", 5}},
+    field_entry{"light_table" , "u64", 0, 0, 0, std::string_view{"0", 1}},
 };
 } // namespace detail
 
-inline constexpr std::array<type_entry, 458> types{
+inline constexpr std::array<type_entry, 478> types{
     type_entry{"refrain::core::core_error", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_core_core_error_values}},
     type_entry{"refrain::core::chunk_status", 1, 4, 4, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_core_chunk_status_values}},
     type_entry{"refrain::core::block_face", 1, 1, 1, std::span<const field_entry>{}, std::span<const enum_value_entry>{detail::refrain_core_block_face_values}},
@@ -2746,6 +2888,26 @@ inline constexpr std::array<type_entry, 458> types{
     type_entry{"refrain::protocol::v777::wire::wire_position_move_rotation", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_position_move_rotation_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::protocol::v777::wire::wire_vec3", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_vec3_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::protocol::v777::wire::wire_vec3i", 0, 0, 0, std::span<const field_entry>{detail::refrain_protocol_v777_wire_wire_vec3i_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::config::log_options", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_config_log_options_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::config::host", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_config_host_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::config::runtime", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_config_runtime_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::config::world", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_config_world_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::config::storage", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_config_storage_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::config::status_options", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_config_status_options_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::config::broadcast_options", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_config_broadcast_options_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::config::stream_options", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_config_stream_options_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::config::network", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_config_network_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::config::permission_defaults", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_config_permission_defaults_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::config::operator_rules", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_config_operator_rules_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::config::operator_list", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_config_operator_list_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::config::permissions", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_config_permissions_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::config::signature_options", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_config_signature_options_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::config::install_options", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_config_install_options_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::config::key_rotation", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_config_key_rotation_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::config::mods", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_config_mods_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::config::lifecycle_options", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_config_lifecycle_options_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::config::legacy_admin", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_config_legacy_admin_fields}, std::span<const enum_value_entry>{}},
+    type_entry{"refrain::server::config::mods_admin", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_config_mods_admin_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::server::submods::console_config", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_submods_console_config_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::server::submods::session_config", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_submods_session_config_fields}, std::span<const enum_value_entry>{}},
     type_entry{"refrain::server::submods::status_config", 0, 0, 0, std::span<const field_entry>{detail::refrain_server_submods_status_config_fields}, std::span<const enum_value_entry>{}},
@@ -2871,7 +3033,7 @@ inline constexpr std::array<type_entry, 458> types{
     type_entry{"refrain::storage::chunk", 3, 0, 0, std::span<const field_entry>{detail::refrain_storage_chunk_fields}, std::span<const enum_value_entry>{}},
 };
 
-inline constexpr std::array<schema_source_entry, 458> schema_sources{
+inline constexpr std::array<schema_source_entry, 478> schema_sources{
     schema_source_entry{"idl/refrain/core.ridl", "refrain::core::block_change"},
     schema_source_entry{"idl/refrain/core.ridl", "refrain::core::block_face"},
     schema_source_entry{"idl/refrain/core.ridl", "refrain::core::block_pos"},
@@ -3313,6 +3475,26 @@ inline constexpr std::array<schema_source_entry, 458> schema_sources{
     schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_vec3"},
     schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_vec3i"},
     schema_source_entry{"schema/protocol/777/wire.rsc", "refrain::protocol::v777::wire::wire_weighted_entry"},
+    schema_source_entry{"schema/server/config.rsc", "refrain::server::config::broadcast_options"},
+    schema_source_entry{"schema/server/config.rsc", "refrain::server::config::host"},
+    schema_source_entry{"schema/server/config.rsc", "refrain::server::config::install_options"},
+    schema_source_entry{"schema/server/config.rsc", "refrain::server::config::key_rotation"},
+    schema_source_entry{"schema/server/config.rsc", "refrain::server::config::legacy_admin"},
+    schema_source_entry{"schema/server/config.rsc", "refrain::server::config::lifecycle_options"},
+    schema_source_entry{"schema/server/config.rsc", "refrain::server::config::log_options"},
+    schema_source_entry{"schema/server/config.rsc", "refrain::server::config::mods"},
+    schema_source_entry{"schema/server/config.rsc", "refrain::server::config::mods_admin"},
+    schema_source_entry{"schema/server/config.rsc", "refrain::server::config::network"},
+    schema_source_entry{"schema/server/config.rsc", "refrain::server::config::operator_list"},
+    schema_source_entry{"schema/server/config.rsc", "refrain::server::config::operator_rules"},
+    schema_source_entry{"schema/server/config.rsc", "refrain::server::config::permission_defaults"},
+    schema_source_entry{"schema/server/config.rsc", "refrain::server::config::permissions"},
+    schema_source_entry{"schema/server/config.rsc", "refrain::server::config::runtime"},
+    schema_source_entry{"schema/server/config.rsc", "refrain::server::config::signature_options"},
+    schema_source_entry{"schema/server/config.rsc", "refrain::server::config::status_options"},
+    schema_source_entry{"schema/server/config.rsc", "refrain::server::config::storage"},
+    schema_source_entry{"schema/server/config.rsc", "refrain::server::config::stream_options"},
+    schema_source_entry{"schema/server/config.rsc", "refrain::server::config::world"},
     schema_source_entry{"schema/server/submods.rsc", "refrain::server::submods::broadcast_config"},
     schema_source_entry{"schema/server/submods.rsc", "refrain::server::submods::chunks_config"},
     schema_source_entry{"schema/server/submods.rsc", "refrain::server::submods::commands_config"},
@@ -3369,30 +3551,30 @@ inline constexpr std::array<event_entry, 13> events{
 }
 
 inline constexpr std::array<contract_entry, 21> contracts{
-    contract_entry{"refrain:host.core", 1, 4, 0, "978ef42b4c41252f", 16, "global", false},
-    contract_entry{"refrain:host.kernel", 1, 3, 0, "978ef42b4c41252f", 8, "global", false},
-    contract_entry{"refrain:host.metadata", 1, 2, 0, "978ef42b4c41252f", 8, "global", false},
-    contract_entry{"refrain:host.platform", 1, 2, 0, "978ef42b4c41252f", 12, "global", false},
-    contract_entry{"refrain:data.packs", 1, 1, 0, "978ef42b4c41252f", 4, "global", true},
-    contract_entry{"refrain:mod.loader", 1, 4, 0, "978ef42b4c41252f", 5, "instanced", true},
-    contract_entry{"refrain:net.protocol", 2, 3, 0, "978ef42b4c41252f", 14, "instanced", true},
-    contract_entry{"refrain:net.session", 1, 2, 0, "978ef42b4c41252f", 6, "global", true},
-    contract_entry{"refrain:net.translator", 1, 1, 0, "978ef42b4c41252f", 2, "global", true},
-    contract_entry{"refrain:permissions", 1, 1, 0, "978ef42b4c41252f", 5, "global", true},
-    contract_entry{"refrain:runtime", 2, 2, 0, "978ef42b4c41252f", 1, "global", true},
-    contract_entry{"refrain:script.host", 1, 3, 0, "978ef42b4c41252f", 1, "global", false},
-    contract_entry{"refrain:session.lifecycle", 1, 1, 0, "978ef42b4c41252f", 3, "instanced", true},
-    contract_entry{"refrain:session.status", 1, 1, 0, "978ef42b4c41252f", 1, "instanced", true},
-    contract_entry{"refrain:session.tab", 1, 1, 0, "978ef42b4c41252f", 1, "instanced", true},
-    contract_entry{"refrain:sim", 1, 5, 0, "978ef42b4c41252f", 49, "global", true},
-    contract_entry{"refrain:storage", 2, 1, 0, "978ef42b4c41252f", 9, "global", true},
-    contract_entry{"refrain:transport", 1, 3, 0, "978ef42b4c41252f", 9, "instanced", true},
-    contract_entry{"refrain:world", 1, 7, 0, "978ef42b4c41252f", 57, "per_world", true},
-    contract_entry{"refrain:world.migration", 1, 1, 0, "978ef42b4c41252f", 3, "global", true},
-    contract_entry{"refrain:worldgen", 1, 1, 0, "978ef42b4c41252f", 4, "global", true},
+    contract_entry{"refrain:host.core", 1, 4, 0, "8d1fec304c2c9a5d", 16, "global", false},
+    contract_entry{"refrain:host.kernel", 1, 3, 0, "8d1fec304c2c9a5d", 8, "global", false},
+    contract_entry{"refrain:host.metadata", 1, 2, 0, "8d1fec304c2c9a5d", 8, "global", false},
+    contract_entry{"refrain:host.platform", 1, 2, 0, "8d1fec304c2c9a5d", 12, "global", false},
+    contract_entry{"refrain:data.packs", 1, 1, 0, "8d1fec304c2c9a5d", 4, "global", true},
+    contract_entry{"refrain:mod.loader", 1, 4, 0, "8d1fec304c2c9a5d", 5, "instanced", true},
+    contract_entry{"refrain:net.protocol", 2, 3, 0, "8d1fec304c2c9a5d", 14, "instanced", true},
+    contract_entry{"refrain:net.session", 1, 2, 0, "8d1fec304c2c9a5d", 6, "global", true},
+    contract_entry{"refrain:net.translator", 1, 1, 0, "8d1fec304c2c9a5d", 2, "global", true},
+    contract_entry{"refrain:permissions", 1, 1, 0, "8d1fec304c2c9a5d", 5, "global", true},
+    contract_entry{"refrain:runtime", 2, 2, 0, "8d1fec304c2c9a5d", 1, "global", true},
+    contract_entry{"refrain:script.host", 1, 3, 0, "8d1fec304c2c9a5d", 1, "global", false},
+    contract_entry{"refrain:session.lifecycle", 1, 1, 0, "8d1fec304c2c9a5d", 3, "instanced", true},
+    contract_entry{"refrain:session.status", 1, 1, 0, "8d1fec304c2c9a5d", 1, "instanced", true},
+    contract_entry{"refrain:session.tab", 1, 1, 0, "8d1fec304c2c9a5d", 1, "instanced", true},
+    contract_entry{"refrain:sim", 1, 5, 0, "8d1fec304c2c9a5d", 49, "global", true},
+    contract_entry{"refrain:storage", 2, 1, 0, "8d1fec304c2c9a5d", 9, "global", true},
+    contract_entry{"refrain:transport", 1, 3, 0, "8d1fec304c2c9a5d", 9, "instanced", true},
+    contract_entry{"refrain:world", 1, 7, 0, "8d1fec304c2c9a5d", 57, "per_world", true},
+    contract_entry{"refrain:world.migration", 1, 1, 0, "8d1fec304c2c9a5d", 3, "global", true},
+    contract_entry{"refrain:worldgen", 1, 1, 0, "8d1fec304c2c9a5d", 4, "global", true},
 };
 
-inline constexpr std::string_view schema_hash = "978ef42b4c41252f";
+inline constexpr std::string_view schema_hash = "8d1fec304c2c9a5d";
 
 } // namespace refrain::metadata
 

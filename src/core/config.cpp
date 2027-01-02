@@ -5,6 +5,7 @@
 #include <refrain/core/config.hpp>
 
 #include <refrain/core/io.hpp>
+#include <refrain/metadata.hpp>
 
 #include <glaze/glaze.hpp>
 #include <glaze/toml.hpp>
@@ -12,6 +13,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <cstddef>
@@ -885,11 +887,237 @@ auto make_table_schema(std::vector<schema_field> fields) -> schema_ptr {
     return node;
 }
 
+auto make_map_schema(schema_ptr value) -> schema_ptr {
+    auto node{std::make_shared<schema>()};
+    node->kind = schema_kind::map;
+    node->element = std::move(value);
+    return node;
+}
+
 auto make_unsupported_schema(std::string type) -> schema_ptr {
     auto node{std::make_shared<schema>()};
     node->kind = schema_kind::unsupported;
     node->unsupported_type = std::move(type);
     return node;
+}
+
+namespace {
+
+[[nodiscard]] auto integer_type_range(std::string_view type)
+    -> std::optional<std::pair<std::int64_t, std::int64_t>> {
+    using limits = std::pair<std::int64_t, std::int64_t>;
+    if (type == "u8") {
+        return limits{0, 255};
+    }
+    if (type == "u16") {
+        return limits{0, 65535};
+    }
+    if (type == "u32") {
+        return limits{0, 4294967295LL};
+    }
+    if (type == "u64") {
+        return limits{0, std::numeric_limits<std::int64_t>::max()};
+    }
+    if (type == "i8") {
+        return limits{-128, 127};
+    }
+    if (type == "i16") {
+        return limits{-32768, 32767};
+    }
+    if (type == "i32") {
+        return limits{-2147483648LL, 2147483647LL};
+    }
+    if (type == "i64") {
+        return limits{std::numeric_limits<std::int64_t>::min(),
+                      std::numeric_limits<std::int64_t>::max()};
+    }
+    return std::nullopt;
+}
+
+[[nodiscard]] auto find_metadata_type(std::string_view id)
+    -> const metadata::type_entry * {
+    for (const auto &type : metadata::types) {
+        if (type.id == id) {
+            return &type;
+        }
+    }
+    return nullptr;
+}
+
+[[nodiscard]] auto find_schema_type(std::string_view reference)
+    -> const metadata::type_entry * {
+    if (const auto *type{find_metadata_type(reference)}; type != nullptr) {
+        return type;
+    }
+#if defined(REFRAIN_METADATA_HAS_SCHEMA_SOURCES)
+    const auto selector{reference.find('#')};
+    if (selector != std::string_view::npos) {
+        const auto path{reference.substr(0, selector)};
+        const auto type_id{reference.substr(selector + 1)};
+        if (path.empty() || type_id.empty()) {
+            return nullptr;
+        }
+        for (const auto &source : metadata::schema_sources) {
+            if (source.path == path && source.type_id == type_id) {
+                return find_metadata_type(type_id);
+            }
+        }
+        return nullptr;
+    }
+    const metadata::type_entry *match{nullptr};
+    for (const auto &source : metadata::schema_sources) {
+        if (source.path != reference) {
+            continue;
+        }
+        if (match != nullptr) {
+            return nullptr;
+        }
+        match = find_metadata_type(source.type_id);
+    }
+    return match;
+#else
+    return nullptr;
+#endif
+}
+
+[[nodiscard]] auto is_wrapped_type(std::string_view type,
+                                   std::string_view wrapper,
+                                   std::string_view &inner) -> bool {
+    if (!type.starts_with(wrapper) || !type.ends_with('>')) {
+        return false;
+    }
+    inner = type.substr(wrapper.size(), type.size() - wrapper.size() - 1);
+    return !inner.empty();
+}
+
+[[nodiscard]] auto schema_for_metadata_type(std::string_view id,
+                                            std::size_t depth) -> schema_ptr {
+    if (depth > 16) {
+        return make_unsupported_schema(std::string{id} + " (nesting limit)");
+    }
+    if (id == "bool") {
+        return make_boolean_schema();
+    }
+    if (id == "f32" || id == "f64") {
+        return make_floating_schema();
+    }
+    if (id == "string") {
+        return make_string_schema();
+    }
+    if (id == "identifier") {
+        return make_string_schema(string_format::identifier);
+    }
+    if (id == "uuid") {
+        return make_string_schema(string_format::uuid);
+    }
+    if (const auto range{integer_type_range(id)}; range.has_value()) {
+        return make_integer_schema(range->first, range->second);
+    }
+    std::string_view inner{};
+    if (is_wrapped_type(id, "array<", inner) ||
+        is_wrapped_type(id, "slice<", inner) ||
+        is_wrapped_type(id, "repeated<", inner)) {
+        return make_array_schema(schema_for_metadata_type(inner, depth + 1));
+    }
+    if (is_wrapped_type(id, "optional<", inner)) {
+        return schema_for_metadata_type(inner, depth + 1);
+    }
+    if (is_wrapped_type(id, "map<", inner)) {
+        const auto comma{inner.find(',')};
+        if (comma == std::string_view::npos) {
+            return make_unsupported_schema(std::string{id});
+        }
+        const auto key_type{inner.substr(0, comma)};
+        auto value_type{inner.substr(comma + 1)};
+        while (!value_type.empty() && value_type.front() == ' ') {
+            value_type.remove_prefix(1);
+        }
+        if (key_type != "string" || value_type.empty()) {
+            return make_unsupported_schema(std::string{id});
+        }
+        return make_map_schema(schema_for_metadata_type(value_type, depth + 1));
+    }
+    if (id.starts_with("either<") || id.starts_with("holder<") ||
+        id.starts_with("result<") || id.starts_with("handle:") ||
+        id == "bytes" || id == "opaque_ptr" || id == "mut_bytes") {
+        return make_unsupported_schema(std::string{id});
+    }
+    const auto *type{find_schema_type(id)};
+    if (type == nullptr) {
+        return make_unsupported_schema(std::string{id});
+    }
+    if (type->kind == 1 || type->kind == 2) {
+        if (type->kind == 1 && !type->values.empty()) {
+            std::vector<std::int64_t> allowed{};
+            allowed.reserve(type->values.size());
+            for (const auto &value : type->values) {
+                allowed.push_back(value.value);
+            }
+            return make_enum_schema(std::move(allowed));
+        }
+        if (type->kind == 2 && type->size == 1) {
+            return make_integer_schema(0, 255);
+        }
+        if (type->kind == 2 && type->size == 2) {
+            return make_integer_schema(0, 65535);
+        }
+        if (type->kind == 2 && type->size == 4) {
+            return make_integer_schema(0, 4294967295LL);
+        }
+        return make_integer_schema(0, std::numeric_limits<std::int64_t>::max());
+    }
+    std::vector<schema_field> fields{};
+    fields.reserve(type->fields.size());
+    for (const auto &field : type->fields) {
+        auto field_schema{schema_for_metadata_type(field.type_id, depth + 1)};
+        if (field.bounds.has_value() && field_schema != nullptr &&
+            field_schema->kind == schema_kind::integer) {
+            auto bounded{std::make_shared<schema>(*field_schema)};
+            bounded->integer_min =
+                std::max(bounded->integer_min, field.bounds->minimum);
+            bounded->integer_max =
+                std::min(bounded->integer_max, field.bounds->maximum);
+            field_schema = std::move(bounded);
+        }
+        const bool optional{
+            std::string_view{field.type_id}.starts_with("optional<")};
+        const bool supported{field_schema != nullptr &&
+                             field_schema->kind != schema_kind::unsupported};
+        const bool required{!optional && !field.default_value.has_value() &&
+                            supported};
+        fields.push_back(schema_field{
+            .name = std::string{field.name},
+            .type = std::move(field_schema),
+            .required = required,
+            .default_value = field.default_value.has_value()
+                                 ? std::optional<std::string>{std::string{
+                                       *field.default_value}}
+                                 : std::nullopt,
+        });
+    }
+    return make_table_schema(std::move(fields));
+}
+
+} // namespace
+
+auto generated_schema(std::string_view reference) -> schema_ptr {
+    const auto *type{find_schema_type(reference)};
+    if (type == nullptr) {
+        return nullptr;
+    }
+    return schema_for_metadata_type(type->id, 0);
+}
+
+auto runtime_schema(std::string_view name) -> schema_ptr {
+    static constexpr std::array<std::string_view, 8> names{
+        "host",    "runtime",     "network", "world",
+        "storage", "permissions", "mods",    "mods_admin"};
+    if (std::find(names.begin(), names.end(), name) == names.end()) {
+        return nullptr;
+    }
+    auto id{std::string{"refrain::server::config::"}};
+    id += name;
+    return generated_schema(id);
 }
 
 namespace {
@@ -908,6 +1136,8 @@ namespace {
     case schema_kind::array:
         return "array";
     case schema_kind::table:
+        return "table";
+    case schema_kind::map:
         return "table";
     case schema_kind::any:
         return "any value";
@@ -1053,6 +1283,25 @@ namespace {
                                  std::vector<std::string> &path) -> status;
 
 template <typename Table>
+[[nodiscard]] auto validate_map(const Table &object, const schema &expected,
+                                const std::string &origin,
+                                std::vector<std::string> &path) -> status {
+    if (expected.element == nullptr) {
+        return status_ok();
+    }
+    for (const auto &[key, child] : object) {
+        path.push_back(key);
+        if (auto validated{
+                validate_node(child, *expected.element, origin, path)};
+            !validated) {
+            return validated;
+        }
+        path.pop_back();
+    }
+    return status_ok();
+}
+
+template <typename Table>
 [[nodiscard]] auto validate_table(const Table &object, const schema &expected,
                                   const std::string &origin,
                                   std::vector<std::string> &path) -> status {
@@ -1117,9 +1366,8 @@ template <typename Table>
         if (*value < expected.integer_min || *value > expected.integer_max) {
             return schema_failure(
                 origin, path,
-                fmt::format("integer {} is outside the allowed range [{}, {}]",
-                            *value, expected.integer_min,
-                            expected.integer_max));
+                fmt::format("integer {} is out of range [{}, {}]", *value,
+                            expected.integer_min, expected.integer_max));
         }
         if (!expected.integer_allowed.empty() &&
             std::find(expected.integer_allowed.begin(),
@@ -1202,6 +1450,16 @@ template <typename Table>
         }
         return validate_table(*object, expected, origin, path);
     }
+    case schema_kind::map: {
+        const auto *object{std::get_if<config_object>(&node.data)};
+        if (object == nullptr) {
+            return schema_failure(origin, path,
+                                  fmt::format("expected {}, found {}",
+                                              schema_kind_name(expected.kind),
+                                              value_kind_name(actual)));
+        }
+        return validate_map(*object, expected, origin, path);
+    }
     }
     return status_ok();
 }
@@ -1223,6 +1481,10 @@ auto document::validate_at(std::span<const std::string_view> path,
         if (expected.kind == schema_kind::table) {
             return validate_table(impl_->table, expected, impl_->origin,
                                   field_path);
+        }
+        if (expected.kind == schema_kind::map) {
+            return validate_map(impl_->table, expected, impl_->origin,
+                                field_path);
         }
         if (expected.kind == schema_kind::any) {
             return status_ok();
@@ -1250,7 +1512,8 @@ auto document::validate(const schema &expected) const -> status {
 
 namespace {
 
-[[nodiscard]] auto read_flat_file(std::string_view path, bool required)
+[[nodiscard]] auto read_flat_file(std::string_view path, bool required,
+                                  const schema *expected)
     -> result<flat_table> {
     if (path.empty()) {
         return flat_table{};
@@ -1287,6 +1550,23 @@ namespace {
     auto table{parse_table_text(*text, path)};
     if (!table) {
         return std::unexpected{std::move(table.error())};
+    }
+    if (expected != nullptr) {
+        const std::string origin{path};
+        std::vector<std::string> field_path{};
+        if (expected->kind == schema_kind::table) {
+            if (auto validated{
+                    validate_table(*table, *expected, origin, field_path)};
+                !validated) {
+                return std::unexpected{std::move(validated.error())};
+            }
+        } else if (expected->kind == schema_kind::map) {
+            if (auto validated{
+                    validate_map(*table, *expected, origin, field_path)};
+                !validated) {
+                return std::unexpected{std::move(validated.error())};
+            }
+        }
     }
     flat_table flat;
     flatten_table(*table, flat);
@@ -1370,6 +1650,7 @@ struct store::impl {
         std::string name;
         std::string path;
         std::string defaults_path;
+        schema_ptr schema{};
         flat_table defaults;
         flat_table fallback;
         flat_table user;
@@ -1416,6 +1697,32 @@ struct store::impl {
         state->table = std::move(merged);
         value.snapshot = std::move(state);
     }
+
+    // Programmatic updates validate the effective table across every layer,
+    // so a partial update can rely on keys already supplied by another layer
+    // while a change that leaves the merged result invalid is rejected before
+    // any layer or snapshot changes.
+    [[nodiscard]] static auto
+    validate_effective(const entry &value, const flat_table &defaults,
+                       const flat_table &fallback, const flat_table &user,
+                       const flat_table &overrides,
+                       std::string_view origin_override = {}) -> status {
+        if (value.schema == nullptr) {
+            return status_ok();
+        }
+        auto merged{defaults};
+        merge_flat(merged, fallback);
+        merge_flat(merged, user);
+        merge_flat(merged, overrides);
+        const auto parsed{unflatten(merged)};
+        std::vector<std::string> field_path{};
+        const auto origin{std::string{
+            !origin_override.empty()
+                ? origin_override
+                : (value.path.empty() ? std::string_view{value.name}
+                                      : std::string_view{value.path})}};
+        return validate_table(parsed, *value.schema, origin, field_path);
+    }
 };
 
 store::store() : impl_{std::make_unique<impl>()} {}
@@ -1446,18 +1753,20 @@ auto store::mount(mount_options options) -> status {
     entry.name = std::move(options.name);
     entry.path = std::move(options.path);
     entry.defaults_path = std::move(options.defaults_path);
+    entry.schema = runtime_schema(entry.name);
     return status_ok();
 }
 
 auto store::load_all() -> status {
     const std::lock_guard lock{impl_->mutex};
     for (auto &entry : impl_->entries) {
-        auto defaults{
-            read_flat_file(entry.defaults_path, !entry.defaults_path.empty())};
+        auto defaults{read_flat_file(entry.defaults_path,
+                                     !entry.defaults_path.empty(),
+                                     entry.schema.get())};
         if (!defaults) {
             return std::unexpected{std::move(defaults.error())};
         }
-        auto user{read_flat_file(entry.path, false)};
+        auto user{read_flat_file(entry.path, false, entry.schema.get())};
         if (!user) {
             return std::unexpected{std::move(user.error())};
         }
@@ -1485,13 +1794,34 @@ auto store::apply_document(std::string_view name, const document &source)
                        "config: cannot apply an empty document to namespace '" +
                            std::string{name} + "'")};
     }
+    auto *entry{impl_->find(name)};
+    const auto schema{entry != nullptr && entry->schema != nullptr
+                          ? entry->schema
+                          : runtime_schema(name)};
     flat_table values{};
     flatten_table(source.impl_->table, values);
-    auto *entry{impl_->find(name)};
     if (entry == nullptr) {
-        impl_->entries.emplace_back();
-        entry = &impl_->entries.back();
-        entry->name = std::string{name};
+        impl::entry candidate{};
+        candidate.name = std::string{name};
+        candidate.schema = schema;
+        if (auto validated{impl::validate_effective(
+                candidate, candidate.defaults, candidate.fallback,
+                candidate.user, values, source.origin())};
+            !validated) {
+            return validated;
+        }
+        auto &created{impl_->entries.emplace_back()};
+        created.name = std::move(candidate.name);
+        created.schema = std::move(candidate.schema);
+        created.overrides = std::move(values);
+        impl::rebuild(created);
+        return status_ok();
+    }
+    if (auto validated{impl::validate_effective(*entry, entry->defaults,
+                                                entry->fallback, entry->user,
+                                                values, source.origin())};
+        !validated) {
+        return validated;
     }
     entry->overrides = std::move(values);
     // An in-memory overlay layer never changes the file-backed user layer, so
@@ -1505,6 +1835,12 @@ auto store::clear_document(std::string_view name) -> status {
     auto *entry{impl_->find(name)};
     if (entry == nullptr) {
         return status_ok();
+    }
+    const auto cleared{flat_table{}};
+    if (auto validated{impl::validate_effective(
+            *entry, entry->defaults, entry->fallback, entry->user, cleared)};
+        !validated) {
+        return validated;
     }
     entry->overrides.clear();
     impl::rebuild(*entry);
@@ -1551,13 +1887,30 @@ auto store::impl::set(std::string_view name, std::string_view key,
             error_code::not_found,
             "config: namespace '" + std::string{name} + "' is not mounted")};
     }
-    auto &table{target == layer::fallback
-                    ? target_entry->fallback
-                    : (target == layer::user ? target_entry->user
-                                             : target_entry->overrides)};
-    auto status{set_flat(table, key, std::move(value))};
-    if (!status) {
+    auto candidate{target == layer::fallback
+                       ? target_entry->fallback
+                       : (target == layer::user ? target_entry->user
+                                                : target_entry->overrides)};
+    if (auto status{set_flat(candidate, key, std::move(value))}; !status) {
         return status;
+    }
+    const auto &defaults{target_entry->defaults};
+    const auto &fallback{target == layer::fallback ? candidate
+                                                   : target_entry->fallback};
+    const auto &user{target == layer::user ? candidate : target_entry->user};
+    const auto &overrides{target == layer::override ? candidate
+                                                    : target_entry->overrides};
+    if (auto validated{validate_effective(*target_entry, defaults, fallback,
+                                          user, overrides)};
+        !validated) {
+        return validated;
+    }
+    if (target == layer::fallback) {
+        target_entry->fallback = std::move(candidate);
+    } else if (target == layer::user) {
+        target_entry->user = std::move(candidate);
+    } else {
+        target_entry->overrides = std::move(candidate);
     }
     if (target == layer::user) {
         target_entry->dirty = true;
@@ -1606,12 +1959,29 @@ auto store::erase(std::string_view name, std::string_view key, layer target)
             error_code::not_found,
             "config: namespace '" + std::string{name} + "' is not mounted")};
     }
-    auto &table{target == layer::fallback
-                    ? entry->fallback
-                    : (target == layer::user ? entry->user : entry->overrides)};
-    auto status{erase_flat(table, key)};
-    if (!status) {
+    auto candidate{
+        target == layer::fallback
+            ? entry->fallback
+            : (target == layer::user ? entry->user : entry->overrides)};
+    if (auto status{erase_flat(candidate, key)}; !status) {
         return status;
+    }
+    const auto &fallback{target == layer::fallback ? candidate
+                                                   : entry->fallback};
+    const auto &user{target == layer::user ? candidate : entry->user};
+    const auto &overrides{target == layer::override ? candidate
+                                                    : entry->overrides};
+    if (auto validated{impl::validate_effective(*entry, entry->defaults,
+                                                fallback, user, overrides)};
+        !validated) {
+        return validated;
+    }
+    if (target == layer::fallback) {
+        entry->fallback = std::move(candidate);
+    } else if (target == layer::user) {
+        entry->user = std::move(candidate);
+    } else {
+        entry->overrides = std::move(candidate);
     }
     if (target == layer::user) {
         entry->dirty = true;
@@ -1672,7 +2042,7 @@ auto store::dirty(std::string_view name) const -> bool {
 }
 
 auto store::impl::reload_entry(entry &value) -> status {
-    auto user{read_flat_file(value.path, false)};
+    auto user{read_flat_file(value.path, false, value.schema.get())};
     if (!user) {
         return std::unexpected{std::move(user.error())};
     }
@@ -1683,6 +2053,15 @@ auto store::impl::reload_entry(entry &value) -> status {
 }
 
 auto store::impl::save_entry(entry &value) -> status {
+    // A persisted namespace must stand on its own when the next start reads it,
+    // so values that only validate because another in-memory layer supplies a
+    // required sibling are not written to disk.
+    const auto empty{flat_table{}};
+    if (auto validated{validate_effective(value, empty, empty, value.user,
+                                          empty, value.path)};
+        !validated) {
+        return validated;
+    }
     auto text{std::string{}};
     auto document_value{unflatten(value.user)};
     if (glz::write_toml(document_value, text)) {

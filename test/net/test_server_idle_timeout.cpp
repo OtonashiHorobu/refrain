@@ -268,7 +268,10 @@ struct fixture {
         auto store{refrain::core::config::store::empty()};
         static_cast<void>(store.mount(
             {.name = "network", .path = (dir / "network.toml").string()}));
-        static_cast<void>(store.load_all());
+        if (auto loaded{store.load_all()}; !loaded) {
+            error = loaded.error().message;
+            return;
+        }
         auto view{store.module("network")};
         if (!view) {
             error = "network.toml did not load";

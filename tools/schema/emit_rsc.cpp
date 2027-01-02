@@ -270,12 +270,14 @@ ordered_declarations(const model &program,
     code_writer writer;
     writer.raw(emit::doc_block(field.documentation, "    /// "));
     writer.raw(emit::attribute_comment(field.attributes, "    "));
-    const auto default_suffix{field.default_value.has_value()
-                                  ? " // default: " +
-                                        emit::escape_text(*field.default_value)
-                                  : std::string{}};
-    writer.line("    {} {};{}", rsc_cpp_type(program, field.type), field.name,
-                default_suffix);
+    auto default_suffix{std::string{}};
+    if (field.default_value.has_value()) {
+        const auto escaped{emit::escape_text(*field.default_value)};
+        default_suffix =
+            escaped.empty() ? " // default: \"\"" : " // default: " + escaped;
+    }
+    writer.line("    {} {};{}", rsc_cpp_type(program, field.type),
+                field.cpp_name(), default_suffix);
     return writer.take();
 }
 
@@ -1775,8 +1777,8 @@ void emit_decode_value(code_writer &writer, const model &program,
             writer.line("{{");
             writer.indent();
             emit_encode_value(writer, program, field.type,
-                              "value." + field.name, 0, field_hints(field),
-                              field.name);
+                              "value." + field.cpp_name(), 0,
+                              field_hints(field), field.name);
             writer.dedent();
             writer.line("}}");
         }
@@ -1795,8 +1797,8 @@ void emit_decode_value(code_writer &writer, const model &program,
             writer.line("{{");
             writer.indent();
             emit_decode_value(writer, program, field.type,
-                              "value." + field.name, 0, field_hints(field),
-                              field.name);
+                              "value." + field.cpp_name(), 0,
+                              field_hints(field), field.name);
             writer.dedent();
             writer.line("}}");
         }

@@ -363,6 +363,65 @@ struct later2_struct { y: u32; }
         }
     };
 
+    "schema/generator emits RSC field defaults and integer bounds"_test = [] {
+        std::vector<refrain::schema::source_file> sources;
+        sources.push_back(refrain::schema::source_file{
+            "schema/test/constrained.rsc", refrain::schema::dialect::rsc,
+            R"(module refrain::constrained;
+version 1;
+struct config {
+    #[range(-10, 20)] offset: i32 = -5;
+    #[range(1, 8)] credits: u32 = 8;
+    #[range(-9223372036854775808, 9223372036854775807)] extreme: i64 = -9223372036854775808;
+    enabled: bool = true;
+    label: string = "";
+    note: string = "hello";
+}
+)"});
+        const auto generated{
+            refrain::schema::generate_from_sources(std::move(sources))};
+        expect(generated.has_value());
+        if (!generated) {
+            return;
+        }
+        const auto *header{
+            find_file(*generated, "cpp/refrain/schema/test/constrained.hpp")};
+        expect(header != nullptr);
+        if (header != nullptr) {
+            expect(header->find("// default: -5") != std::string::npos);
+            expect(header->find("// default: true") != std::string::npos);
+            expect(header->find("// default: \"\"") != std::string::npos);
+            expect(header->find("// default: hello") != std::string::npos);
+        }
+        const auto *metadata{find_file(*generated, "cpp/refrain/metadata.hpp")};
+        expect(metadata != nullptr);
+        if (metadata != nullptr) {
+            expect(
+                metadata->find(
+                    "field_entry{\"offset\" , \"i32\", 0, 0, 0, "
+                    "std::string_view{\"-5\", 2}, integer_bounds{-10, 20}}") !=
+                std::string::npos);
+            expect(metadata->find(
+                       "field_entry{\"credits\" , \"u32\", 0, 0, 0, "
+                       "std::string_view{\"8\", 1}, integer_bounds{1, 8}}") !=
+                   std::string::npos);
+            expect(metadata->find(
+                       "field_entry{\"extreme\" , \"i64\", 0, 0, 0, "
+                       "std::string_view{\"-9223372036854775808\", 20}, "
+                       "integer_bounds{INT64_MIN, 9223372036854775807}}") !=
+                   std::string::npos);
+            expect(metadata->find(
+                       "field_entry{\"enabled\" , \"bool\", 0, 0, 0, "
+                       "std::string_view{\"true\", 4}}") != std::string::npos);
+            expect(metadata->find(
+                       "field_entry{\"label\" , \"string\", 0, 0, 0, "
+                       "std::string_view{\"\", 0}}") != std::string::npos);
+            expect(metadata->find("field_entry{\"note\" , \"string\", 0, 0, 0, "
+                                  "std::string_view{\"hello\", 5}}") !=
+                   std::string::npos);
+        }
+    };
+
     // Contract metadata: a declared composition mode and a non-zero SemVer
     // patch are emitted into both the C ABI macros and the C++ constexpr
     // surface.

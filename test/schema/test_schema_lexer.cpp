@@ -135,6 +135,29 @@ version 1.0;
         expect(!sink.empty());
         expect(sink.format().find("raw newline") != std::string::npos);
     };
+
+    "schema/lexer tokenizes negative integers and rejects overflow"_test = [] {
+        diagnostics sink;
+        const auto tokens{tokenize("#[range(-10, -1)]", sink)};
+        expect(sink.empty());
+        expect(tokens.size() == 8U);
+        expect(count_kind(tokens, token_kind::integer) == 2U);
+        expect(tokens.size() == 8U);
+        expect(tokens[3].kind == token_kind::integer);
+        expect(tokens[3].integer == -10);
+        expect(tokens[3].text == "-10");
+        expect(tokens[5].kind == token_kind::integer);
+        expect(tokens[5].integer == -1);
+        expect(tokens[5].text == "-1");
+
+        diagnostics overflow_sink;
+        const auto overflow{tokenize("-9223372036854775809", overflow_sink)};
+        expect(overflow.size() == 1U);
+        expect(!overflow_sink.empty());
+        expect(overflow_sink.format().find(
+                   "integer '-9223372036854775809' is out of range") !=
+               std::string::npos);
+    };
 };
 
 } // namespace
