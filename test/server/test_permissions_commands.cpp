@@ -70,6 +70,15 @@ default = "deny"
 moderators = ["refrain.mods.admin"]
 )"};
 
+constexpr std::string_view operator_policy{R"(
+[defaults]
+default = "deny"
+
+[op]
+min_level = 2
+nodes = ["refrain.command.gamemode"]
+)"};
+
 /// A command source that records the feedback lines an executor sends.
 class recording_source final : public command::source {
   public:
@@ -234,6 +243,31 @@ const suite permissions_command_tests = [] {
             expect(!invalid.has_value() || !invalid->success);
             expect(has_line(fixture.replies, "not a concrete permission node"));
         };
+
+    "permissions/check applies the supplied operator level"_test = [] {
+        command_fixture fixture{operator_policy};
+        auto source{fixture.console()};
+        const auto run = [&fixture, &source](std::string_view line) {
+            fixture.replies.clear();
+            const auto executed{
+                fixture.environment->dispatcher.execute(line, source)};
+            expect(static_cast<bool>(executed))
+                << (executed ? std::string{} : executed.error().message);
+            return fixture.replies;
+        };
+        auto lines{run("permissions check Alice refrain.command.gamemode")};
+        expect(has_line(lines, "denied"));
+        expect(has_line(lines, "default policy denies"));
+        lines = run("permissions check Alice refrain.command.gamemode 2");
+        expect(has_line(lines, "allowed"));
+        expect(has_line(lines, "operator node"));
+        lines = run("permissions check Alice refrain.command.gamemode 1");
+        expect(has_line(lines, "denied"));
+        fixture.replies.clear();
+        const auto invalid{fixture.environment->dispatcher.execute(
+            "permissions check Alice refrain.command.gamemode 9", source)};
+        expect(!invalid.has_value() || !invalid->success);
+    };
 
     "permissions/grant and revoke change the policy and write one audit record"_test =
         [] {

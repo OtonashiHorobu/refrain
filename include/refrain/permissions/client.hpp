@@ -44,10 +44,8 @@ using services::permissions::subject_kind;
 /// own nodes under their namespace instead.
 inline constexpr std::string_view admin_node{"refrain.permissions.admin"};
 
-/// Who a query is about. A player is identified by its canonical profile uuid
-/// and, as a fallback, by the profile name; the vanilla operator ladder travels
-/// with the subject so the `"op"` default policy and the `[op]` node set can
-/// match it.
+/// A player is identified by its canonical profile uuid. The profile name is
+/// display metadata; the operator level is input to the provider policy.
 struct subject {
     subject_kind kind{subject_kind::player};
     std::string_view id{};

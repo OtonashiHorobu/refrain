@@ -37,6 +37,8 @@ extern "C" {
 /// `refrain:host.core` table as effects of the active submod, exposes
 /// `register_effect`/`release_effect`, and unwinds them on stop.
 #define REFRAIN_MOD_SCOPE_CAPABILITY_EFFECTS 1u
+/// The scope includes a borrowed built-in image for bundled modules.
+#define REFRAIN_MOD_SCOPE_CAPABILITY_BUILTIN_IMAGE 2u
 
 /// Process-owned host runtime table passed to the mod entry point. Strings
 /// are borrowed from the host for the duration of the call; the mod must
@@ -87,6 +89,9 @@ typedef struct refrain_mod_scope {
     /// process lifetime. Registrations are effects of this activation.
     const refrain_host_core_vtable *host_core;
     void *host_core_self;
+    /// Optional tail, valid only during apply. Check struct_size and the
+    /// BUILTIN_IMAGE capability before reading; copy any bytes to retain.
+    refrain_bytes builtin_image;
 } refrain_mod_scope;
 
 /// One required service of a submod. `mode` uses the `REFRAIN_COMPOSITION_*`

@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 05e2c291dc8de7e7
+// Schema hash: 8d1fec304c2c9a5d
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_NET_PROTOCOL_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_NET_PROTOCOL_HPP
@@ -22,6 +22,8 @@
 #include <string_view>
 #include <refrain/contracts/core.hpp>
 #include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::net_protocol {
@@ -40,6 +42,26 @@ enum class protocol_error : std::uint32_t { // enum 'protocol_error'
     unsupported_version = 4,
     compression_failed = 5,
 };
+
+inline constexpr ::refrain::core::error_domain<protocol_error, 5, 3> protocol_error_domain{
+    9U, {
+        {protocol_error::frame_too_large, "protocol_error::frame_too_large"},
+        {protocol_error::malformed_packet, "protocol_error::malformed_packet"},
+        {protocol_error::unknown_packet, "protocol_error::unknown_packet"},
+        {protocol_error::unsupported_version, "protocol_error::unsupported_version"},
+        {protocol_error::compression_failed, "protocol_error::compression_failed"},
+    }, protocol_error::malformed_packet, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(protocol_error::malformed_packet)},
+        {::refrain::error_code::version_mismatch, static_cast<::refrain_status>(protocol_error::unsupported_version)},
+        {::refrain::error_code::limit_exceeded, static_cast<::refrain_status>(protocol_error::frame_too_large)},
+    }
+};
+[[nodiscard]] constexpr auto operator==(const ::refrain::error &failure, protocol_error value) noexcept -> bool {
+    return failure.code == protocol_error_domain.code(value);
+}
+[[nodiscard]] constexpr auto operator==(protocol_error value, const ::refrain::error &failure) noexcept -> bool {
+    return failure == value;
+}
 
 enum class protocol_event : std::uint32_t { // enum 'protocol_event'
     status_request = 0,
@@ -195,10 +217,11 @@ class tab_codec final {
         return self_;
     }
 
-    [[nodiscard]] auto encode_tab(std::string_view header, std::string_view footer, ::refrain::services::net_protocol::encoded_packet &packet) const -> std::expected<void, ::refrain::services::net_protocol::protocol_error> {
+    [[nodiscard]] auto encode_tab(std::string_view header, std::string_view footer, ::refrain::services::net_protocol::encoded_packet &packet) const -> ::refrain::result<void> {
         ::refrain::contracts::init_struct(packet);
         if (const auto code = table_->encode_tab(self_, ::refrain::contracts::to_borrowed(header), ::refrain::contracts::to_borrowed(footer), &packet); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::net_protocol::protocol_error>(code));
+            auto failure = ::refrain::services::net_protocol::protocol_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -250,10 +273,11 @@ class broadcast_codec final {
     /// Encode one packet for several connections. The provider may share the
     /// compressed frame between connections whose framing is identical and
     /// must still encrypt per connection when a cipher is active.
-    [[nodiscard]] auto send_shared(std::span<const ::refrain::services::net_protocol::connection_ref> connections, const ::refrain::services::net_protocol::packet_view &packet) const -> std::expected<void, ::refrain::services::net_protocol::protocol_error> {
+    [[nodiscard]] auto send_shared(std::span<const ::refrain::services::net_protocol::connection_ref> connections, const ::refrain::services::net_protocol::packet_view &packet) const -> ::refrain::result<void> {
         const auto abi_packet = ::refrain::contracts::with_struct_size(packet);
         if (const auto code = table_->send_shared(self_, refrain_services_net_protocol_slice_connection_ref{connections.data(), static_cast<std::uint64_t>(connections.size())}, &abi_packet); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::net_protocol::protocol_error>(code));
+            auto failure = ::refrain::services::net_protocol::protocol_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -267,7 +291,7 @@ static_assert(offsetof(::refrain_services_net_protocol_broadcast_codec_vtable, s
 
 inline constexpr std::string_view service_id = "refrain:net.protocol";
 inline constexpr std::uint32_t abi_major = 2;
-inline constexpr std::uint32_t abi_minor = 2;
+inline constexpr std::uint32_t abi_minor = 3;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::server;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::net;
@@ -439,45 +463,50 @@ class provider final {
         table_->close_connection(self_, connection);
     }
 
-    [[nodiscard]] auto set_compression(std::uint64_t connection, std::int32_t threshold) const -> std::expected<void, ::refrain::services::net_protocol::protocol_error> {
+    [[nodiscard]] auto set_compression(std::uint64_t connection, std::int32_t threshold) const -> ::refrain::result<void> {
         if (const auto code = table_->set_compression(self_, connection, threshold); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::net_protocol::protocol_error>(code));
+            auto failure = ::refrain::services::net_protocol::protocol_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
-    [[nodiscard]] auto set_cipher(std::uint64_t connection, std::span<const std::uint8_t> key, std::span<const std::uint8_t> iv) const -> std::expected<void, ::refrain::services::net_protocol::protocol_error> {
+    [[nodiscard]] auto set_cipher(std::uint64_t connection, std::span<const std::uint8_t> key, std::span<const std::uint8_t> iv) const -> ::refrain::result<void> {
         if (const auto code = table_->set_cipher(self_, connection, ::refrain::contracts::to_borrowed(key), ::refrain::contracts::to_borrowed(iv)); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::net_protocol::protocol_error>(code));
+            auto failure = ::refrain::services::net_protocol::protocol_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Feed inbound transport bytes. They are decrypted and framed lazily by
     /// next_packet.
-    [[nodiscard]] auto feed(std::uint64_t connection, std::span<const std::uint8_t> data) const -> std::expected<void, ::refrain::services::net_protocol::protocol_error> {
+    [[nodiscard]] auto feed(std::uint64_t connection, std::span<const std::uint8_t> data) const -> ::refrain::result<void> {
         if (const auto code = table_->feed(self_, connection, ::refrain::contracts::to_borrowed(data)); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::net_protocol::protocol_error>(code));
+            auto failure = ::refrain::services::net_protocol::protocol_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Decode one packet from a connection's inbound buffer. Returns false
     /// when more transport bytes are needed.
-    [[nodiscard]] auto next_packet(std::uint64_t connection, ::refrain::services::net_protocol::decoded_packet &packet) const -> std::expected<bool, ::refrain::services::net_protocol::protocol_error> {
+    [[nodiscard]] auto next_packet(std::uint64_t connection, ::refrain::services::net_protocol::decoded_packet &packet) const -> ::refrain::result<bool> {
         ::refrain::contracts::init_struct(packet);
         ::uint8_t value{};
         if (const auto code = table_->next_packet(self_, connection, &packet, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::net_protocol::protocol_error>(code));
+            auto failure = ::refrain::services::net_protocol::protocol_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return (value != 0);
     }
 
     /// Encode and enqueue one packet on the connection.
-    [[nodiscard]] auto send_packet(std::uint64_t connection, const ::refrain::services::net_protocol::packet_view &packet) const -> std::expected<void, ::refrain::services::net_protocol::protocol_error> {
+    [[nodiscard]] auto send_packet(std::uint64_t connection, const ::refrain::services::net_protocol::packet_view &packet) const -> ::refrain::result<void> {
         const auto abi_packet = ::refrain::contracts::with_struct_size(packet);
         if (const auto code = table_->send_packet(self_, connection, &abi_packet); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::net_protocol::protocol_error>(code));
+            auto failure = ::refrain::services::net_protocol::protocol_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }

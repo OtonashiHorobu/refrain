@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 05e2c291dc8de7e7
+// Schema hash: 8d1fec304c2c9a5d
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_NET_SESSION_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_NET_SESSION_HPP
@@ -24,6 +24,9 @@
 #include <refrain/core/event.hpp>
 #include <functional>
 #include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
+#include <refrain/core/error_domain.hpp>
+#include <refrain/contracts/auth_error.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::net_session {
@@ -37,6 +40,38 @@ enum class session_error : std::uint32_t { // enum 'session_error'
     already_open = 6,
     unsupported = 7,
 };
+
+inline constexpr ::refrain::core::error_domain<session_error, 7, 13> session_error_domain{
+    10U, {
+        {session_error::invalid_argument, "session_error::invalid_argument"},
+        {session_error::not_joined, "session_error::not_joined"},
+        {session_error::unavailable, "session_error::unavailable"},
+        {session_error::malformed_profile, "session_error::malformed_profile"},
+        {session_error::not_found, "session_error::not_found"},
+        {session_error::already_open, "session_error::already_open"},
+        {session_error::unsupported, "session_error::unsupported"},
+    }, session_error::unavailable, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(session_error::unavailable)},
+        {::refrain::error_code::already_exists, static_cast<::refrain_status>(session_error::already_open)},
+        {::refrain::net::auth_code(::refrain::net::auth_error::invalid_argument), static_cast<::refrain_status>(session_error::invalid_argument)},
+        {::refrain::net::auth_code(::refrain::net::auth_error::unsupported), static_cast<::refrain_status>(session_error::unavailable)},
+        {::refrain::net::auth_code(::refrain::net::auth_error::transport_failure), static_cast<::refrain_status>(session_error::unavailable)},
+        {::refrain::net::auth_code(::refrain::net::auth_error::tls_failure), static_cast<::refrain_status>(session_error::unavailable)},
+        {::refrain::net::auth_code(::refrain::net::auth_error::timeout), static_cast<::refrain_status>(session_error::unavailable)},
+        {::refrain::net::auth_code(::refrain::net::auth_error::not_joined), static_cast<::refrain_status>(session_error::not_joined)},
+        {::refrain::net::auth_code(::refrain::net::auth_error::remote_error), static_cast<::refrain_status>(session_error::unavailable)},
+        {::refrain::net::auth_code(::refrain::net::auth_error::malformed_response), static_cast<::refrain_status>(session_error::malformed_profile)},
+        {::refrain::error_code::invalid_argument, static_cast<::refrain_status>(session_error::invalid_argument)},
+        {::refrain::error_code::not_found, static_cast<::refrain_status>(session_error::not_found)},
+        {::refrain::error_code::unsupported, static_cast<::refrain_status>(session_error::unsupported)},
+    }
+};
+[[nodiscard]] constexpr auto operator==(const ::refrain::error &failure, session_error value) noexcept -> bool {
+    return failure.code == session_error_domain.code(value);
+}
+[[nodiscard]] constexpr auto operator==(session_error value, const ::refrain::error &failure) noexcept -> bool {
+    return failure == value;
+}
 
 namespace detail {
 struct session_menu_tag;
@@ -171,7 +206,7 @@ static_assert(offsetof(menu_click_result, carried_item) == 48);
 
 inline constexpr std::string_view service_id = "refrain:net.session";
 inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 1;
+inline constexpr std::uint32_t abi_minor = 2;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::server;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::any;
@@ -200,18 +235,20 @@ class provider final {
         return self_;
     }
 
-    [[nodiscard]] auto offline_profile(std::string_view name, ::refrain::services::net_session::session_profile &profile) const -> std::expected<void, ::refrain::services::net_session::session_error> {
+    [[nodiscard]] auto offline_profile(std::string_view name, ::refrain::services::net_session::session_profile &profile) const -> ::refrain::result<void> {
         ::refrain::contracts::init_struct(profile);
         if (const auto code = table_->offline_profile(self_, ::refrain::contracts::to_borrowed(name), &profile); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::net_session::session_error>(code));
+            auto failure = ::refrain::services::net_session::session_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
-    [[nodiscard]] auto joined_profile(std::string_view name, std::string_view server_hash, std::string_view remote_ip, ::refrain::services::net_session::session_profile &profile) const -> std::expected<void, ::refrain::services::net_session::session_error> {
+    [[nodiscard]] auto joined_profile(std::string_view name, std::string_view server_hash, std::string_view remote_ip, ::refrain::services::net_session::session_profile &profile) const -> ::refrain::result<void> {
         ::refrain::contracts::init_struct(profile);
         if (const auto code = table_->joined_profile(self_, ::refrain::contracts::to_borrowed(name), ::refrain::contracts::to_borrowed(server_hash), ::refrain::contracts::to_borrowed(remote_ip), &profile); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::net_session::session_error>(code));
+            auto failure = ::refrain::services::net_session::session_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -219,38 +256,42 @@ class provider final {
     /// Open a container menu for a connection and publish `menu_opened`.
     /// Fails with `already_open` when the connection already has a menu and
     /// with `unsupported` for a container the model does not implement.
-    [[nodiscard]] auto menu_open(std::uint64_t connection, std::uint32_t container) const -> std::expected<::refrain::services::net_session::session_menu, ::refrain::services::net_session::session_error> {
+    [[nodiscard]] auto menu_open(std::uint64_t connection, std::uint32_t container) const -> ::refrain::result<::refrain::services::net_session::session_menu> {
         ::refrain_services_net_session_handle_session_menu value{};
         if (const auto code = table_->menu_open(self_, connection, container, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::net_session::session_error>(code));
+            auto failure = ::refrain::services::net_session::session_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return ::refrain::services::net_session::session_menu{value};
     }
 
     /// Close a menu and publish `menu_closed`. Slots are discarded.
-    [[nodiscard]] auto menu_close(::refrain::services::net_session::session_menu menu) const -> std::expected<void, ::refrain::services::net_session::session_error> {
+    [[nodiscard]] auto menu_close(::refrain::services::net_session::session_menu menu) const -> ::refrain::result<void> {
         if (const auto code = table_->menu_close(self_, menu.raw()); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::net_session::session_error>(code));
+            auto failure = ::refrain::services::net_session::session_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Replace one slot and publish `menu_slot_changed` when the item or the
     /// count differs. An empty `item` or a zero `count` clears the slot.
-    [[nodiscard]] auto menu_set_slot(::refrain::services::net_session::session_menu menu, std::int32_t slot, std::string_view item, std::uint32_t count) const -> std::expected<bool, ::refrain::services::net_session::session_error> {
+    [[nodiscard]] auto menu_set_slot(::refrain::services::net_session::session_menu menu, std::int32_t slot, std::string_view item, std::uint32_t count) const -> ::refrain::result<bool> {
         ::uint8_t value{};
         if (const auto code = table_->menu_set_slot(self_, menu.raw(), slot, ::refrain::contracts::to_borrowed(item), count, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::net_session::session_error>(code));
+            auto failure = ::refrain::services::net_session::session_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return (value != 0);
     }
 
     /// Apply one mouse click, publish `menu_clicked` and fill `result` with
     /// the transmitted slot and carried state.
-    [[nodiscard]] auto menu_click(::refrain::services::net_session::session_menu menu, std::int32_t slot, std::int32_t button, ::refrain::services::net_session::menu_click_result &result) const -> std::expected<void, ::refrain::services::net_session::session_error> {
+    [[nodiscard]] auto menu_click(::refrain::services::net_session::session_menu menu, std::int32_t slot, std::int32_t button, ::refrain::services::net_session::menu_click_result &result) const -> ::refrain::result<void> {
         ::refrain::contracts::init_struct(result);
         if (const auto code = table_->menu_click(self_, menu.raw(), slot, button, &result); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::net_session::session_error>(code));
+            auto failure = ::refrain::services::net_session::session_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }

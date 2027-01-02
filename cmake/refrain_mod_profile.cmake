@@ -343,34 +343,24 @@ function(refrain_resolve_mod_profile)
                 "dynamic mods as static code")
         set(dynamic "")
     elseif(link_mode STREQUAL "dynamic")
-        # Every mod with code would become a module, which needs a shared
-        # runtime library so that module and host share one set of process
-        # globals (logger, allocator, service registry). That split is not done
-        # yet, so a mode that silently produced unloadable modules is refused;
-        # an explicit per-profile `dynamic` list (mixed mode) is supported.
         message(FATAL_ERROR
-                "[Refrain] REFRAIN_MOD_LINK=dynamic (every mod as a shared "
-                "module) needs the shared runtime library, which does not "
-                "exist yet. Select the modules explicitly with a profile's "
-                "`dynamic` list (mixed mode).")
+                "[Refrain] REFRAIN_MOD_LINK=dynamic requires contract-only "
+                "factories for every provider. Select dynamic mods explicitly "
+                "in mixed mode instead.")
     endif()
-    if(NOT "${dynamic}" STREQUAL "" AND NOT (UNIX AND NOT APPLE))
+    if(NOT "${dynamic}" STREQUAL "" AND NOT CMAKE_EXECUTABLE_FORMAT STREQUAL "ELF")
         message(FATAL_ERROR
                 "[Refrain] dynamic first-party modules need an ELF target; "
                 "profile '${profile_name}' selects ${dynamic} as dynamic. Use "
                 "-DREFRAIN_MOD_LINK=static for this platform.")
     endif()
-    if(NOT "${dynamic}" STREQUAL "" AND REFRAIN_HARDEN)
-        # Hardening compiles every engine target with -fvisibility=hidden, so
-        # the host executable would not export the runtime symbols the modules
-        # resolve at load time. Fail at configure time instead of producing an
-        # archive whose modules cannot open.
-        message(FATAL_ERROR
-                "[Refrain] dynamic first-party modules and REFRAIN_HARDEN are "
-                "incompatible: hidden symbol visibility removes the host "
-                "runtime exports the modules need. Build the dynamic profile "
-                "without -DREFRAIN_HARDEN=ON.")
-    endif()
+    foreach(id IN LISTS dynamic)
+        if(NOT id STREQUAL "refrain.data.vanilla")
+            message(FATAL_ERROR
+                    "[Refrain] ${id} has no contract-only module factory. "
+                    "Build it statically or use -DREFRAIN_MOD_LINK=static.")
+        endif()
+    endforeach()
 
     set(static_mods ${mods})
     foreach(id IN LISTS dynamic)

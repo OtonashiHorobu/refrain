@@ -11,10 +11,11 @@
 // before a connection is accepted.
 
 module refrain::services::transport;
-version 1.0.0;
+version 1.1.0;
 
 import refrain::core;
 
+#[error_domain(id=17, fallback=io_error)]
 enum transport_error : u32 {
     invalid_argument = 1,
     not_found = 2,
@@ -69,7 +70,7 @@ struct transport_event {
     string error;
 }
 
-service transport : 1.2.0 {
+service transport : 1.3.0 {
     side = server;
     thread = worker;
     composition = instanced;

@@ -15,6 +15,9 @@
 #   scripts/ci.sh --offline                # pass -nr to conan install
 #   scripts/ci.sh --policy-only            # the fast policy gates only, no build
 #
+# A supervised test job sets REFRAIN_WORK_SLOT_HELD; a build is refused there
+# unless --skip-build or --policy-only is given.
+#
 # The vendored lockfile is mandatory: a missing/stale conan/locks/vendor.lock
 # fails the run instead of silently building against unlocked deps.
 # Exit code 0 = all pass. Output is grouped so CI logs are readable.
@@ -39,13 +42,20 @@ for arg in "$@"; do
         --offline)           OFFLINE=1 ;;
         --policy-only)       POLICY_ONLY=1 ;;
         --skip-format)       RUN_FORMAT_CHECK="" ;;
-        -h|--help)           sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help)           sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $arg" >&2; exit 2 ;;
     esac
 done
 
 say() { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }
 die() { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
+
+# A supervised work-slot job holds local-only tokens for its whole process
+# tree; starting Conan, CMake or compilers inside it would bypass per-unit
+# dispatch and token accounting. Fail closed before any build tool runs.
+if [[ -n "${REFRAIN_WORK_SLOT_HELD:-}" && -z "$SKIP_BUILD" && -z "$POLICY_ONLY" ]]; then
+    die "nested build refused inside a supervised work-slot job (REFRAIN_WORK_SLOT_HELD is set); run cmake --build directly outside the test wrapper, then scripts/ci.sh --skip-build --skip-configure"
+fi
 
 cd "$ROOT"
 
@@ -54,7 +64,14 @@ python3 tools/vendor_check.py
 python3 tools/check_action_pins.py
 python3 tools/check_licenses.py
 python3 tools/check_protocol_boundary.py
-python3 tools/check_contract_versions.py
+# Pull-request and merge-group runs provide the base commit so changed
+# contracts are checked against history along with the docs table.
+CONTRACT_VERSION_ARGS=(--check-docs)
+if [[ -n "${REFRAIN_POLICY_BASE_REF:-}" ]]; then
+    CONTRACT_VERSION_ARGS+=(--base-ref "$REFRAIN_POLICY_BASE_REF")
+fi
+python3 tools/check_contract_versions.py "${CONTRACT_VERSION_ARGS[@]}"
+python3 tools/check_contract_versions.py --self-test
 test -s NOTICE.md || { echo "NOTICE.md is missing or empty" >&2; exit 1; }
 
 say "[1b/12] datapack literal-table guard (tools/check_literal_tables.py)"
@@ -71,6 +88,15 @@ python3 tools/check_catch_all.py
 say "[2c/12] include-layer guard (tools/check_include_layers.py)"
 python3 tools/check_include_layers.py --self-test
 python3 tools/check_include_layers.py
+
+if [[ -z "${REFRAIN_CI_NESTED_GUARD_TEST:-}" ]]; then
+    say "[2d/12] nested build guard regression test (test/scripts/ci_nested_build_guard.sh)"
+    bash "$ROOT/test/scripts/ci_nested_build_guard.sh"
+fi
+
+say "[2e/12] large-file threshold guard (tools/check_file_size.py)"
+python3 tools/check_file_size.py --self-test
+python3 tools/check_file_size.py
 
 if [[ -n "$POLICY_ONLY" ]]; then
     say "policy gates OK (--policy-only: no configure, build or smoke step ran)"

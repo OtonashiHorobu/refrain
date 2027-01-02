@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 05e2c291dc8de7e7
+// Schema hash: 8d1fec304c2c9a5d
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_RUNTIME_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_RUNTIME_ABI_H
@@ -77,7 +77,7 @@ struct refrain_services_runtime_runtime_config {
 
 #define REFRAIN_SERVICES_RUNTIME_SERVICE_ID "refrain:runtime"
 #define REFRAIN_SERVICES_RUNTIME_ABI_MAJOR 2u
-#define REFRAIN_SERVICES_RUNTIME_ABI_MINOR 1u
+#define REFRAIN_SERVICES_RUNTIME_ABI_MINOR 2u
 #define REFRAIN_SERVICES_RUNTIME_ABI_PATCH 0u
 #define REFRAIN_SERVICES_RUNTIME_SIDE REFRAIN_SIDE_SERVER
 #define REFRAIN_SERVICES_RUNTIME_THREAD REFRAIN_THREAD_MAIN

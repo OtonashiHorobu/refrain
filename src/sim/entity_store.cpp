@@ -163,6 +163,10 @@ void apply_player(entt::registry &registry, entt::entity handle,
     state.pitch = rotation.pitch;
     state.on_ground = movement.on_ground;
     state.pinned = registry.all_of<component::pinned>(handle);
+    if (const auto *presentation =
+            registry.try_get<entity_presentation>(handle)) {
+        state.presentation = *presentation;
+    }
     return state;
 }
 
@@ -280,6 +284,7 @@ auto entity_store::create(entity_id id, std::string type, double x, double y,
         registry_.emplace<component::pinned>(handle);
     } else {
         registry_.emplace<component::point_physics>(handle);
+        registry_.emplace<entity_presentation>(handle);
     }
     if (column.has_value()) {
         registry_.emplace<component::column_origin>(
@@ -289,6 +294,18 @@ auto entity_store::create(entity_id id, std::string type, double x, double y,
     insert_sorted(all_order_, handle, registry_, allocations_);
     insert_sorted(order_, handle, registry_, allocations_);
     return handle;
+}
+
+auto entity_store::set_entity_presentation(entity_id id,
+                                           entity_presentation value) -> bool {
+    const auto handle{find(id)};
+    if (handle == entt::null)
+        return false;
+    auto *current{registry_.try_get<entity_presentation>(handle)};
+    if (current == nullptr)
+        return false;
+    *current = value;
+    return true;
 }
 
 auto entity_store::create_player(const player_table::registration &record)

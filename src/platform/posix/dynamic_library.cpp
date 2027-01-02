@@ -41,6 +41,8 @@ auto dynamic_library::load(std::string_view path) -> result<dynamic_library> {
     }
     const std::string native_path{path};
     ::dlerror(); // clear any stale error before the call
+    // LOCAL keeps the module out of subsequent global lookups. It does not
+    // hide host symbols from the module; the host link policy does that.
     void *handle = ::dlopen(native_path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (handle == nullptr) {
         const char *reason = ::dlerror();

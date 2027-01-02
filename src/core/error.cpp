@@ -43,7 +43,13 @@ auto to_string(error_code code) noexcept -> std::string_view {
     case error_code::limit_exceeded:
         return "limit_exceeded";
     }
-    return "unknown";
+    const auto segment{error_segment(code)};
+    if (segment == auth_error_segment) {
+        return "auth_error";
+    }
+    return segment >= first_contract_segment && segment <= max_error_segment
+               ? "contract_error"
+               : "unknown";
 }
 
 } // namespace refrain

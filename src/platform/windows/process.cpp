@@ -337,6 +337,17 @@ auto process_id() noexcept -> std::uint64_t {
     return static_cast<std::uint64_t>(::GetCurrentProcessId());
 }
 
+auto process_start_id() -> result<std::uint64_t> {
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (::GetProcessTimes(::GetCurrentProcess(), &created, &exited, &kernel,
+                          &user) == 0) {
+        return std::unexpected{make_error(
+            error_code::io_error, "cannot read the process creation time")};
+    }
+    return (static_cast<std::uint64_t>(created.dwHighDateTime) << 32U) |
+           created.dwLowDateTime;
+}
+
 auto executable_path() -> result<std::string> {
     // GetModuleFileNameW without a size hint truncates and reports
     // ERROR_INSUFFICIENT_BUFFER, so the buffer doubles until the call fits or

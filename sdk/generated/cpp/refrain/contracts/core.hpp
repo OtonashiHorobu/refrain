@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 05e2c291dc8de7e7
+// Schema hash: 8d1fec304c2c9a5d
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_CORE_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_CORE_HPP
@@ -21,6 +21,8 @@
 #include <string>
 #include <string_view>
 #include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::core {
@@ -37,6 +39,35 @@ enum class core_error : std::uint32_t { // enum 'core_error'
     unsupported = 7,
     version_mismatch = 8,
 };
+
+inline constexpr ::refrain::core::error_domain<core_error, 8, 9> core_error_domain{
+    2U, {
+        {core_error::invalid_argument, "core_error::invalid_argument"},
+        {core_error::not_found, "core_error::not_found"},
+        {core_error::already_exists, "core_error::already_exists"},
+        {core_error::permission_denied, "core_error::permission_denied"},
+        {core_error::io_error, "core_error::io_error"},
+        {core_error::out_of_memory, "core_error::out_of_memory"},
+        {core_error::unsupported, "core_error::unsupported"},
+        {core_error::version_mismatch, "core_error::version_mismatch"},
+    }, core_error::invalid_argument, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(core_error::invalid_argument)},
+        {::refrain::error_code::invalid_argument, static_cast<::refrain_status>(core_error::invalid_argument)},
+        {::refrain::error_code::not_found, static_cast<::refrain_status>(core_error::not_found)},
+        {::refrain::error_code::already_exists, static_cast<::refrain_status>(core_error::already_exists)},
+        {::refrain::error_code::permission_denied, static_cast<::refrain_status>(core_error::permission_denied)},
+        {::refrain::error_code::io_error, static_cast<::refrain_status>(core_error::io_error)},
+        {::refrain::error_code::out_of_memory, static_cast<::refrain_status>(core_error::out_of_memory)},
+        {::refrain::error_code::unsupported, static_cast<::refrain_status>(core_error::unsupported)},
+        {::refrain::error_code::version_mismatch, static_cast<::refrain_status>(core_error::version_mismatch)},
+    }
+};
+[[nodiscard]] constexpr auto operator==(const ::refrain::error &failure, core_error value) noexcept -> bool {
+    return failure.code == core_error_domain.code(value);
+}
+[[nodiscard]] constexpr auto operator==(core_error value, const ::refrain::error &failure) noexcept -> bool {
+    return failure == value;
+}
 
 enum class chunk_status : std::uint32_t { // enum 'chunk_status'
     empty = 0,

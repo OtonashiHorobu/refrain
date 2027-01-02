@@ -9,9 +9,11 @@
 #include <refrain/data/checksum.hpp>
 #include <refrain/data/nbt.hpp>
 #include <refrain/data/vanilla.hpp>
-#include <refrain/protocol/current.hpp>
 #include <refrain/server/chunk_view.hpp>
+#include <refrain/server/entity_type_table.hpp>
 #include <refrain/sim/world.hpp>
+
+#include "entity_packet.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -31,8 +33,6 @@ constexpr refrain::log::logger log_net{"net"};
 /// tick's work: the drain keeps batching until the time budget expires.
 constexpr std::size_t max_batch_packets{8};
 
-namespace play_cb = refrain::protocol::current::play::clientbound;
-
 /// True when `(x, z)` is inside the square of `radius` around a centre.
 [[nodiscard]] auto inside_view(std::int32_t x, std::int32_t z,
                                std::int32_t center_x, std::int32_t center_z,
@@ -42,49 +42,6 @@ namespace play_cb = refrain::protocol::current::play::clientbound;
 
 /// A column position as the streamer's sets key it.
 using column_key = std::pair<std::int32_t, std::int32_t>;
-
-/// The static entity-type registry of the protocol. Unlike the registries the
-/// server sends during configuration, entity type ids are built into the
-/// client, so they come from the tracked vanilla tables.
-[[nodiscard]] auto entity_type_id(const refrain::data::vanilla_tables *tables,
-                                  std::string_view key)
-    -> std::optional<std::uint32_t> {
-    if (tables == nullptr) {
-        return std::nullopt;
-    }
-    const auto registry{tables->find_registry("minecraft:entity_type")};
-    if (!registry.has_value()) {
-        return std::nullopt;
-    }
-    const auto count{tables->registry_entry_count(*registry)};
-    for (std::uint32_t index{0}; index < count; ++index) {
-        const auto entry{tables->registry_entry(*registry, index)};
-        if (entry.name == key) {
-            return static_cast<std::uint32_t>(entry.protocol_id);
-        }
-    }
-    return std::nullopt;
-}
-
-/// Packet body with the leading packet-id varint.
-template <typename Packet, typename Encoder>
-[[nodiscard]] auto encode_play_body(std::uint16_t packet_id,
-                                    const Packet &packet, Encoder encode)
-    -> std::vector<std::byte> {
-    std::vector<std::byte> body;
-    refrain::net::writer writer{body};
-    writer.write_varint(packet_id);
-    if (auto encoded{encode(writer, packet)}; !encoded) {
-        body.clear();
-    }
-    return body;
-}
-
-/// The reference entity rotation encoding: degrees scaled into a signed byte.
-[[nodiscard]] auto pack_degrees(float degrees) -> std::int8_t {
-    const auto scaled{static_cast<std::int32_t>(degrees * 256.0F / 360.0F)};
-    return static_cast<std::int8_t>(static_cast<std::uint8_t>(scaled & 0xFF));
-}
 
 /// The `data` field of the spawn packet. The reference derives it from the
 /// entity type: an item frame carries the direction it hangs from, which its
@@ -193,27 +150,17 @@ void chunk_streamer::encode_column_entities(std::uint64_t connection,
                           entity.record.id, x, z);
             continue;
         }
-        play_cb::add_entity packet{
-            .id = static_cast<std::int32_t>(entity.id),
-            .uuid = entity_uuid(entity, x, z, index),
-            .type_ = *type,
-            .x = entity.record.x,
-            .y = entity.record.y,
-            .z = entity.record.z,
-            .movement = {},
-            .x_rot = pack_degrees(entity.record.pitch),
-            .y_rot = pack_degrees(entity.record.yaw),
-            .y_head_rot = pack_degrees(entity.record.yaw),
-            .data = entity_spawn_data(entity.record),
-        };
-        // TODO: the spawn packet carries the type, position, rotation and the
-        // reference object `data`; per-type synchronized data components (an
-        // item frame's item, a shulker's colour, a sheep's colour) need an
-        // entity metadata model this build does not have yet. The column
-        // record keeps the components, so adding that model later does not
-        // change the format.
-        auto body{encode_play_body(play_cb::add_entity::packet_id, packet,
-                                   play_cb::encode_add_entity)};
+        // TODO: per-type synchronized data components (an item frame's item,
+        // a shulker's colour, a sheep's colour) are not projected onto column
+        // entities yet; the free-entity metadata projection covers runtime
+        // entities only. The column record keeps the components, so adding
+        // that projection later does not change the format.
+        auto body{encode_add_entity_body(
+            static_cast<std::int32_t>(entity.id),
+            entity_uuid(entity, x, z, index), *type, entity.record.x,
+            entity.record.y, entity.record.z, angle_byte(entity.record.pitch),
+            angle_byte(entity.record.yaw), angle_byte(entity.record.yaw),
+            entity_spawn_data(entity.record))};
         if (body.empty()) {
             continue;
         }
@@ -235,10 +182,7 @@ void chunk_streamer::remove_column_entities(std::uint64_t connection,
     auto ids{std::move(found->second)};
     stream.entity_ids.erase(found);
     std::sort(ids.begin(), ids.end());
-    play_cb::remove_entities packet{};
-    packet.entity_ids = std::move(ids);
-    auto body{encode_play_body(play_cb::remove_entities::packet_id, packet,
-                               play_cb::encode_remove_entities)};
+    auto body{encode_remove_entities_body(ids)};
     if (!body.empty()) {
         gateway_.send_raw(connection, body);
     }

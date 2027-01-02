@@ -14,6 +14,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -257,12 +258,19 @@ auto zip_reader::open(std::string_view path) -> result<zip_reader> {
                              count, max_entries))};
     }
     state->entries.reserve(static_cast<std::size_t>(count));
+    // libzip converts DOS timestamps through the C library's local-time state
+    // while filling zip_stat_t. Serialize the stat calls so concurrent archive
+    // opens do not race in that shared initialization path.
+    static std::mutex stat_mutex;
     for (zip_uint64_t index = 0; index < static_cast<zip_uint64_t>(count);
          ++index) {
         zip_stat_t stat{};
         zip_stat_init(&stat);
-        if (zip_stat_index(archive, index, 0, &stat) != 0) {
-            return std::unexpected{archive_error(archive)};
+        {
+            const std::scoped_lock lock{stat_mutex};
+            if (zip_stat_index(archive, index, 0, &stat) != 0) {
+                return std::unexpected{archive_error(archive)};
+            }
         }
         if ((stat.valid & ZIP_STAT_NAME) == 0 || stat.name == nullptr) {
             return std::unexpected{fail(error_code::parse_error,

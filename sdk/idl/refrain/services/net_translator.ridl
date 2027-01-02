@@ -8,10 +8,12 @@
 // explicitly and remains outside the MIT host.
 
 module refrain::services::net_translator;
-version 1.0.0;
+version 1.1.0;
 
 import refrain::core;
 
+#[error_domain(id=11, fallback=internal,
+    parse_error=malformed_packet)]
 enum translation_error : u32 {
     unsupported = 1,
     malformed_packet = 2,
@@ -43,7 +45,7 @@ struct translation_result {
     bytes payload;
 }
 
-service net_translator : 1.0.0 {
+service net_translator : 1.1.0 {
     side = server;
     thread = worker;
     composition = exclusive;

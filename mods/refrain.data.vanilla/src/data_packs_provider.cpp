@@ -3,20 +3,21 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 //
 // `refrain:data.packs` provider implementation for the bundled mod
-// `refrain.data.vanilla`. The mod is statically linked into the host and
-// registered through REFR_MOD_STATIC; the factory publishes the generated
-// C ABI vtable so the engine can mount packs and read resources through the
-// contract instead of touching data::vfs directly.
+// `refrain.data.vanilla`. Static and bundled native builds publish the same
+// generated table, keeping ownership of packs inside the provider.
 
 #include <refrain/contracts/abi.h>
 #include <refrain/contracts/abi.hpp>
+#include <refrain/contracts/services/data_packs.hpp>
 #include <refrain/contracts/services/data_packs_abi.h>
 #include <refrain/core/error.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/data/builtin_image.hpp>
 #include <refrain/data/vfs.hpp>
 #include <refrain/host/abi_bridge.hpp>
+#if !defined(REFR_MOD_DYNAMIC_BUILD)
 #include <refrain/mod/host.hpp>
+#endif
 #include <refrain/mod/static_mod.hpp>
 
 #include <cstddef>
@@ -33,23 +34,13 @@ namespace {
 namespace abi = refrain::host::abi;
 namespace contracts = refrain::contracts;
 namespace data = refrain::data;
-namespace kernel = refrain::kernel;
 
 constexpr std::uint32_t pack_not_found{
     REFRAIN_SERVICES_DATA_PACKS_PACK_ERROR_NOT_FOUND};
 constexpr std::uint32_t pack_invalid_format{
     REFRAIN_SERVICES_DATA_PACKS_PACK_ERROR_INVALID_FORMAT};
-constexpr std::uint32_t pack_io_error{
-    REFRAIN_SERVICES_DATA_PACKS_PACK_ERROR_IO_ERROR};
 constexpr std::uint32_t pack_already_mounted{
     REFRAIN_SERVICES_DATA_PACKS_PACK_ERROR_ALREADY_MOUNTED};
-
-/// Status rows for the codes the `refrain:data.packs` contract distinguishes;
-/// anything else is a malformed pack.
-constexpr abi::status_entry pack_statuses[]{
-    {refrain::error_code::not_found, pack_not_found},
-    {refrain::error_code::io_error, pack_io_error},
-};
 
 class provider_impl {
   public:
@@ -120,8 +111,8 @@ class provider_impl {
         }
         auto bytes{found->second.pack->read(contracts::as_string_view(name))};
         if (!bytes) {
-            return abi::to_status(bytes.error(), pack_statuses,
-                                  pack_invalid_format);
+            return refrain::services::data_packs::pack_error_domain.status(
+                bytes.error().code);
         }
         // Contract: borrowed bytes stay valid until the next registry mutation.
         // Keeping one cache buffer per mount gives exactly that lifetime.
@@ -175,8 +166,8 @@ class provider_impl {
         if (refrain::core::io::is_directory(path)) {
             auto opened{data::open_dir_pack(path, std::string{path})};
             if (!opened) {
-                return abi::to_status(opened.error(), pack_statuses,
-                                      pack_invalid_format);
+                return refrain::services::data_packs::pack_error_domain.status(
+                    opened.error().code);
             }
             pack = std::move(*opened);
         } else {
@@ -185,8 +176,8 @@ class provider_impl {
             // invalid_format.
             auto zip{data::open_zip_pack(path, std::string{path})};
             if (!zip) {
-                return abi::to_status(zip.error(), pack_statuses,
-                                      pack_invalid_format);
+                return refrain::services::data_packs::pack_error_domain.status(
+                    zip.error().code);
             }
             pack = std::move(*zip);
         }
@@ -225,6 +216,66 @@ auto data_packs_vtable() -> const refrain_services_data_packs_vtable & {
     return table;
 }
 
+#if defined(REFR_MOD_DYNAMIC_BUILD)
+auto apply_data(const refrain_mod_scope *scope, refrain_str) noexcept
+    -> refrain_status {
+    if (!scope || scope->struct_size < sizeof(*scope) ||
+        scope->abi_major != REFRAIN_MOD_SCOPE_ABI_MAJOR ||
+        !(scope->capabilities & REFRAIN_MOD_SCOPE_CAPABILITY_BUILTIN_IMAGE) ||
+        !(scope->capabilities & REFRAIN_MOD_SCOPE_CAPABILITY_EFFECTS) ||
+        !scope->host_core || !scope->host_core_self ||
+        scope->host_core->struct_size < REFRAIN_HOST_CORE_VTABLE_SIZE ||
+        scope->host_core->abi_major != REFRAIN_HOST_CORE_ABI_MAJOR ||
+        !scope->host_core->register_effect ||
+        !scope->host_core->register_provider) {
+        return REFRAIN_HOST_CORE_HOST_ERROR_VERSION_MISMATCH;
+    }
+    try {
+        auto provider{std::make_unique<provider_impl>(
+            std::as_bytes(abi::to_span(scope->builtin_image)))};
+        // Register ownership first: rollback and shutdown remove the slot
+        // before destroying the instance, even with several hosts in process.
+        refrain_host_core_handle_registration effect{};
+        const auto cleanup{
+            [](void *self) { delete static_cast<provider_impl *>(self); }};
+        if (const auto code{scope->host_core->register_effect(
+                scope->host_core_self, cleanup, provider.get(), &effect)};
+            code != REFRAIN_STATUS_OK) {
+            return code;
+        }
+        refrain_host_core_provider_ref ref{};
+        contracts::init_struct(ref);
+        ref.self = provider.release();
+        ref.vtable = const_cast<refrain_services_data_packs_vtable *>(
+            &data_packs_vtable());
+        ref.abi_major = REFRAIN_SERVICES_DATA_PACKS_ABI_MAJOR;
+        return scope->host_core->register_provider(
+            scope->host_core_self,
+            contracts::to_borrowed(REFRAIN_SERVICES_DATA_PACKS_SERVICE_ID), {},
+            &ref);
+    } catch (const std::bad_alloc &) {
+        return REFRAIN_HOST_CORE_HOST_ERROR_OUT_OF_MEMORY;
+    } catch (...) {
+        // boundary: translate construction failures before leaving the C ABI.
+        return REFRAIN_HOST_CORE_HOST_ERROR_INTERNAL;
+    }
+}
+
+auto make_data_vanilla(const refrain_mod_init *init) noexcept
+    -> const refrain_mod_desc * {
+    if (!init || init->struct_size < sizeof(*init) ||
+        init->abi_major != REFRAIN_MOD_ABI_MAJOR) {
+        return nullptr;
+    }
+    static constexpr refrain_mod_desc desc{sizeof(refrain_mod_desc),
+                                           REFRAIN_MOD_ABI_MAJOR,
+                                           nullptr,
+                                           0,
+                                           0,
+                                           &apply_data};
+    return &desc;
+}
+#else
 auto make_data_vanilla(refrain::mod::host &host) -> refrain::status {
     // The provider is recreated for each host load (tests create several
     // hosts; production loads exactly one). The host copies the vtable/self
@@ -246,6 +297,7 @@ auto make_data_vanilla(refrain::mod::host &host) -> refrain::status {
     }
     return refrain::status_ok();
 }
+#endif
 
 } // namespace
 

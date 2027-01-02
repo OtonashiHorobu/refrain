@@ -9,21 +9,14 @@
 
 #include <refrain/core/config.hpp>
 #include <refrain/core/error.hpp>
-#include <refrain/core/log.hpp>
 
 #include <fmt/format.h>
 
 #include <boost/ut.hpp>
 
-#include <cstddef>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <string>
 #include <string_view>
 #include <utility>
-
-#include "support/scratch_directory.hpp"
 
 namespace {
 
@@ -66,23 +59,6 @@ constexpr std::string_view entity_uuid{"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"};
     }
     expect(parsed.error().code == refrain::error_code::parse_error);
     return parsed.error().message;
-}
-
-[[nodiscard]] auto read_text(const std::filesystem::path &path) -> std::string {
-    std::ifstream stream{path, std::ios::binary};
-    return std::string{std::istreambuf_iterator<char>{stream},
-                       std::istreambuf_iterator<char>{}};
-}
-
-[[nodiscard]] auto count_occurrences(std::string_view text,
-                                     std::string_view needle) -> std::size_t {
-    auto count{std::size_t{0}};
-    auto position{text.find(needle)};
-    while (position != std::string_view::npos) {
-        ++count;
-        position = text.find(needle, position + needle.size());
-    }
-    return count;
 }
 
 [[nodiscard]] auto answer(const permissions::policy &policy, subject_kind kind,
@@ -205,32 +181,48 @@ moderators = ["refrain.command.*", "!refrain.command.stop"]
                    permission_result::denied);
         };
 
-    "policy/a player grant applies by uuid and by profile name"_test = [] {
+    "policy/renaming a player cannot transfer a uuid grant or deny"_test = [] {
         const auto policy{parse_ok(R"(
+[defaults]
+nodes = ["refrain.command.stop"]
 [grants]
-"player:069a79f4-44e9-4726-a5be-fca90e38aaf5" = ["refrain.mods.admin"]
-"player:Alex" = ["refrain.command.teleport"]
+"player:069a79f4-44e9-4726-a5be-fca90e38aaf5" = ["refrain.mods.admin", "!refrain.command.stop"]
 )")};
-        expect(answer(policy, "refrain.mods.admin") ==
-               permission_result::allowed);
+        for (const auto *name : {"Alex", "Steve"}) {
+            expect(answer(policy, subject_kind::player, player_uuid,
+                          "refrain.mods.admin", 0,
+                          name) == permission_result::allowed);
+            expect(answer(policy, subject_kind::player, player_uuid,
+                          "refrain.command.stop", 0,
+                          name) == permission_result::denied);
+        }
         expect(answer(policy, subject_kind::player, other_uuid,
-                      "refrain.command.teleport", 0,
+                      "refrain.mods.admin", 0,
+                      "Alex") == permission_result::denied);
+        expect(answer(policy, subject_kind::player, other_uuid,
+                      "refrain.command.stop", 0,
                       "Alex") == permission_result::allowed);
-        expect(answer(policy, subject_kind::player, other_uuid,
-                      "refrain.command.teleport", 0,
-                      "Steve") == permission_result::denied);
     };
 
-    "policy/a uuid deny wins over a profile name grant"_test = [] {
-        const auto policy{parse_ok(R"(
-[grants]
-"player:069a79f4-44e9-4726-a5be-fca90e38aaf5" = ["!refrain.command.stop"]
-"player:Alex" = ["refrain.command.stop"]
+    "policy/a name is not a player id even with public and operator grants"_test =
+        [] {
+            const auto policy{parse_ok(R"(
+[defaults]
+default = "op"
+nodes = ["refrain.command.help"]
 )")};
-        expect(answer(policy, subject_kind::player, player_uuid,
-                      "refrain.command.stop", 0,
-                      "Alex") == permission_result::denied);
-    };
+            expect(!permissions::valid_subject_key("player:Alex"));
+            expect(permissions::make_subject_key(subject_kind::player, "Alex")
+                       .empty());
+            const auto answer{permissions::explain(
+                policy,
+                permissions::subject_view{.kind = subject_kind::player,
+                                          .id = "Alex"},
+                "refrain.command.help", 4)};
+            expect(answer.result == permission_result::denied);
+            expect(answer.source ==
+                   permissions::decision_source::invalid_subject);
+        };
 
     "policy/entity and plugin subjects use their own grant keys"_test = [] {
         const auto policy{parse_ok(R"(
@@ -486,15 +478,15 @@ default = "deny"
 min_level = 1
 nodes = ["refrain.mods.admin"]
 [ops]
-players = ["069a79f4-44e9-4726-a5be-fca90e38aaf5", "Alex"]
+players = ["069a79f4-44e9-4726-a5be-fca90e38aaf5"]
 )")};
-            expect(policy.operators.size() == 2U);
-            // The uuid entry counts even though the query op level is zero.
-            expect(answer(policy, "refrain.mods.admin", 0) ==
-                   permission_result::allowed);
-            expect(answer(policy, subject_kind::player, other_uuid,
+            expect(policy.operators.size() == 1U);
+            expect(answer(policy, subject_kind::player, player_uuid,
                           "refrain.mods.admin", 0,
                           "Alex") == permission_result::allowed);
+            expect(answer(policy, subject_kind::player, other_uuid,
+                          "refrain.mods.admin", 0,
+                          "Alex") == permission_result::denied);
             expect(answer(policy, subject_kind::player, other_uuid,
                           "refrain.mods.admin") == permission_result::denied);
             // The op node set only grants what it lists.
@@ -507,7 +499,7 @@ players = ["069a79f4-44e9-4726-a5be-fca90e38aaf5", "Alex"]
 [defaults]
 default = "op"
 [ops]
-players = ["Alex"]
+players = ["11111111-2222-3333-4444-555555555555"]
 )")};
         expect(answer(policy, subject_kind::player, other_uuid, "a.b", 0,
                       "Alex") == permission_result::allowed);
@@ -633,7 +625,7 @@ nodes = ["refrain.command.help"]
 min_level = 1
 nodes = ["refrain.command.gamemode", "!refrain.command.gamemode.special"]
 [ops]
-players = ["Notch"]
+players = ["069a79f4-44e9-4726-a5be-fca90e38aaf5"]
 [grants]
 "player:069a79f4-44e9-4726-a5be-fca90e38aaf5" = ["refrain.command.*", "!refrain.command.stop"]
 [groups]
@@ -689,72 +681,23 @@ builders = []
     };
 };
 
-const suite warning_tests = [] {
-    // A name-keyed entry stays in effect for compatibility, but a profile
-    // name belongs to whichever account holds it, so the load has to say
-    // that the rule follows a mutable name instead of the configured
-    // account.
-    "policy/name-keyed entries warn at load and keep matching by name"_test =
+const suite migration_tests = [] {
+    "policy/a name key rejects the whole policy and identifies its replacement"_test =
         [] {
-            refrain::test_support::scratch_directory directory{};
-            const auto log_path{directory.path() / "permissions.log"};
-
-            refrain::log::shutdown();
-            refrain::log::config settings{};
-            settings.console_level = refrain::log::level::off;
-            settings.file_path = log_path.string();
-            settings.file_level = refrain::log::level::warn;
-            const auto initialized{refrain::log::init(settings)};
-            expect(static_cast<bool>(initialized))
-                << "cannot capture the policy warnings";
-
-            const auto policy{parse_ok(fmt::format(R"(
-[defaults]
-default = "deny"
-[op]
-min_level = 1
-nodes = ["refrain.mods.admin"]
-[ops]
-players = ["Alex", "{}"]
+            const auto grants{parse_error(R"(
 [grants]
-"player:Alex" = ["refrain.command.teleport"]
-"player:{}" = ["refrain.command.gamemode"]
-)",
-                                                   player_uuid, player_uuid))};
-
-            // The uuid entries are name independent and keep their meaning.
-            expect(answer(policy, "refrain.mods.admin") ==
-                   permission_result::allowed);
-            expect(answer(policy, "refrain.command.gamemode") ==
-                   permission_result::allowed);
-            // The name-keyed entries decide for whoever currently holds the
-            // name: a rename transfers both the operator entry and the
-            // grant.
-            expect(answer(policy, subject_kind::player, other_uuid,
-                          "refrain.mods.admin", 0,
-                          "Alex") == permission_result::allowed);
-            expect(answer(policy, subject_kind::player, other_uuid,
-                          "refrain.command.teleport", 0,
-                          "Alex") == permission_result::allowed);
-            expect(answer(policy, subject_kind::player, other_uuid,
-                          "refrain.mods.admin", 0,
-                          "Steve") == permission_result::denied);
-            expect(answer(policy, subject_kind::player, other_uuid,
-                          "refrain.command.teleport", 0,
-                          "Steve") == permission_result::denied);
-
-            refrain::log::shutdown();
-            const auto text{read_text(log_path)};
-
-            // One warning per name-keyed entry: the operator name and the
-            // grant key. The uuid entries never warn.
-            expect(count_occurrences(text, "[permissions]") == 2U) << text;
-            expect(text.find("[ops].players") != std::string::npos) << text;
-            expect(text.find("'Alex'") != std::string::npos) << text;
-            expect(text.find("player:Alex") != std::string::npos) << text;
-            expect(count_occurrences(text, "player uuid instead") == 2U)
-                << text;
-            expect(text.find(player_uuid) == std::string::npos) << text;
+"player:069a79f4-44e9-4726-a5be-fca90e38aaf5" = ["refrain.mods.admin"]
+"player:Alex" = ["!refrain.mods.admin"]
+)")};
+            expect(grants.contains("player:Alex")) << grants;
+            expect(grants.contains("player:<uuid>")) << grants;
+            const auto ops{parse_error(R"(
+[ops]
+players = ["069a79f4-44e9-4726-a5be-fca90e38aaf5", "Alex"]
+)")};
+            expect(ops.contains("ops.players[1]")) << ops;
+            expect(ops.contains("Alex")) << ops;
+            expect(ops.contains("lowercase uuid")) << ops;
         };
 };
 

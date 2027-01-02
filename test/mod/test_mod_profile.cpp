@@ -389,7 +389,7 @@ const suite mod_profile_tests = [] {
         expect(module->id == "refrain.test.dynamic");
         expect(module->descriptor.version == "1.0.0");
         expect(module->descriptor.abi == 1U);
-        expect(module->descriptor.factory != nullptr);
+        expect(module->descriptor.native_entry != nullptr);
         expect(module->library.has_value());
         expect(module->library->valid());
     };

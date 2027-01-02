@@ -143,22 +143,6 @@ using refrain::app::report_error;
     return std::nullopt;
 }
 
-/// Stable diagnostic name for the generated runtime error enum.
-[[nodiscard]] auto
-runtime_error_name(refrain::services::runtime::runtime_error error)
-    -> std::string_view {
-    using runtime_error = refrain::services::runtime::runtime_error;
-    switch (error) {
-    case runtime_error::invalid_config:
-        return "invalid_config";
-    case runtime_error::io_error:
-        return "io_error";
-    case runtime_error::internal:
-        return "internal";
-    }
-    return "unknown";
-}
-
 /// `--content-trusted-key <id>:<hex>` (same key bytes/format as
 /// `mods install --key-id/--key-hex`). The id is everything before the last
 /// ':' so key ids may themselves contain ':'.
@@ -353,8 +337,8 @@ constexpr std::array<default_config_file, 8> k_default_config_files{{
          "# A node is a dot-separated lowercase path, for example\n"
          "# 'refrain.command.gamemode' or 'refrain.mods.admin'. A rule may\n"
          "# end in '.*' to cover a namespace and may start with '!' to\n"
-         "# deny; a deny wins over a grant. Subjects are 'player:<uuid>' (a\n"
-         "# profile name is accepted as a fallback), 'entity:<uuid>' and\n"
+         "# deny; a deny wins over a grant. Subjects are 'player:<uuid>',\n"
+         "# 'entity:<uuid>' and\n"
          "# 'plugin:<mod id>'; a grant may list '@<group>' to join a group\n"
          "# from [groups].\n"
          "#\n"
@@ -381,9 +365,10 @@ constexpr std::array<default_config_file, 8> k_default_config_files{{
          "nodes = [\"*\"]\n"
          "\n"
          "[ops]\n"
-         "# Players treated as operators, by canonical lowercase profile uuid\n"
-         "# or profile name. The old mods_admin.toml operator list is not\n"
-         "# imported: move its entries here or into [grants].\n"
+         "# Players treated as operators, by canonical lowercase profile "
+         "uuid.\n"
+         "# Profile names are rejected because a rename can move a name to\n"
+         "# another account. Put account uuids here or in [grants].\n"
          "players = []\n"
          "\n"
          "[grants]\n"
@@ -2317,10 +2302,11 @@ void assemble_and_log_startup_summary([[maybe_unused]] CLI::App &app,
     const refrain::services::runtime::runtime_config &runtime_config) -> int {
     auto exit_code{s.runtime->run(runtime_config)};
     if (!exit_code) {
-        return report_fatal(refrain::make_error(
-            refrain::error_code::mod_error,
+        auto failure{exit_code.error()};
+        failure.message =
             fmt::format("refrain-server: 'refrain:runtime' provider failed: {}",
-                        runtime_error_name(exit_code.error()))));
+                        failure.message);
+        return report_fatal(failure);
     }
     return *exit_code;
     return 0;

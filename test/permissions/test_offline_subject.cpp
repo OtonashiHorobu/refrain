@@ -165,17 +165,26 @@ const suite offline_subject_tests = [] {
             }
         };
 
-    "offline subject/an explicit player name canonicalises to its account"_test =
+    "offline subject/explicit player keys never resolve by profile name"_test =
         [] {
-            subject_fixture fixture{empty_policy};
-            const std::string_view tokens[]{"grant", "player:Alice",
-                                            "refrain.command.teleport"};
-            const auto report{fixture.run(tokens)};
-            expect(report.ok) << report.error;
-            const auto expected_key{"player:" + offline_uuid()};
-            expect(has_line(report.lines, expected_key)) << expected_key;
-            expect(fixture.subject_keys() ==
-                   std::vector<std::string>{expected_key});
+            for (const bool online_mode : {false, true}) {
+                subject_fixture fixture{empty_policy, true, online_mode};
+                for (const auto key : {"player:Alice", "player:Bob"}) {
+                    for (const auto action : {"grant", "revoke", "check"}) {
+                        const std::string_view tokens[]{
+                            action, key, "refrain.command.teleport"};
+                        const auto report{fixture.run(tokens)};
+                        expect(!report.ok) << action << key;
+                        expect(report.error.contains("player:<uuid>"))
+                            << report.error;
+                    }
+                }
+                expect(fixture.subject_keys().empty());
+                expect(fixture.audit.size() == 4U);
+                for (const auto &record : fixture.audit) {
+                    expect(record.result == "invalid");
+                }
+            }
         };
 
     "offline subject/an online session takes precedence over the profile"_test =
@@ -226,59 +235,42 @@ const suite offline_subject_tests = [] {
             expect(static_cast<bool>(state.find_profile));
         };
 
-    "offline subject/a name-keyed grant is refused while a revoke removes it"_test =
+    "offline subject/legacy revoke cannot remove the resolved account grant"_test =
         [] {
-            constexpr std::string_view name_grant_policy{R"(
-[grants]
-"player:Alice" = ["refrain.command.teleport"]
-)"};
-            // Online mode: the lookup is not installed, so the fixture cannot
-            // resolve the name, exactly like a server without the account.
-            subject_fixture fixture{name_grant_policy, true, true};
-            const std::string_view grant_tokens[]{"grant", "player:Alice",
-                                                  "refrain.mods.admin"};
-            auto report{fixture.run(grant_tokens)};
-            expect(!report.ok);
-            expect(report.error.find("grant player:<uuid>") !=
-                   std::string::npos)
-                << report.error;
-            const std::string_view revoke_tokens[]{"revoke", "player:Alice",
-                                                   "refrain.command.teleport"};
-            report = fixture.run(revoke_tokens);
+            subject_fixture fixture{empty_policy};
+            const std::string_view grant[]{"grant", offline_name,
+                                           "refrain.command.teleport"};
+            expect(fixture.run(grant).ok);
+            const auto key{"player:" + offline_uuid()};
+            const std::string_view legacy[]{"revoke", "player:Alice",
+                                            "refrain.command.teleport"};
+            expect(!fixture.run(legacy).ok);
+            const std::string_view check[]{"check", key,
+                                           "refrain.command.teleport"};
+            expect(has_line(fixture.run(check).lines, "allowed"));
+            const std::string_view revoke[]{"revoke", offline_name,
+                                            "refrain.command.teleport"};
+            const auto report{fixture.run(revoke)};
             expect(report.ok) << report.error;
-            expect(has_line(report.lines, "revoked"));
-            const std::string_view check_tokens[]{"check", "player:Alice",
-                                                  "refrain.command.teleport"};
-            report = fixture.run(check_tokens);
-            expect(has_line(report.lines, "denied")) << report.error;
+            expect(has_line(report.lines, key));
+            expect(has_line(fixture.run(check).lines, "denied"));
+            expect(fixture.audit.size() == 3U);
+            if (fixture.audit.size() == 3U) {
+                expect(fixture.audit.back().subject == key);
+            }
         };
 
-    "offline subject/a revoke prefers a legacy literal name key over the "
-    "canonical uuid"_test = [] {
-        constexpr std::string_view legacy_policy{R"(
-[grants]
-"player:Alice" = ["refrain.command.teleport"]
-)"};
-        // Offline mode with a profile service: the subject resolves to the
-        // account uuid, but the legacy rule lives under the literal name key
-        // and must still be removable.
-        subject_fixture fixture{legacy_policy, true, false};
-        expect(fixture.profile_lookup_installed);
-        const std::string_view revoke_tokens[]{"revoke", "player:Alice",
-                                               "refrain.command.teleport"};
-        const auto report{fixture.run(revoke_tokens)};
-        expect(report.ok) << report.error;
-        expect(has_line(report.lines, "revoked"));
-        expect(has_line(report.lines, "player:Alice"));
-        expect(fixture.audit.size() == 1U);
-        if (fixture.audit.size() == 1U) {
-            expect(fixture.audit.front().subject == "player:Alice");
-        }
-        const std::string_view check_tokens[]{"check", "player:Alice",
-                                              "refrain.command.teleport"};
-        const auto checked{fixture.run(check_tokens)};
-        expect(has_line(checked.lines, "denied")) << checked.error;
-    };
+    "offline subject/a session without a uuid cannot become a name grant"_test =
+        [] {
+            subject_fixture fixture{empty_policy};
+            fixture.state.find_player = [](std::string_view) {
+                return server::permissions_online_player{.name = "Alice"};
+            };
+            const std::string_view grant[]{"grant", offline_name,
+                                           "refrain.command.teleport"};
+            expect(!fixture.run(grant).ok);
+            expect(fixture.subject_keys().empty());
+        };
 
     "offline subject/without a profile service a bare name stays unknown"_test =
         [] {
@@ -333,10 +325,11 @@ const suite offline_subject_tests = [] {
             const auto policy{fixture.provider.admin()->snapshot().value};
             fixture.state.query =
                 [policy](const permissions::subject_view &subject,
-                         std::string_view node,
+                         std::string_view node, std::uint32_t op_level,
                          const permissions::context_view &context)
                 -> refrain::services::permissions::permission_result {
-                return permissions::evaluate(policy, subject, node, 0, context);
+                return permissions::evaluate(policy, subject, node, op_level,
+                                             context);
             };
             const std::string_view tokens[]{"check", online_name,
                                             "refrain.command.teleport"};

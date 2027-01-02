@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 05e2c291dc8de7e7
+// Schema hash: 8d1fec304c2c9a5d
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_MOD_LOADER_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_MOD_LOADER_HPP
@@ -21,6 +21,8 @@
 #include <string>
 #include <string_view>
 #include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::mod_loader {
@@ -52,6 +54,35 @@ enum class mod_loader_error : std::uint32_t { // enum 'mod_loader_error'
     sandbox_violation = 8,
     internal = 9,
 };
+
+inline constexpr ::refrain::core::error_domain<mod_loader_error, 9, 8> mod_loader_error_domain{
+    8U, {
+        {mod_loader_error::invalid_argument, "mod_loader_error::invalid_argument"},
+        {mod_loader_error::not_found, "mod_loader_error::not_found"},
+        {mod_loader_error::already_exists, "mod_loader_error::already_exists"},
+        {mod_loader_error::permission_denied, "mod_loader_error::permission_denied"},
+        {mod_loader_error::io_error, "mod_loader_error::io_error"},
+        {mod_loader_error::unsupported, "mod_loader_error::unsupported"},
+        {mod_loader_error::version_mismatch, "mod_loader_error::version_mismatch"},
+        {mod_loader_error::sandbox_violation, "mod_loader_error::sandbox_violation"},
+        {mod_loader_error::internal, "mod_loader_error::internal"},
+    }, mod_loader_error::internal, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(mod_loader_error::internal)},
+        {::refrain::error_code::invalid_argument, static_cast<::refrain_status>(mod_loader_error::invalid_argument)},
+        {::refrain::error_code::not_found, static_cast<::refrain_status>(mod_loader_error::not_found)},
+        {::refrain::error_code::already_exists, static_cast<::refrain_status>(mod_loader_error::already_exists)},
+        {::refrain::error_code::permission_denied, static_cast<::refrain_status>(mod_loader_error::permission_denied)},
+        {::refrain::error_code::io_error, static_cast<::refrain_status>(mod_loader_error::io_error)},
+        {::refrain::error_code::unsupported, static_cast<::refrain_status>(mod_loader_error::unsupported)},
+        {::refrain::error_code::version_mismatch, static_cast<::refrain_status>(mod_loader_error::version_mismatch)},
+    }
+};
+[[nodiscard]] constexpr auto operator==(const ::refrain::error &failure, mod_loader_error value) noexcept -> bool {
+    return failure.code == mod_loader_error_domain.code(value);
+}
+[[nodiscard]] constexpr auto operator==(mod_loader_error value, const ::refrain::error &failure) noexcept -> bool {
+    return failure == value;
+}
 
 /// Why the host is asking a loader to unload one instance.
 enum class mod_unload_reason : std::uint32_t { // enum 'mod_unload_reason'
@@ -130,7 +161,7 @@ static_assert(offsetof(mod_load_request, manifest) == 8);
 
 inline constexpr std::string_view service_id = "refrain:mod.loader";
 inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 3;
+inline constexpr std::uint32_t abi_minor = 4;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::server;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::main;
@@ -169,29 +200,32 @@ class provider final {
     /// Check the manifest before any mod code runs. A loader rejects the entry
     /// shape it does not own; the host has already validated identity,
     /// version, side and host requirements.
-    [[nodiscard]] auto validate(const ::refrain::services::mod_loader::mod_entry_manifest &entry) const -> std::expected<void, ::refrain::services::mod_loader::mod_loader_error> {
+    [[nodiscard]] auto validate(const ::refrain::services::mod_loader::mod_entry_manifest &entry) const -> ::refrain::result<void> {
         const auto abi_entry = ::refrain::contracts::with_struct_size(entry);
         if (const auto code = table_->validate(self_, &abi_entry); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::mod_loader::mod_loader_error>(code));
+            auto failure = ::refrain::services::mod_loader::mod_loader_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Load one validated manifest and return the handle the host records.
-    [[nodiscard]] auto load(const ::refrain::services::mod_loader::mod_load_request &request) const -> std::expected<::refrain::services::mod_loader::mod_instance, ::refrain::services::mod_loader::mod_loader_error> {
+    [[nodiscard]] auto load(const ::refrain::services::mod_loader::mod_load_request &request) const -> ::refrain::result<::refrain::services::mod_loader::mod_instance> {
         const auto abi_request = ::refrain::contracts::with_struct_size(request);
         ::refrain_services_mod_loader_handle_mod_instance value{};
         if (const auto code = table_->load(self_, &abi_request, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::mod_loader::mod_loader_error>(code));
+            auto failure = ::refrain::services::mod_loader::mod_loader_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return ::refrain::services::mod_loader::mod_instance{value};
     }
 
     /// Release one instance. The loader's declared unload semantics bound what
     /// it may actually release.
-    [[nodiscard]] auto unload(::refrain::services::mod_loader::mod_instance instance, ::refrain::services::mod_loader::mod_unload_reason reason) const -> std::expected<void, ::refrain::services::mod_loader::mod_loader_error> {
+    [[nodiscard]] auto unload(::refrain::services::mod_loader::mod_instance instance, ::refrain::services::mod_loader::mod_unload_reason reason) const -> ::refrain::result<void> {
         if (const auto code = table_->unload(self_, instance.raw(), static_cast<refrain_services_mod_loader_mod_unload_reason>(reason)); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::mod_loader::mod_loader_error>(code));
+            auto failure = ::refrain::services::mod_loader::mod_loader_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -202,11 +236,12 @@ class provider final {
     /// replacement cannot release code the running composition still calls.
     /// A loader that cannot build a replacement without releasing the old
     /// instance reports `unsupported`.
-    [[nodiscard]] auto reload(::refrain::services::mod_loader::mod_instance instance, const ::refrain::services::mod_loader::mod_load_request &request) const -> std::expected<::refrain::services::mod_loader::mod_instance, ::refrain::services::mod_loader::mod_loader_error> {
+    [[nodiscard]] auto reload(::refrain::services::mod_loader::mod_instance instance, const ::refrain::services::mod_loader::mod_load_request &request) const -> ::refrain::result<::refrain::services::mod_loader::mod_instance> {
         const auto abi_request = ::refrain::contracts::with_struct_size(request);
         ::refrain_services_mod_loader_handle_mod_instance value{};
         if (const auto code = table_->reload(self_, instance.raw(), &abi_request, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::mod_loader::mod_loader_error>(code));
+            auto failure = ::refrain::services::mod_loader::mod_loader_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return ::refrain::services::mod_loader::mod_instance{value};
     }

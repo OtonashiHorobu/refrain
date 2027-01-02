@@ -275,27 +275,17 @@ event = { event = "halloween" }
                permission_result::denied);
     };
 
-    "context/a name-keyed context rule applies through the profile fallback"_test =
-        [] {
-            const auto policy{parse_ok(R"(
+    "context/a name-keyed context rule reports the uuid migration"_test = [] {
+        const auto message{parse_error(R"(
 [contexts]
 creative = { gamemode = "creative" }
-
 [context_grants.creative]
-"player:Notch" = ["refrain.command.gamemode"]
+"player:Notch" = ["!refrain.command.gamemode"]
 )")};
-            const auto answer_name =
-                [&policy](const permissions::context_view &view) {
-                    return permissions::evaluate(
-                        policy,
-                        permissions::subject_view{.kind = subject_kind::player,
-                                                  .id = player_uuid,
-                                                  .profile_name = "Notch"},
-                        "refrain.command.gamemode", 0, view);
-                };
-            const test_context creative{.gamemode = "creative"};
-            expect(answer_name(creative.view()) == permission_result::allowed);
-        };
+        expect(message.contains("context_grants.creative")) << message;
+        expect(message.contains("player:Notch")) << message;
+        expect(message.contains("player:<uuid>")) << message;
+    };
 
     "context/explain names the matching context and its rule"_test = [] {
         const auto policy{parse_ok(R"(
@@ -421,7 +411,7 @@ const suite context_configuration_tests = [] {
         [] {
             const auto message{parse_error(R"(
 [context_grants.creative]
-"player:Notch" = ["refrain.command.teleport"]
+"player:069a79f4-44e9-4726-a5be-fca90e38aaf5" = ["refrain.command.teleport"]
 )")};
             expect(message.find("unknown context 'creative'") !=
                    std::string::npos)
@@ -475,7 +465,7 @@ creative = { gamemode = "creative" }
 [contexts]
 creative = { gamemode = "creative" }
 [context_grants.creative]
-"player:Notch" = ["@missing"]
+"player:069a79f4-44e9-4726-a5be-fca90e38aaf5" = ["@missing"]
 )")};
         expect(message.find("unknown group 'missing'") != std::string::npos)
             << message;
@@ -486,7 +476,7 @@ creative = { gamemode = "creative" }
 [contexts]
 creative = { gamemode = "creative" }
 [context_grants.creative]
-"player:Notch" = ["Not A Node"]
+"player:069a79f4-44e9-4726-a5be-fca90e38aaf5" = ["Not A Node"]
 )")};
         expect(message.find("invalid permission node") != std::string::npos)
             << message;

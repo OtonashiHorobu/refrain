@@ -2,7 +2,9 @@
 //
 // SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
+#include <refrain/app/dynamic_modules.hpp>
 #include <refrain/app/host_context.hpp>
+#include <refrain/contracts/services/mod_loader.hpp>
 #include <refrain/core/config.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/data/builtin_image.hpp>
@@ -128,6 +130,43 @@ struct image_builder {
 };
 
 const suite mod_host_tests = [] {
+    "mod_host/bundled native entry uses sealed effects but cannot resolve C++ host symbols"_test =
+        [] {
+            auto module{
+                refrain::app::load_dynamic_module(REFRAIN_TEST_DYNAMIC_MOD)};
+            expect(static_cast<bool>(module));
+            auto plan{make_gamepack("\"refrain.test.dynamic@1.0.0\"")};
+            expect(static_cast<bool>(plan));
+            if (!module || !plan)
+                return;
+            mod::static_mod_registry registry{};
+            expect(static_cast<bool>(registry.add(module->descriptor)));
+            image_builder builder{};
+            builder.add(module->id, make_manifest(module->id));
+            const auto image{builder.build()};
+            mod::host missing{registry};
+            const auto refused{missing.load(*plan, image)};
+            expect(!refused);
+            if (!refused)
+                expect(refused.error().message.contains(
+                    REFRAIN_HOST_CORE_SERVICE_ID));
+            mod::host host{registry};
+            refrain::app::host_context context{host};
+            expect(static_cast<bool>(host.register_sealed_provider(
+                REFRAIN_HOST_CORE_SERVICE_ID,
+                {.vtable = &refrain::host::core_vtable(),
+                 .self = &context,
+                 .abi_major = REFRAIN_HOST_CORE_ABI_MAJOR})));
+            auto loaded{host.load(*plan, image)};
+            expect(static_cast<bool>(loaded))
+                << (loaded ? "" : loaded.error().message);
+            if (loaded) {
+                expect(host.mods().size() == 1U);
+                expect(host.mods().front().has_code);
+                expect(host.mods().front().host_managed_activations);
+            }
+        };
+
     "mod_host/loads internal data-only mods"_test = [] {
         mod::static_mod_registry registry{};
 
@@ -289,7 +328,8 @@ const suite mod_host_tests = [] {
             // The native loader reads the entry from the package source, so a
             // declared member that was never packed fails closed before any
             // library is opened.
-            expect(loaded.error().code == error_code::not_found);
+            expect(loaded.error() ==
+                   refrain::services::mod_loader::mod_loader_error::not_found);
             expect(loaded.error().message.find("native entry") !=
                    std::string::npos);
             expect(loaded.error().message.find("refrain.test.external") !=
@@ -340,7 +380,9 @@ const suite mod_host_tests = [] {
         auto loaded{host.load(*plan, builder.build())};
         expect(!loaded);
         if (!loaded) {
-            expect(loaded.error().code == error_code::unsupported);
+            expect(
+                loaded.error() ==
+                refrain::services::mod_loader::mod_loader_error::unsupported);
             expect(loaded.error().message.find("REFR_MOD_STATIC") !=
                    std::string::npos);
         }
@@ -477,7 +519,8 @@ const suite mod_host_tests = [] {
         auto loaded{host.load(*plan, builder.build())};
         expect(!loaded);
         if (!loaded) {
-            expect(loaded.error().code == error_code::permission_denied);
+            expect(loaded.error() == refrain::services::mod_loader::
+                                         mod_loader_error::permission_denied);
             expect(loaded.error().message.find("instance") !=
                    std::string::npos);
         }

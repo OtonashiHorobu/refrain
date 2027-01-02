@@ -103,6 +103,7 @@ constexpr std::string_view bob_uuid{"22222222-2222-2222-2222-222222222222"};
     if (!store->commit()) {
         return std::nullopt;
     }
+    store = {};
     auto opened{sim::world::open(directory.string())};
     if (!opened) {
         return std::nullopt;

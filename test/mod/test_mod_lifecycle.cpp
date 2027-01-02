@@ -12,6 +12,7 @@
 #include <refrain/app/host_context.hpp>
 #include <refrain/app/mod_lifecycle.hpp>
 #include <refrain/contracts/abi.hpp>
+#include <refrain/contracts/services/mod_loader.hpp>
 #include <refrain/contracts/services/mod_loader_abi.h>
 #include <refrain/core/config.hpp>
 #include <refrain/core/io.hpp>
@@ -1669,7 +1670,8 @@ const suite mod_lifecycle_native_tests = [] {
                 mod::stage_options{.reload = {"refrain.test.life.native"}})};
             expect(!refused.has_value());
             if (!refused) {
-                expect(refused.error().code == error_code::unsupported);
+                expect(refused.error() == refrain::services::mod_loader::
+                                              mod_loader_error::unsupported);
                 expect(refused.error().message.find("restart") !=
                        std::string::npos);
             }
@@ -1903,7 +1905,8 @@ const suite mod_lifecycle_native_tests = [] {
             auto loaded{host.load(fixture.plan, std::span<const std::byte>{})};
             expect(!loaded);
             if (!loaded) {
-                expect(loaded.error().code == error_code::unsupported)
+                expect(loaded.error() == refrain::services::mod_loader::
+                                             mod_loader_error::unsupported)
                     << loaded.error().message;
             }
             expect(!host.loaded());
@@ -2189,7 +2192,9 @@ const suite mod_lifecycle_native_tests = [] {
                             .reload = {"refrain.test.life.native"}})};
                     expect(!capped);
                     if (!capped) {
-                        expect(capped.error().code == error_code::unsupported);
+                        expect(capped.error() ==
+                               refrain::services::mod_loader::mod_loader_error::
+                                   unsupported);
                         expect(capped.error().message.find(
                                    "retired native generation") !=
                                std::string::npos)
@@ -2258,7 +2263,8 @@ const suite mod_lifecycle_native_tests = [] {
                 mod::stage_options{.reload = {"refrain.test.life.native"}})};
             expect(!capped.has_value());
             if (!capped) {
-                expect(capped.error().code == error_code::unsupported);
+                expect(capped.error() == refrain::services::mod_loader::
+                                             mod_loader_error::unsupported);
                 expect(capped.error().message.find(
                            "retired native generation") != std::string::npos);
                 expect(capped.error().message.find("restart") !=
@@ -2569,39 +2575,46 @@ const suite mod_lifecycle_native_tests = [] {
 
     "mod_lifecycle/native descriptor mismatches and legacy callbacks are "
     "rejected"_test = [] {
-        const auto check_rejection{[](std::string_view manifest,
-                                      error_code expected,
-                                      std::string_view detail) {
-            native_fixture fixture{};
-            expect(boot_native_with(fixture, manifest))
-                << "native fixture must install";
-            if (fixture.plan.load_order.empty()) {
-                return;
-            }
-            mod::static_mod_registry registry{};
-            mod::host host{registry};
-            refrain::app::host_context context{host};
-            expect(register_host_core(host, context));
-            auto loaded{host.load(fixture.plan, std::span<const std::byte>{})};
-            expect(!loaded);
-            if (!loaded) {
-                expect(loaded.error().code == expected)
-                    << loaded.error().message;
-                expect(loaded.error().message.find(detail) != std::string::npos)
-                    << loaded.error().message;
-            }
-            expect(!host.loaded());
-        }};
+        const auto check_rejection{
+            [](std::string_view manifest,
+               refrain::services::mod_loader::mod_loader_error expected,
+               std::string_view detail) {
+                native_fixture fixture{};
+                expect(boot_native_with(fixture, manifest))
+                    << "native fixture must install";
+                if (fixture.plan.load_order.empty()) {
+                    return;
+                }
+                mod::static_mod_registry registry{};
+                mod::host host{registry};
+                refrain::app::host_context context{host};
+                expect(register_host_core(host, context));
+                auto loaded{
+                    host.load(fixture.plan, std::span<const std::byte>{})};
+                expect(!loaded);
+                if (!loaded) {
+                    expect(loaded.error() == expected)
+                        << loaded.error().message;
+                    expect(loaded.error().message.find(detail) !=
+                           std::string::npos)
+                        << loaded.error().message;
+                }
+                expect(!host.loaded());
+            }};
 
         std::string legacy{native_manifest};
         legacy += "symbol = \"refrain_mod_main_legacy\"\n";
-        check_rejection(legacy, error_code::version_mismatch,
-                        "legacy entry ABI 1 callback descriptor");
+        check_rejection(
+            legacy,
+            refrain::services::mod_loader::mod_loader_error::version_mismatch,
+            "legacy entry ABI 1 callback descriptor");
 
         std::string missing{native_manifest};
         missing += "symbol = \"refrain_mod_main_missing_apply\"\n";
-        check_rejection(missing, error_code::invalid_argument,
-                        "no default submod apply");
+        check_rejection(
+            missing,
+            refrain::services::mod_loader::mod_loader_error::invalid_argument,
+            "no default submod apply");
 
         std::string duplicate{native_submods_manifest};
         const std::string symbol{"refrain_mod_main_submods"};
@@ -2610,7 +2623,9 @@ const suite mod_lifecycle_native_tests = [] {
         if (marker != std::string::npos) {
             duplicate.replace(marker, symbol.size(),
                               "refrain_mod_main_duplicate_submods");
-            check_rejection(duplicate, error_code::invalid_argument,
+            check_rejection(duplicate,
+                            refrain::services::mod_loader::mod_loader_error::
+                                invalid_argument,
                             "duplicate submod id");
         }
 
@@ -2626,8 +2641,10 @@ const suite mod_lifecycle_native_tests = [] {
                           "\n[entry]\n"
                           "loader = \"native\"\n"
                           "native = \"lib/libexternal.so\"\n"};
-        check_rejection(extra, error_code::invalid_argument,
-                        "does not export declared submod");
+        check_rejection(
+            extra,
+            refrain::services::mod_loader::mod_loader_error::invalid_argument,
+            "does not export declared submod");
 
         std::string provides_mismatch{native_submods_manifest};
         const std::string provides_old{"provides = [\"refrain:data.packs\"]"};
@@ -2636,7 +2653,9 @@ const suite mod_lifecycle_native_tests = [] {
         if (provides != std::string::npos) {
             provides_mismatch.replace(provides, provides_old.size(),
                                       "provides = [\"refrain:extra\"]");
-            check_rejection(provides_mismatch, error_code::invalid_argument,
+            check_rejection(provides_mismatch,
+                            refrain::services::mod_loader::mod_loader_error::
+                                invalid_argument,
                             "provides metadata");
         }
 
@@ -2647,19 +2666,25 @@ const suite mod_lifecycle_native_tests = [] {
         if (range != std::string::npos) {
             requires_mismatch.replace(range, range_old.size(),
                                       "version = \">=2.0.0\"");
-            check_rejection(requires_mismatch, error_code::invalid_argument,
+            check_rejection(requires_mismatch,
+                            refrain::services::mod_loader::mod_loader_error::
+                                invalid_argument,
                             "requires metadata");
         }
 
         std::string bad_count{native_manifest};
         bad_count += "symbol = \"refrain_mod_main_bad_requirement_count\"\n";
-        check_rejection(bad_count, error_code::invalid_argument,
-                        "above the supported bound");
+        check_rejection(
+            bad_count,
+            refrain::services::mod_loader::mod_loader_error::invalid_argument,
+            "above the supported bound");
 
         std::string null_provides{native_manifest};
         null_provides += "symbol = \"refrain_mod_main_null_provides\"\n";
-        check_rejection(null_provides, error_code::invalid_argument,
-                        "null data with length 8");
+        check_rejection(
+            null_provides,
+            refrain::services::mod_loader::mod_loader_error::invalid_argument,
+            "null data with length 8");
 
         std::string schema_mismatch{native_submods_manifest};
         const std::string config_line{
@@ -2668,7 +2693,9 @@ const suite mod_lifecycle_native_tests = [] {
         expect(consumer_config != std::string::npos);
         if (consumer_config != std::string::npos) {
             schema_mismatch.erase(consumer_config, config_line.size());
-            check_rejection(schema_mismatch, error_code::invalid_argument,
+            check_rejection(schema_mismatch,
+                            refrain::services::mod_loader::mod_loader_error::
+                                invalid_argument,
                             "config schema");
         }
     };

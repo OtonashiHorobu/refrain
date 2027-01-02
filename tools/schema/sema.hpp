@@ -17,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace refrain::schema {
@@ -270,6 +271,9 @@ struct decl_model {
     // enum/flags
     std::string underlying;
     std::vector<enum_entry> entries;
+    std::uint16_t error_segment{0};
+    std::string error_fallback;
+    std::vector<std::pair<std::string, std::string>> error_aliases;
 
     // service
     std::string service_version;

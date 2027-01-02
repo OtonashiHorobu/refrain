@@ -22,7 +22,7 @@
 //   nodes = ["*"]             # nodes every operator holds
 //
 //   [ops]
-//   players = ["<uuid>", "Notch"]   # identities that count as operators
+//   players = ["<uuid>"]   # player uuids that count as operators
 //
 //   [grants]
 //   "player:<uuid>" = ["refrain.mods.admin", "!refrain.command.stop"]
@@ -46,17 +46,10 @@
 // unknown context references are configuration errors rather than silently
 // ignored text, so a typo cannot widen an access rule.
 //
-// `[ops].players` is the operator source the built-in resolver owns: a player
-// named by canonical uuid or profile name is treated as an operator and holds
-// `[op].nodes` even though no vanilla op list is persisted yet.
-// `[op].min_level` stays the ladder rule for a host that supplies a real op
-// level in the query.
-//
-// A profile name is accepted for compatibility with an existing policy, but a
-// name identifies whoever holds it rather than the account: an online-mode
-// player who renames can pass a `[ops].players` entry or a `player:<name>`
-// grant to the account that claims the old name. Every name-keyed entry emits a
-// load-time warning that names the entry and recommends the uuid form.
+// `[ops].players` and player grants use canonical lowercase profile uuids.
+// A name identifies whoever currently holds it, so the resolver rejects
+// name-keyed policies instead of silently transferring access on a rename.
+// A host may also supply an operator level for the `[op].min_level` rule.
 //
 // Resolution order for one query:
 //   1. console holds every node;
@@ -219,10 +212,7 @@ struct policy {
     /// Nodes every subject holds unless a matching deny exists
     /// (`[defaults].nodes`).
     node_set default_nodes{};
-    /// Player identities that count as operators (`[ops].players`): canonical
-    /// lowercase uuids and profile names, matched against a player subject's
-    /// uuid and profile name. A profile name is a compatibility fallback and
-    /// warns at load, because another account can hold the name after a rename.
+    /// Canonical lowercase player uuids from `[ops].players`.
     std::vector<std::string> operators{};
     /// Keyed by configured subject key, for example `player:<uuid>`.
     std::map<std::string, subject_rules, std::less<>> subjects{};
@@ -261,9 +251,12 @@ struct subject_view {
 /// extra key (`[a-z0-9][a-z0-9_.-]*`, at most 64 bytes).
 [[nodiscard]] auto valid_context_key(std::string_view key) noexcept -> bool;
 
-/// True when `key` is a configured subject key: `console`, `player:<uuid or
-/// profile name>`, `entity:<uuid>` or `plugin:<mod id>`.
+/// True for a configured `console`, `player:<uuid>`, `entity:<uuid>` or
+/// `plugin:<mod id>` key. A profile name is never a configured identity.
 [[nodiscard]] auto valid_subject_key(std::string_view key) noexcept -> bool;
+
+/// Validate a configured key and explain how to migrate mutable player names.
+[[nodiscard]] auto validate_subject_key(std::string_view key) -> status;
 
 /// Canonical subject key for a concrete identity. An empty string means the
 /// identity is malformed and cannot be configured.
@@ -328,6 +321,8 @@ enum class decision_source : std::uint8_t {
     fallback_deny,
     /// The query named a node the grammar rejects; the resolver fails closed.
     invalid_node,
+    /// The subject has no canonical identity.
+    invalid_subject,
 };
 
 /// One query answer plus the rule that decided it. `rule` is empty when the

@@ -122,38 +122,6 @@ auto host_allocator() noexcept -> refrain_allocator {
 
 namespace {
 
-// A mod reports a contract status; the loader records the engine error code.
-// Unknown values stay unknown instead of being reinterpreted as a different
-// error taxonomy.
-[[nodiscard]] auto from_mod_status(refrain_status status) noexcept
-    -> error_code {
-    switch (static_cast<refrain::host::core::host_error>(status)) {
-    case refrain::host::core::host_error::invalid_argument:
-        return error_code::invalid_argument;
-    case refrain::host::core::host_error::not_found:
-        return error_code::not_found;
-    case refrain::host::core::host_error::permission_denied:
-        return error_code::permission_denied;
-    case refrain::host::core::host_error::version_mismatch:
-        return error_code::version_mismatch;
-    case refrain::host::core::host_error::unsupported:
-        return error_code::unsupported;
-    case refrain::host::core::host_error::already_exists:
-        return error_code::already_exists;
-    case refrain::host::core::host_error::io_error:
-        return error_code::io_error;
-    case refrain::host::core::host_error::stale:
-        return error_code::stale;
-    case refrain::host::core::host_error::not_initialized:
-    case refrain::host::core::host_error::out_of_memory:
-    case refrain::host::core::host_error::limit_exceeded:
-    case refrain::host::core::host_error::thread_violation:
-    case refrain::host::core::host_error::internal:
-        return error_code::unknown;
-    }
-    return error_code::unknown;
-}
-
 namespace config = core::config;
 namespace io = core::io;
 namespace kernel = refrain::kernel;
@@ -890,66 +858,6 @@ to_interval(const std::vector<core::version_comparator> &group)
 // `refrain:mod.loader` adapter
 // ---------------------------------------------------------------------------
 
-/// Engine error -> loader contract error. The loader contract carries its own
-/// enum so a loader can report a sandbox violation the engine has no code for;
-/// everything without a counterpart collapses to `internal`.
-[[nodiscard]] auto loader_error_from(error_code code) noexcept
-    -> loader_abi::mod_loader_error {
-    switch (code) {
-    case error_code::invalid_argument:
-        return loader_abi::mod_loader_error::invalid_argument;
-    case error_code::not_found:
-        return loader_abi::mod_loader_error::not_found;
-    case error_code::already_exists:
-        return loader_abi::mod_loader_error::already_exists;
-    case error_code::permission_denied:
-        return loader_abi::mod_loader_error::permission_denied;
-    case error_code::io_error:
-        return loader_abi::mod_loader_error::io_error;
-    case error_code::unsupported:
-        return loader_abi::mod_loader_error::unsupported;
-    case error_code::version_mismatch:
-        return loader_abi::mod_loader_error::version_mismatch;
-    case error_code::success:
-    case error_code::unknown:
-    case error_code::parse_error:
-    case error_code::not_initialized:
-    case error_code::timeout:
-    case error_code::cancelled:
-    case error_code::out_of_memory:
-    case error_code::mod_error:
-    case error_code::stale:
-    case error_code::limit_exceeded:
-        return loader_abi::mod_loader_error::internal;
-    }
-    return loader_abi::mod_loader_error::internal;
-}
-
-/// Loader contract error -> engine error.
-[[nodiscard]] auto loader_error_to(loader_abi::mod_loader_error error) noexcept
-    -> error_code {
-    switch (error) {
-    case loader_abi::mod_loader_error::invalid_argument:
-        return error_code::invalid_argument;
-    case loader_abi::mod_loader_error::not_found:
-        return error_code::not_found;
-    case loader_abi::mod_loader_error::already_exists:
-        return error_code::already_exists;
-    case loader_abi::mod_loader_error::permission_denied:
-    case loader_abi::mod_loader_error::sandbox_violation:
-        return error_code::permission_denied;
-    case loader_abi::mod_loader_error::io_error:
-        return error_code::io_error;
-    case loader_abi::mod_loader_error::unsupported:
-        return error_code::unsupported;
-    case loader_abi::mod_loader_error::version_mismatch:
-        return error_code::version_mismatch;
-    case loader_abi::mod_loader_error::internal:
-        return error_code::unknown;
-    }
-    return error_code::unknown;
-}
-
 /// Manifest side -> the contract's `REFRAIN_SIDE_*` value.
 [[nodiscard]] auto abi_side(manifest_side side) noexcept -> std::uint32_t {
     switch (side) {
@@ -1208,7 +1116,8 @@ struct bridge {
     static auto fail_with(host &owner, const refrain::error &failure)
         -> refrain_status {
         owner.set_loader_dispatch_error(failure.message);
-        return static_cast<refrain_status>(loader_error_from(failure.code));
+        return static_cast<refrain_status>(
+            loader_abi::mod_loader_error_domain.status(failure));
     }
 };
 
@@ -1233,12 +1142,13 @@ auto bridge::validate(void *self, const loader_abi::mod_entry_manifest *entry)
     -> refrain_status {
     if (self == nullptr || entry == nullptr) {
         return static_cast<refrain_status>(
-            loader_error_from(error_code::invalid_argument));
+            loader_abi::mod_loader_error_domain.status(
+                error_code::invalid_argument));
     }
     const auto *state{static_cast<const host::loader_provider_state *>(self)};
     if (state->owner == nullptr) {
         return static_cast<refrain_status>(
-            loader_error_from(error_code::unknown));
+            loader_abi::mod_loader_error_domain.status(error_code::unknown));
     }
     auto &owner{*state->owner};
     const auto loader{refrain::contracts::as_string_view(entry->loader)};
@@ -1265,13 +1175,14 @@ auto bridge::load(void *self, const loader_abi::mod_load_request *request,
     -> refrain_status {
     if (self == nullptr || request == nullptr || out == nullptr) {
         return static_cast<refrain_status>(
-            loader_error_from(error_code::invalid_argument));
+            loader_abi::mod_loader_error_domain.status(
+                error_code::invalid_argument));
     }
     *out = REFRAIN_HANDLE_INVALID;
     const auto *state{static_cast<const host::loader_provider_state *>(self)};
     if (state->owner == nullptr) {
         return static_cast<refrain_status>(
-            loader_error_from(error_code::unknown));
+            loader_abi::mod_loader_error_domain.status(error_code::unknown));
     }
     auto &owner{*state->owner};
     const auto loader{
@@ -1304,12 +1215,13 @@ auto bridge::unload(void *self,
     if (self == nullptr ||
         instance == REFRAIN_SERVICES_MOD_LOADER_HANDLE_MOD_INSTANCE_INVALID) {
         return static_cast<refrain_status>(
-            loader_error_from(error_code::invalid_argument));
+            loader_abi::mod_loader_error_domain.status(
+                error_code::invalid_argument));
     }
     const auto *state{static_cast<const host::loader_provider_state *>(self)};
     if (state->owner == nullptr) {
         return static_cast<refrain_status>(
-            loader_error_from(error_code::unknown));
+            loader_abi::mod_loader_error_domain.status(error_code::unknown));
     }
     auto &owner{*state->owner};
     const auto requested{from_abi_unload_reason(
@@ -1340,13 +1252,14 @@ auto bridge::reload(void *self,
     if (self == nullptr || request == nullptr || out == nullptr ||
         instance == REFRAIN_SERVICES_MOD_LOADER_HANDLE_MOD_INSTANCE_INVALID) {
         return static_cast<refrain_status>(
-            loader_error_from(error_code::invalid_argument));
+            loader_abi::mod_loader_error_domain.status(
+                error_code::invalid_argument));
     }
     *out = REFRAIN_SERVICES_MOD_LOADER_HANDLE_MOD_INSTANCE_INVALID;
     const auto *state{static_cast<const host::loader_provider_state *>(self)};
     if (state->owner == nullptr) {
         return static_cast<refrain_status>(
-            loader_error_from(error_code::unknown));
+            loader_abi::mod_loader_error_domain.status(error_code::unknown));
     }
     auto &owner{*state->owner};
     const auto loader{
@@ -2193,13 +2106,14 @@ auto host::validate_with_loader(const loader_binding &binding,
                 detail = take_loader_diagnostic();
             }
             return std::unexpected{
-                fail(loader_error_to(validated.error()),
-                     detail.empty()
-                         ? fmt::format("mod loader '{}' rejected mod '{}'",
-                                       binding.record.id, manifest.common.id)
-                         : fmt::format("mod loader '{}' rejected mod '{}': {}",
-                                       binding.record.id, manifest.common.id,
-                                       detail))};
+                loader_abi::mod_loader_error_domain.from_status(
+                    static_cast<std::uint32_t>(validated.error().code),
+                    detail.empty()
+                        ? fmt::format("mod loader '{}' rejected mod '{}'",
+                                      binding.record.id, manifest.common.id)
+                        : fmt::format("mod loader '{}' rejected mod '{}': {}",
+                                      binding.record.id, manifest.common.id,
+                                      detail))};
         }
     } catch (...) {
         return std::unexpected{
@@ -2234,25 +2148,30 @@ auto host::load_with_loader(const loader_binding &binding,
             if (detail.empty()) {
                 detail = take_loader_diagnostic();
             }
-            const auto code{loader_error_to(loaded.error())};
             // A sandbox refusal is the loader's policy, not a package defect:
             // say so instead of leaving the operator with a bare permission
             // error.
+            const auto sandbox_denied{
+                loaded.error() ==
+                    loader_abi::mod_loader_error::permission_denied ||
+                loaded.error() ==
+                    loader_abi::mod_loader_error::sandbox_violation};
             const auto sandbox_reason{
-                binding.record.sandboxed &&
-                        code == error_code::permission_denied
+                binding.record.sandboxed && sandbox_denied
                     ? std::string{" because the loader is sandboxed"}
                     : std::string{}};
-            return std::unexpected{fail(
-                code,
-                detail.empty()
-                    ? fmt::format("mod loader '{}' failed to load mod '{}'{}",
-                                  binding.record.id, manifest.common.id,
-                                  sandbox_reason)
-                    : fmt::format("mod loader '{}' failed to load mod '{}'{}: "
-                                  "{}",
-                                  binding.record.id, manifest.common.id,
-                                  sandbox_reason, detail))};
+            return std::unexpected{
+                loader_abi::mod_loader_error_domain.from_status(
+                    static_cast<std::uint32_t>(loaded.error().code),
+                    detail.empty()
+                        ? fmt::format(
+                              "mod loader '{}' failed to load mod '{}'{}",
+                              binding.record.id, manifest.common.id,
+                              sandbox_reason)
+                        : fmt::format(
+                              "mod loader '{}' failed to load mod '{}'{}: {}",
+                              binding.record.id, manifest.common.id,
+                              sandbox_reason, detail))};
         }
         handle = loaded->raw();
         // A loader that returned an instance handle executed mod code; the
@@ -2296,15 +2215,16 @@ auto host::reload_with_loader(const loader_binding &binding,
             if (detail.empty()) {
                 detail = take_loader_diagnostic();
             }
-            return std::unexpected{fail(
-                loader_error_to(rebuilt.error()),
-                detail.empty()
-                    ? fmt::format("mod loader '{}' failed to reload mod '{}'",
-                                  binding.record.id, manifest.common.id)
-                    : fmt::format("mod loader '{}' failed to reload mod '{}': "
-                                  "{}",
-                                  binding.record.id, manifest.common.id,
-                                  detail))};
+            return std::unexpected{
+                loader_abi::mod_loader_error_domain.from_status(
+                    static_cast<std::uint32_t>(rebuilt.error().code),
+                    detail.empty()
+                        ? fmt::format(
+                              "mod loader '{}' failed to reload mod '{}'",
+                              binding.record.id, manifest.common.id)
+                        : fmt::format(
+                              "mod loader '{}' failed to reload mod '{}': {}",
+                              binding.record.id, manifest.common.id, detail))};
         }
         new_handle = rebuilt->raw();
         if (activate_code && new_handle != 0) {
@@ -2345,14 +2265,16 @@ auto host::dispatch_loader_unload(const loaded_mod &mod, unload_reason reason)
             if (detail.empty()) {
                 detail = take_loader_diagnostic();
             }
-            return std::unexpected{fail(
-                loader_error_to(unloaded.error()),
-                detail.empty()
-                    ? fmt::format("mod loader '{}' failed to unload mod '{}'",
-                                  binding->record.id, mod.id)
-                    : fmt::format("mod loader '{}' failed to unload mod '{}': "
-                                  "{}",
-                                  binding->record.id, mod.id, detail))};
+            return std::unexpected{
+                loader_abi::mod_loader_error_domain.from_status(
+                    static_cast<std::uint32_t>(unloaded.error().code),
+                    detail.empty()
+                        ? fmt::format(
+                              "mod loader '{}' failed to unload mod '{}'",
+                              binding->record.id, mod.id)
+                        : fmt::format(
+                              "mod loader '{}' failed to unload mod '{}': {}",
+                              binding->record.id, mod.id, detail))};
         }
     } catch (...) {
         return std::unexpected{
@@ -2382,7 +2304,8 @@ auto host::builtin_validate() -> status {
     const auto declares_provides{!manifest.provides.empty()};
     if (declares_provides && current_mod_selected_provider_ &&
         (current_static_descriptor_ == nullptr ||
-         current_static_descriptor_->factory == nullptr)) {
+         (!current_static_descriptor_->factory &&
+          !current_static_descriptor_->native_entry))) {
         return std::unexpected{fail(
             error_code::unsupported,
             fmt::format("gamepack selects internal mod '{}' as provider but "
@@ -2400,6 +2323,10 @@ auto host::builtin_load(std::uint64_t &handle) -> status {
                                     "builtin loader has no manifest context")};
     }
     const auto descriptor{current_static_descriptor_};
+    if (descriptor && descriptor->native_entry) {
+        return activate_native_entry(handle, descriptor->native_entry,
+                                     dynamic_module_entry_symbol, nullptr);
+    }
     if (descriptor == nullptr || descriptor->factory == nullptr) {
         return status_ok(); // data/content mod: no code to run
     }
@@ -2849,7 +2776,8 @@ auto host::apply_native_submod(std::uint64_t handle, refrain_mod_apply apply,
     current_mod_chain_slots_ = state->chain_slots;
     current_mod_default_slots_ = state->default_slots;
     current_mod_selected_provider_ = state->selected_provider;
-    current_loader_id_ = std::string{native_loader_id};
+    current_loader_id_ =
+        std::string{state->library ? native_loader_id : builtin_loader_id};
     current_loader_sandboxed_ = state->sandboxed;
     current_native_scope_ = &frame;
     current_native_handle_ = handle;
@@ -2882,6 +2810,12 @@ auto host::apply_native_submod(std::uint64_t handle, refrain_mod_apply apply,
     scope_view.submod_id = to_refrain_str(submod_id);
     scope_view.host_core = state->host_core;
     scope_view.host_core_self = state->host_core_self;
+    if (!state->library) {
+        scope_view.capabilities |= REFRAIN_MOD_SCOPE_CAPABILITY_BUILTIN_IMAGE;
+        scope_view.builtin_image = {
+            reinterpret_cast<const std::uint8_t *>(builtin_image_bytes_.data()),
+            builtin_image_bytes_.size()};
+    }
     refrain_status applied_status{REFRAIN_STATUS_OK};
     try {
         applied_status = apply(&scope_view, to_refrain_str(config));
@@ -2895,8 +2829,10 @@ auto host::apply_native_submod(std::uint64_t handle, refrain_mod_apply apply,
     }
     restore();
     if (applied_status != REFRAIN_STATUS_OK) {
+        const auto failure{refrain::host::core::host_error_domain.alias_code(
+            static_cast<refrain::host::core::host_error>(applied_status))};
         return std::unexpected{
-            fail(from_mod_status(applied_status),
+            fail(failure,
                  fmt::format(
                      "external mod '{}' submod '{}' apply failed with status "
                      "{}",
@@ -3190,14 +3126,23 @@ auto host::open_native_instance(std::uint64_t &handle) -> status {
                                       library_path, symbol_name)),
                      entry.path)};
     }
-    auto main_fn{reinterpret_cast<refrain_mod_main_fn>(*symbol)};
+    return activate_native_entry(handle,
+                                 reinterpret_cast<refrain_mod_main_fn>(*symbol),
+                                 symbol_name, std::move(library));
+}
 
+auto host::activate_native_entry(
+    std::uint64_t &handle, refrain_mod_main_fn main_fn,
+    std::string_view symbol_name,
+    std::unique_ptr<platform::dynamic_library> library) -> status {
+    const auto &manifest{*current_manifest_};
+    const auto &entry{*current_candidate_};
     const auto host_core{
         services_.active_provider(REFRAIN_HOST_CORE_SERVICE_ID)};
-    if (!host_core) {
+    if (!host_core || !is_sealed_service(REFRAIN_HOST_CORE_SERVICE_ID)) {
         return std::unexpected{
             fail(error_code::unsupported,
-                 "refrain:host.core is not registered; external mods need the "
+                 "refrain:host.core is not registered; native mods need the "
                  "sealed host runtime provider")};
     }
     const auto *api{static_cast<const provider_api *>(host_core->instance)};
@@ -3207,6 +3152,15 @@ auto host::open_native_instance(std::uint64_t &handle) -> status {
                                     "table")};
     }
 
+    vtable_header header{};
+    std::memcpy(&header, api->vtable, sizeof(header));
+    if (header.struct_size < REFRAIN_HOST_CORE_VTABLE_SIZE ||
+        header.abi_major != REFRAIN_HOST_CORE_ABI_MAJOR ||
+        header.abi_minor < REFRAIN_HOST_CORE_ABI_MINOR) {
+        return std::unexpected{
+            fail(error_code::version_mismatch,
+                 "incompatible refrain:host.core table for native activation")};
+    }
     refrain_mod_init init{};
     init.struct_size = static_cast<std::uint32_t>(sizeof(init));
     init.abi_major = REFRAIN_MOD_ABI_MAJOR;

@@ -759,6 +759,12 @@ class world {
     [[nodiscard]] auto spawn_entity(std::string_view type, double x, double y,
                                     double z) -> result<entity_id>;
 
+    /// Change a free runtime entity on the simulation thread. Unknown ids,
+    /// players and column-owned entities have no writable presentation.
+    [[nodiscard]] auto set_entity_presentation(entity_id id,
+                                               entity_presentation value)
+        -> bool;
+
     /// Remove one entity; false when the id is unknown. A generated entity is
     /// also taken out of the column record that owns it, so a later unload does
     /// not spawn it again.

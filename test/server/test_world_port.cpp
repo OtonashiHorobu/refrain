@@ -23,8 +23,10 @@
 #include <refrain/builtin/image.hpp>
 #include <refrain/command/command.hpp>
 #include <refrain/contracts/abi.hpp>
+#include <refrain/contracts/services/sim.hpp>
 #include <refrain/contracts/services/sim_abi.h>
 #include <refrain/contracts/services/storage_abi.h>
+#include <refrain/contracts/services/world.hpp>
 #include <refrain/contracts/services/world_abi.h>
 #include <refrain/core/config.hpp>
 #include <refrain/core/error.hpp>
@@ -76,6 +78,7 @@
 
 #include "net/test_protocol.hpp"
 #include "support/direct_world_handles.hpp"
+#include "support/light_tables.hpp"
 #include "support/scratch_directory.hpp"
 
 namespace {
@@ -2478,47 +2481,6 @@ const refrain_services_storage_vtable recording_storage_vtable{
     return bytes ? std::move(*bytes) : std::vector<std::byte>{};
 }
 
-[[nodiscard]] auto light_tables_bytes() -> std::vector<std::byte> {
-    data::vanilla_spec spec{};
-    spec.data_version = 5023;
-    const auto add_block = [&spec](std::string_view name,
-                                   std::uint16_t vanilla_id) {
-        data::block_spec block{};
-        block.name = std::string{name};
-        data::state_spec state{};
-        state.vanilla_id = vanilla_id;
-        state.is_default = true;
-        block.states.push_back(std::move(state));
-        spec.blocks.push_back(std::move(block));
-    };
-    add_block("minecraft:air", 0);
-    add_block("minecraft:stone", 1);
-    add_block("minecraft:torch", 2);
-    spec.block_lights = {
-        data::block_light_spec{.vanilla_id = 0,
-                               .emission = 0,
-                               .dampening = 0,
-                               .can_occlude = false,
-                               .use_shape_for_light_occlusion = false,
-                               .shape = data::no_light_shape},
-        data::block_light_spec{.vanilla_id = 1,
-                               .emission = 0,
-                               .dampening = 15,
-                               .can_occlude = true,
-                               .use_shape_for_light_occlusion = false,
-                               .shape = data::no_light_shape},
-        data::block_light_spec{.vanilla_id = 2,
-                               .emission = 14,
-                               .dampening = 0,
-                               .can_occlude = false,
-                               .use_shape_for_light_occlusion = false,
-                               .shape = data::no_light_shape},
-    };
-    auto bytes{data::build_vanilla_tables(spec)};
-    expect(bytes.has_value());
-    return bytes ? std::move(*bytes) : std::vector<std::byte>{};
-}
-
 [[nodiscard]] auto open_flat_world(const std::filesystem::path &directory,
                                    std::int64_t seed = 0, bool load = true,
                                    int columns = 1)
@@ -2539,6 +2501,7 @@ const refrain_services_storage_vtable recording_storage_vtable{
     if (!store->commit()) {
         return std::nullopt;
     }
+    store = {};
     auto opened{sim::world::open(directory.string())};
     if (!opened) {
         return std::nullopt;
@@ -3275,7 +3238,10 @@ const refrain_services_storage_vtable recording_storage_vtable{
         const auto level{port->level()};
         expect(!level.has_value());
         if (!level) {
-            expect(level.error().code == refrain::error_code::unsupported);
+            expect(level.error() ==
+                   refrain::services::world::world_error::not_implemented);
+            expect(refrain::error_segment(level.error().code) ==
+                   refrain::services::world::world_error_domain.segment);
             expect(level.error().message.find("level") != std::string::npos);
         }
         expect(provider.world_levels == 0);
@@ -3439,8 +3405,10 @@ const refrain_services_storage_vtable recording_storage_vtable{
         const auto rejected{port->set_zstd_level(0)};
         expect(!rejected.has_value());
         if (!rejected) {
-            expect(rejected.error().code ==
-                   refrain::error_code::invalid_argument);
+            expect(rejected.error() ==
+                   refrain::services::world::world_error::out_of_bounds);
+            expect(refrain::error_segment(rejected.error().code) ==
+                   refrain::services::world::world_error_domain.segment);
             expect(rejected.error().message.find("set_zstd_level") !=
                    std::string::npos);
         }
@@ -3458,8 +3426,10 @@ const refrain_services_storage_vtable recording_storage_vtable{
             port->set_zstd_policy(sim::zstd_policy{.near_radius = -1})};
         expect(!rejected_policy.has_value());
         if (!rejected_policy) {
-            expect(rejected_policy.error().code ==
-                   refrain::error_code::invalid_argument);
+            expect(rejected_policy.error() ==
+                   refrain::services::world::world_error::out_of_bounds);
+            expect(refrain::error_segment(rejected_policy.error().code) ==
+                   refrain::services::world::world_error_domain.segment);
             expect(rejected_policy.error().message.find("set_zstd_policy") !=
                    std::string::npos);
         }
@@ -3565,7 +3535,9 @@ const refrain_services_storage_vtable recording_storage_vtable{
         expect(provider.zstd_level_requested == 0);
         expect(provider.effective_zstd_level == 3);
         expect(text.find("set_zstd_level") != std::string::npos) << text;
-        expect(text.find("invalid_argument") != std::string::npos) << text;
+        expect(text.find("world_error::out_of_bounds") != std::string::npos)
+            << text;
+        expect(text.find("contract_error") != std::string::npos) << text;
     };
 
     "world port/run_server stops the listener before unwinding when console "
@@ -4442,7 +4414,10 @@ const refrain_services_storage_vtable recording_storage_vtable{
             const auto released{port->remove_ticket({0, 0})};
             expect(!released.has_value());
             if (!released) {
-                expect(released.error().code == refrain::error_code::not_found);
+                expect(released.error() ==
+                       refrain::services::world::world_error::chunk_not_loaded);
+                expect(refrain::error_segment(released.error().code) ==
+                       refrain::services::world::world_error_domain.segment);
                 expect(released.error().message.find("remove_ticket") !=
                        std::string::npos);
             }
@@ -4511,8 +4486,10 @@ const refrain_services_storage_vtable recording_storage_vtable{
             const auto duplicate{port->chunk_insert({0, 0}, flat_chunk())};
             expect(!duplicate.has_value());
             if (!duplicate) {
-                expect(duplicate.error().code ==
-                       refrain::error_code::already_exists);
+                expect(duplicate.error() ==
+                       refrain::services::world::world_error::already_exists);
+                expect(refrain::error_segment(duplicate.error().code) ==
+                       refrain::services::world::world_error_domain.segment);
                 expect(duplicate.error().message.find("chunk_insert") !=
                        std::string::npos);
             }
@@ -4879,14 +4856,18 @@ const refrain_services_storage_vtable recording_storage_vtable{
         const auto missing_inventory{port->player_inventory(9)};
         expect(!missing_inventory.has_value());
         if (!missing_inventory) {
-            expect(missing_inventory.error().code ==
-                   refrain::error_code::not_found);
+            expect(missing_inventory.error() ==
+                   refrain::services::sim::sim_error::not_found);
+            expect(refrain::error_segment(missing_inventory.error().code) ==
+                   refrain::services::sim::sim_error_domain.segment);
         }
         const auto out_of_range{port->set_player_inventory_slot(5, 9, tool)};
         expect(!out_of_range.has_value());
         if (!out_of_range) {
-            expect(out_of_range.error().code ==
-                   refrain::error_code::invalid_argument);
+            expect(out_of_range.error() ==
+                   refrain::services::sim::sim_error::out_of_bounds);
+            expect(refrain::error_segment(out_of_range.error().code) ==
+                   refrain::services::sim::sim_error_domain.segment);
             expect(out_of_range.error().message.find(
                        "set_player_inventory_at") != std::string::npos);
         }
@@ -5337,7 +5318,7 @@ const refrain_services_storage_vtable recording_storage_vtable{
         if (!opened) {
             return;
         }
-        const auto tables{light_tables_bytes()};
+        const auto tables{test_support::light_tables_bytes()};
         {
             std::ofstream out{tables_path, std::ios::binary};
             out.write(reinterpret_cast<const char *>(tables.data()),
@@ -6027,9 +6008,12 @@ const refrain_services_storage_vtable recording_storage_vtable{
                !contract_missing_player.has_value());
         if (!direct_missing_player && !contract_missing_player) {
             expect(direct_missing_player.error().code ==
-                   contract_missing_player.error().code);
-            expect(direct_missing_player.error().code ==
                    refrain::error_code::not_found);
+            expect(contract_missing_player.error() ==
+                   refrain::services::sim::sim_error::not_found);
+            expect(
+                refrain::error_segment(contract_missing_player.error().code) ==
+                refrain::services::sim::sim_error_domain.segment);
         }
 
         const auto direct_slot{direct_port->player_inventory_at(7, 1)};
@@ -6048,9 +6032,11 @@ const refrain_services_storage_vtable recording_storage_vtable{
                !contract_slot_missing.has_value());
         if (!direct_slot_missing && !contract_slot_missing) {
             expect(direct_slot_missing.error().code ==
-                   contract_slot_missing.error().code);
-            expect(direct_slot_missing.error().code ==
                    refrain::error_code::invalid_argument);
+            expect(contract_slot_missing.error() ==
+                   refrain::services::sim::sim_error::out_of_bounds);
+            expect(refrain::error_segment(contract_slot_missing.error().code) ==
+                   refrain::services::sim::sim_error_domain.segment);
         }
         expect(provider.sim_inventory_slots_read > 0);
 
@@ -6064,13 +6050,18 @@ const refrain_services_storage_vtable recording_storage_vtable{
         const auto invalid_food{contract_port->set_player_food(7, 21)};
         expect(!invalid_food.has_value());
         if (!invalid_food) {
-            expect(invalid_food.error().code ==
-                   refrain::error_code::invalid_argument);
+            expect(invalid_food.error() ==
+                   refrain::services::sim::sim_error::invalid_argument);
+            expect(refrain::error_segment(invalid_food.error().code) ==
+                   refrain::services::sim::sim_error_domain.segment);
         }
         const auto missing_food{contract_port->set_player_food(99, 3)};
         expect(!missing_food.has_value());
         if (!missing_food) {
-            expect(missing_food.error().code == refrain::error_code::not_found);
+            expect(missing_food.error() ==
+                   refrain::services::sim::sim_error::not_found);
+            expect(refrain::error_segment(missing_food.error().code) ==
+                   refrain::services::sim::sim_error_domain.segment);
         }
         expect(provider.sim_food_sets == 1);
 
@@ -6089,8 +6080,10 @@ const refrain_services_storage_vtable recording_storage_vtable{
             contract_port->add_player_experience(99, 5)};
         expect(!missing_experience.has_value());
         if (!missing_experience) {
-            expect(missing_experience.error().code ==
-                   refrain::error_code::not_found);
+            expect(missing_experience.error() ==
+                   refrain::services::sim::sim_error::not_found);
+            expect(refrain::error_segment(missing_experience.error().code) ==
+                   refrain::services::sim::sim_error_domain.segment);
         }
 
         const auto direct_entity{
@@ -6132,9 +6125,12 @@ const refrain_services_storage_vtable recording_storage_vtable{
                !contract_entity_missing.has_value());
         if (!direct_entity_missing && !contract_entity_missing) {
             expect(direct_entity_missing.error().code ==
-                   contract_entity_missing.error().code);
-            expect(direct_entity_missing.error().code ==
                    refrain::error_code::not_found);
+            expect(contract_entity_missing.error() ==
+                   refrain::services::sim::sim_error::not_found);
+            expect(
+                refrain::error_segment(contract_entity_missing.error().code) ==
+                refrain::services::sim::sim_error_domain.segment);
         }
 
         std::vector<std::string> direct_events{};

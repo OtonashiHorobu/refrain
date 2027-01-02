@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 05e2c291dc8de7e7
+// Schema hash: 8d1fec304c2c9a5d
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_MOD_LOADER_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_MOD_LOADER_ABI_H
@@ -117,7 +117,7 @@ struct refrain_services_mod_loader_mod_load_request {
 
 #define REFRAIN_SERVICES_MOD_LOADER_SERVICE_ID "refrain:mod.loader"
 #define REFRAIN_SERVICES_MOD_LOADER_ABI_MAJOR 1u
-#define REFRAIN_SERVICES_MOD_LOADER_ABI_MINOR 3u
+#define REFRAIN_SERVICES_MOD_LOADER_ABI_MINOR 4u
 #define REFRAIN_SERVICES_MOD_LOADER_ABI_PATCH 0u
 #define REFRAIN_SERVICES_MOD_LOADER_SIDE REFRAIN_SIDE_SERVER
 #define REFRAIN_SERVICES_MOD_LOADER_THREAD REFRAIN_THREAD_MAIN

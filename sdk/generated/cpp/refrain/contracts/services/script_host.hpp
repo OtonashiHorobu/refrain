@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 05e2c291dc8de7e7
+// Schema hash: 8d1fec304c2c9a5d
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_SCRIPT_HOST_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_SCRIPT_HOST_HPP
@@ -22,6 +22,8 @@
 #include <string_view>
 #include <refrain/contracts/services/mod_loader.hpp>
 #include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::script_host {
@@ -47,6 +49,34 @@ enum class script_error : std::uint32_t { // enum 'script_error'
     quarantined = 8,
     internal = 9,
 };
+
+inline constexpr ::refrain::core::error_domain<script_error, 9, 7> script_error_domain{
+    14U, {
+        {script_error::invalid_argument, "script_error::invalid_argument"},
+        {script_error::not_found, "script_error::not_found"},
+        {script_error::permission_denied, "script_error::permission_denied"},
+        {script_error::unsupported, "script_error::unsupported"},
+        {script_error::budget_exceeded, "script_error::budget_exceeded"},
+        {script_error::deadline_exceeded, "script_error::deadline_exceeded"},
+        {script_error::guest_trapped, "script_error::guest_trapped"},
+        {script_error::quarantined, "script_error::quarantined"},
+        {script_error::internal, "script_error::internal"},
+    }, script_error::internal, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(script_error::internal)},
+        {::refrain::error_code::timeout, static_cast<::refrain_status>(script_error::deadline_exceeded)},
+        {::refrain::error_code::limit_exceeded, static_cast<::refrain_status>(script_error::budget_exceeded)},
+        {::refrain::error_code::invalid_argument, static_cast<::refrain_status>(script_error::invalid_argument)},
+        {::refrain::error_code::not_found, static_cast<::refrain_status>(script_error::not_found)},
+        {::refrain::error_code::permission_denied, static_cast<::refrain_status>(script_error::permission_denied)},
+        {::refrain::error_code::unsupported, static_cast<::refrain_status>(script_error::unsupported)},
+    }
+};
+[[nodiscard]] constexpr auto operator==(const ::refrain::error &failure, script_error value) noexcept -> bool {
+    return failure.code == script_error_domain.code(value);
+}
+[[nodiscard]] constexpr auto operator==(script_error value, const ::refrain::error &failure) noexcept -> bool {
+    return failure == value;
+}
 
 /// One callback invocation.
 using script_call_request = ::refrain_services_script_host_script_call_request;
@@ -78,7 +108,7 @@ static_assert(offsetof(script_call_result, value) == 4);
 
 inline constexpr std::string_view service_id = "refrain:script.host";
 inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 2;
+inline constexpr std::uint32_t abi_minor = 3;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::server;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::main;
@@ -115,12 +145,13 @@ class provider final {
     /// the loader that owns the instance handle; a host that does not serve
     /// that loader reports `not_found` rather than resolving the handle
     /// against another loader's table.
-    [[nodiscard]] auto call(::refrain::services::mod_loader::mod_instance instance, const ::refrain::services::script_host::script_call_request &request) const -> std::expected<::refrain::services::script_host::script_call_result, ::refrain::services::script_host::script_error> {
+    [[nodiscard]] auto call(::refrain::services::mod_loader::mod_instance instance, const ::refrain::services::script_host::script_call_request &request) const -> ::refrain::result<::refrain::services::script_host::script_call_result> {
         const auto abi_request = ::refrain::contracts::with_struct_size(request);
         ::refrain_services_script_host_script_call_result value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->call(self_, instance.raw(), &abi_request, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::script_host::script_error>(code));
+            auto failure = ::refrain::services::script_host::script_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }

@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 05e2c291dc8de7e7
+// Schema hash: 8d1fec304c2c9a5d
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_HOST_PLATFORM_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_HOST_PLATFORM_ABI_H
@@ -46,7 +46,7 @@ typedef uint64_t refrain_host_platform_handle_map;
 
 #define REFRAIN_HOST_PLATFORM_SERVICE_ID "refrain:host.platform"
 #define REFRAIN_HOST_PLATFORM_ABI_MAJOR 1u
-#define REFRAIN_HOST_PLATFORM_ABI_MINOR 1u
+#define REFRAIN_HOST_PLATFORM_ABI_MINOR 2u
 #define REFRAIN_HOST_PLATFORM_ABI_PATCH 0u
 #define REFRAIN_HOST_PLATFORM_SIDE REFRAIN_SIDE_BOTH
 #define REFRAIN_HOST_PLATFORM_THREAD REFRAIN_THREAD_ANY

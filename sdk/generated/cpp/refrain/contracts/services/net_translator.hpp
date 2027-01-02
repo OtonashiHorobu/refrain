@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: 05e2c291dc8de7e7
+// Schema hash: 8d1fec304c2c9a5d
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_NET_TRANSLATOR_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_NET_TRANSLATOR_HPP
@@ -21,6 +21,8 @@
 #include <string>
 #include <string_view>
 #include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::net_translator {
@@ -30,6 +32,24 @@ enum class translation_error : std::uint32_t { // enum 'translation_error'
     malformed_packet = 2,
     internal = 3,
 };
+
+inline constexpr ::refrain::core::error_domain<translation_error, 3, 3> translation_error_domain{
+    11U, {
+        {translation_error::unsupported, "translation_error::unsupported"},
+        {translation_error::malformed_packet, "translation_error::malformed_packet"},
+        {translation_error::internal, "translation_error::internal"},
+    }, translation_error::internal, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(translation_error::internal)},
+        {::refrain::error_code::parse_error, static_cast<::refrain_status>(translation_error::malformed_packet)},
+        {::refrain::error_code::unsupported, static_cast<::refrain_status>(translation_error::unsupported)},
+    }
+};
+[[nodiscard]] constexpr auto operator==(const ::refrain::error &failure, translation_error value) noexcept -> bool {
+    return failure.code == translation_error_domain.code(value);
+}
+[[nodiscard]] constexpr auto operator==(translation_error value, const ::refrain::error &failure) noexcept -> bool {
+    return failure == value;
+}
 
 using translator_descriptor = ::refrain_services_net_translator_translator_descriptor;
 /// Zero-initialized `translator_descriptor` with the mandatory `struct_size` set; fill the fields before passing it across the ABI.
@@ -76,7 +96,7 @@ static_assert(offsetof(translation_result, payload) == 8);
 
 inline constexpr std::string_view service_id = "refrain:net.translator";
 inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 0;
+inline constexpr std::uint32_t abi_minor = 1;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::server;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::worker;
@@ -110,11 +130,12 @@ class provider final {
         table_->descriptor(self_, &value);
     }
 
-    [[nodiscard]] auto translate(const ::refrain::services::net_translator::translation_request &request, ::refrain::services::net_translator::translation_result &result) const -> std::expected<void, ::refrain::services::net_translator::translation_error> {
+    [[nodiscard]] auto translate(const ::refrain::services::net_translator::translation_request &request, ::refrain::services::net_translator::translation_result &result) const -> ::refrain::result<void> {
         const auto abi_request = ::refrain::contracts::with_struct_size(request);
         ::refrain::contracts::init_struct(result);
         if (const auto code = table_->translate(self_, &abi_request, &result); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::net_translator::translation_error>(code));
+            auto failure = ::refrain::services::net_translator::translation_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }

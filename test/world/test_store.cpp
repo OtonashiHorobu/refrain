@@ -5,6 +5,7 @@
 #include <refrain/core/error.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/data/nbt.hpp>
+#include <refrain/platform/process.hpp>
 #include <refrain/world/chunk_codec.hpp>
 #include <refrain/world/store.hpp>
 
@@ -12,11 +13,13 @@
 
 #include <boost/ut.hpp>
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -149,6 +152,65 @@ void set(value &parent, std::string key, value child) {
 } // namespace
 
 suite world_store_gameplay = [] {
+    "world lock survives moves and excludes writers until the last reader closes"_test =
+        [] {
+            const temp_directory directory;
+            const auto root{directory.sub("world")};
+            auto writer{world::world_store::create(root)};
+            expect(writer.has_value());
+            if (!writer)
+                return;
+            auto moved{std::move(*writer)};
+            const auto denied{world::world_store::open(root + "/.")};
+            expect(!denied &&
+                   denied.error().code == refrain::error_code::already_exists);
+            expect(!world::world_store::open_read_only(root));
+            moved = {};
+            const auto sidecar{root + ".rwf.lock"};
+            const std::string stale{"pid=999999999\nstarted=0\n"};
+            expect(io::write_text(sidecar, stale).has_value());
+            auto first{world::world_store::open_read_only(root)};
+            auto second{world::world_store::open_read_only(root)};
+            expect(first.has_value() && second.has_value());
+            if (!first || !second)
+                return;
+            expect(first->stats().has_value());
+            expect(!first->write_meta({}));
+            expect(!first->check(true));
+            first = {};
+            expect(!world::world_store::open(root));
+            second = {};
+            expect(io::read_text(sidecar).value_or("") == stale);
+            expect(world::world_store::open(root).has_value());
+            const auto started{refrain::platform::process_start_id()};
+            expect(started.has_value());
+            const auto owner{
+                "pid=" + std::to_string(refrain::platform::process_id()) +
+                "\nstarted=" + std::to_string(started.value_or(0)) + "\n"};
+            expect(io::read_text(sidecar).value_or("") == owner);
+        };
+
+    "opening a path that is not a world leaves no lock sidecar"_test = [] {
+        const temp_directory directory;
+        const auto missing{directory.sub("absent")};
+        const auto writer{world::world_store::open(missing)};
+        expect(!writer &&
+               writer.error().code == refrain::error_code::not_found);
+        expect(writer.error().message.find("is not a directory") !=
+               std::string::npos);
+        expect(!io::exists(missing + ".rwf.lock"));
+        const auto reader{world::world_store::open_read_only(missing)};
+        expect(!reader &&
+               reader.error().code == refrain::error_code::not_found);
+        expect(!io::exists(missing + ".rwf.lock"));
+        const auto file{directory.sub("file")};
+        expect(io::write_text(file, "not a world").has_value());
+        const auto fromFile{world::world_store::open_read_only(file)};
+        expect(!fromFile &&
+               fromFile.error().code == refrain::error_code::not_found);
+        expect(!io::exists(file + ".rwf.lock"));
+    };
+
     "a missing regions directory is recreated by the next write"_test = [] {
         const temp_directory directory;
         const auto root{directory.sub("world-regions")};
@@ -836,4 +898,58 @@ suite world_store_region_eviction = [] {
                    static_cast<std::size_t>(open_regions + extra_regions));
             expect(first_state == second_state);
         };
+
+    "read-only store refuses every mutator"_test = [] {
+        const temp_directory directory;
+        const auto root{directory.sub("world")};
+        {
+            auto writer{world::world_store::create(root)};
+            expect(writer.has_value());
+            if (!writer) {
+                return;
+            }
+            expect(static_cast<bool>(writer->commit()));
+        }
+        auto store{world::world_store::open_read_only(root)};
+        expect(store.has_value());
+        if (!store) {
+            return;
+        }
+        const auto denied = [](const auto &result) {
+            return !result && result.error().code ==
+                                  refrain::error_code::permission_denied;
+        };
+        const auto chunk{make_stone_chunk()};
+        const std::array<std::byte, 1> bytes{std::byte{0x42}};
+        const std::span<const std::byte> payload{bytes};
+
+        expect(denied(store->write_meta({})));
+        expect(denied(store->write_gameplay({})));
+        expect(denied(store->write_level_time(1)));
+        expect(denied(store->write_spawn(0, 0, 0)));
+        expect(denied(store->write_resolved_spawn(0, 0, 0)));
+        expect(denied(store->set_spawn_resolution_pending(true)));
+        expect(denied(store->write_chunk({0, 0}, chunk)));
+        expect(denied(store->write_chunk({0, 0}, chunk, 3)));
+        expect(denied(store->commit()));
+        expect(denied(store->compact()));
+        expect(denied(store->compact_regions(0, 0)));
+        expect(denied(store->install_dictionary(payload)));
+        expect(denied(store->install_dimension_dictionary(
+            "minecraft", "overworld", payload)));
+        expect(denied(store->install_palette(world::palette_table{})));
+        expect(denied(store->rebuild_palette_in_place(1, 3)));
+        expect(denied(store->check(true)));
+        expect(denied(store->objects().write("players/test.dat", payload,
+                                             world::object_media::binary)));
+        expect(denied(store->objects().erase("players/test.dat")));
+        expect(denied(store->objects().commit()));
+        expect(denied(store->objects().compact()));
+        expect(denied(store->blobs().write("playerdata", "test", payload)));
+        expect(denied(store->blobs().erase("playerdata", "test")));
+        expect(denied(store->blobs().commit()));
+        expect(denied(store->blobs().compact()));
+        expect(!store->objects().exists("players/test.dat"));
+        expect(!store->blobs().exists("playerdata", "test"));
+    };
 };

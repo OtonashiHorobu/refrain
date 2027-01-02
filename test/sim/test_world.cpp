@@ -202,6 +202,7 @@ namespace world = refrain::world;
             }
             refrain::data::digest32 runtime_hash{};
             {
+                store = {};
                 auto runtime{refrain::sim::world::open(directory.string())};
                 expect(runtime.has_value());
                 if (!runtime) {
@@ -414,6 +415,7 @@ namespace world = refrain::world;
             if (!store) {
                 return;
             }
+            store = {};
             auto runtime{refrain::sim::world::open(directory.string())};
             expect(runtime.has_value());
             if (!runtime) {
@@ -482,6 +484,7 @@ namespace world = refrain::world;
             if (!store) {
                 return;
             }
+            store = {};
             auto runtime{refrain::sim::world::open(directory.string())};
             expect(runtime.has_value());
             if (!runtime) {
@@ -530,6 +533,7 @@ namespace world = refrain::world;
             if (!store) {
                 return;
             }
+            store = {};
             auto runtime{refrain::sim::world::open(directory.string())};
             expect(runtime.has_value());
             if (!runtime) {
@@ -581,6 +585,7 @@ namespace world = refrain::world;
             if (!store) {
                 return;
             }
+            store = {};
             auto runtime{refrain::sim::world::open(directory.string())};
             expect(runtime.has_value());
             if (!runtime) {
@@ -628,6 +633,7 @@ namespace world = refrain::world;
                 if (!store) {
                     return;
                 }
+                store = {};
                 auto runtime{refrain::sim::world::open(directory.string())};
                 expect(runtime.has_value());
                 if (!runtime) {
@@ -689,6 +695,7 @@ namespace world = refrain::world;
             if (!store) {
                 return;
             }
+            store = {};
             auto runtime{refrain::sim::world::open(directory.string())};
             expect(runtime.has_value());
             if (!runtime) {
@@ -750,6 +757,7 @@ namespace world = refrain::world;
             if (!store) {
                 return;
             }
+            store = {};
             auto runtime{refrain::sim::world::open(directory.string())};
             expect(runtime.has_value());
             if (!runtime) {
@@ -786,6 +794,7 @@ namespace world = refrain::world;
                 if (!store) {
                     return;
                 }
+                store = {};
                 auto runtime{refrain::sim::world::open(directory.string())};
                 expect(runtime.has_value());
                 if (!runtime) {
@@ -828,6 +837,7 @@ namespace world = refrain::world;
             if (!store) {
                 return;
             }
+            store = {};
             auto runtime{refrain::sim::world::open(directory.string())};
             expect(runtime.has_value());
             if (!runtime) {
@@ -1096,6 +1106,7 @@ namespace world = refrain::world;
             if (!store) {
                 return;
             }
+            store = {};
             auto runtime{refrain::sim::world::open(directory.string())};
             expect(runtime.has_value());
             if (!runtime) {
@@ -1125,6 +1136,7 @@ namespace world = refrain::world;
             if (!store) {
                 return;
             }
+            store = {};
             auto runtime{refrain::sim::world::open(directory.string())};
             expect(runtime.has_value());
             if (!runtime) {
@@ -1159,6 +1171,7 @@ namespace world = refrain::world;
                 if (!store) {
                     return;
                 }
+                store = {};
                 auto runtime{refrain::sim::world::open(directory.string())};
                 expect(runtime.has_value());
                 if (!runtime) {
@@ -1348,6 +1361,7 @@ namespace world = refrain::world;
             if (!store) {
                 return;
             }
+            store = {};
             auto runtime{refrain::sim::world::open(directory.string())};
             expect(runtime.has_value());
             if (!runtime) {
@@ -1396,6 +1410,7 @@ namespace world = refrain::world;
             if (!store) {
                 return;
             }
+            store = {};
             auto runtime{refrain::sim::world::open(directory.string())};
             expect(runtime.has_value());
             if (!runtime) {
@@ -1431,6 +1446,7 @@ namespace world = refrain::world;
                 if (!store) {
                     return;
                 }
+                store = {};
                 auto runtime{refrain::sim::world::open(directory.string())};
                 expect(runtime.has_value());
                 if (!runtime) {
@@ -1482,6 +1498,7 @@ namespace world = refrain::world;
                 if (!store) {
                     return;
                 }
+                store = {};
                 auto runtime{refrain::sim::world::open(directory.string())};
                 expect(runtime.has_value());
                 if (!runtime) {
@@ -1548,6 +1565,7 @@ namespace world = refrain::world;
             if (!store) {
                 return;
             }
+            store = {};
             auto runtime{refrain::sim::world::open(directory.string())};
             expect(runtime.has_value());
             if (!runtime) {
@@ -1612,6 +1630,7 @@ namespace world = refrain::world;
             if (!store) {
                 return;
             }
+            store = {};
             auto runtime{refrain::sim::world::open(directory.string())};
             expect(runtime.has_value());
             if (!runtime) {
@@ -1649,6 +1668,7 @@ namespace world = refrain::world;
             if (!store) {
                 return;
             }
+            store = {};
             auto runtime{refrain::sim::world::open(directory.string())};
             expect(runtime.has_value());
             if (!runtime) {

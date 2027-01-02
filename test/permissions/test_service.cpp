@@ -225,6 +225,9 @@ const suite service_tests = [] {
                    permission_result::denied);
             expect(client.query(player_subject(1), "refrain.mods.admin") ==
                    permission_result::allowed);
+            expect(client.query(permissions::subject::player("Alex", "Alex", 4),
+                                "refrain.mods.admin") ==
+                   permission_result::denied);
             expect(client.query(permissions::subject::player(
                                     "11111111-2222-3333-4444-555555555555"),
                                 "refrain.command.teleport") ==
@@ -453,6 +456,22 @@ default = "deny"
         }
         const auto &client{*bound};
         expect(client.revision() == 1U);
+        const auto provider_info{
+            fixture.host().services().active_provider("refrain:permissions")};
+        expect(provider_info.has_value());
+        if (!provider_info || provider_info->instance == nullptr) {
+            return;
+        }
+        const auto *api{static_cast<const refrain::mod::provider_api *>(
+            provider_info->instance)};
+        expect(api->vtable != nullptr && api->self != nullptr);
+        if (api->vtable == nullptr || api->self == nullptr) {
+            return;
+        }
+        const refrain::services::permissions::provider generated{
+            *static_cast<const refrain_services_permissions_vtable *>(
+                api->vtable),
+            api->self};
 
         fixture.rewrite("[defaults]\nunknown = true\n");
         const auto failed{client.reload()};
@@ -461,6 +480,18 @@ default = "deny"
             expect(
                 failed.error() ==
                 refrain::services::permissions::permission_error::parse_error);
+        }
+        const auto generated_failed{generated.reload()};
+        expect(!generated_failed);
+        if (!generated_failed) {
+            expect(
+                generated_failed.error() ==
+                refrain::services::permissions::permission_error::parse_error);
+            expect(refrain::error_segment(generated_failed.error().code) ==
+                   refrain::services::permissions::permission_error_domain
+                       .segment);
+            expect(generated_failed.error().message ==
+                   "permission_error::parse_error");
         }
         expect(client.revision() == 1U);
         expect(client.query(player_subject(), "refrain.command.teleport") ==
@@ -481,6 +512,19 @@ default = "deny"
                permission_result::denied);
         expect(client.query(player_subject(1), "refrain.mods.admin") ==
                permission_result::allowed);
+    };
+
+    "service/a name grant stops startup with uuid migration advice"_test = [] {
+        service_fixture fixture{R"(
+[grants]
+"player:Alex" = ["refrain.command.teleport"]
+)"};
+        const auto loaded{fixture.load()};
+        expect(!loaded);
+        if (!loaded) {
+            expect(loaded.error().message.contains("player:Alex"));
+            expect(loaded.error().message.contains("player:<uuid>"));
+        }
     };
 
     "service/an invalid configuration aborts startup and names the entry"_test =
