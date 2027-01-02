@@ -619,7 +619,8 @@ world_store::world_store(std::unique_ptr<impl> state)
     : impl_{std::move(state)} {}
 
 auto locked_world::acquire(std::string_view path, bool read_only,
-                           bool create_parent) -> result<locked_world> {
+                           bool create_parent, bool require_directory)
+    -> result<locked_world> {
     if (path.empty() || path.contains('\0')) {
         return failing(error_code::invalid_argument, "invalid world path");
     }
@@ -634,6 +635,16 @@ auto locked_world::acquire(std::string_view path, bool read_only,
     if (parent == *canonical) {
         return failing(error_code::invalid_argument,
                        "a filesystem root cannot be a world");
+    }
+    // A read that names no directory has nothing to lock: rejecting it here
+    // keeps the sidecar from being created for a path that never was a world.
+    // An interrupted palette swap renames the root away and leaves the marker
+    // beside it, so a marked root still acquires and recovers.
+    if (require_directory && !core::io::is_directory(*canonical) &&
+        !core::io::exists(palette_maintenance_marker_path(*canonical))) {
+        return failing(
+            error_code::not_found,
+            fmt::format("world '{}' is not a directory", *canonical));
     }
     if (create_parent) {
         if (auto created{core::io::create_directories(parent)}; !created) {
@@ -694,7 +705,7 @@ auto locked_world::create() const -> result<world_store> {
 }
 
 auto world_store::open(std::string_view root) -> result<world_store> {
-    auto world{locked_world::acquire(root, false)};
+    auto world{locked_world::acquire(root, false, false, true)};
     if (!world) {
         return std::unexpected{world.error()};
     }
@@ -705,7 +716,7 @@ auto world_store::open(std::string_view root) -> result<world_store> {
 }
 
 auto world_store::open_read_only(std::string_view root) -> result<world_store> {
-    auto world{locked_world::acquire(root, true)};
+    auto world{locked_world::acquire(root, true, false, true)};
     if (!world) {
         return std::unexpected{world.error()};
     }

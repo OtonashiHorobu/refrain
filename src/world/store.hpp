@@ -18,7 +18,8 @@ struct locked_world {
     bool read_only;
 
     static auto acquire(std::string_view path, bool read_only,
-                        bool create_parent = false) -> result<locked_world>;
+                        bool create_parent = false,
+                        bool require_directory = false) -> result<locked_world>;
     auto open() const -> result<world_store>;
     auto create() const -> result<world_store>;
     auto recover() const -> result<bool>;

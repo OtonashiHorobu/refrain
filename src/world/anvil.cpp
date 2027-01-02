@@ -3605,7 +3605,7 @@ auto export_world(std::string_view source, std::string_view target,
     if (auto disjoint{check_disjoint_paths(source, target)}; !disjoint) {
         return std::unexpected{disjoint.error()};
     }
-    auto world{locked_world::acquire(source, true)};
+    auto world{locked_world::acquire(source, true, false, true)};
     if (!world) {
         return std::unexpected{world.error()};
     }

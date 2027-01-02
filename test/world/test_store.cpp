@@ -188,6 +188,27 @@ suite world_store_gameplay = [] {
             expect(io::read_text(sidecar).value_or("") == owner);
         };
 
+    "opening a path that is not a world leaves no lock sidecar"_test = [] {
+        const temp_directory directory;
+        const auto missing{directory.sub("absent")};
+        const auto writer{world::world_store::open(missing)};
+        expect(!writer &&
+               writer.error().code == refrain::error_code::not_found);
+        expect(writer.error().message.find("is not a directory") !=
+               std::string::npos);
+        expect(!io::exists(missing + ".rwf.lock"));
+        const auto reader{world::world_store::open_read_only(missing)};
+        expect(!reader &&
+               reader.error().code == refrain::error_code::not_found);
+        expect(!io::exists(missing + ".rwf.lock"));
+        const auto file{directory.sub("file")};
+        expect(io::write_text(file, "not a world").has_value());
+        const auto fromFile{world::world_store::open_read_only(file)};
+        expect(!fromFile &&
+               fromFile.error().code == refrain::error_code::not_found);
+        expect(!io::exists(file + ".rwf.lock"));
+    };
+
     "a missing regions directory is recreated by the next write"_test = [] {
         const temp_directory directory;
         const auto root{directory.sub("world-regions")};
