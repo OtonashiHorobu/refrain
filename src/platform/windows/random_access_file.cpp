@@ -123,8 +123,9 @@ auto random_access_file::open(std::string_view path, open_mode mode,
     // violation on Windows only.
     const DWORD share_mode{FILE_SHARE_READ | FILE_SHARE_WRITE |
                            (options.lock ? 0U : FILE_SHARE_DELETE)};
-    const DWORD attributes{options.lock ? FILE_FLAG_OPEN_REPARSE_POINT
-                                        : FILE_ATTRIBUTE_NORMAL};
+    const DWORD attributes{
+        options.lock ? static_cast<DWORD>(FILE_FLAG_OPEN_REPARSE_POINT)
+                     : static_cast<DWORD>(FILE_ATTRIBUTE_NORMAL)};
     const HANDLE handle{::CreateFileW(native.c_str(), access, share_mode,
                                       nullptr, disposition, attributes,
                                       nullptr)};
