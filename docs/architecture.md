@@ -575,14 +575,43 @@ management, so a second pass or a second viewer announces the same entity once
 per client, and a client that walks back receives it again with its column. The
 spawn packet carries the type, position and rotation, and the reference `data`
 field for an item frame's hanging direction; per-type synchronized data
-components (an item frame's item, a shulker's colour) are not modelled yet
-because the build has no entity metadata model. The records keep those
-components, so a later entity model can send them without a format change.
+components (an item frame's item, a shulker's colour) are not projected yet.
+The records keep those components, so a later projection can send them without
+a format change.
 
 A world port whose provider keeps its columns in another process exposes no
 in-process column entity table, so that composition streams chunks without the
 entity announcements. The first-party in-process composition is the one the
 runtime binds.
+
+### Entity metadata synchronization
+
+Free runtime entities are synchronized by a session-layer projection over the
+entity store. Each entity carries a presentation with invisible, glowing and
+silent flags; the projection validates the entity id, finite position and
+rotation, and the protocol entity type from the registry table, then derives a
+stable uuid from the type id and entity id. It maps the flags to the shared
+flags byte at metadata index 0, with bit 5 for invisible and bit 6 for glowing,
+and the silent boolean at metadata index 4, in ascending index order.
+
+Each viewer receives a spawned entity as an `add_entity` packet followed by a
+full `set_entity_data` packet. Later changes send only the metadata entries
+whose values changed, in ascending index order. Entity removal is sent before
+new spawns in a tick, and both removals and spawns are ordered by ascending
+entity id. A late joiner starts with no sent entities and receives the full
+spawn and metadata sequence for every entity currently in view. Leaving the
+server drops that viewer's tracked state. The projection skips pinned column
+entities and player entities, which the chunk streamer and the player
+broadcaster own respectively.
+
+Player broadcasts resolve the player entity type id from the same registry
+table by name instead of using a literal protocol id. The table is built from
+the tracked `minecraft:entity_type` registry plus contributions supplied by
+the runtime provider; malformed names, negative ids, name or id collisions and
+a registry without the player type fail startup rather than being ignored.
+Tables without the entity type registry leave entity type lookup unavailable
+with a warning when no contributions are supplied, and reject supplied
+contributions during startup.
 
 ### Chunk streaming
 

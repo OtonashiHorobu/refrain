@@ -25,6 +25,7 @@
 
 #include "support/counting_play_gateway.hpp"
 #include "support/fake_play_gateway.hpp"
+#include "support/test_entity_types.hpp"
 
 using namespace boost::ut;
 using namespace refrain::server;
@@ -311,7 +312,8 @@ suite<"server/entity-broadcaster"> entity_broadcaster_tests = [] {
             join(players, 1, 0.0, 0.0);
             join(players, 2, 32.0, 0.0);
             support::fake_play_gateway gateway{};
-            entity_broadcaster broadcaster{gateway, 16};
+            entity_broadcaster broadcaster{gateway,
+                                           support::test_entity_types(), 16};
 
             broadcaster.tick(players);
 
@@ -342,7 +344,8 @@ suite<"server/entity-broadcaster"> entity_broadcaster_tests = [] {
         join(players, 1, 0.0, 0.0);
         join(players, 2, 32.0, 0.0);
         support::fake_play_gateway gateway{};
-        entity_broadcaster broadcaster{gateway, 16};
+        entity_broadcaster broadcaster{gateway, support::test_entity_types(),
+                                       16};
 
         broadcaster.tick(players);
         gateway.sent.clear();
@@ -358,7 +361,8 @@ suite<"server/entity-broadcaster"> entity_broadcaster_tests = [] {
             join(players, 1, 0.0, 0.0);
             join(players, 2, 32.0, 0.0);
             support::fake_play_gateway gateway{};
-            entity_broadcaster broadcaster{gateway, 16};
+            entity_broadcaster broadcaster{gateway,
+                                           support::test_entity_types(), 16};
 
             broadcaster.tick(players);
             expect(!gateway.sent.empty());
@@ -382,7 +386,8 @@ suite<"server/entity-broadcaster"> entity_broadcaster_tests = [] {
         join(players, 1, 0.0, 0.0);
         join(players, 2, 1000.0, 0.0);
         support::fake_play_gateway gateway{};
-        entity_broadcaster broadcaster{gateway, 2};
+        entity_broadcaster broadcaster{gateway, support::test_entity_types(),
+                                       2};
 
         broadcaster.tick(players);
 
@@ -395,7 +400,8 @@ suite<"server/entity-broadcaster"> entity_broadcaster_tests = [] {
         join(players, 1, 0.0, 0.0);
         join(players, 2, 32.0, 0.0);
         support::fake_play_gateway gateway{};
-        entity_broadcaster broadcaster{gateway, 16};
+        entity_broadcaster broadcaster{gateway, support::test_entity_types(),
+                                       16};
 
         broadcaster.tick(players);
         gateway.sent.clear();
@@ -419,7 +425,8 @@ suite<"server/entity-broadcaster"> entity_broadcaster_tests = [] {
         join(players, 1, 0.0, 0.0, "minecraft:overworld");
         join(players, 2, 32.0, 0.0, "minecraft:overworld");
         support::fake_play_gateway gateway{};
-        entity_broadcaster broadcaster{gateway, 16};
+        entity_broadcaster broadcaster{gateway, support::test_entity_types(),
+                                       16};
 
         broadcaster.tick(players);
         expect(!gateway.sent.empty());
@@ -457,7 +464,8 @@ suite<"server/entity-broadcaster"> entity_broadcaster_tests = [] {
         join(players, 1, 0.0, 0.0);
         join(players, 2, 32.0, 0.0);
         support::fake_play_gateway gateway{};
-        entity_broadcaster broadcaster{gateway, 16};
+        entity_broadcaster broadcaster{gateway, support::test_entity_types(),
+                                       16};
 
         broadcaster.tick(players);
         gateway.sent.clear();
@@ -495,7 +503,8 @@ suite<"server/entity-broadcaster"> entity_broadcaster_tests = [] {
             join(players, connection, x, x == 0.0 ? 150.0 : 0.0);
         }
         support::fake_play_gateway gateway{};
-        entity_broadcaster broadcaster{gateway, 16};
+        entity_broadcaster broadcaster{gateway, support::test_entity_types(),
+                                       16};
 
         broadcaster.tick(players);
         gateway.sent.clear();
@@ -554,7 +563,8 @@ suite<"server/entity-broadcaster"> entity_broadcaster_tests = [] {
         join(players, 1, 0.0, 0.0);
         join(players, 2, 32.0, 0.0);
         support::fake_play_gateway gateway{};
-        entity_broadcaster broadcaster{gateway, 16};
+        entity_broadcaster broadcaster{gateway, support::test_entity_types(),
+                                       16};
 
         broadcaster.attack(
             players, net::attack_event{.connection = 1, .target_entity = 2});
@@ -579,7 +589,8 @@ suite<"server/entity-broadcaster"> entity_broadcaster_tests = [] {
         session::play_session players{table};
         join(players, 1, 0.0, 0.0);
         support::fake_play_gateway gateway{};
-        entity_broadcaster broadcaster{gateway, 16};
+        entity_broadcaster broadcaster{gateway, support::test_entity_types(),
+                                       16};
 
         broadcaster.play_ready(players, 1);
 
@@ -635,7 +646,8 @@ suite<"server/entity-broadcaster"> entity_broadcaster_tests = [] {
         expect(ordered.size() == player_count);
 
         support::fake_play_gateway gateway{};
-        entity_broadcaster broadcaster{gateway, tracking_chunks};
+        entity_broadcaster broadcaster{gateway, support::test_entity_types(),
+                                       tracking_chunks};
         broadcaster.tick(players);
 
         visible_relation first_relation(ordered.size());
@@ -708,7 +720,8 @@ suite<"server/entity-broadcaster"> entity_broadcaster_tests = [] {
                 join(players, connection, 0.0, 0.0);
             }
             counting_play_gateway gateway{};
-            entity_broadcaster broadcaster{gateway, tracking_chunks};
+            entity_broadcaster broadcaster{
+                gateway, support::test_entity_types(), tracking_chunks};
 
             constexpr std::size_t pairs{player_count * (player_count - 1)};
             constexpr std::size_t budget{
@@ -748,7 +761,8 @@ suite<"server/entity-broadcaster"> entity_broadcaster_tests = [] {
                 join(players, connection, 0.0, 0.0);
             }
             counting_play_gateway gateway{};
-            entity_broadcaster broadcaster{gateway, tracking_chunks};
+            entity_broadcaster broadcaster{
+                gateway, support::test_entity_types(), tracking_chunks};
 
             std::size_t ticks{0};
             do {
@@ -801,7 +815,7 @@ suite<"server/entity-broadcaster"> entity_broadcaster_tests = [] {
             }
             counting_play_gateway gateway{};
             entity_broadcaster broadcaster{
-                gateway, 16,
+                gateway, support::test_entity_types(), 16,
                 entity_broadcaster::budgets{.max_info_bytes_per_tick = 1U}};
             for (std::uint64_t connection{1}; connection <= player_count;
                  ++connection) {
@@ -835,7 +849,7 @@ suite<"server/entity-broadcaster"> entity_broadcaster_tests = [] {
         }
         counting_play_gateway gateway{};
         entity_broadcaster broadcaster{
-            gateway, tracking_chunks,
+            gateway, support::test_entity_types(), tracking_chunks,
             entity_broadcaster::budgets{.max_spawns_per_tick = 1U}};
 
         constexpr std::size_t pairs{player_count * (player_count - 1)};
@@ -898,7 +912,8 @@ suite<"server/entity-broadcaster"> entity_broadcaster_tests = [] {
         join(players, 1, 0.0, 0.0);
         join(players, 2, 32.0, 0.0);
         support::fake_play_gateway gateway{};
-        entity_broadcaster broadcaster{gateway, 16,
+        entity_broadcaster broadcaster{gateway, support::test_entity_types(),
+                                       16,
                                        entity_broadcaster::budgets{
                                            .max_info_bytes_per_tick = 0U,
                                            .max_queued_info_bytes = 0U,

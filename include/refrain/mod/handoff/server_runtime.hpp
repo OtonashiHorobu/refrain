@@ -10,6 +10,7 @@
 
 #include <refrain/core/config.hpp>
 #include <refrain/core/version.hpp>
+#include <refrain/mod/handoff/entity_type_contribution.hpp>
 #include <refrain/mod/handoff/world_port.hpp>
 #include <refrain/net/protocol_codec.hpp>
 #include <refrain/net/server.hpp>
@@ -18,6 +19,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace refrain::mod {
 class host;
@@ -51,6 +53,14 @@ struct server_run_options {
     /// Protocol registry catalog. Empty is
     /// `<data_dir>/protocol_registry.json`.
     std::string protocol_registry_path{};
+    /// Entity types the runtime provider adds to the protocol entity type
+    /// registry for this run. Names are namespaced resource locations and ids
+    /// must be unique and must not collide with a vanilla entity type. The
+    /// table is validated before the listener starts; a malformed or duplicate
+    /// entry fails startup instead of being ignored. The first-party runtime
+    /// provider leaves this empty because vanilla client code cannot resolve a
+    /// mod entity type without a matching client registry.
+    std::vector<entity_type_contribution> entity_types{};
     /// Game version shown in the ready line and the status ping. Defaults to
     /// the release this build targets so version reporting cannot name a
     /// different release than the protocol facade does.

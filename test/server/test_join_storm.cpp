@@ -13,6 +13,8 @@
 #include <refrain/server/entity_broadcaster.hpp>
 #include <refrain/session/play_session.hpp>
 
+#include "support/test_entity_types.hpp"
+
 #include <boost/ut.hpp>
 
 #include <chrono>
@@ -65,7 +67,8 @@ suite<"server/join_storm"> join_storm_tests = [] {
             add(players, connection);
         }
         support::counting_play_gateway gateway{};
-        refrain::server::entity_broadcaster broadcaster{gateway, 16};
+        refrain::server::entity_broadcaster broadcaster{
+            gateway, refrain::test_support::test_entity_types(), 16};
 
         std::uint64_t next_connection{established + 1};
         std::size_t expected_packets{0};
@@ -128,7 +131,8 @@ suite<"server/join_storm"> join_storm_tests = [] {
         add(players, 1);
         add(players, 2);
         support::counting_play_gateway gateway{};
-        refrain::server::entity_broadcaster broadcaster{gateway, 16};
+        refrain::server::entity_broadcaster broadcaster{
+            gateway, refrain::test_support::test_entity_types(), 16};
 
         broadcaster.joined(2);
         const auto leaving{*players.player_of(2)};

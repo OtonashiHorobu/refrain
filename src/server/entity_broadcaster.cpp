@@ -8,6 +8,8 @@
 #include <refrain/server/entity_broadcast.hpp>
 #include <refrain/server/player_visibility.hpp>
 
+#include "entity_packet.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -32,23 +34,6 @@ constexpr std::uint8_t player_info_latency{16U};
 constexpr std::uint8_t player_info_full{
     player_info_add | player_info_game_mode | player_info_listed |
     player_info_latency};
-// TODO: the protocol entity type id is hard-coded for the player; non-player
-// entities need a table built from the entity_type registry.
-constexpr std::uint32_t player_entity_type{159U};
-
-template <typename Packet, typename Encoder>
-[[nodiscard]] auto encode_play_body(std::uint16_t packet_id,
-                                    const Packet &packet, Encoder encode)
-    -> std::vector<std::byte> {
-    std::vector<std::byte> body;
-    refrain::net::writer writer{body};
-    writer.write_varint(packet_id);
-    if (auto encoded{encode(writer, packet)}; !encoded) {
-        body.clear();
-    }
-    return body;
-}
-
 [[nodiscard]] auto session_entry(const refrain::session::player &value)
     -> refrain::net::player_info_entry {
     return refrain::net::player_info_entry{
@@ -84,37 +69,20 @@ template <typename Packet, typename Encoder>
                                 encode_player_info_update);
 }
 
-[[nodiscard]] auto encode_add_entity_body(const refrain::session::player &value)
-    -> std::vector<std::byte> {
-    refrain::protocol::current::play::clientbound::add_entity packet{
-        .id = static_cast<std::int32_t>(value.entity_id),
-        .uuid = value.id,
-        .type_ = player_entity_type,
-        .x = value.x,
-        .y = value.y,
-        .z = value.z,
-        .movement = {},
-        .x_rot = 0,
-        .y_rot = 0,
-        .y_head_rot = 0,
-        .data = 0,
-    };
-    return encode_play_body(
-        refrain::protocol::current::play::clientbound::add_entity::packet_id,
-        packet,
-        refrain::protocol::current::play::clientbound::encode_add_entity);
-}
-
 [[nodiscard]] auto
-encode_remove_entities_body(std::span<const std::uint32_t> entity_ids)
+encode_player_add_entity_body(const refrain::session::player &value,
+                              const entity_type_table &types)
     -> std::vector<std::byte> {
-    refrain::protocol::current::play::clientbound::remove_entities packet{};
-    packet.entity_ids.assign(entity_ids.begin(), entity_ids.end());
-    return encode_play_body(
-        refrain::protocol::current::play::clientbound::remove_entities::
-            packet_id,
-        packet,
-        refrain::protocol::current::play::clientbound::encode_remove_entities);
+    const auto type{types.find("minecraft:player")};
+    if (!type) {
+        // Startup warns when the registry cannot provide the player type; a
+        // valid built table always contains it, so this only avoids emitting
+        // a guessed id for an unavailable registry.
+        return {};
+    }
+    return encode_add_entity_body(static_cast<std::int32_t>(value.entity_id),
+                                  value.id, *type, value.x, value.y, value.z, 0,
+                                  0, 0, 0);
 }
 
 void send_session_health(play_gateway &gateway, std::uint64_t connection,
@@ -242,28 +210,13 @@ void broadcast_session_animation(play_gateway &gateway,
     return static_cast<std::int64_t>(std::floor(value / 16.0));
 }
 
-[[nodiscard]] auto angle_byte(float degrees) -> std::int8_t {
-    // The snapshot drops a non-finite record, so the guard is unreachable from
-    // `tick`; it keeps a future caller from rounding a value that has no
-    // defined result.
-    if (!std::isfinite(degrees)) {
-        return 0;
-    }
-    // The byte angle is periodic; reduce the angle into one turn first so a
-    // finite but unnormalised view angle cannot overflow the rounding.
-    auto wrapped{std::fmod(static_cast<double>(degrees), 360.0)};
-    if (wrapped < 0.0) {
-        wrapped += 360.0;
-    }
-    return static_cast<std::int8_t>(std::lround(wrapped * (256.0 / 360.0)));
-}
-
 } // namespace
 
 entity_broadcaster::entity_broadcaster(play_gateway &gateway,
+                                       const entity_type_table &types,
                                        std::int32_t tracking_chunks,
                                        budgets limits)
-    : gateway_(gateway), tracking_chunks_(tracking_chunks),
+    : gateway_(gateway), types_(types), tracking_chunks_(tracking_chunks),
       limits_(limits.clamped()), index_(tracking_chunks) {}
 
 void entity_broadcaster::tick(const refrain::session::play_session &players) {
@@ -584,8 +537,8 @@ void entity_broadcaster::flush_visibility() {
         }
         std::sort(spawned.begin(), spawned.end());
         for (const auto spawn_position : spawned) {
-            if (auto encoded{
-                    encode_add_entity_body(*snapshot_[spawn_position])};
+            if (auto encoded{encode_player_add_entity_body(
+                    *snapshot_[spawn_position], types_)};
                 !encoded.empty()) {
                 body.insert(body.end(), encoded.begin(), encoded.end());
             }

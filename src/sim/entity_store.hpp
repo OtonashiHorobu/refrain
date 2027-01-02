@@ -174,10 +174,10 @@ struct player_entity {};
 
 /// The canonical component tuple. Its index is the bit position in a
 /// `component_mask`, so required-component queries need no runtime type lookup.
-using tuple =
-    std::tuple<identity, transform, rotation, movement, survival, inventory,
-               game_mode_state, session_link, pinned, column_origin,
-               point_physics, runtime_entity, player_entity>;
+using tuple = std::tuple<identity, transform, rotation, movement, survival,
+                         inventory, game_mode_state, session_link, pinned,
+                         column_origin, point_physics, runtime_entity,
+                         player_entity, entity_presentation>;
 
 } // namespace component
 
@@ -367,6 +367,10 @@ class entity_store {
     /// Create one player entity with all player components attached.
     auto create_player(const player_table::registration &record)
         -> result<entity_id>;
+
+    [[nodiscard]] auto set_entity_presentation(entity_id id,
+                                               entity_presentation value)
+        -> bool;
 
     /// Destroy the entity with `id`, keeping the orders sorted; false when the
     /// id is not live.

@@ -9,6 +9,7 @@
 #pragma once
 
 #include <refrain/net/server.hpp>
+#include <refrain/server/entity_type_table.hpp>
 #include <refrain/server/play_gateway.hpp>
 #include <refrain/server/player_visibility.hpp>
 #include <refrain/session/play_session.hpp>
@@ -126,12 +127,13 @@ class entity_broadcaster {
     /// `tracking_chunks` is the effective entity tracking range, already
     /// converted from blocks to chunks by the caller. `limits` bounds the work
     /// one tick may spend; values below one are raised to one.
-    entity_broadcaster(play_gateway &gateway, std::int32_t tracking_chunks,
-                       budgets limits);
+    entity_broadcaster(play_gateway &gateway, const entity_type_table &types,
+                       std::int32_t tracking_chunks, budgets limits);
 
     /// Same, with every work bound at its default value.
-    entity_broadcaster(play_gateway &gateway, std::int32_t tracking_chunks)
-        : entity_broadcaster(gateway, tracking_chunks, budgets{}) {}
+    entity_broadcaster(play_gateway &gateway, const entity_type_table &types,
+                       std::int32_t tracking_chunks)
+        : entity_broadcaster(gateway, types, tracking_chunks, budgets{}) {}
 
     /// Send the queued join and leave updates, then the visibility
     /// transitions and the movement updates of one tick.
@@ -237,6 +239,7 @@ class entity_broadcaster {
     void flush_movement();
 
     play_gateway &gateway_;
+    const entity_type_table &types_;
     std::int32_t tracking_chunks_{0};
     budgets limits_{};
     player_visibility_index index_;
