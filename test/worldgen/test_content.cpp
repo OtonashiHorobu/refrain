@@ -175,11 +175,11 @@ suite<"worldgen/content"> worldgen_content_tests = [] {
         };
 
     "the shipped snapshot materialises without the game directory"_test = [] {
-        const auto snapshot = refrain::test_support::vanilla_data();
-        if (!snapshot.available) {
+        const auto vanilla = refrain::test_support::vanilla_data();
+        if (!vanilla.available) {
             return;
         }
-        const std::string archive = snapshot.path;
+        const std::string archive = vanilla.path;
         const auto root = materialize_worldgen_data(archive);
         expect(root.has_value()) << "cannot materialise the snapshot";
         if (!root) {
