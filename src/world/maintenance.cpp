@@ -202,6 +202,27 @@ struct scratch_identity {
     return value;
 }
 
+/// Compare paths after resolving filesystem aliases such as Windows short
+/// names, while still allowing a missing leaf whose parent exists.
+[[nodiscard]] auto same_path(std::string_view left, std::string_view right)
+    -> bool {
+    const auto normalize = [](std::string_view text) {
+        const fs::path input{std::string{text}};
+        std::error_code error;
+        auto resolved{fs::weakly_canonical(input, error)};
+        if (error) {
+            error.clear();
+            resolved = fs::absolute(input, error);
+            if (error) {
+                error.clear();
+                resolved = input;
+            }
+        }
+        return resolved.lexically_normal();
+    };
+    return normalize(left) == normalize(right);
+}
+
 /// Validate that `candidate` is one of our sibling scratch paths and return the
 /// pid/attempt encoded in its name. Anything else (absolute path, different
 /// parent, foreign name) is a corrupt/foreign marker.
@@ -217,7 +238,7 @@ struct scratch_identity {
                                    candidate));
     }
     const auto normalized{path.lexically_normal()};
-    if (normalized.parent_path().string() != paths.parent) {
+    if (!same_path(normalized.parent_path().string(), paths.parent)) {
         return failing(error_code::parse_error,
                        fmt::format("palette maintenance scratch path '{}' is "
                                    "not a sibling of the world",
@@ -354,7 +375,7 @@ struct scratch_identity {
     if (!world_text) {
         return std::unexpected{world_text.error()};
     }
-    if (*world_text != paths.root) {
+    if (!same_path(*world_text, paths.root)) {
         return failing(error_code::parse_error,
                        fmt::format("palette maintenance marker '{}' belongs to "
                                    "another world ('{}')",
