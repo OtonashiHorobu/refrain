@@ -4,6 +4,8 @@
 
 #include <refrain/world/store.hpp>
 
+#include "store.hpp"
+
 #include <refrain/core/io.hpp>
 #include <refrain/data/nbt.hpp>
 #include <refrain/data/path.hpp>
@@ -250,7 +252,8 @@ auto position_for_slot(std::int32_t region_x, std::int32_t region_z,
             const auto path{join_path(regions, name)};
             const rwf::region_options options{.x = coordinates->first,
                                               .z = coordinates->second,
-                                              .dictionary = dictionary};
+                                              .dictionary = dictionary,
+                                              .read_only = true};
             auto region_check{rwf::check_region(path, options, repair)};
             if (!region_check) {
                 ++report.corrupt;
@@ -341,6 +344,9 @@ auto position_for_slot(std::int32_t region_x, std::int32_t region_z,
 }
 
 struct world_store::impl {
+    // Destroyed last, after every cached region and object handle.
+    std::shared_ptr<data::store_lock> lock;
+    bool read_only{false};
     /// Maximum simultaneously open region handles. Bounds descriptors and the
     /// 32 KiB per-region index cache for world-wide scans and long-running
     /// servers; callers only use the returned pointer before the next open.
@@ -495,12 +501,12 @@ struct world_store::impl {
             }
         }
         auto opened{rwf::region_file::load_or_create(
-            path,
-            {.x = x,
-             .z = z,
-             .codec = rwf::compression::zstd,
-             .zstd_level = zstd_level,
-             .dictionary = effective_dictionary("minecraft", "overworld")})};
+            path, {.x = x,
+                   .z = z,
+                   .codec = rwf::compression::zstd,
+                   .zstd_level = zstd_level,
+                   .dictionary = effective_dictionary("minecraft", "overworld"),
+                   .read_only = read_only})};
         if (!opened) {
             return std::unexpected{opened.error()};
         }
@@ -612,12 +618,57 @@ auto world_store::operator=(world_store &&other) noexcept
 world_store::world_store(std::unique_ptr<impl> state)
     : impl_{std::move(state)} {}
 
-auto world_store::create(std::string_view root) -> result<world_store> {
-    if (root.empty()) {
-        return std::unexpected{
-            make_error(error_code::invalid_argument, "world path is empty")};
+auto locked_world::acquire(std::string_view path, bool read_only,
+                           bool create_parent) -> result<locked_world> {
+    if (path.empty() || path.contains('\0')) {
+        return failing(error_code::invalid_argument, "invalid world path");
     }
-    const std::string base{root};
+    auto canonical{core::io::canonical_path(path, "world")};
+    if (!canonical) {
+        return std::unexpected{canonical.error()};
+    }
+    if (canonical->ends_with('/') || canonical->ends_with('\\')) {
+        *canonical = core::io::parent_directory(*canonical);
+    }
+    const auto parent{core::io::parent_directory(*canonical)};
+    if (parent == *canonical) {
+        return failing(error_code::invalid_argument,
+                       "a filesystem root cannot be a world");
+    }
+    if (create_parent) {
+        if (auto created{core::io::create_directories(parent)}; !created) {
+            return std::unexpected{created.error()};
+        }
+    }
+    auto held{
+        data::store_lock::acquire_file(*canonical + ".rwf.lock", read_only)};
+    if (!held) {
+        if (held.error().code == error_code::already_exists) {
+            return failing(
+                error_code::already_exists,
+                fmt::format("world '{}' is locked by another reader or writer",
+                            path));
+        }
+        return std::unexpected{held.error()};
+    }
+    return locked_world{*canonical,
+                        std::make_shared<data::store_lock>(std::move(*held)),
+                        read_only};
+}
+
+auto world_store::create(std::string_view root) -> result<world_store> {
+    auto world{locked_world::acquire(root, false, true)};
+    if (!world) {
+        return std::unexpected{world.error()};
+    }
+    if (auto recovered{world->recover()}; !recovered) {
+        return std::unexpected{recovered.error()};
+    }
+    return world->create();
+}
+
+auto locked_world::create() const -> result<world_store> {
+    const auto &base{root};
     if (core::io::exists(base)) {
         if (!core::io::is_directory(base)) {
             return std::unexpected{make_error(
@@ -639,47 +690,47 @@ auto world_store::create(std::string_view root) -> result<world_store> {
         !status) {
         return std::unexpected{status.error()};
     }
-    auto state{std::make_unique<impl>()};
-    state->root = base;
-    state->overworld_root = join_path(base, "dimensions/minecraft/overworld");
-    state->blobs = std::make_unique<rwf::blob_store>(
-        join_path(state->overworld_root, "blobs"));
-    state->objects = std::make_unique<object_store>(join_path(base, "objects"));
-    if (auto loaded{state->load_dictionary()}; !loaded) {
-        return std::unexpected{loaded.error()};
-    }
-    if (auto loaded{state->load_dimension_dictionaries()}; !loaded) {
-        return std::unexpected{loaded.error()};
-    }
-    if (auto loaded{state->load_palette()}; !loaded) {
-        return std::unexpected{loaded.error()};
-    }
-    return world_store{std::move(state)};
+    return this->open();
 }
 
 auto world_store::open(std::string_view root) -> result<world_store> {
-    if (root.empty()) {
-        return std::unexpected{
-            make_error(error_code::invalid_argument, "world path is empty")};
+    auto world{locked_world::acquire(root, false)};
+    if (!world) {
+        return std::unexpected{world.error()};
     }
-    const std::string base{root};
-    // Finish or roll back an interrupted quiesced palette swap before any
-    // region handle is opened. A damaged/ambiguous marker fails closed with
-    // parse_error/io_error instead of opening a half-swapped world.
-    if (auto recovered{recover_palette_maintenance(base)}; !recovered) {
+    if (auto recovered{world->recover()}; !recovered) {
         return std::unexpected{recovered.error()};
     }
+    return world->open();
+}
+
+auto world_store::open_read_only(std::string_view root) -> result<world_store> {
+    auto world{locked_world::acquire(root, true)};
+    if (!world) {
+        return std::unexpected{world.error()};
+    }
+    if (auto recovered{world->recover()}; !recovered) {
+        return std::unexpected{recovered.error()};
+    }
+    return world->open();
+}
+
+auto locked_world::open() const -> result<world_store> {
+    const auto &base{root};
     if (!core::io::is_directory(base)) {
         return std::unexpected{
             make_error(error_code::not_found,
                        fmt::format("world '{}' is not a directory", base))};
     }
-    auto state{std::make_unique<impl>()};
+    auto state{std::make_unique<world_store::impl>()};
+    state->lock = lock;
+    state->read_only = read_only;
     state->root = base;
     state->overworld_root = join_path(base, "dimensions/minecraft/overworld");
     state->blobs = std::make_unique<rwf::blob_store>(
-        join_path(state->overworld_root, "blobs"));
-    state->objects = std::make_unique<object_store>(join_path(base, "objects"));
+        join_path(state->overworld_root, "blobs"), read_only);
+    state->objects =
+        std::make_unique<object_store>(join_path(base, "objects"), read_only);
     if (auto loaded{state->load_dictionary()}; !loaded) {
         return std::unexpected{loaded.error()};
     }
@@ -751,6 +802,10 @@ auto world_store::read_meta() -> result<std::vector<std::byte>> {
 }
 
 auto world_store::write_meta(std::span<const std::byte> payload) -> status {
+    if (impl_ && impl_->read_only) {
+        return failing(error_code::permission_denied,
+                       "world is open read-only");
+    }
     if (!valid()) {
         return failing(error_code::not_initialized, "world store is closed");
     }
@@ -889,6 +944,10 @@ auto world_store::read_gameplay() -> result<gameplay_settings> {
 }
 
 auto world_store::write_gameplay(const gameplay_settings &settings) -> status {
+    if (impl_ && impl_->read_only) {
+        return failing(error_code::permission_denied,
+                       "world is open read-only");
+    }
     if (!valid()) {
         return failing(error_code::not_initialized, "world store is closed");
     }
@@ -952,6 +1011,10 @@ auto world_store::write_gameplay(const gameplay_settings &settings) -> status {
 }
 
 auto world_store::write_level_time(std::int64_t time) -> status {
+    if (impl_ && impl_->read_only) {
+        return failing(error_code::permission_denied,
+                       "world is open read-only");
+    }
     if (!valid()) {
         return failing(error_code::not_initialized, "world store is closed");
     }
@@ -991,6 +1054,10 @@ auto world_store::write_level_time(std::int64_t time) -> status {
 auto world_store::write_spawn_record(std::int32_t x, std::int32_t y,
                                      std::int32_t z, bool clear_pending)
     -> status {
+    if (impl_ && impl_->read_only) {
+        return failing(error_code::permission_denied,
+                       "world is open read-only");
+    }
     if (!valid()) {
         return failing(error_code::not_initialized, "world store is closed");
     }
@@ -1077,6 +1144,10 @@ auto world_store::spawn_resolution_pending() -> result<bool> {
 }
 
 auto world_store::set_spawn_resolution_pending(bool pending) -> status {
+    if (impl_ && impl_->read_only) {
+        return failing(error_code::permission_denied,
+                       "world is open read-only");
+    }
     if (!valid()) {
         return failing(error_code::not_initialized, "world store is closed");
     }
@@ -1262,6 +1333,10 @@ auto world_store::read_chunk(const chunk_pos &pos) -> result<chunk> {
 
 auto world_store::write_chunk(const chunk_pos &pos, const chunk &value)
     -> status {
+    if (impl_ && impl_->read_only) {
+        return failing(error_code::permission_denied,
+                       "world is open read-only");
+    }
     if (!valid()) {
         return failing(error_code::not_initialized, "world store is closed");
     }
@@ -1270,6 +1345,10 @@ auto world_store::write_chunk(const chunk_pos &pos, const chunk &value)
 
 auto world_store::write_chunk(const chunk_pos &pos, const chunk &value,
                               int zstd_level) -> status {
+    if (impl_ && impl_->read_only) {
+        return failing(error_code::permission_denied,
+                       "world is open read-only");
+    }
     if (!valid()) {
         return failing(error_code::not_initialized, "world store is closed");
     }
@@ -1329,6 +1408,10 @@ auto world_store::chunk_positions() -> result<std::vector<chunk_pos>> {
 }
 
 auto world_store::commit() -> status {
+    if (impl_ && impl_->read_only) {
+        return failing(error_code::permission_denied,
+                       "world is open read-only");
+    }
     if (!valid()) {
         return failing(error_code::not_initialized, "world store is closed");
     }
@@ -1358,6 +1441,10 @@ auto world_store::zstd_level() const noexcept -> int {
 
 auto world_store::compact_regions(std::uint64_t min_bytes, unsigned min_percent)
     -> result<std::size_t> {
+    if (impl_ && impl_->read_only) {
+        return failing(error_code::permission_denied,
+                       "world is open read-only");
+    }
     if (!valid()) {
         return std::unexpected{
             make_error(error_code::not_initialized, "world store is closed")};
@@ -1465,6 +1552,10 @@ auto world_store::compact_regions(std::uint64_t min_bytes, unsigned min_percent)
 }
 
 auto world_store::compact() -> result<world_compact> {
+    if (impl_ && impl_->read_only) {
+        return failing(error_code::permission_denied,
+                       "world is open read-only");
+    }
     if (!valid()) {
         return std::unexpected{
             make_error(error_code::not_initialized, "world store is closed")};
@@ -1532,6 +1623,10 @@ auto world_store::objects() -> object_store & { return *impl_->objects; }
 
 auto world_store::install_dictionary(std::span<const std::byte> bytes)
     -> status {
+    if (impl_ && impl_->read_only) {
+        return failing(error_code::permission_denied,
+                       "world is open read-only");
+    }
     if (!valid()) {
         return failing(error_code::not_initialized, "world store is closed");
     }
@@ -1559,6 +1654,10 @@ auto world_store::install_dimension_dictionary(std::string_view namespace_name,
                                                std::string_view dimension,
                                                std::span<const std::byte> bytes)
     -> status {
+    if (impl_ && impl_->read_only) {
+        return failing(error_code::permission_denied,
+                       "world is open read-only");
+    }
     if (!valid()) {
         return failing(error_code::not_initialized, "world store is closed");
     }
@@ -1602,6 +1701,10 @@ auto world_store::dictionary_for(std::string_view namespace_name,
 }
 
 auto world_store::install_palette(palette_table table) -> status {
+    if (impl_ && impl_->read_only) {
+        return failing(error_code::permission_denied,
+                       "world is open read-only");
+    }
     if (!valid()) {
         return failing(error_code::not_initialized, "world store is closed");
     }
@@ -1623,6 +1726,10 @@ auto world_store::palette() const -> const palette_table & {
 
 auto world_store::rebuild_palette_in_place(unsigned threads, int level)
     -> result<palette_maintenance_report> {
+    if (impl_ && impl_->read_only) {
+        return failing(error_code::permission_denied,
+                       "world is open read-only");
+    }
     if (!valid()) {
         return std::unexpected{
             make_error(error_code::not_initialized, "world store is closed")};
@@ -1631,10 +1738,10 @@ auto world_store::rebuild_palette_in_place(unsigned threads, int level)
     const int previous_level{zstd_level()};
     // Release every region, object and blob handle before the maintenance
     // helper renames the root directory and swaps the rebuilt tree in.
+    locked_world world{world_root, impl_->lock, false};
     impl_.reset();
-    auto rebuilt{::refrain::world::rebuild_palette_in_place(
-        world_root, {.threads = threads, .zstd_level = level})};
-    auto reopened{world_store::open(world_root)};
+    auto rebuilt{world.rebuild({.threads = threads, .zstd_level = level})};
+    auto reopened{world.recover().and_then([&](bool) { return world.open(); })};
     if (!reopened) {
         if (!rebuilt) {
             return std::unexpected{make_error(
@@ -1705,8 +1812,8 @@ auto world_store::stats() -> result<world_stats> {
                             join_path(regions_dir, region_name),
                             {.x = coordinates->first,
                              .z = coordinates->second,
-                             .dictionary =
-                                 dictionary_for(namespace_name, name)})};
+                             .dictionary = dictionary_for(namespace_name, name),
+                             .read_only = true})};
                         if (!region) {
                             return std::unexpected{region.error()};
                         }
@@ -1775,6 +1882,10 @@ auto world_store::stats() -> result<world_stats> {
     return report;
 }
 auto world_store::check(bool repair) -> result<world_check> {
+    if (repair && impl_ && impl_->read_only) {
+        return failing(error_code::permission_denied,
+                       "world is open read-only");
+    }
     if (!valid()) {
         return std::unexpected{
             make_error(error_code::not_initialized, "world store is closed")};
@@ -1798,7 +1909,8 @@ auto world_store::check(bool repair) -> result<world_check> {
             const rwf::region_options options{
                 .x = coordinates->first,
                 .z = coordinates->second,
-                .dictionary = dictionary_for("minecraft", "overworld")};
+                .dictionary = dictionary_for("minecraft", "overworld"),
+                .read_only = true};
             auto region_check{rwf::check_region(path, options, repair)};
             if (!region_check) {
                 ++report.corrupt;

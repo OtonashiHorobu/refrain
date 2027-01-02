@@ -1186,7 +1186,6 @@ auto world::rebuild_palette_in_place(unsigned threads, int zstd_level)
         return std::unexpected{
             make_error(error_code::not_initialized, "world store is closed")};
     }
-    const int store_level{store_ref().zstd_level()};
 
     // The rebuilt world has a fresh palette table, so every runtime chunk must
     // be decoded again (its `section.base` would otherwise carry stale palette
@@ -1210,37 +1209,13 @@ auto world::rebuild_palette_in_place(unsigned threads, int zstd_level)
     }
     std::sort(positions.begin(), positions.end(), chunk_order{});
 
-    // Release every region handle before the helper renames the directory.
-    store_ = store_type{};
     despawn_all_column_entities();
     chunks_.clear();
     light_ = light_engine{*this};
 
-    auto maintenance{::refrain::world::rebuild_palette_in_place(
-        root, {.threads = threads, .zstd_level = zstd_level})};
-
-    auto reopened{store_type::open(root)};
-    if (!reopened) {
-        // The world cannot be used any more; the caller must stop (documented
-        // in the header). Do not hide the maintenance failure behind it.
-        if (!maintenance) {
-            return std::unexpected{make_error(
-                maintenance.error().code,
-                fmt::format("palette maintenance failed: {}; reopening '{}' "
-                            "failed: {} (world store is closed; stop using "
-                            "this world)",
-                            maintenance.error().message, root,
-                            reopened.error().message))};
-        }
-        return std::unexpected{make_error(
-            reopened.error().code,
-            fmt::format("cannot reopen '{}' after palette maintenance: {} "
-                        "(world store is closed; stop using this world)",
-                        root, reopened.error().message))};
-    }
-    store_ = std::move(*reopened);
-    if (auto level{store_ref().set_zstd_level(store_level)}; !level) {
-        return std::unexpected{std::move(level.error())};
+    auto maintenance{store_.rebuild_palette_in_place(threads, zstd_level)};
+    if (!store_.valid()) {
+        return std::unexpected{std::move(maintenance.error())};
     }
     for (const auto &pos : positions) {
         auto reused{std::span<const entity_id>{}};

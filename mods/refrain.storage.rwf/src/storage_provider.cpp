@@ -44,6 +44,8 @@ auto storage_vtable() -> const refrain_services_storage_vtable &;
 /// Status rows for the codes the `refrain:storage` contract distinguishes;
 /// anything else surfaces as an open failure.
 constexpr abi::status_entry storage_statuses[]{
+    {refrain::error_code::already_exists,
+     REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_ALREADY_OPEN},
     {refrain::error_code::not_found,
      REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_NOT_FOUND},
     {refrain::error_code::parse_error,

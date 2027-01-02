@@ -316,6 +316,14 @@ class contract_world_port final : public world_port {
         // handle instead of opening the directory themselves.
         auto storage{storage_provider().open_world(make_storage_config(path))};
         if (!storage) {
+            if (static_cast<refrain_status>(storage.error()) ==
+                REFRAIN_SERVICES_STORAGE_STORAGE_ERROR_ALREADY_OPEN) {
+                return std::unexpected{
+                    make_error(error_code::already_exists,
+                               fmt::format("world '{}' is already open or "
+                                           "locked by another process",
+                                           path))};
+            }
             return std::unexpected{make_error(
                 error_code::io_error,
                 fmt::format("refrain:storage open_world failed ({})",

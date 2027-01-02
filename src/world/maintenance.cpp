@@ -6,6 +6,7 @@
 
 #include <refrain/world/maintenance.hpp>
 
+#include "store.hpp"
 #include <refrain/core/io.hpp>
 #include <refrain/data/json.hpp>
 #include <refrain/data/path.hpp>
@@ -21,9 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <mutex>
 #include <optional>
-#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -99,10 +98,7 @@ enum class path_kind : std::uint8_t { absent, directory, other };
     return std::nullopt;
 }
 
-/// Absolute, lexically normal root plus the derived sibling paths. The root is
-/// not symlink-resolved: maintenance refuses a symlinked world root, and
-/// comparing different spellings of the same directory is enough here (the
-/// world must be closed; cross-process aliasing is unsupported).
+/// Absolute root plus the derived sibling paths used in crash markers.
 struct world_paths {
     std::string root;
     std::string parent;
@@ -410,71 +406,6 @@ struct scratch_identity {
                          .backup = std::string{*backup_text}};
 }
 
-// --- process-local state ----------------------------------------------------
-
-/// Roots currently being rebuilt by this process. `world_store::open` is called
-/// by `anvil::rebuild_palette` for the source world; without this guard the
-/// rebuild would see its own `rebuilding` marker and roll itself back. The set
-/// is exact (absolute, lexically normal root), process-local and scoped to the
-/// `rebuild_palette_in_place` call stack (RAII), so it never disables recovery
-/// for the root outside that call.
-class active_maintenance_set {
-  public:
-    [[nodiscard]] static auto instance() -> active_maintenance_set & {
-        static active_maintenance_set value;
-        return value;
-    }
-
-    [[nodiscard]] auto contains(const std::string &root) -> bool {
-        const std::lock_guard lock{mutex_};
-        return roots_.contains(root);
-    }
-
-    void add(const std::string &root) {
-        const std::lock_guard lock{mutex_};
-        roots_.insert(root);
-    }
-
-    void remove(const std::string &root) noexcept {
-        const std::lock_guard lock{mutex_};
-        roots_.erase(root);
-    }
-
-  private:
-    std::mutex mutex_{};
-    std::set<std::string> roots_{};
-};
-
-class maintenance_scope {
-  public:
-    explicit maintenance_scope(std::string root) : root_{std::move(root)} {
-        active_maintenance_set::instance().add(root_);
-    }
-    ~maintenance_scope() { active_maintenance_set::instance().remove(root_); }
-
-    maintenance_scope(const maintenance_scope &) = delete;
-    auto operator=(const maintenance_scope &) -> maintenance_scope & = delete;
-    maintenance_scope(maintenance_scope &&) = delete;
-    auto operator=(maintenance_scope &&) -> maintenance_scope & = delete;
-
-  private:
-    std::string root_;
-};
-
-/// Serializes recovery across threads (same-root concurrent recovery would
-/// otherwise race on the marker). Recursive so a recovery that opens a world
-/// for validation can re-enter on another root; same-root re-entry is skipped
-/// by `recovering_roots`.
-[[nodiscard]] auto recovery_mutex() -> std::recursive_mutex & {
-    static std::recursive_mutex value;
-    return value;
-}
-
-/// Roots being recovered by the current thread. A nested
-/// `world_store::open(root)` during validation must not recurse into the same
-/// marker.
-thread_local std::set<std::string> recovering_roots;
-
 // --- filesystem helpers -----------------------------------------------------
 
 [[nodiscard]] auto probe(const std::string &path) -> result<path_kind> {
@@ -498,7 +429,8 @@ thread_local std::set<std::string> recovering_roots;
 /// A world is valid when it is a real directory with `meta.rfw` and a
 /// `world_store::open` succeeds. Used to decide roll-forward/rollback: a
 /// rebuilt temp without meta is a partial import (meta is written last).
-[[nodiscard]] auto valid_world(const std::string &path) -> bool {
+[[nodiscard]] auto valid_world(const locked_world &world) -> bool {
+    const auto &path{world.root};
     if (!io::is_directory(path) || io::is_symlink(path)) {
         return false;
     }
@@ -506,7 +438,7 @@ thread_local std::set<std::string> recovering_roots;
     if (!meta || !meta->exists || !meta->regular || meta->symlink) {
         return false;
     }
-    auto store{world_store::open(path)};
+    auto store{world.open()};
     return static_cast<bool>(store);
 }
 
@@ -690,7 +622,10 @@ thread_local std::set<std::string> recovering_roots;
 }
 
 [[nodiscard]] auto recover_marker(const world_paths &paths,
-                                  const marker_record &marker) -> status {
+                                  const marker_record &marker,
+                                  const locked_world &world,
+                                  const locked_world &scratch,
+                                  const locked_world &saved) -> status {
     auto root_kind{probe(paths.root)};
     if (!root_kind) {
         return std::unexpected{root_kind.error()};
@@ -750,7 +685,7 @@ thread_local std::set<std::string> recovering_roots;
     if (root && backup) {
         // The temp was already promoted; finish by dropping the backup. Never
         // drop the only good copy when the promoted root is not a valid world.
-        if (!valid_world(paths.root)) {
+        if (!valid_world(world)) {
             return failing(error_code::io_error,
                            fmt::format("palette maintenance marker '{}' has a "
                                        "backup but '{}' is not a valid world; "
@@ -769,14 +704,14 @@ thread_local std::set<std::string> recovering_roots;
         // The swap did not start (or root->backup failed). Only roll forward
         // when the root really is the marker's source world; an unrecognised
         // root is never renamed.
-        if (!valid_world(paths.root)) {
+        if (!valid_world(world)) {
             return failing(error_code::io_error,
                            fmt::format("palette maintenance marker '{}' names "
                                        "'{}' but it is not a valid world; "
                                        "refusing to roll forward",
                                        paths.marker, paths.root));
         }
-        if (!valid_world(marker.temp)) {
+        if (!valid_world(scratch)) {
             // The rebuilt temp is incomplete: discard it, keep the source.
             if (auto removed{remove_tree(marker.temp)}; !removed) {
                 return removed;
@@ -792,7 +727,7 @@ thread_local std::set<std::string> recovering_roots;
         // Swap finished and the backup is gone; only the marker is left. An
         // invalid root means the swap produced something unusable: fail closed
         // and keep the marker instead of declaring success.
-        if (!valid_world(paths.root)) {
+        if (!valid_world(world)) {
             return failing(error_code::io_error,
                            fmt::format("palette maintenance marker '{}' is in "
                                        "phase 'swapping' but '{}' is not a "
@@ -805,10 +740,10 @@ thread_local std::set<std::string> recovering_roots;
         return file::sync_directory(paths.parent);
     }
     if (backup && temp) {
-        if (valid_world(marker.temp)) {
+        if (valid_world(scratch)) {
             return promote_temp(paths, marker);
         }
-        if (valid_world(marker.backup)) {
+        if (valid_world(saved)) {
             return restore_backup(paths, marker);
         }
         return failing(error_code::io_error,
@@ -817,7 +752,7 @@ thread_local std::set<std::string> recovering_roots;
                                    paths.marker));
     }
     if (backup) {
-        if (!valid_world(marker.backup)) {
+        if (!valid_world(saved)) {
             return failing(error_code::io_error,
                            fmt::format("palette maintenance backup '{}' is not "
                                        "a valid world",
@@ -826,7 +761,7 @@ thread_local std::set<std::string> recovering_roots;
         return restore_backup(paths, marker);
     }
     if (temp) {
-        if (!valid_world(marker.temp)) {
+        if (!valid_world(scratch)) {
             return failing(error_code::io_error,
                            fmt::format("palette maintenance temp '{}' is not a "
                                        "valid world",
@@ -861,23 +796,18 @@ auto palette_maintenance_backup_path(std::string_view world_root,
 }
 
 auto recover_palette_maintenance(std::string_view world_root) -> result<bool> {
-    if (world_root.empty()) {
-        return failing(error_code::invalid_argument, "world path is empty");
+    auto world{locked_world::acquire(world_root, false)};
+    if (!world) {
+        return std::unexpected{world.error()};
     }
-    auto paths{describe_root(world_root)};
+    return world->recover();
+}
+
+auto locked_world::recover() const -> result<bool> {
+    auto paths{describe_root(root)};
     if (!paths) {
-        if (paths.error().code == error_code::invalid_argument) {
-            // `.`/`..`/a path without a filename component cannot have a
-            // sibling marker; keep `world_store::open` working for such roots.
-            return false;
-        }
         return std::unexpected{paths.error()};
     }
-    // Fast path: the overwhelmingly common case (no marker) never takes the
-    // active-set/recovery mutex, so opening an unrelated world during a
-    // recovery that validates another tree cannot deadlock. A permission/IO
-    // error while inspecting the marker fails closed instead of silently
-    // opening.
     auto marker_status{io::status_at(paths->marker)};
     if (!marker_status) {
         return std::unexpected{marker_status.error()};
@@ -885,13 +815,11 @@ auto recover_palette_maintenance(std::string_view world_root) -> result<bool> {
     if (!marker_status->exists && !marker_status->symlink) {
         return false;
     }
-    if (active_maintenance_set::instance().contains(paths->root)) {
-        return false;
-    }
-    const std::lock_guard lock{recovery_mutex()};
-    if (active_maintenance_set::instance().contains(paths->root) ||
-        recovering_roots.contains(paths->root)) {
-        return false;
+    if (read_only) {
+        return failing(
+            error_code::permission_denied,
+            fmt::format("world '{}' requires palette recovery by a writer",
+                        root));
     }
     auto marker{load_marker(*paths)};
     if (!marker) {
@@ -900,12 +828,17 @@ auto recover_palette_maintenance(std::string_view world_root) -> result<bool> {
     if (!*marker) {
         return false;
     }
-    recovering_roots.insert(paths->root);
-    struct reentry_guard {
-        std::string root;
-        ~reentry_guard() { recovering_roots.erase(root); }
-    } guard{paths->root};
-    if (auto recovered{recover_marker(*paths, **marker)}; !recovered) {
+    auto scratch{locked_world::acquire((**marker).temp, false)};
+    if (!scratch) {
+        return std::unexpected{scratch.error()};
+    }
+    auto saved{locked_world::acquire((**marker).backup, false)};
+    if (!saved) {
+        return std::unexpected{saved.error()};
+    }
+    if (auto recovered{
+            recover_marker(*paths, **marker, *this, *scratch, *saved)};
+        !recovered) {
         return std::unexpected{recovered.error()};
     }
     return true;
@@ -914,6 +847,19 @@ auto recover_palette_maintenance(std::string_view world_root) -> result<bool> {
 auto rebuild_palette_in_place(std::string_view world_root,
                               const palette_maintenance_options &options)
     -> result<palette_maintenance_report> {
+    if (io::is_symlink(world_root)) {
+        return failing(error_code::invalid_argument,
+                       "world root must not be a symbolic link");
+    }
+    auto world{locked_world::acquire(world_root, false)};
+    if (!world) {
+        return std::unexpected{world.error()};
+    }
+    return world->rebuild(options);
+}
+
+auto locked_world::rebuild(const palette_maintenance_options &options) const
+    -> result<palette_maintenance_report> {
     if (options.zstd_level < rwf::min_zstd_level ||
         options.zstd_level > rwf::max_zstd_level) {
         return failing(error_code::invalid_argument,
@@ -921,7 +867,7 @@ auto rebuild_palette_in_place(std::string_view world_root,
                                    options.zstd_level, rwf::min_zstd_level,
                                    rwf::max_zstd_level));
     }
-    auto paths{describe_root(world_root)};
+    auto paths{describe_root(root)};
     if (!paths) {
         return std::unexpected{paths.error()};
     }
@@ -936,19 +882,12 @@ auto rebuild_palette_in_place(std::string_view world_root,
                                    "link",
                                    paths->root));
     }
-    if (active_maintenance_set::instance().contains(paths->root)) {
-        return failing(error_code::already_exists,
-                       fmt::format("palette maintenance is already running for "
-                                   "'{}'",
-                                   paths->root));
-    }
-
     // 1. Resolve a crash marker left by an earlier attempt before touching
     // anything. This is the only recovery call that runs before the marker of
     // this attempt exists.
     bool recovered{false};
     {
-        auto prior{recover_palette_maintenance(paths->root)};
+        auto prior{recover()};
         if (!prior) {
             return std::unexpected{prior.error()};
         }
@@ -988,9 +927,14 @@ auto rebuild_palette_in_place(std::string_view world_root,
                                    paths->root));
     }
 
-    // 3. From here on every `world_store::open(root)` (including the ones
-    // inside `anvil::rebuild_palette`) skips recovery for this root only.
-    const maintenance_scope scope{paths->root};
+    auto scratch{locked_world::acquire(temp, false)};
+    if (!scratch) {
+        return std::unexpected{scratch.error()};
+    }
+    auto saved{locked_world::acquire(backup, false)};
+    if (!saved) {
+        return std::unexpected{saved.error()};
+    }
 
     marker_record record{.phase = maintenance_phase::planned,
                          .pid = platform::process_id(),
@@ -1009,8 +953,8 @@ auto rebuild_palette_in_place(std::string_view world_root,
 
     // 4. Rebuild through the Anvil round-trip. The source is opened briefly by
     // `anvil::rebuild_palette` and closed before the swap.
-    auto rebuilt{anvil::rebuild_palette(paths->root, temp, false,
-                                        options.threads, options.zstd_level)};
+    auto rebuilt{anvil::rebuild_locked(*this, *scratch, false, options.threads,
+                                       options.zstd_level)};
     if (!rebuilt) {
         if (auto cleanup{rollback_scratch(*paths, temp)}; !cleanup) {
             return std::unexpected{combine(rebuilt.error(), cleanup.error())};
@@ -1070,10 +1014,9 @@ auto rebuild_palette_in_place(std::string_view world_root,
         return std::unexpected{synced.error()};
     }
 
-    // 7. Validate the new root before dropping the backup. `world_store::open`
-    // skips recovery for the active root; a broken rebuild is rolled back.
+    // Validate under the original lock without replaying our own marker.
     {
-        auto opened{world_store::open(paths->root)};
+        auto opened{this->open()};
         if (!opened) {
             auto removed_new{remove_tree(paths->root)};
             if (!removed_new) {

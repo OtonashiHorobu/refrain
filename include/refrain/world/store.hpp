@@ -136,6 +136,11 @@ class world_store {
     /// Open an existing world directory (meta may be absent until written).
     [[nodiscard]] static auto open(std::string_view root)
         -> result<world_store>;
+    /// Join other readers without running recovery. Writers and pending
+    /// palette swaps exclude readers. The persistent `<root>.rwf.lock` must
+    /// be readable or its parent writable to create it on first use.
+    [[nodiscard]] static auto open_read_only(std::string_view root)
+        -> result<world_store>;
 
     [[nodiscard]] auto valid() const noexcept -> bool;
     [[nodiscard]] auto root() const -> const std::string &;
@@ -300,6 +305,7 @@ class world_store {
     [[nodiscard]] auto check(bool repair) -> result<world_check>;
 
   private:
+    friend struct locked_world;
     struct impl;
     explicit world_store(std::unique_ptr<impl> state);
     [[nodiscard]] auto write_spawn_record(std::int32_t x, std::int32_t y,

@@ -404,6 +404,7 @@ void write_marker(const std::string &root, std::string_view phase,
         expect(!marker_exists(root));
         auto store{world::world_store::open(root)};
         expect(static_cast<bool>(store));
+        store = {};
         const auto after{world::anvil::scan_world(root)};
         expect(static_cast<bool>(after));
         if (before && after) {

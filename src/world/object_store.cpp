@@ -116,6 +116,7 @@ void append_text(std::vector<std::byte> &out, std::string_view text) {
 } // namespace
 
 struct object_store::impl {
+    bool read_only{false};
     std::string root;
     mutable std::map<std::string, entry> committed;
     std::map<std::string, pending_object> pending;
@@ -384,7 +385,9 @@ struct object_store::impl {
     }
 };
 
-object_store::object_store(std::string root) : impl_{std::make_unique<impl>()} {
+object_store::object_store(std::string root, bool read_only)
+    : impl_{std::make_unique<impl>()} {
+    impl_->read_only = read_only;
     impl_->root = std::move(root);
     while (!impl_->root.empty() && impl_->root.back() == '/') {
         impl_->root.pop_back();
@@ -435,6 +438,10 @@ auto object_store::valid_path(std::string_view path) -> bool {
 auto object_store::write(std::string_view path,
                          std::span<const std::byte> payload, object_media media,
                          bool durable) -> status {
+    if (impl_->read_only) {
+        return failing(error_code::permission_denied,
+                       "object store is open read-only");
+    }
     if (!valid_path(path)) {
         return failing(error_code::invalid_argument,
                        fmt::format("invalid object path '{}'", path));
@@ -559,6 +566,10 @@ auto object_store::read(std::string_view path, std::size_t max_bytes)
 }
 
 auto object_store::erase(std::string_view path) -> status {
+    if (impl_->read_only) {
+        return failing(error_code::permission_denied,
+                       "object store is open read-only");
+    }
     if (!valid_path(path)) {
         return failing(error_code::invalid_argument,
                        fmt::format("invalid object path '{}'", path));
@@ -619,6 +630,10 @@ auto object_store::list(std::string_view prefix) const
 }
 
 auto object_store::commit() -> status {
+    if (impl_->read_only) {
+        return failing(error_code::permission_denied,
+                       "object store is open read-only");
+    }
     if (auto loaded{impl_->load_once()}; !loaded) {
         return loaded;
     }
@@ -784,7 +799,8 @@ auto object_store::compact() -> result<object_store_stats> {
 // blob_store: kind/key view over object_store.
 // ---------------------------------------------------------------------------
 
-rwf::blob_store::blob_store(std::string root) : store_{std::move(root)} {}
+rwf::blob_store::blob_store(std::string root, bool read_only)
+    : store_{std::move(root), read_only} {}
 rwf::blob_store::~blob_store() = default;
 rwf::blob_store::blob_store(rwf::blob_store &&other) noexcept = default;
 auto rwf::blob_store::operator=(rwf::blob_store &&other) noexcept

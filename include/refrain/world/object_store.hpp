@@ -51,7 +51,7 @@ inline constexpr std::size_t max_object_bytes{64ULL << 20U};
 
 class object_store {
   public:
-    explicit object_store(std::string root);
+    explicit object_store(std::string root, bool read_only = false);
     ~object_store();
 
     object_store(const object_store &) = delete;

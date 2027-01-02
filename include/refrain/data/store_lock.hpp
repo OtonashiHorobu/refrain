@@ -5,6 +5,7 @@
 #pragma once
 
 #include <refrain/core/error.hpp>
+#include <refrain/platform/random_access_file.hpp>
 
 #include <functional>
 #include <string>
@@ -41,7 +42,7 @@ class store_lock {
     ~store_lock();
 
     [[nodiscard]] auto held() const noexcept -> bool { return held_; }
-    /// The lock directory path (valid while `held()`).
+    /// The lock directory or sidecar path (valid while held).
     [[nodiscard]] auto path() const noexcept -> std::string_view {
         return path_;
     }
@@ -56,9 +57,17 @@ class store_lock {
             const std::function<void(std::string_view)> &log)
         -> result<store_lock>;
 
+    /// Nonblocking shared reader or exclusive writer on a persistent sidecar.
+    /// Kernel ownership survives moves and ends on close or crash. The last
+    /// writer record is diagnostic only; it never authorizes breaking a lock.
+    [[nodiscard]] static auto acquire_file(std::string_view path,
+                                           bool read_only)
+        -> result<store_lock>;
+
   private:
     void release() noexcept;
 
+    platform::file::random_access_file file_;
     std::string path_{};
     std::string owner_path_{};
     /// Exact bytes this instance wrote to the owner file. `release()` removes

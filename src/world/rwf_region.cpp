@@ -379,8 +379,12 @@ auto region_file::load(std::string_view path, region_options options)
         return std::unexpected{checked.error()};
     }
     auto file{platform::file::random_access_file::open(
-        path, platform::file::open_mode::read_write, {.no_follow = true})};
-    if (!file && file.error().code == error_code::permission_denied) {
+        path,
+        options.read_only ? platform::file::open_mode::read_only
+                          : platform::file::open_mode::read_write,
+        {.no_follow = true})};
+    if (!options.read_only && !file &&
+        file.error().code == error_code::permission_denied) {
         // Read-only worlds (mounted media, chmod -w) must still be readable by
         // fsck/info/diff; writes will fail later with a clear error.
         file = platform::file::random_access_file::open(
@@ -404,7 +408,7 @@ auto region_file::load_or_create(std::string_view path, region_options options)
     if (opened) {
         return opened;
     }
-    if (opened.error().code != error_code::not_found) {
+    if (options.read_only || opened.error().code != error_code::not_found) {
         return opened;
     }
     return create(path, options);

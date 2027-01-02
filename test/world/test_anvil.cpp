@@ -860,6 +860,7 @@ suite world_storage = [] {
         expect(!chunk->light_correct);
         const auto baseline{world::semantic_hash(*chunk)};
         expect(static_cast<bool>(baseline));
+        store = {};
 
         const auto exported{directory.sub("exported")};
         auto result{anvil::export_world(rwf, exported, false)};
@@ -1399,6 +1400,8 @@ suite world_storage = [] {
             expect(chunk->extra.size() >= (1ULL << 20U));
         }
 
+        store = {};
+
         const auto exported{directory.sub("exported-external")};
         auto result{anvil::export_world(rwf, exported, false, 1)};
         expect(static_cast<bool>(result));
@@ -1576,6 +1579,7 @@ suite world_storage = [] {
                 expect(checked->corrupt == 0U);
             }
         }
+        dimension_store = {};
         auto digests{anvil::scan_world(rwf)};
         expect(static_cast<bool>(digests));
         if (digests) {
@@ -1683,6 +1687,9 @@ suite world_storage = [] {
                        world::semantic_hash(*right).value_or(""));
             }
         }
+
+        serial_store = {};
+        parallel_store = {};
 
         const auto serial_export{directory.sub("anvil-serial")};
         const auto parallel_export{directory.sub("anvil-parallel")};
@@ -1907,6 +1914,7 @@ suite world_storage = [] {
 
         const auto baseline{world::semantic_hash(*chunk)};
         expect(static_cast<bool>(baseline));
+        store = {};
         const auto exported{directory.sub("exported")};
         expect(static_cast<bool>(anvil::export_world(rwf, exported, false)));
         const auto rwf2{directory.sub("rwf2")};

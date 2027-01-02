@@ -112,8 +112,7 @@ rebuild_palette_in_place(std::string_view world_root,
 ///
 /// Returns `true` when a marker was present and the on-disk state was made
 /// consistent (roll-forward, rollback, or marker-only cleanup), `false` when
-/// there is no marker (a successful no-op) or when this process is currently
-/// rebuilding that root (see `rebuild_palette_in_place`).
+/// there is no marker. An active writer or reader excludes recovery.
 ///
 /// Fail-closed rules (no filesystem mutation, marker kept):
 /// * unreadable/damaged/foreign-schema marker, unknown phase, unknown keys, or

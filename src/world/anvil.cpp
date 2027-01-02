@@ -21,6 +21,7 @@
 #include <refrain/world/store.hpp>
 
 #include "anvil_lz4.hpp"
+#include "store.hpp"
 
 #include <fmt/format.h>
 
@@ -1805,7 +1806,8 @@ struct dimension_source {
         auto region{rwf::region_file::load(join_path(regions, name),
                                            {.x = coordinates->first,
                                             .z = coordinates->second,
-                                            .dictionary = dictionary})};
+                                            .dictionary = dictionary,
+                                            .read_only = true})};
         if (!region) {
             return std::unexpected{region.error()};
         }
@@ -1885,20 +1887,20 @@ auto scan_world(std::string_view root) -> result<std::vector<chunk_digest>> {
     if (!format) {
         return std::unexpected{format.error()};
     }
-    auto dimensions{list_dimensions(root)};
-    if (!dimensions) {
-        return std::unexpected{dimensions.error()};
-    }
     std::vector<chunk_digest> digests;
     std::unique_ptr<world_store> rwf_store;
     const palette_table *palette{nullptr};
     if (*format == world_format::rwf) {
-        auto opened{world_store::open(root)};
+        auto opened{world_store::open_read_only(root)};
         if (!opened) {
             return std::unexpected{opened.error()};
         }
         rwf_store = std::make_unique<world_store>(std::move(*opened));
         palette = &rwf_store->palette();
+    }
+    auto dimensions{list_dimensions(root)};
+    if (!dimensions) {
+        return std::unexpected{dimensions.error()};
     }
     for (const auto &dimension : *dimensions) {
         const auto dim_root{join_path(
@@ -2517,7 +2519,8 @@ export_dimension(std::string_view rwf_dim, std::string_view target_dim,
             auto region{rwf::region_file::load(join_path(regions_dir, name),
                                                {.x = coordinates->first,
                                                 .z = coordinates->second,
-                                                .dictionary = dictionary})};
+                                                .dictionary = dictionary,
+                                                .read_only = true})};
             if (!region) {
                 return std::unexpected{region.error()};
             }
@@ -2673,10 +2676,12 @@ train_chunk_dictionary(std::span<const std::string> dimension_roots,
 // chunk reader before the supported window can extend below the current lower
 // bound. The shared DataFixer handles NBT semantics after the layout is read;
 // it cannot decode a layout this reader does not understand.
-auto import_world(std::string_view source, std::string_view target,
-                  bool overwrite, unsigned threads, int zstd_level,
-                  const rwf::zstd_dictionary *dictionary,
-                  dictionary_scope scope) -> result<import_result> {
+static auto import_locked(std::string_view source,
+                          const locked_world &destination, bool overwrite,
+                          unsigned threads, int zstd_level,
+                          const rwf::zstd_dictionary *dictionary,
+                          dictionary_scope scope) -> result<import_result> {
+    const auto &target{destination.root};
     if (!core::io::is_directory(source)) {
         return fail(error_code::not_found,
                     fmt::format("'{}' is not a world directory", source));
@@ -2693,7 +2698,7 @@ auto import_world(std::string_view source, std::string_view target,
     if (auto prepared{prepare_target(target, overwrite)}; !prepared) {
         return std::unexpected{prepared.error()};
     }
-    auto store{world_store::create(target)};
+    auto store{destination.create()};
     if (!store) {
         return std::unexpected{store.error()};
     }
@@ -3297,12 +3302,32 @@ auto plan_import(std::string_view source) -> result<import_plan> {
     return plan;
 }
 
-auto export_world(std::string_view source, std::string_view target,
-                  bool overwrite, unsigned threads) -> result<export_result> {
+auto import_world(std::string_view source, std::string_view target,
+                  bool overwrite, unsigned threads, int zstd_level,
+                  const rwf::zstd_dictionary *dictionary,
+                  dictionary_scope scope) -> result<import_result> {
     if (auto disjoint{check_disjoint_paths(source, target)}; !disjoint) {
         return std::unexpected{disjoint.error()};
     }
-    auto store{world_store::open(source)};
+    auto destination{locked_world::acquire(target, false, true)};
+    if (!destination) {
+        return std::unexpected{destination.error()};
+    }
+    if (auto recovered{destination->recover()}; !recovered) {
+        return std::unexpected{recovered.error()};
+    }
+    return import_locked(source, *destination, overwrite, threads, zstd_level,
+                         dictionary, scope);
+}
+
+static auto export_locked(const locked_world &world, std::string_view target,
+                          bool overwrite, unsigned threads)
+    -> result<export_result> {
+    const auto &source{world.root};
+    if (auto disjoint{check_disjoint_paths(source, target)}; !disjoint) {
+        return std::unexpected{disjoint.error()};
+    }
+    auto store{world.open()};
     if (!store) {
         return std::unexpected{store.error()};
     }
@@ -3365,7 +3390,7 @@ auto export_world(std::string_view source, std::string_view target,
         fail(error_code::io_error, "export worker did not complete"));
     std::vector<std::size_t> counts(regions.size(), 0);
     const auto export_one = [&](std::size_t index) {
-        auto local{world_store::open(source)};
+        auto local{world.open()};
         if (!local) {
             outcomes[index] = std::unexpected{local.error()};
             return;
@@ -3575,6 +3600,28 @@ auto export_world(std::string_view source, std::string_view target,
     return report;
 }
 
+auto export_world(std::string_view source, std::string_view target,
+                  bool overwrite, unsigned threads) -> result<export_result> {
+    if (auto disjoint{check_disjoint_paths(source, target)}; !disjoint) {
+        return std::unexpected{disjoint.error()};
+    }
+    auto world{locked_world::acquire(source, true)};
+    if (!world) {
+        return std::unexpected{world.error()};
+    }
+    if (auto recovered{world->recover()}; !recovered) {
+        return std::unexpected{recovered.error()};
+    }
+    auto destination{locked_world::acquire(target, false, true)};
+    if (!destination) {
+        return std::unexpected{destination.error()};
+    }
+    if (auto recovered{destination->recover()}; !recovered) {
+        return std::unexpected{recovered.error()};
+    }
+    return export_locked(*world, destination->root, overwrite, threads);
+}
+
 namespace {
 
 struct temp_world_guard {
@@ -3599,6 +3646,28 @@ auto rebuild_palette(std::string_view source, std::string_view target,
     if (auto disjoint{check_disjoint_paths(source, target)}; !disjoint) {
         return std::unexpected{disjoint.error()};
     }
+    auto world{locked_world::acquire(source, true)};
+    if (!world) {
+        return std::unexpected{world.error()};
+    }
+    if (auto recovered{world->recover()}; !recovered) {
+        return std::unexpected{recovered.error()};
+    }
+    auto destination{locked_world::acquire(target, false, true)};
+    if (!destination) {
+        return std::unexpected{destination.error()};
+    }
+    if (auto recovered{destination->recover()}; !recovered) {
+        return std::unexpected{recovered.error()};
+    }
+    return rebuild_locked(*world, *destination, overwrite, threads, zstd_level);
+}
+
+auto rebuild_locked(const locked_world &world, const locked_world &destination,
+                    bool overwrite, unsigned threads, int zstd_level)
+    -> result<palette_gc_result> {
+    const auto &source{world.root};
+    const auto &target{destination.root};
     const auto target_path{std::filesystem::path{std::string{target}}};
     const auto parent{target_path.parent_path().empty()
                           ? std::filesystem::path{"."}
@@ -3630,32 +3699,32 @@ auto rebuild_palette(std::string_view source, std::string_view target,
 
     palette_gc_result report{};
     {
-        auto store{world_store::open(source)};
+        auto store{world.open()};
         if (!store) {
             return std::unexpected{store.error()};
         }
         report.entries_before = store->palette().size();
     }
 
-    auto exported{export_world(source, temporary.path, false, threads)};
+    auto exported{export_locked(world, temporary.path, false, threads)};
     if (!exported) {
         return std::unexpected{exported.error()};
     }
-    auto imported{import_world(temporary.path, target, overwrite, threads,
-                               zstd_level, nullptr,
-                               dictionary_scope::dimension)};
+    auto imported{import_locked(temporary.path, destination, overwrite, threads,
+                                zstd_level, nullptr,
+                                dictionary_scope::dimension)};
     if (!imported) {
         return std::unexpected{imported.error()};
     }
     report.chunks = imported->chunks;
     report.regions = imported->regions;
 
-    auto store{world_store::open(target)};
+    auto store{destination.open()};
     if (!store) {
         return std::unexpected{store.error()};
     }
     report.entries_after = store->palette().size();
-    auto before{world_store::open(source)};
+    auto before{world.open()};
     if (before) {
         if (auto stats{before->stats()}; stats) {
             report.bytes_before = stats->bytes;
