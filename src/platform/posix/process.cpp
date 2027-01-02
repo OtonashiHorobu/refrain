@@ -359,6 +359,90 @@ auto process_start_id() -> result<std::uint64_t> {
 #endif
 }
 
+auto process_resident_bytes() noexcept -> std::uint64_t {
+#if defined(__linux__)
+    try {
+        auto status{file::read_only_file::open("/proc/self/status", false)};
+        if (!status) {
+            return 0;
+        }
+        std::array<char, 8192> buffer{};
+        const auto count{
+            status->read(std::as_writable_bytes(std::span{buffer}))};
+        if (!count) {
+            return 0;
+        }
+        return parse_procfs_resident_bytes(
+            std::string_view{buffer.data(), *count});
+    } catch (...) {
+        // boundary: allocation failure degrades to an unavailable reading
+        return 0;
+    }
+#else
+    return 0;
+#endif
+}
+
+auto parse_procfs_resident_bytes(std::string_view status) noexcept
+    -> std::uint64_t {
+#if defined(__linux__)
+    constexpr std::string_view label{"VmRSS:"};
+    constexpr std::uint64_t bytes_per_kib{1024ULL};
+    std::size_t from{0};
+    while (from < status.size()) {
+        const auto at{status.find(label, from)};
+        if (at == std::string_view::npos) {
+            return 0;
+        }
+        if (at != 0 && status[at - 1] != '\n') {
+            // Ignore a label embedded in another line, such as "NoVmRSS:".
+            from = at + label.size();
+            continue;
+        }
+        const auto line_end{status.find('\n', at + label.size())};
+        const auto value_start{at + label.size()};
+        std::string_view field{
+            status.substr(value_start, line_end == std::string_view::npos
+                                           ? std::string_view::npos
+                                           : line_end - value_start)};
+        const auto first{field.find_first_not_of(" \t")};
+        if (first == std::string_view::npos) {
+            return 0;
+        }
+        field.remove_prefix(first);
+        std::uint64_t kib{0};
+        const auto parsed{
+            std::from_chars(field.data(), field.data() + field.size(), kib)};
+        if (parsed.ec != std::errc{} || parsed.ptr == field.data()) {
+            return 0;
+        }
+        std::string_view tail{
+            parsed.ptr,
+            static_cast<std::size_t>(field.data() + field.size() - parsed.ptr)};
+        const auto unit{tail.find_first_not_of(" \t")};
+        if (unit == std::string_view::npos || unit == 0U) {
+            return 0;
+        }
+        tail.remove_prefix(unit);
+        if (!tail.starts_with("kB")) {
+            return 0;
+        }
+        tail.remove_prefix(2);
+        if (tail.find_first_not_of(" \t") != std::string_view::npos) {
+            return 0;
+        }
+        if (kib > std::numeric_limits<std::uint64_t>::max() / bytes_per_kib) {
+            return 0;
+        }
+        return kib * bytes_per_kib;
+    }
+    return 0;
+#else
+    (void)status;
+    return 0;
+#endif
+}
+
 auto executable_path() -> result<std::string> {
 #if defined(__linux__)
     // /proc/self/exe is a symlink to the image the kernel is executing. It

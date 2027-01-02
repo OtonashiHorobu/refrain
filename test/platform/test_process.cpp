@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #if !defined(_WIN32)
@@ -114,6 +115,59 @@ suite<"platform/process"> process_tests = [] {
     "platform/process: process_id is non-zero"_test = [] {
         expect(refrain::platform::process_id() > 0U);
     };
+
+    "platform/process: resident_bytes reports a positive reading on Linux and Windows"_test =
+        [] {
+#if defined(__linux__) || defined(_WIN32)
+            expect(refrain::platform::process_resident_bytes() > 0U);
+#else
+            expect(refrain::platform::process_resident_bytes() == 0U);
+#endif
+        };
+
+    "platform/process: procfs parser reads VmRSS from a status snapshot"_test =
+        [] {
+            const std::string_view status{"Name:\trefrain-tests\n"
+                                          "State:\tS (sleeping)\n"
+                                          "Pid:\t1234\n"
+                                          "VmPeak:\t  9000 kB\n"
+                                          "VmSize:\t  8000 kB\n"
+                                          "VmRSS:\t  4096 kB\n"
+                                          "VmHWM:\t  5000 kB\n"
+                                          "Threads:\t4\n"};
+#if defined(__linux__)
+            expect(refrain::platform::parse_procfs_resident_bytes(status) ==
+                   4096U * 1024U);
+            expect(refrain::platform::parse_procfs_resident_bytes(
+                       "VmRSS: 7 kB") == 7U * 1024U);
+#else
+            expect(refrain::platform::parse_procfs_resident_bytes(status) ==
+                   0U);
+#endif
+        };
+
+    "platform/process: procfs parser rejects absent, malformed and overflowing readings"_test =
+        [] {
+            constexpr std::string_view cases[]{
+                {},
+                "Name:\trefrain-tests\nThreads:\t4\n",
+                "NoVmRSS: 100 kB\n",
+                "VmRSS:\n",
+                "VmRSS: \n",
+                "VmRSS: abc kB\n",
+                "VmRSS: -1 kB\n",
+                "VmRSS: 100\n",
+                "VmRSS: 100 KB\n",
+                "VmRSS: 100 kB extra\n",
+                "VmRSS: 100kB\n",
+                "VmRSS: 18446744073709551615 kB\n",
+                "VmRSS: 99999999999999999999999 kB\n",
+            };
+            for (const std::string_view status : cases) {
+                expect(refrain::platform::parse_procfs_resident_bytes(status) ==
+                       0U);
+            }
+        };
 
     "platform/process: the running process is alive and an unused id is dead"_test =
         [] {
