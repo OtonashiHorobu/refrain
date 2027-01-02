@@ -8,7 +8,10 @@
 
 #include <fmt/format.h>
 
+#include <array>
+#include <cstdint>
 #include <fstream>
+#include <span>
 #include <string>
 
 #if defined(__linux__)
@@ -66,11 +69,23 @@ using namespace boost::ut;
         }
         expect(::sched_getcpu() == static_cast<int>(cpu));
         static_cast<void>(::sched_setaffinity(0, sizeof(original), &original));
-#else
+#elif defined(__unix__)
         // Non-Linux POSIX platforms have no thread-affinity interface; the
         // best-effort hint must report failure instead of succeeding silently.
-        expect(!refrain::platform::set_current_thread_affinity({0U, 1U}));
-        expect(!refrain::platform::set_current_thread_affinity({}));
+        const std::array<std::uint32_t, 2> cpus{0U, 1U};
+        expect(!refrain::platform::set_current_thread_affinity(
+            std::span<const std::uint32_t>{cpus}));
+        expect(!refrain::platform::set_current_thread_affinity(
+            std::span<const std::uint32_t>{}));
+#else
+        // Windows implements affinity with SetThreadAffinityMask; an empty CPU
+        // list is rejected, while a populated list can succeed on multi-core
+        // hosts depending on the process affinity mask.
+        expect(!refrain::platform::set_current_thread_affinity(
+            std::span<const std::uint32_t>{}));
+        const std::array<std::uint32_t, 2> cpus{0U, 1U};
+        static_cast<void>(refrain::platform::set_current_thread_affinity(
+            std::span<const std::uint32_t>{cpus}));
 #endif
     };
 
