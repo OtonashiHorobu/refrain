@@ -256,8 +256,6 @@ struct size_align {
 struct decl_ref {
     std::uint32_t module{0};
     std::uint32_t decl{0};
-
-    friend auto operator<=>(const decl_ref &, const decl_ref &) = default;
 };
 
 struct integer_info {

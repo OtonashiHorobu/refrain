@@ -14,6 +14,7 @@
 #include <windows.h>
 
 #include <dbghelp.h>
+#include <psapi.h>
 
 #include <algorithm>
 #include <atomic>
@@ -346,6 +347,25 @@ auto process_start_id() -> result<std::uint64_t> {
     }
     return (static_cast<std::uint64_t>(created.dwHighDateTime) << 32U) |
            created.dwLowDateTime;
+}
+
+auto process_resident_bytes() noexcept -> std::uint64_t {
+    // On current SDKs GetProcessMemoryInfo maps to K32GetProcessMemoryInfo in
+    // kernel32, so the platform layer needs no additional import library.
+    PROCESS_MEMORY_COUNTERS counters{};
+    counters.cb = sizeof(counters);
+    if (::GetProcessMemoryInfo(::GetCurrentProcess(), &counters,
+                               sizeof(counters)) == 0) {
+        return 0;
+    }
+    return static_cast<std::uint64_t>(counters.WorkingSetSize);
+}
+
+auto parse_procfs_resident_bytes(std::string_view /*status*/) noexcept
+    -> std::uint64_t {
+    // Procfs status text is Linux-specific; Windows queries the working set
+    // through process_resident_bytes instead.
+    return 0;
 }
 
 auto executable_path() -> result<std::string> {

@@ -337,8 +337,8 @@ auto generate_from_sources(std::vector<source_file> sources)
     return result;
 }
 
-auto generate_from_roots(std::vector<std::filesystem::path> roots)
-    -> result<generation> {
+auto discover_sources(std::vector<std::filesystem::path> roots)
+    -> result<std::vector<source_file>> {
     if (roots.empty()) {
         return std::unexpected(
             make_error(error_code::invalid_argument,
@@ -360,7 +360,12 @@ auto generate_from_roots(std::vector<std::filesystem::path> roots)
             make_error(error_code::not_found,
                        "schema: roots contain no '.rsc' or '.ridl' files"));
     }
-    return generate_from_sources(std::move(sources));
+    return sources;
+}
+
+auto generate_from_roots(std::vector<std::filesystem::path> roots)
+    -> result<generation> {
+    return discover_sources(std::move(roots)).and_then(generate_from_sources);
 }
 
 /// Write `content` to `target` via a sibling temp file + rename, so an

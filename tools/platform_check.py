@@ -65,6 +65,11 @@ ALLOWED_WHITE_BOX_TESTS = (
     # `<windows.h>`/`<shellapi.h>` and frees the parser's block with
     # `LocalFree`; the `_WIN32` branch compiles all of it out elsewhere.
     Path("test/platform/test_subprocess.cpp"),
+    # Thread affinity: the test mirrors the POSIX/Windows backend split because
+    # populated-list expectations differ (non-Linux POSIX falls back to false,
+    # while Windows SetThreadAffinityMask can succeed), so it needs the
+    # `#elif !defined(_WIN32)` boundary check as a white-box platform test.
+    Path("test/platform/test_thread.cpp"),
     # Storage write failures: `setrlimit(RLIMIT_FSIZE)` is the only way to make
     # a write to an open region file fail without a full disk, also for a
     # privileged user. A production fault hook would exist solely for the tests

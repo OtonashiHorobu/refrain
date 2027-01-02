@@ -38,6 +38,10 @@ struct generation {
 [[nodiscard]] auto generate_from_sources(std::vector<source_file> sources)
     -> result<generation>;
 
+/// Load the same sorted, root-relative inputs used for generation.
+[[nodiscard]] auto discover_sources(std::vector<std::filesystem::path> roots)
+    -> result<std::vector<source_file>>;
+
 /// Discover `*.rsc`/`*.ridl` under the roots (deterministically sorted) and
 /// generate. Diagnostic paths are root-relative.
 [[nodiscard]] auto generate_from_roots(std::vector<std::filesystem::path> roots)

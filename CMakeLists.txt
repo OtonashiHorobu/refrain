@@ -159,6 +159,35 @@ endif()
 
 include(cmake/refrain_target.cmake)
 
+# The parser and validator have no third-party dependencies. Instrument their
+# translation units directly so coverage includes the grammar and semantics,
+# not just the harness.
+option(REFRAIN_SCHEMA_FUZZ_ONLY "Configure only the schema libFuzzer target" OFF)
+if(REFRAIN_BUILD_FUZZ OR REFRAIN_SCHEMA_FUZZ_ONLY)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "libFuzzer targets require Clang")
+    endif()
+    add_executable(refrain-fuzz-schema
+                   test/schema/fuzz_schema.cpp
+                   test/schema/schema_oracle.cpp
+                   tools/schema/diagnostic.cpp
+                   tools/schema/lexer.cpp
+                   tools/schema/parser.cpp
+                   tools/schema/sema.cpp
+                   src/core/error.cpp)
+    target_include_directories(refrain-fuzz-schema PRIVATE tools test/schema
+                               "${PROJECT_SOURCE_DIR}/include")
+    target_compile_options(refrain-fuzz-schema PRIVATE -fsanitize=fuzzer,address,undefined
+                           -fno-sanitize-recover=all -fno-omit-frame-pointer)
+    target_link_options(refrain-fuzz-schema PRIVATE -fsanitize=fuzzer,address,undefined)
+    refrain_apply_warnings(refrain-fuzz-schema)
+    set_target_properties(refrain-fuzz-schema PROPERTIES
+                          INTERPROCEDURAL_OPTIMIZATION FALSE)
+    if(REFRAIN_SCHEMA_FUZZ_ONLY)
+        return()
+    endif()
+endif()
+
 # --- third-party (Conan / CMakeDeps) --------------------------------------
 find_package(spdlog CONFIG REQUIRED)
 find_package(fmt CONFIG REQUIRED)
@@ -1208,12 +1237,9 @@ if(REFRAIN_BUILD_BENCH)
 endif()
 
 # --- fuzz (opt-in, Clang only) --------------------------------------------
-# The harness sources are optional and may live outside this tree; point
+# The NBT and JSON harnesses are optional and may live outside this tree; point
 # REFRAIN_FUZZ_SOURCE_DIR at them when fuzzing locally.
 if(REFRAIN_BUILD_FUZZ)
-    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-        message(FATAL_ERROR "REFRAIN_BUILD_FUZZ requires Clang (libFuzzer)")
-    endif()
     if(NOT DEFINED REFRAIN_FUZZ_SOURCE_DIR)
         set(REFRAIN_FUZZ_SOURCE_DIR "${PROJECT_SOURCE_DIR}/fuzz" CACHE PATH
             "Directory with the libFuzzer harness sources")
@@ -1236,7 +1262,7 @@ if(REFRAIN_BUILD_FUZZ)
         endforeach()
     else()
         message(STATUS "[Refrain] no libFuzzer harnesses in "
-                       "${REFRAIN_FUZZ_SOURCE_DIR}; refrain-fuzz targets are "
+                       "${REFRAIN_FUZZ_SOURCE_DIR}; NBT and JSON targets are "
                        "skipped")
     endif()
 endif()

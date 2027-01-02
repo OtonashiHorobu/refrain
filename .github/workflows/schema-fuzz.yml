@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: MIT
+#
+# SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
+#
+# Schema parser fuzz smoke. Builds the libFuzzer target with Clang, seeds it
+# with the checked-in corpus under test/schema/corpus and runs a bounded smoke
+# on the default branch schedule. The job is independent of the Conan build:
+# REFRAIN_SCHEMA_FUZZ_ONLY configures only the parser, oracle and diagnostics
+# sources, so no game data, datapack or external dependency is required.
+#
+# Design constraints:
+#   * every action is pinned to a full commit like the other workflows;
+#   * the seed corpus is copied to a temporary directory because libFuzzer
+#     writes new coverage inputs into its output corpus directory;
+#   * no repository secret is used.
+#
+# ASCII-only YAML: CI logs/errors stay in English for tool compatibility.
+
+name: schema-fuzz
+
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: schema-fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  schema-fuzz:
+    name: schema parser fuzz smoke
+    runs-on: ubuntu-24.04
+    container:
+      image: gcc:16
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Mark the workspace as safe for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Install toolchain
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            clang ninja-build cmake git ca-certificates
+          clang --version | head -1
+          cmake --version | head -1
+          ninja --version
+
+      - name: Configure schema fuzz target
+        run: >-
+          cmake -S . -B build/schema-fuzz -G Ninja
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DCMAKE_C_COMPILER=clang
+          -DCMAKE_CXX_COMPILER=clang++
+          -DREFRAIN_SCHEMA_FUZZ_ONLY=ON
+
+      - name: Build schema fuzz target
+        run: cmake --build build/schema-fuzz --target refrain-fuzz-schema -j "$(nproc)"
+
+      - name: Run schema fuzz smoke
+        run: |
+          set -euo pipefail
+          corpus="$RUNNER_TEMP/schema-corpus"
+          cp -r test/schema/corpus "$corpus"
+          build/schema-fuzz/bin/refrain-fuzz-schema \
+            -max_total_time=60 -rss_limit_mb=2048 "$corpus"
+
+      - name: Upload crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: schema-fuzz-crash
+          path: |
+            crash-*
+            leak-*
+            timeout-*
+            oom-*
+            build/schema-fuzz/CMakeCache.txt

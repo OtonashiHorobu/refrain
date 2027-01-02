@@ -11,6 +11,7 @@
 
 #include <refrain/core/time.hpp>
 #include <refrain/data/checksum.hpp>
+#include <refrain/platform/process.hpp>
 #include <refrain/server/chunk_service.hpp>
 #include <refrain/server/chunk_streamer.hpp>
 #include <refrain/sim/world.hpp>
@@ -817,6 +818,26 @@ suite<"server/chunk-service"> chunk_service_tests = [] {
             expect(absent.error().code == refrain::error_code::not_found);
         }
     };
+
+    "server/chunk service reads resident memory through the platform layer"_test =
+        [] {
+            const auto reading{server::chunk_service::process_resident_bytes()};
+            const auto platform_reading{
+                refrain::platform::process_resident_bytes()};
+            // The resident set changes between live probes, so compare within
+            // a bounded drift instead of requiring two equal readings.
+            if (platform_reading == 0U) {
+                expect(reading == 0U);
+            } else {
+                expect(reading > 0U);
+                const auto difference{reading > platform_reading
+                                          ? reading - platform_reading
+                                          : platform_reading - reading};
+                const auto tolerance{std::max<std::uint64_t>(
+                    64U * 1024U * 1024U, platform_reading / 4U)};
+                expect(difference <= tolerance);
+            }
+        };
 
     "server/chunk stream starves a client over its backlog limit"_test = [] {
         recording_gateway gateway;

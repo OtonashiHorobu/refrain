@@ -4,19 +4,16 @@
 
 #include <refrain/server/chunk_service.hpp>
 
-#include <refrain/core/io.hpp>
 #include <refrain/core/log.hpp>
 #include <refrain/core/time.hpp>
+#include <refrain/platform/process.hpp>
 #include <refrain/server/chunk_packet.hpp>
 
 #include <algorithm>
-#include <array>
-#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <map>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -30,33 +27,6 @@ constexpr refrain::log::logger log_chunk_gen{"chunk-gen"};
     const auto block{static_cast<std::int64_t>(std::floor(coordinate))};
     return static_cast<std::int32_t>(block >= 0 ? block / 16
                                                 : (block - 15) / 16);
-}
-
-/// Resident set of this process, in bytes, from `VmRSS`. Zero means the host
-/// has no procfs to report it and the controller ignores the memory input.
-[[nodiscard]] auto resident_bytes() -> std::uint64_t {
-    const auto status{refrain::core::io::read_text(
-        "/proc/self/status",
-        {.max_bytes = 64ULL * 1024ULL, .allow_symlink = true})};
-    if (!status) {
-        return 0;
-    }
-    const auto label{status->find("VmRSS:")};
-    if (label == std::string::npos) {
-        return 0;
-    }
-    const auto end{status->find('\n', label)};
-    std::string_view field{*status};
-    field = field.substr(label + 6,
-                         end == std::string::npos ? end : end - label - 6);
-    field.remove_prefix(std::min(field.find_first_not_of(" \t"), field.size()));
-    std::uint64_t kib{0};
-    const auto parsed{
-        std::from_chars(field.data(), field.data() + field.size(), kib)};
-    if (parsed.ec != std::errc{}) {
-        return 0;
-    }
-    return kib * 1024ULL;
 }
 
 [[nodiscard]] auto total_backlog(const refrain::server::play_gateway &gateway)
@@ -317,7 +287,7 @@ void chunk_service::apply_generation_failures() {
 }
 
 auto chunk_service::process_resident_bytes() -> std::uint64_t {
-    return resident_bytes();
+    return refrain::platform::process_resident_bytes();
 }
 
 void chunk_service::enforce_residency(world_port &world) {
@@ -449,7 +419,7 @@ void chunk_service::observe_tick(std::uint64_t work_ns) {
     generation_->update_admission(admission_sample{
         .queue_depth = generation_->queue_depth(),
         .tick_p99_ms = static_cast<double>(sorted[index]) / 1'000'000.0,
-        .resident_bytes = resident_bytes(),
+        .resident_bytes = refrain::platform::process_resident_bytes(),
     });
 }
 

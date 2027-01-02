@@ -254,6 +254,30 @@ truncated prefix of a valid encoding and a byte-flipped copy, which is the shape
 a truncated or corrupted client packet has. Adding a packet to the schema means
 adding its decoder to that list.
 
+`test/schema/fuzz_schema.cpp` is a libFuzzer target for the schema parser and
+the RIDL/RSC round-trip oracle. It parses both dialects, emits every accepted
+unit and requires the reparsed AST to compare equal with an idempotent emitter.
+The checked-in seed corpus under `test/schema/corpus/` holds valid contracts
+and layouts plus malformed, truncated and over-deep inputs. Build and run the
+smoke locally with:
+
+```bash
+cmake -S . -B build/schema-fuzz -G Ninja \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+  -DREFRAIN_SCHEMA_FUZZ_ONLY=ON
+cmake --build build/schema-fuzz --target refrain-fuzz-schema -j 4
+corpus="$(mktemp -d)"
+cp test/schema/corpus/* "$corpus"/
+build/schema-fuzz/bin/refrain-fuzz-schema -max_total_time=60 \
+  -rss_limit_mb=2048 "$corpus"
+rm -rf "$corpus"
+```
+
+The run copies the seeds to a temporary directory because libFuzzer writes new
+coverage inputs into its output corpus. The scheduled `schema-fuzz` workflow
+does the same smoke and uploads crash artifacts on failure.
+
 ## Protocol bot
 
 `refrain-tools protocol bot` connects to an offline-mode server and walks the
