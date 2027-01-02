@@ -120,10 +120,12 @@ REVIEWED_EXEMPTIONS: tuple[ReviewedExemption, ...] = (
     ),
     ReviewedExemption(
         "src/server/server_runtime.cpp",
-        2843,
+        2906,
         "one runtime composition sequence: listener startup, lifecycle "
         "wiring, content reload, callbacks, chunk streaming and watchdog "
-        "startup over the shared runtime context",
+        "startup over the shared runtime context, plus the session-layer "
+        "entity metadata synchronization composed beside the player "
+        "broadcaster",
     ),
     ReviewedExemption(
         "src/sim/world.cpp",

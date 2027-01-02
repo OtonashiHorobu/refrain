@@ -398,7 +398,7 @@ suite<"sim/ecs-components"> ecs_components_tests = [] {
 
     "query-layer accessors replace direct registry and player-table reads"_test =
         [] {
-            static_assert(std::tuple_size_v<detail::component::tuple> == 13U);
+            static_assert(std::tuple_size_v<detail::component::tuple> == 14U);
             detail::entity_store store{};
             expect(store.total_count() == 0U);
             expect(!store.primary_player_position().has_value());
@@ -454,6 +454,8 @@ suite<"sim/ecs-components"> ecs_components_tests = [] {
                    std::vector<sim::entity_id>{9});
             expect(store.select<detail::component::point_physics,
                                 detail::component::transform>() ==
+                   std::vector<sim::entity_id>{5});
+            expect(store.select<sim::entity_presentation>() ==
                    std::vector<sim::entity_id>{5});
             const auto origin{store.column_origin_of(9)};
             expect(origin.has_value());
@@ -786,5 +788,53 @@ suite<"sim/ecs-components"> ecs_components_tests = [] {
             });
         expect(outer == std::vector<sim::entity_id>{1, 2});
         expect(visits == 4U);
+    };
+
+    "only free entities accept presentation updates"_test = [] {
+        const refrain::test_support::scratch_directory scratch;
+        auto level{open_empty_world(scratch.path() / "world")};
+        expect(level.has_value());
+        if (!level) {
+            return;
+        }
+        const auto free{level->spawn_entity("minecraft:pig", 0.5, 20.0, 0.5)};
+        expect(free.has_value());
+        if (!free) {
+            return;
+        }
+        const auto before{data::to_hex(level->state_hash())};
+        const sim::entity_presentation hidden{
+            .invisible = true, .glowing = true, .silent = true};
+        expect(level->set_entity_presentation(*free, hidden));
+        const auto projected{level->entity(*free)};
+        expect(projected.has_value());
+        if (projected) {
+            expect(projected->presentation == hidden);
+        }
+        expect(data::to_hex(level->state_hash()) == before);
+        expect(!level->set_entity_presentation(*free + 100U, hidden));
+
+        const auto player{level->add_player(sim::player_table::registration{
+            .connection = 7,
+            .client_driven = true,
+            .name = "Alice",
+            .world = "overworld",
+            .x = 1.0,
+            .y = 64.0,
+            .z = 2.0,
+        })};
+        expect(player.has_value());
+        if (player) {
+            expect(!level->set_entity_presentation(*player, hidden));
+        }
+
+        auto adopted{level->insert_chunk(
+            {0, 0},
+            make_column({make_entity_record("minecraft:shulker", 4.5)}))};
+        expect(adopted.has_value());
+        if (adopted && *adopted != nullptr && !(*adopted)->entity_ids.empty()) {
+            const auto column_id{(*adopted)->entity_ids.front()};
+            expect(!level->set_entity_presentation(column_id, hidden));
+        }
     };
 };

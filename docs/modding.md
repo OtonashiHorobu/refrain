@@ -1470,6 +1470,30 @@ are named; a pack that changes both classes is refused as one unit. Mod code and
 the provider composition are the other half of a reload and go through
 `mods reload <id>` and `hot_reload`, not `hot_reload_data`.
 
+### Entity type contributions
+
+Protocol entity type ids come from the tracked `minecraft:entity_type` registry
+and from contributions the runtime provider supplies for the run. A provider of
+`refrain:runtime` populates `server_run_options::entity_types` in
+`refrain/mod/handoff/server_runtime.hpp` with `entity_type_contribution`
+entries declared in `refrain/mod/handoff/entity_type_contribution.hpp`, each a
+namespaced resource location and an unsigned 32-bit protocol id.
+The runtime builds one table from the vanilla entries and these contributions
+before the listener starts; a malformed name, a protocol id above the signed
+32-bit packet range, a name or id that collides with another entry, unavailable
+vanilla tables, a missing entity type registry, or a vanilla registry without
+the player type fails startup.
+Player broadcasts and free-entity metadata synchronization resolve their
+protocol type ids from this table, and entities of a contributed type use the
+same spawn, metadata and removal projection as vanilla free entities.
+
+A different runtime provider is a restart-required service, so changing its
+contributions takes a server restart. A data pack's entity registry documents
+are data-layer generations and do not add protocol entity types. The
+first-party runtime provider leaves the contribution list empty; a mod that
+adds an entity type must also provide the matching client registry so the
+client resolves the same numeric id.
+
 ### Native retire and quarantine
 
 A shared library is never `dlclose`d during live replacement: a call that started

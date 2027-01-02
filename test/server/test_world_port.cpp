@@ -78,6 +78,7 @@
 
 #include "net/test_protocol.hpp"
 #include "support/direct_world_handles.hpp"
+#include "support/light_tables.hpp"
 #include "support/scratch_directory.hpp"
 
 namespace {
@@ -2475,47 +2476,6 @@ const refrain_services_storage_vtable recording_storage_vtable{
     state.is_default = true;
     stone.states.push_back(std::move(state));
     spec.blocks.push_back(std::move(stone));
-    auto bytes{data::build_vanilla_tables(spec)};
-    expect(bytes.has_value());
-    return bytes ? std::move(*bytes) : std::vector<std::byte>{};
-}
-
-[[nodiscard]] auto light_tables_bytes() -> std::vector<std::byte> {
-    data::vanilla_spec spec{};
-    spec.data_version = 5023;
-    const auto add_block = [&spec](std::string_view name,
-                                   std::uint16_t vanilla_id) {
-        data::block_spec block{};
-        block.name = std::string{name};
-        data::state_spec state{};
-        state.vanilla_id = vanilla_id;
-        state.is_default = true;
-        block.states.push_back(std::move(state));
-        spec.blocks.push_back(std::move(block));
-    };
-    add_block("minecraft:air", 0);
-    add_block("minecraft:stone", 1);
-    add_block("minecraft:torch", 2);
-    spec.block_lights = {
-        data::block_light_spec{.vanilla_id = 0,
-                               .emission = 0,
-                               .dampening = 0,
-                               .can_occlude = false,
-                               .use_shape_for_light_occlusion = false,
-                               .shape = data::no_light_shape},
-        data::block_light_spec{.vanilla_id = 1,
-                               .emission = 0,
-                               .dampening = 15,
-                               .can_occlude = true,
-                               .use_shape_for_light_occlusion = false,
-                               .shape = data::no_light_shape},
-        data::block_light_spec{.vanilla_id = 2,
-                               .emission = 14,
-                               .dampening = 0,
-                               .can_occlude = false,
-                               .use_shape_for_light_occlusion = false,
-                               .shape = data::no_light_shape},
-    };
     auto bytes{data::build_vanilla_tables(spec)};
     expect(bytes.has_value());
     return bytes ? std::move(*bytes) : std::vector<std::byte>{};
@@ -5357,7 +5317,7 @@ const refrain_services_storage_vtable recording_storage_vtable{
         if (!opened) {
             return;
         }
-        const auto tables{light_tables_bytes()};
+        const auto tables{test_support::light_tables_bytes()};
         {
             std::ofstream out{tables_path, std::ios::binary};
             out.write(reinterpret_cast<const char *>(tables.data()),

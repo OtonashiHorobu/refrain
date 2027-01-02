@@ -38,6 +38,9 @@
 #include <refrain/server/content_reload_inputs.hpp>
 #include <refrain/server/entity_broadcast.hpp>
 #include <refrain/server/entity_broadcaster.hpp>
+#include <refrain/server/entity_metadata_sync.hpp>
+#include <refrain/server/entity_type_table.hpp>
+#include <refrain/server/install_layout.hpp>
 #include <refrain/server/inventory_sync.hpp>
 #include <refrain/server/maintenance_service.hpp>
 #include <refrain/server/mining_service.hpp>
@@ -306,6 +309,7 @@ struct runtime_context {
     double spawn_y{};
     double spawn_z{};
     std::optional<refrain::net::registry_catalog> registries{};
+    refrain::server::entity_type_table entity_types{};
     std::optional<refrain::app::mod_lifecycle> mod_lifecycle_service{};
     std::string lifecycle_unavailable_reason{};
     std::optional<refrain::app::content_reload> content_reload_service{};
@@ -324,6 +328,7 @@ struct runtime_context {
     refrain::server::entity_broadcaster::budgets broadcast_limits{};
     refrain::server::server_gateway gateway{};
     std::optional<refrain::server::entity_broadcaster> broadcaster{};
+    std::optional<refrain::server::entity_metadata_sync> metadata_sync{};
     std::map<std::uint64_t, survival_sent_record> survival_sent{};
     bool join_accepted{};
     std::optional<refrain::session::player> last_left{};
@@ -453,6 +458,15 @@ struct runtime_context {
     return 0;
 }
 
+[[nodiscard]] auto resolve_default_data_root() -> std::string {
+    const std::string base{"content/vanilla/26.3"};
+    if (refrain::core::io::is_directory(base)) {
+        return base;
+    }
+    const auto root{discover_install_layout(install_layout_options{})};
+    return root && !root->content_root.empty() ? root->content_root : base;
+}
+
 [[nodiscard]] auto
 open_world_and_tables([[maybe_unused]] runtime_context &rt,
                       [[maybe_unused]] const server_run_options &options,
@@ -464,9 +478,8 @@ open_world_and_tables([[maybe_unused]] runtime_context &rt,
     // Resolved game data paths. The defaults keep a checkout usable for tests
     // and embedders that only set `world_path`; the composition root passes the
     // paths the first-run data directory actually resolved.
-    rt.data_root = options.data_dir.empty()
-                       ? std::string{"content/vanilla/26.3"}
-                       : options.data_dir;
+    rt.data_root = options.data_dir.empty() ? resolve_default_data_root()
+                                            : options.data_dir;
     rt.datapack_root = options.datapack_root.empty() ? rt.data_root + "/data"
                                                      : options.datapack_root;
     rt.templates_root = options.templates_root.empty()
@@ -904,10 +917,12 @@ void seed_spawn_tickets([[maybe_unused]] runtime_context &rt,
                    world.loaded_chunks());
 }
 
-void load_registries([[maybe_unused]] runtime_context &rt,
-                     [[maybe_unused]] const server_run_options &options,
-                     [[maybe_unused]] const server_service_handles &services,
-                     [[maybe_unused]] world_port &world) {
+[[nodiscard]] auto load_registries(runtime_context &rt,
+                                   const server_run_options &options,
+                                   const server_service_handles &services,
+                                   world_port &world) -> int {
+    (void)services;
+    (void)world;
     auto loaded_registries{
         refrain::net::registry_catalog::load(rt.protocol_registry_path)};
     if (!loaded_registries) {
@@ -918,6 +933,23 @@ void load_registries([[maybe_unused]] runtime_context &rt,
         rt.packet_source.registries = &*rt.registries;
     }
     (void)refrain::server::prepare_chunk_encode_tables(rt.packet_source);
+    if (!rt.tables.has_value()) {
+        return report_error(make_error(
+            error_code::not_initialized,
+            "entity types cannot be validated without the vanilla tables"));
+    }
+    if (!rt.tables->find_registry("minecraft:entity_type").has_value()) {
+        return report_error(make_error(
+            error_code::not_found,
+            "entity types cannot be validated: no entity type registry"));
+    }
+    auto entity_types{
+        entity_type_table::build(*rt.tables, options.entity_types)};
+    if (!entity_types) {
+        return report_error(entity_types.error());
+    }
+    rt.entity_types = std::move(*entity_types);
+    return 0;
 }
 
 void initialize_mod_lifecycle(
@@ -1268,7 +1300,10 @@ create_session_services([[maybe_unused]] runtime_context &rt,
         rt.broadcast_limits.max_queued_info_bytes,
         rt.broadcast_limits.max_visibility_pairs_per_tick,
         rt.broadcast_limits.max_spawns_per_tick);
-    rt.broadcaster.emplace(rt.gateway, rt.tracking_chunks, rt.broadcast_limits);
+    rt.metadata_sync.emplace(rt.gateway, rt.entity_types, rt.tracking_chunks,
+                             rt.broadcast_limits);
+    rt.broadcaster.emplace(rt.gateway, rt.entity_types, rt.tracking_chunks,
+                           rt.broadcast_limits);
     return 0;
 }
 
@@ -1494,6 +1529,9 @@ void install_join_leave_callbacks(
                            : std::optional<refrain::session::player>{*leaving};
         static_cast<void>((*rt.players).remove_player(identity.connection));
         static_cast<void>(rt.views.remove(identity.connection));
+        if (rt.metadata_sync) {
+            rt.metadata_sync->left(identity.connection);
+        }
         rt.survival_sent.erase(identity.connection);
     };
     rt.wiring.broadcast_leave = [&rt](const net::player_identity &) {
@@ -1741,6 +1779,9 @@ void install_view_and_combat_callbacks(
         };
     rt.wiring.broadcast_respawn = [&rt](std::uint64_t connection) {
         (*rt.broadcaster).respawn((*rt.players), connection);
+        if (rt.metadata_sync) {
+            rt.metadata_sync->respawned(connection);
+        }
     };
     rt.network_inputs.view_distance =
         [&rt](const refrain::net::view_distance_event &event) {
@@ -2119,8 +2160,28 @@ void configure_chunk_streaming_wiring(
     // lives in the simulation thread; the listener copies the values under its
     // own lock.
     rt.have_published_weather = false;
-    rt.wiring.broadcast_tick = [&rt]() {
+    rt.wiring.broadcast_tick = [&rt, &world]() {
         (*rt.broadcaster).tick((*rt.players));
+        auto *sim_level{world.sim_world()};
+        if (sim_level == nullptr || !rt.metadata_sync) {
+            return;
+        }
+        const auto entities{sim_level->entities()};
+        std::vector<sim::entity_state> states;
+        states.reserve(entities.size());
+        entities.each(
+            [&states](auto &&state) { states.push_back(std::move(state)); });
+        // Network players arrive with an empty world name; the runtime world
+        // is the single dimension they all occupy.
+        if (auto synced{rt.metadata_sync->tick(*rt.players, states, {})};
+            !synced) {
+            log_server.error("failed to synchronize entity metadata: {}",
+                             synced.error().message);
+            rt.tick_hook_failed = true;
+            if (rt.state) {
+                rt.state->stop->store(true, std::memory_order_release);
+            }
+        }
     };
     rt.wiring.broadcast_world_time = [&rt]() {
         if (rt.listener) {
@@ -2749,7 +2810,9 @@ auto run_server(const server_run_options &options,
         return code;
     }
     seed_spawn_tickets(rt, options, services, world);
-    load_registries(rt, options, services, world);
+    if (auto code{load_registries(rt, options, services, world)}; code != 0) {
+        return code;
+    }
     initialize_mod_lifecycle(rt, options, services, world);
     initialize_content_reload(rt, options, services, world);
     initialize_mod_management(rt, options, services, world);

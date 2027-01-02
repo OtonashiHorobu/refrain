@@ -3790,7 +3790,6 @@ constexpr std::uint8_t player_info_add{1U};
 constexpr std::uint8_t player_info_game_mode{4U};
 constexpr std::uint8_t player_info_listed{8U};
 constexpr std::uint8_t player_info_latency{16U};
-constexpr std::uint32_t player_entity_type{159U};
 
 } // namespace
 
