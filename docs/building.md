@@ -161,18 +161,21 @@ compared byte-for-byte, and a composition start. CI runs it for `minimal` and
 `dynamic`; the default `vanilla` job builds and tests the full suite.
 
 Dynamic profiles build the selected mods as shared modules under
-`<build>/bin/modules`. Only ELF targets are supported; the module links against
-no project library and resolves the host runtime from the executable, which is
-linked with `-rdynamic`. On startup the loader opens every module this binary
-was built with, validates its descriptor and registers its factory before the
-composition loads, so the mod behaves like a statically linked one.
+`<build>/bin/modules`. Only ELF targets are supported. Modules export one C ABI
+entry symbol and receive the host contracts through borrowed tables during
+activation. The host and tools export only the allocator ABI needed by the
+process and runtime copy relocations. Internal C++ symbols, including the host
+core vtable implementation, remain unreachable to modules.
 
-The runtime objects the module calls must be part of the host executable. A
-module that references a runtime function no host code pulls in fails to load
-with an undefined-symbol diagnostic; a shared runtime library that removes that
-restriction is not built yet. `REFRAIN_MOD_LINK=dynamic` (build every mod as a
-module) therefore fails at configure time; select the modules explicitly with a
-profile's `dynamic` list instead.
+Native modules are full-trust code in the server process. They can use the
+contract services granted by their composition and can affect process state, so
+load only modules from a trusted source. WASM modules remain restricted to the
+WASM contract and do not receive native pointers. A module with an invalid or
+incomplete contract descriptor fails closed before activation.
+
+`REFRAIN_MOD_LINK=dynamic` (build every mod as a module) requires contract-only
+factories for every provider and fails at configure time when one is unavailable.
+Select supported modules explicitly with a profile's `dynamic` list instead.
 
 The resolved profile is written to `<build>/generated/mod_profile.toml` with the
 profile name, link mode, mod list and a build id. The build id and the profile
