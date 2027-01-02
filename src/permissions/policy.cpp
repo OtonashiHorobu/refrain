@@ -4,8 +4,6 @@
 
 #include <refrain/permissions/policy.hpp>
 
-#include <refrain/core/log.hpp>
-
 #include <fmt/format.h>
 
 #include <algorithm>
@@ -25,15 +23,6 @@ namespace {
 namespace config = core::config;
 using services::permissions::permission_result;
 using services::permissions::subject_kind;
-
-constexpr refrain::log::logger log_permissions{"permissions"};
-
-/// Warnings collected while a document parses. They are emitted only once the
-/// whole policy is accepted, so a rejected document does not leave the operator
-/// with advice about a configuration that is not in effect.
-using load_warnings = std::vector<std::string>;
-
-constexpr std::string_view player_key_prefix{"player:"};
 
 constexpr std::array<std::string_view, 7> root_tables{
     "defaults", "op", "ops", "grants", "groups", "contexts", "context_grants"};
@@ -59,18 +48,6 @@ constexpr std::string_view group_prefix{"@"};
 [[nodiscard]] auto contains_one_of(std::span<const std::string_view> known,
                                    std::string_view candidate) -> bool {
     return std::ranges::find(known, candidate) != known.end();
-}
-
-/// The profile name of a `player:<name>` subject key, or empty for a uuid key
-/// and for the other subject kinds. Only an accepted configuration reaches the
-/// point that calls this, so a non-empty result is a valid profile name.
-[[nodiscard]] auto profile_name_key(std::string_view key) noexcept
-    -> std::string_view {
-    if (!key.starts_with(player_key_prefix)) {
-        return {};
-    }
-    const auto id{key.substr(player_key_prefix.size())};
-    return is_uuid(id) ? std::string_view{} : id;
 }
 
 /// Reject keys the schema does not define so a typo cannot be read as "not
@@ -206,15 +183,9 @@ constexpr std::string_view group_prefix{"@"};
     return status_ok();
 }
 
-/// Parse `[ops].players`: the operator source the built-in resolver owns. Each
-/// entry is a canonical lowercase player uuid or a profile name; anything else
-/// is a configuration error, because a malformed entry would otherwise be a
-/// silently ineffective grant of operator rights. A profile name is accepted
-/// for compatibility and warned about, because the name belongs to the account
-/// that holds it, not to the operator who configured it.
+/// Operators are identified by account, never by the current holder of a name.
 [[nodiscard]] auto parse_ops(const config::document &document,
-                             policy &policy_value, load_warnings &warnings)
-    -> status {
+                             policy &policy_value) -> status {
     const std::array<std::string_view, 1> path{"ops"};
     if (!document.contains_at(path)) {
         return status_ok();
@@ -234,25 +205,18 @@ constexpr std::string_view group_prefix{"@"};
     auto values{document.get_strings_at(players_path)};
     if (!values) {
         return std::unexpected{
-            type_error(document, "ops.players",
-                       "an array of player uuids or profile names")};
+            type_error(document, "ops.players", "an array of player uuids")};
     }
     policy_value.operators.reserve(values->size());
     for (std::size_t index{0}; index < values->size(); ++index) {
         const auto &entry{(*values)[index]};
-        if (!valid_subject_key(fmt::format("player:{}", entry))) {
+        if (!is_uuid(entry)) {
             return std::unexpected{policy_error(
                 document,
-                fmt::format("ops.players[{}] '{}' is not a lowercase player "
-                            "uuid or a profile name",
-                            index, entry))};
-        }
-        if (!is_uuid(entry)) {
-            warnings.push_back(fmt::format(
-                "operator entry '{}' in [ops].players of '{}' matches by "
-                "profile name, which another account can claim after the "
-                "holder renames; list the player uuid instead",
-                entry, document.origin()));
+                fmt::format(
+                    "ops.players[{}] '{}' is not a canonical player uuid; "
+                    "replace it with the account's lowercase uuid",
+                    index, entry))};
         }
         policy_value.operators.push_back(entry);
     }
@@ -426,8 +390,7 @@ constexpr std::string_view group_prefix{"@"};
 }
 
 [[nodiscard]] auto parse_grants(const config::document &document,
-                                policy &policy_value, load_warnings &warnings)
-    -> status {
+                                policy &policy_value) -> status {
     const std::array<std::string_view, 1> path{"grants"};
     if (!document.contains_at(path)) {
         return status_ok();
@@ -436,20 +399,9 @@ constexpr std::string_view group_prefix{"@"};
         return std::unexpected{type_error(document, "grants", "a table")};
     }
     for (const auto &key : document.keys("grants")) {
-        if (!valid_subject_key(key)) {
+        if (auto valid{validate_subject_key(key)}; !valid) {
             return std::unexpected{policy_error(
-                document,
-                fmt::format("invalid subject key '{}' (expected 'console', "
-                            "'player:<uuid or profile name>', "
-                            "'entity:<uuid>' or 'plugin:<mod id>')",
-                            key))};
-        }
-        if (!profile_name_key(key).empty()) {
-            warnings.push_back(fmt::format(
-                "grant '{}' in '{}' matches by profile name, which another "
-                "account can claim after the holder renames; key it by the "
-                "player uuid instead",
-                key, document.origin()));
+                document, fmt::format("grants: {}", valid.error().message))};
         }
         const std::array<std::string_view, 2> value_path{"grants", key};
         auto values{document.get_strings_at(value_path)};
@@ -476,8 +428,7 @@ constexpr std::string_view group_prefix{"@"};
 /// `[contexts]` table does not declare is a configuration error, as is a
 /// malformed subject key or rule.
 [[nodiscard]] auto parse_context_grants(const config::document &document,
-                                        policy &policy_value,
-                                        load_warnings &warnings) -> status {
+                                        policy &policy_value) -> status {
     const std::array<std::string_view, 1> path{"context_grants"};
     if (!document.contains_at(path)) {
         return status_ok();
@@ -517,18 +468,10 @@ constexpr std::string_view group_prefix{"@"};
         }
         context_subject_rules rules{};
         for (const auto &key : *subject_keys) {
-            if (!valid_subject_key(key)) {
+            if (auto valid{validate_subject_key(key)}; !valid) {
                 return std::unexpected{policy_error(
-                    document,
-                    fmt::format("context_grants.{}: invalid subject key '{}'",
-                                context_name, key))};
-            }
-            if (!profile_name_key(key).empty()) {
-                warnings.push_back(fmt::format(
-                    "context grant '{}' in '{}' matches by profile name, which "
-                    "another account can claim after the holder renames; key "
-                    "it by the player uuid instead",
-                    key, document.origin()));
+                    document, fmt::format("context_grants.{}: {}", context_name,
+                                          valid.error().message))};
             }
             const std::array<std::string_view, 3> rules_path{"context_grants",
                                                              context_name, key};
@@ -553,37 +496,11 @@ constexpr std::string_view group_prefix{"@"};
     return status_ok();
 }
 
-/// The rule sets of one configured subject table, in the order `evaluate()`
-/// applies them: the identity the query names first, then the profile-name
-/// fallback.
-struct subject_rule_set_pair {
-    const subject_rules *primary{nullptr};
-    const subject_rules *secondary{nullptr};
-};
-
-/// Look up the subject's rule sets in one table keyed by configured subject key
-/// (`policy.subjects` or one context's rules).
-[[nodiscard]] auto subject_rule_sets_in(
-    const std::map<std::string, subject_rules, std::less<>> &table,
-    const subject_view &subject) -> subject_rule_set_pair {
-    // A player can be configured by uuid and, as a fallback, by profile name.
-    // Both rule sets apply when both exist, so a name-based grant cannot
-    // override a uuid-based deny.
-    const auto primary_key{make_subject_key(subject.kind, subject.id)};
-    subject_rule_set_pair pair{};
-    if (const auto found{table.find(primary_key)}; found != table.end()) {
-        pair.primary = &found->second;
-    }
-    if (subject.kind == subject_kind::player && !subject.profile_name.empty()) {
-        const auto name_key{
-            make_subject_key(subject.kind, subject.profile_name)};
-        if (!name_key.empty() && name_key != primary_key) {
-            if (const auto found{table.find(name_key)}; found != table.end()) {
-                pair.secondary = &found->second;
-            }
-        }
-    }
-    return pair;
+/// Reuse the canonical key across the global table and every matching context.
+[[nodiscard]] auto rules_for(const context_subject_rules &table,
+                             std::string_view key) -> const subject_rules * {
+    const auto found{table.find(key)};
+    return found == table.end() ? nullptr : &found->second;
 }
 
 } // namespace
@@ -729,17 +646,6 @@ auto context_matches(const context_definition &definition,
 
 namespace {
 
-[[nodiscard]] auto valid_profile_name(std::string_view name) noexcept -> bool {
-    if (name.size() < 1 || name.size() > 16) {
-        return false;
-    }
-    return std::ranges::all_of(name, [](char character) {
-        return (character >= 'a' && character <= 'z') ||
-               (character >= 'A' && character <= 'Z') ||
-               (character >= '0' && character <= '9') || character == '_';
-    });
-}
-
 [[nodiscard]] auto valid_plugin_id(std::string_view id) noexcept -> bool {
     if (id.empty() || id.size() > 128) {
         return false;
@@ -769,10 +675,7 @@ auto valid_subject_key(std::string_view key) noexcept -> bool {
     }
     const auto kind{key.substr(0, colon)};
     const auto id{key.substr(colon + 1)};
-    if (kind == "player") {
-        return is_uuid(id) || valid_profile_name(id);
-    }
-    if (kind == "entity") {
+    if (kind == "player" || kind == "entity") {
         return is_uuid(id);
     }
     if (kind == "plugin") {
@@ -781,15 +684,32 @@ auto valid_subject_key(std::string_view key) noexcept -> bool {
     return false;
 }
 
+auto validate_subject_key(std::string_view key) -> status {
+    if (valid_subject_key(key)) {
+        return status_ok();
+    }
+    if (key.starts_with("player:")) {
+        return std::unexpected{make_error(
+            error_code::invalid_argument,
+            fmt::format("invalid subject key '{}'; replace it with "
+                        "player:<uuid> using the account's lowercase uuid",
+                        key))};
+    }
+    return std::unexpected{make_error(
+        error_code::invalid_argument,
+        fmt::format(
+            "invalid subject key '{}' (expected console, player:<uuid>, "
+            "entity:<uuid> or plugin:<mod id>)",
+            key))};
+}
+
 auto make_subject_key(services::permissions::subject_kind kind,
                       std::string_view id) -> std::string {
     switch (kind) {
     case subject_kind::console:
         return id.empty() ? std::string{"console"} : std::string{};
     case subject_kind::player:
-        return (is_uuid(id) || valid_profile_name(id))
-                   ? fmt::format("player:{}", id)
-                   : std::string{};
+        return is_uuid(id) ? fmt::format("player:{}", id) : std::string{};
     case subject_kind::entity:
         return is_uuid(id) ? fmt::format("entity:{}", id) : std::string{};
     case subject_kind::plugin:
@@ -836,7 +756,6 @@ auto parse_policy(const core::config::document &document) -> result<policy> {
     }
 
     policy policy_value{};
-    load_warnings warnings{};
     // Contexts and groups first: grants may join a group and contextual grants
     // may reference a context, so a dangling reference is an error, not a
     // silently ignored rule.
@@ -846,11 +765,10 @@ auto parse_policy(const core::config::document &document) -> result<policy> {
     if (auto parsed{parse_groups(document, policy_value)}; !parsed) {
         return std::unexpected{std::move(parsed.error())};
     }
-    if (auto parsed{parse_grants(document, policy_value, warnings)}; !parsed) {
+    if (auto parsed{parse_grants(document, policy_value)}; !parsed) {
         return std::unexpected{std::move(parsed.error())};
     }
-    if (auto parsed{parse_context_grants(document, policy_value, warnings)};
-        !parsed) {
+    if (auto parsed{parse_context_grants(document, policy_value)}; !parsed) {
         return std::unexpected{std::move(parsed.error())};
     }
     if (auto parsed{parse_defaults(document, policy_value)}; !parsed) {
@@ -859,14 +777,8 @@ auto parse_policy(const core::config::document &document) -> result<policy> {
     if (auto parsed{parse_op(document, policy_value)}; !parsed) {
         return std::unexpected{std::move(parsed.error())};
     }
-    if (auto parsed{parse_ops(document, policy_value, warnings)}; !parsed) {
+    if (auto parsed{parse_ops(document, policy_value)}; !parsed) {
         return std::unexpected{std::move(parsed.error())};
-    }
-    // A name-keyed entry is a compatibility fallback, so it stays in effect.
-    // The warning tells the operator that the rule follows a mutable profile
-    // name, which a different account can hold after a rename.
-    for (const auto &warning : warnings) {
-        log_permissions.warn("{}", warning);
     }
     return policy_value;
 }
@@ -919,25 +831,14 @@ struct set_match {
     return false;
 }
 
-/// True when the subject is an operator: a player listed in `[ops].players`
-/// (by canonical uuid or profile name) or a player at or above
-/// `[op].min_level` on the vanilla ladder supplied in the query.
+/// Only players can qualify by operator level or by a configured account.
 [[nodiscard]] auto is_operator_subject(const policy &policy_value,
                                        const subject_view &subject,
                                        std::uint32_t op_level) noexcept
     -> bool {
-    if (subject.kind != subject_kind::player) {
-        return false;
-    }
-    if (op_level >= policy_value.op_min_level) {
-        return true;
-    }
-    const auto named = [&policy_value](std::string_view identity) {
-        return !identity.empty() &&
-               std::ranges::find(policy_value.operators, identity) !=
-                   policy_value.operators.end();
-    };
-    return named(subject.id) || named(subject.profile_name);
+    return subject.kind == subject_kind::player &&
+           (op_level >= policy_value.op_min_level ||
+            std::ranges::contains(policy_value.operators, subject.id));
 }
 
 /// Apply one subject's rule sets, groups first and then its own node set.
@@ -959,34 +860,11 @@ struct set_match {
     return apply_set(rules->nodes, node, result);
 }
 
-/// Match one node against the subject's global rule sets: its own nodes, the
-/// groups it joined, the operator node set and the public default set.
-[[nodiscard]] auto
-match_subject(const policy &policy_value, const subject_view &subject,
-              const subject_rules *rules, std::string_view node,
-              std::uint32_t op_level) noexcept -> rule_match {
-    rule_match result{rule_match::none};
-    if (match_rules(policy_value, rules, node, result)) {
-        return rule_match::deny;
-    }
-    const bool operator_subject{
-        is_operator_subject(policy_value, subject, op_level)};
-    if (operator_subject && apply_set(policy_value.op_nodes, node, result)) {
-        return rule_match::deny;
-    }
-    // A public grant applies to every subject and a deny in it still wins over
-    // any grant above it.
-    if (apply_set(policy_value.default_nodes, node, result)) {
-        return rule_match::deny;
-    }
-    return result;
-}
-
 /// Match one node against every context whose predicate matches the query. All
 /// matching contexts apply; a deny in any of them wins over the grants.
-[[nodiscard]] auto
-match_context(const policy &policy_value, const subject_view &subject,
-              std::string_view node, const context_view &context) noexcept
+[[nodiscard]] auto match_context(const policy &policy_value,
+                                 std::string_view key, std::string_view node,
+                                 const context_view &context) noexcept
     -> rule_match {
     rule_match result{rule_match::none};
     for (const auto &[name, definition] : policy_value.contexts) {
@@ -997,9 +875,8 @@ match_context(const policy &policy_value, const subject_view &subject,
         if (found == policy_value.context_subjects.end()) {
             continue;
         }
-        const auto rule_sets{subject_rule_sets_in(found->second, subject)};
-        if (match_rules(policy_value, rule_sets.primary, node, result) ||
-            match_rules(policy_value, rule_sets.secondary, node, result)) {
+        if (match_rules(policy_value, rules_for(found->second, key), node,
+                        result)) {
             return rule_match::deny;
         }
     }
@@ -1038,8 +915,7 @@ void append_subject_sets(const policy &policy_value, const subject_rules *rules,
 /// Append the rule sets of every matching context for this subject, in context
 /// name order. A group rule reached through a context keeps its group name and
 /// names the context that made it apply.
-void append_context_sets(const policy &policy_value,
-                         const subject_view &subject,
+void append_context_sets(const policy &policy_value, std::string_view key,
                          const context_view &context,
                          std::vector<scan_entry> &entries) {
     const auto append_rules = [&policy_value,
@@ -1073,9 +949,7 @@ void append_context_sets(const policy &policy_value,
         if (found == policy_value.context_subjects.end()) {
             continue;
         }
-        const auto rule_sets{subject_rule_sets_in(found->second, subject)};
-        append_rules(rule_sets.primary, name);
-        append_rules(rule_sets.secondary, name);
+        append_rules(rules_for(found->second, key), name);
     }
 }
 
@@ -1091,30 +965,26 @@ auto evaluate(const policy &policy_value, const subject_view &subject,
         return permission_result::allowed;
     }
 
-    const auto rule_sets{subject_rule_sets_in(policy_value.subjects, subject)};
-    const auto matched{match_subject(policy_value, subject, rule_sets.primary,
-                                     node, op_level)};
-    if (matched == rule_match::deny) {
+    const auto key{make_subject_key(subject.kind, subject.id)};
+    if (key.empty()) {
         return permission_result::denied;
     }
-    const auto contextual{match_context(policy_value, subject, node, context)};
-    if (contextual == rule_match::deny) {
+    rule_match matched{rule_match::none};
+    if (match_rules(policy_value, rules_for(policy_value.subjects, key), node,
+                    matched)) {
         return permission_result::denied;
     }
-    const auto secondary_match{match_subject(
-        policy_value, subject, rule_sets.secondary, node, op_level)};
-    if (secondary_match == rule_match::deny) {
+    const auto contextual{match_context(policy_value, key, node, context)};
+    const auto op{is_operator_subject(policy_value, subject, op_level)};
+    if (contextual == rule_match::deny ||
+        (op && apply_set(policy_value.op_nodes, node, matched)) ||
+        apply_set(policy_value.default_nodes, node, matched)) {
         return permission_result::denied;
     }
-    if (matched == rule_match::grant || contextual == rule_match::grant ||
-        secondary_match == rule_match::grant) {
-        return permission_result::allowed;
-    }
-    if (policy_value.fallback == default_answer::op &&
-        is_operator_subject(policy_value, subject, op_level)) {
-        return permission_result::allowed;
-    }
-    return permission_result::denied;
+    return matched == rule_match::grant || contextual == rule_match::grant ||
+                   (op && policy_value.fallback == default_answer::op)
+               ? permission_result::allowed
+               : permission_result::denied;
 }
 
 auto rule_text(const node_rule &rule) -> std::string {
@@ -1138,23 +1008,23 @@ auto explain(const policy &policy_value, const subject_view &subject,
 
     // Scan the sets in the order the evaluator applies them. The scan only
     // names the deciding rule; `evaluate()` above is what answers the query.
-    const auto rule_sets{subject_rule_sets_in(policy_value.subjects, subject)};
+    const auto key{make_subject_key(subject.kind, subject.id)};
+    if (key.empty()) {
+        explanation.source = decision_source::invalid_subject;
+        return explanation;
+    }
     std::vector<scan_entry> entries{};
-    append_subject_sets(policy_value, rule_sets.primary, entries);
-    append_context_sets(policy_value, subject, context, entries);
-    const auto apply_global_sets = [&entries, &policy_value, op_level,
-                                    &subject] {
-        if (is_operator_subject(policy_value, subject, op_level)) {
-            entries.push_back(scan_entry{.set = &policy_value.op_nodes,
-                                         .grant = decision_source::op_grant,
-                                         .deny = decision_source::op_deny});
-        }
-        entries.push_back(scan_entry{.set = &policy_value.default_nodes,
-                                     .grant = decision_source::default_grant,
-                                     .deny = decision_source::default_deny});
-    };
-    apply_global_sets();
-    append_subject_sets(policy_value, rule_sets.secondary, entries);
+    append_subject_sets(policy_value, rules_for(policy_value.subjects, key),
+                        entries);
+    append_context_sets(policy_value, key, context, entries);
+    if (is_operator_subject(policy_value, subject, op_level)) {
+        entries.push_back(scan_entry{.set = &policy_value.op_nodes,
+                                     .grant = decision_source::op_grant,
+                                     .deny = decision_source::op_deny});
+    }
+    entries.push_back(scan_entry{.set = &policy_value.default_nodes,
+                                 .grant = decision_source::default_grant,
+                                 .deny = decision_source::default_deny});
 
     if (explanation.result == permission_result::denied) {
         for (const auto &entry : entries) {

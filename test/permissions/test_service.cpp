@@ -225,6 +225,9 @@ const suite service_tests = [] {
                    permission_result::denied);
             expect(client.query(player_subject(1), "refrain.mods.admin") ==
                    permission_result::allowed);
+            expect(client.query(permissions::subject::player("Alex", "Alex", 4),
+                                "refrain.mods.admin") ==
+                   permission_result::denied);
             expect(client.query(permissions::subject::player(
                                     "11111111-2222-3333-4444-555555555555"),
                                 "refrain.command.teleport") ==
@@ -481,6 +484,19 @@ default = "deny"
                permission_result::denied);
         expect(client.query(player_subject(1), "refrain.mods.admin") ==
                permission_result::allowed);
+    };
+
+    "service/a name grant stops startup with uuid migration advice"_test = [] {
+        service_fixture fixture{R"(
+[grants]
+"player:Alex" = ["refrain.command.teleport"]
+)"};
+        const auto loaded{fixture.load()};
+        expect(!loaded);
+        if (!loaded) {
+            expect(loaded.error().message.contains("player:Alex"));
+            expect(loaded.error().message.contains("player:<uuid>"));
+        }
     };
 
     "service/an invalid configuration aborts startup and names the entry"_test =

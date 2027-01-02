@@ -11,6 +11,7 @@
 
 #include <fmt/format.h>
 
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -32,8 +33,8 @@ using refrain::services::permissions::subject_kind;
 constexpr refrain::log::logger log_audit{"permissions-audit"};
 
 constexpr std::string_view usage_text{
-    "usage: permissions check <subject> <node> | grant <subject> <node> | "
-    "revoke <subject> <node> | groups | reload"};
+    "usage: permissions check <subject> <node> [<op-level>] | grant <subject> "
+    "<node> | revoke <subject> <node> | groups | reload"};
 
 [[nodiscard]] auto
 elapsed_ms(const std::chrono::steady_clock::time_point &started)
@@ -64,13 +65,7 @@ struct resolved_subject {
     std::string profile_name{};
     /// Canonical configured subject key, for example `player:<uuid>`.
     std::string key{};
-    /// Operator-facing identity: the canonical key.
-    std::string display{};
     std::optional<permissions_online_player> online{};
-    /// True when the key is a mutable `player:<profile name>` a grant or revoke
-    /// names literally, because no session or profile service resolved it to an
-    /// account. A grant must not create such a key; a revoke may remove one.
-    bool name_keyed{false};
 
     [[nodiscard]] auto view() const noexcept -> permissions::subject_view {
         return permissions::subject_view{
@@ -99,21 +94,6 @@ struct resolved_subject {
     return state.find_profile(name);
 }
 
-/// The literal configured player key an operator typed, or empty when the word
-/// names another subject kind (or console). A revoke looks this key up first so
-/// a legacy name-keyed rule can be removed even when the name also resolves to
-/// an account uuid.
-[[nodiscard]] auto literal_player_key(std::string_view text) -> std::string {
-    if (text.empty() || text == "console") {
-        return {};
-    }
-    if (const auto colon{text.find(':')}; colon != std::string_view::npos) {
-        return text.substr(0, colon) == "player" ? std::string{text}
-                                                 : std::string{};
-    }
-    return fmt::format("player:{}", text);
-}
-
 /// The context a query for this subject carries. Only a live session knows the
 /// world and game mode; a resolved offline profile has no context.
 [[nodiscard]] auto query_context(const resolved_subject &subject) noexcept
@@ -138,61 +118,26 @@ struct resolved_subject {
         resolved_subject resolved{};
         resolved.kind = subject_kind::console;
         resolved.key = "console";
-        resolved.display = "console";
         return resolved;
     }
     if (const auto colon{text.find(':')}; colon != std::string_view::npos) {
-        if (!permissions::valid_subject_key(text)) {
-            return std::unexpected{make_error(
-                error_code::invalid_argument,
-                fmt::format("'{}' is not a configurable permission subject",
-                            text))};
+        if (auto valid{permissions::validate_subject_key(text)}; !valid) {
+            return std::unexpected{std::move(valid.error())};
         }
         resolved_subject resolved{};
         resolved.key = std::string{text};
-        resolved.display = resolved.key;
         const auto kind_name{text.substr(0, colon)};
         const auto identity{text.substr(colon + 1)};
         resolved.id = std::string{identity};
         if (kind_name == "player") {
             resolved.kind = subject_kind::player;
             resolved.online = online_player(state, identity);
-            if (resolved.online.has_value() && !resolved.online->name.empty()) {
+            // An explicit uuid fixes the account. A matching session may only
+            // contribute its profile name and context.
+            if (resolved.online && resolved.online->uuid == identity) {
                 resolved.profile_name = resolved.online->name;
-            }
-            if (permissions::is_uuid(identity)) {
-                // A uuid identifies the account directly; the online session
-                // only adds the profile name and the query context.
-                if (resolved.online.has_value() &&
-                    !resolved.online->uuid.empty()) {
-                    resolved.id = resolved.online->uuid;
-                }
             } else {
-                // A profile name is mutable. Canonicalise it to the account
-                // uuid when the composition can, so a grant follows the
-                // account instead of whoever holds the name next.
-                resolved.profile_name = std::string{identity};
-                if (resolved.online.has_value() &&
-                    !resolved.online->uuid.empty()) {
-                    resolved.id = resolved.online->uuid;
-                } else if (auto profile{offline_profile(state, identity)};
-                           profile.has_value() && !profile->uuid.empty()) {
-                    resolved.id = profile->uuid;
-                    if (!profile->name.empty()) {
-                        resolved.profile_name = profile->name;
-                    }
-                } else {
-                    // No session or profile service resolved the name. Keep it
-                    // so a revoke can remove a legacy name-keyed rule, but
-                    // remember that a grant must not create one.
-                    resolved.id = std::string{identity};
-                    resolved.name_keyed = true;
-                }
-                resolved.key = permissions::make_subject_key(
-                    subject_kind::player, resolved.id);
-                if (!resolved.key.empty()) {
-                    resolved.display = resolved.key;
-                }
+                resolved.online.reset();
             }
         } else if (kind_name == "entity") {
             resolved.kind = subject_kind::entity;
@@ -205,11 +150,7 @@ struct resolved_subject {
         resolved_subject resolved{};
         resolved.kind = subject_kind::player;
         resolved.online = std::move(*online);
-        if (!resolved.online->uuid.empty()) {
-            resolved.id = resolved.online->uuid;
-        } else {
-            resolved.id = resolved.online->name;
-        }
+        resolved.id = resolved.online->uuid;
         resolved.profile_name = resolved.online->name;
         resolved.key =
             permissions::make_subject_key(subject_kind::player, resolved.id);
@@ -219,7 +160,6 @@ struct resolved_subject {
                 fmt::format("'{}' has no configurable permission identity",
                             text))};
         }
-        resolved.display = resolved.key;
         return resolved;
     }
     if (auto profile{offline_profile(state, text)}; profile.has_value()) {
@@ -242,7 +182,6 @@ struct resolved_subject {
                 fmt::format("'{}' has no configurable permission identity",
                             text))};
         }
-        resolved.display = resolved.key;
         return resolved;
     }
     if (state.find_profile) {
@@ -328,6 +267,9 @@ struct resolved_subject {
     case decision_source::invalid_node:
         text = "invalid node";
         break;
+    case decision_source::invalid_subject:
+        text = "invalid subject";
+        break;
     }
     if (!answer.rule.empty()) {
         text += fmt::format(", rule '{}'", answer.rule);
@@ -360,15 +302,27 @@ void write_audit(const permissions_admin_state &state,
     return state.admin == nullptr ? 0U : state.admin->revision();
 }
 
-/// `permissions check <subject> <node>`.
+/// `permissions check <subject> <node> [<op-level>]`.
 [[nodiscard]] auto run_check(const permissions_admin_state &state,
                              std::span<const std::string_view> tokens)
     -> permissions_command_report {
     permissions_command_report report{};
-    if (tokens.size() != 3) {
+    if (tokens.size() != 3 && tokens.size() != 4) {
         report.ok = false;
-        report.error = "usage: permissions check <subject> <node>";
+        report.error = "usage: permissions check <subject> <node> [<op-level>]";
         return report;
+    }
+    std::uint32_t op_level{0};
+    if (tokens.size() == 4) {
+        const auto text{tokens[3]};
+        const auto parsed{
+            std::from_chars(text.data(), text.data() + text.size(), op_level)};
+        if (text.empty() || parsed.ec != std::errc{} ||
+            parsed.ptr != text.data() + text.size() || op_level > 4) {
+            report.ok = false;
+            report.error = "the operator level must be an integer from 0 to 4";
+            return report;
+        }
     }
     auto subject{resolve_subject(state, tokens[1])};
     if (!subject) {
@@ -387,7 +341,7 @@ void write_audit(const permissions_admin_state &state,
         report.lines.push_back(fmt::format(
             "not-handled '{}' for {}: no permission service with an "
             "administration surface is active",
-            node, subject->display));
+            node, subject->key));
         return report;
     }
 
@@ -399,12 +353,13 @@ void write_audit(const permissions_admin_state &state,
     auto answer{permission_result::not_handled};
     auto have_answer{false};
     if (state.query) {
-        answer = state.query(subject->view(), node, context);
+        answer = state.query(subject->view(), node, op_level, context);
         have_answer = true;
     }
     permissions::decision_explanation explanation{};
     if (state.admin != nullptr) {
-        explanation = state.admin->explain(subject->view(), node, 0, context);
+        explanation =
+            state.admin->explain(subject->view(), node, op_level, context);
         if (!have_answer) {
             answer = explanation.result;
             have_answer = true;
@@ -413,7 +368,7 @@ void write_audit(const permissions_admin_state &state,
     if (!have_answer) {
         report.lines.push_back(fmt::format(
             "not-handled '{}' for {}: no permission provider answered", node,
-            subject->display));
+            subject->key));
         return report;
     }
 
@@ -429,9 +384,9 @@ void write_audit(const permissions_admin_state &state,
             "report {} ({})",
             result_word(explanation.result), source_text(explanation));
     }
-    report.lines.push_back(
-        fmt::format("{} '{}' for {} ({}; context {})", result_word(answer),
-                    node, subject->display, detail, context_text(*subject)));
+    report.lines.push_back(fmt::format("{} '{}' for {} ({}; context {})",
+                                       result_word(answer), node, subject->key,
+                                       detail, context_text(*subject)));
     return report;
 }
 
@@ -465,17 +420,6 @@ void write_audit(const permissions_admin_state &state,
         report.error = subject.error().message;
         return finish("invalid", report.error, current_revision(state));
     }
-    if (add && subject->name_keyed) {
-        // A grant must target an account, not a mutable profile name: another
-        // account can claim the name after a rename. A revoke still accepts the
-        // literal key so a legacy name-keyed rule can be removed.
-        report.ok = false;
-        report.error = fmt::format(
-            "the profile name in '{}' does not resolve to an account on this "
-            "server; grant player:<uuid> instead",
-            tokens[1]);
-        return finish("invalid", report.error, current_revision(state));
-    }
     const auto rule{tokens[2]};
     auto parsed_rule{permissions::parse_rule(rule, "permission rule")};
     if (!parsed_rule) {
@@ -488,29 +432,12 @@ void write_audit(const permissions_admin_state &state,
     if (state.admin == nullptr) {
         report.ok = false;
         report.error =
-            "no permission service with an administration surface is active; "
-            "falling back to the declared op levels means there is no policy "
-            "to change";
+            "no permission service with an administration surface is active";
         return finish("failed", "no permission administration surface",
                       current_revision(state));
     }
-    std::string change_key{subject->key};
-    if (!add) {
-        // A revoke prefers the key the operator literally named: a legacy
-        // name-keyed rule is not reachable through the canonical uuid form.
-        const auto literal{literal_player_key(tokens[1])};
-        if (!literal.empty()) {
-            const auto snapshot{state.admin->snapshot()};
-            if (snapshot.value.subjects.find(literal) !=
-                snapshot.value.subjects.end()) {
-                change_key = literal;
-                subject->display = change_key;
-            }
-        }
-    }
-    audit.subject = change_key;
     auto change{add ? state.admin->grant(subject->key, audit.node)
-                    : state.admin->revoke(change_key, audit.node)};
+                    : state.admin->revoke(subject->key, audit.node)};
     if (!change) {
         report.ok = false;
         report.error = change.error().message;
@@ -523,12 +450,12 @@ void write_audit(const permissions_admin_state &state,
         report.lines.push_back(
             fmt::format("the rule '{}' is already {} {} at revision {}",
                         change->rule, add ? "granted to" : "absent from",
-                        subject->display, change->revision));
+                        subject->key, change->revision));
         return finish("unchanged", "", change->revision);
     }
     report.lines.push_back(fmt::format(
         "{} '{}' {} {} at revision {}", add ? "granted" : "revoked",
-        change->rule, add ? "to" : "from", subject->display, change->revision));
+        change->rule, add ? "to" : "from", subject->key, change->revision));
     return finish("ok", "", change->revision);
 }
 

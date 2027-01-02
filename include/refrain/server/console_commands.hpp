@@ -30,6 +30,7 @@ class mod_management;
 namespace refrain::server {
 
 class maintenance_service;
+struct command_environment;
 
 /// Tick work samples the console `tps` command reports. The tick loop records
 /// one sample per tick; the console reads the ring and the running totals.
@@ -59,6 +60,10 @@ struct console_dependencies {
     /// Permission administration state shared with the in-game `/permissions`
     /// tree; null when the runtime was not composed with a permission service.
     const permissions_admin_state *permissions{nullptr};
+    /// Shared command dispatcher; the console `give` command runs through the
+    /// same registered executor as the in-game command. Null when no dispatcher
+    /// was composed.
+    command_environment *commands{nullptr};
 };
 
 /// Parses and executes one console line.
