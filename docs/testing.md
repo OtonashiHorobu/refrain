@@ -91,7 +91,7 @@ scripts/ci.sh --offline
 
 The pipeline checks, in order: vendored recipes against the lock, the platform
 abstraction boundary, the large-file threshold with reviewed exemptions, a
-lockfile-pinned Conan install, a full configure and
+review gate self-test, a lockfile-pinned Conan install, a full configure and
 build, the unit tests, schema generation drift, the C ABI headers as C11, the
 command-line contract, the runtime replay smoke, archive extraction, the block
 light and block mining report packers and tracked-report checks, the crash
@@ -132,6 +132,28 @@ Run the check and its synthetic fixtures directly:
 ```bash
 python3 tools/check_file_size.py --self-test
 python3 tools/check_file_size.py
+```
+
+### Review gates
+
+`tools/check_pr_acceptance.py` and `tools/check_review_evidence.py` enforce the
+pull-request template mapping and formal current-head reviewer evidence. Both
+accept `--input snapshot.json` for offline fixtures, or read the pull request
+through the GitHub REST API using `GITHUB_TOKEN` or `GH_TOKEN`. The reviewer
+identity defaults to `refrain-reviewer[bot]` and can be overridden with
+`REFRAIN_REVIEWER_LOGIN` or `--reviewer`.
+
+On pull requests the snapshot uses the API's current head commit; on merge
+queue entries the pull request is derived from the `merge_group.head_ref`
+branch suffix (`refs/heads/gh-readonly-queue/<base>/pr-<number>-<sha>`),
+falling back to the commit's associated pull requests or `REFRAIN_PR_NUMBER`.
+Reviewer evidence is always compared against the pull request's head, not the
+synthetic merge-group commit.
+
+Run the offline self-test directly (also part of `scripts/ci.sh --policy-only`):
+
+```bash
+python3 test/scripts/review_gates_self_test.py
 ```
 
 The default job builds and tests the `vanilla` build profile. A second CI job

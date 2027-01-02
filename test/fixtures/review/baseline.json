@@ -1,0 +1,66 @@
+{
+  "pull_request": {
+    "number": 7,
+    "body": "# Pull request\n\n## Linked issue\n\nCloses #100\n\n## Acceptance mapping\n\n| Criterion | Verdict | Evidence |\n| --- | --- | --- |\n| #100 AC1 | Pass | `tools/check_pr_acceptance.py`; `python3 tools/check_pr_acceptance.py --input test/fixtures/review/baseline.json` |\n| #100 AC2 | Pass | `tools/check_review_evidence.py`; `python3 tools/check_review_evidence.py --input test/fixtures/review/baseline.json` |\n| #100 AC3 | Pass | `test/scripts/review_gates_self_test.py`; `python3 test/scripts/review_gates_self_test.py` |\n| #100 AC4 | Pass | `CONTRIBUTING.md`; `python3 -m py_compile tools/review_gate_common.py` |\n\n## Tests and gates\n\n- `python3 test/scripts/review_gates_self_test.py` passes.\n- `scripts/ci.sh --offline --policy-only` passes.\n\n## Docs/contracts\n\nContributor and testing guidance is updated to match the template.\n\n## Review evidence\n\nThe formal review is recorded by `refrain-reviewer[bot]` on the current head.",
+    "head": {
+      "sha": "1111111111111111111111111111111111111111"
+    },
+    "base": {
+      "sha": "0000000000000000000000000000000000000000"
+    },
+    "files": [
+      {
+        "filename": ".github/pull_request_template.md"
+      },
+      {
+        "filename": ".github/workflows/review-gates.yml"
+      },
+      {
+        "filename": "CONTRIBUTING.md"
+      },
+      {
+        "filename": "docs/testing.md"
+      },
+      {
+        "filename": "scripts/ci.sh"
+      },
+      {
+        "filename": "test/fixtures/review/README.md"
+      },
+      {
+        "filename": "test/fixtures/review/baseline.json"
+      },
+      {
+        "filename": "test/scripts/review_gates_self_test.py"
+      },
+      {
+        "filename": "tools/check_pr_acceptance.py"
+      },
+      {
+        "filename": "tools/check_review_evidence.py"
+      },
+      {
+        "filename": "tools/review_gate_common.py"
+      }
+    ]
+  },
+  "issues": [
+    {
+      "number": 100,
+      "body": "# Add example review gate\n\n## Acceptance criteria\n\n- [x] Missing mapping rows fail validation.\n- [x] Incomplete criteria with a closing keyword fail validation.\n- [x] Negative fixtures cover every failure mode.\n- [x] The contributor guidance describes the same sections and ordering."
+    }
+  ],
+  "reviews": [
+    {
+      "id": 1,
+      "user": {
+        "login": "refrain-reviewer[bot]"
+      },
+      "state": "APPROVED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "body": "Reviewed-head: 1111111111111111111111111111111111111111\nAcceptance:\n- #100 AC1: Pass\n- #100 AC2: Pass\n- #100 AC3: Pass\n- #100 AC4: Pass\nFindings: none\nEvidence: Reviewed tools/check_pr_acceptance.py, tools/check_review_evidence.py and test/scripts/review_gates_self_test.py; ran python3 test/scripts/review_gates_self_test.py on the current head.\nOrigin: none\nDecision: MERGE",
+      "submitted_at": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "issue_comments": []
+}
