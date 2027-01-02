@@ -693,7 +693,9 @@ function(refrain_limit_exports target surface)
         set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${map}" "${check}")
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND "${CMAKE_COMMAND}" "-DIMAGE=$<TARGET_FILE:${target}>"
-                    "-DNM=${CMAKE_NM}" "-DSURFACE=${surface}" -P "${check}"
+                    "-DNM=${CMAKE_NM}" "-DSURFACE=${surface}"
+                    "-DGLOBAL_NEW=$<AND:$<BOOL:${REFRAIN_WITH_MIMALLOC}>,$<BOOL:${REFRAIN_MIMALLOC_OVERRIDE_NEW}>>"
+                    -P "${check}"
             VERBATIM)
     endif()
 endfunction()
@@ -718,6 +720,14 @@ if(REFRAIN_MOD_HAS_DYNAMIC)
         refrain_apply_warnings(refrain-mod-${reform_id})
         # The data provider owns its pack implementation. It must not import
         # any host implementation, even in builds without hidden visibility.
+        # Resolve operators from the shared C++ runtime before scanning the
+        # kernel archive. Pulling its replacement operators into the module
+        # would bind deletes to a private heap instead of the process heap.
+        if("stdc++" IN_LIST CMAKE_CXX_IMPLICIT_LINK_LIBRARIES)
+            target_link_libraries(refrain-mod-${reform_id} PRIVATE stdc++)
+        elseif("c++" IN_LIST CMAKE_CXX_IMPLICIT_LINK_LIBRARIES)
+            target_link_libraries(refrain-mod-${reform_id} PRIVATE c++)
+        endif()
         target_link_libraries(refrain-mod-${reform_id} PRIVATE refrain-data)
         target_link_options(refrain-mod-${reform_id} PRIVATE "LINKER:-z,defs")
         refrain_limit_exports(refrain-mod-${reform_id} module)

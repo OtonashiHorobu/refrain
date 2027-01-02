@@ -264,6 +264,7 @@ auto apply_data(const refrain_mod_scope *scope, refrain_str) noexcept
     } catch (const std::bad_alloc &) {
         return REFRAIN_HOST_CORE_HOST_ERROR_OUT_OF_MEMORY;
     } catch (...) {
+        // boundary: translate construction failures before leaving the C ABI.
         return REFRAIN_HOST_CORE_HOST_ERROR_INTERNAL;
     }
 }

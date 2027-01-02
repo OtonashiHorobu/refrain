@@ -2,8 +2,15 @@
 #
 # SPDX-FileCopyrightText: Copyright (c) 2026 Otonashi Horobu
 
-execute_process(COMMAND "${NM}" -D --defined-only --format=posix "${IMAGE}"
+execute_process(COMMAND "${NM}" -D --extern-only --defined-only --format=posix "${IMAGE}"
                 OUTPUT_VARIABLE symbols COMMAND_ERROR_IS_FATAL ANY)
+if(SURFACE STREQUAL "host" AND GLOBAL_NEW)
+    foreach(operator IN ITEMS _Znwm _ZdlPv _ZdlPvm)
+        if(NOT symbols MATCHES "(^|\n)${operator} T ")
+            message(FATAL_ERROR "Missing process allocator ${operator} in ${IMAGE}")
+        endif()
+    endforeach()
+endif()
 set(entry_found FALSE)
 string(REPLACE "\n" ";" rows "${symbols}")
 foreach(row IN LISTS rows)
