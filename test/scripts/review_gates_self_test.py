@@ -13,13 +13,16 @@ complete current-head path.
 from __future__ import annotations
 
 import copy
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / "tools"
@@ -340,6 +343,20 @@ def acceptance_specs():
     set_waiver(snapshot, annotated=False, checked=True)
     add(
         "waiver without issue annotation fails",
+        snapshot,
+        "waiver for #100 AC2 requires the linked issue criterion to be checked and annotated waived",
+    )
+
+    snapshot = fresh()
+    replace_issue(
+        snapshot,
+        "- [x] Incomplete criteria with a closing keyword fail validation.",
+        "- [x] Incomplete criteria with a closing keyword fail validation (not waived).",
+    )
+    replace_pr(snapshot, "| #100 AC2 | Pass |", "| #100 AC2 | Waived |")
+    replace_review(snapshot, "- #100 AC2: Pass", "- #100 AC2: Waived")
+    add(
+        "negated waiver annotation does not allow waiver",
         snapshot,
         "waiver for #100 AC2 requires the linked issue criterion to be checked and annotated waived",
     )
@@ -729,6 +746,66 @@ def review_evidence_specs():
     )
     add("Findings with severity and file:line passes", snapshot)
 
+    for name, location in [
+        ("extensionless file", "LICENSE:12"),
+        ("dotfile", ".gitignore:4"),
+        ("nested extensionless file", ".github/CODEOWNERS:7"),
+        ("named extensionless file", "tools/Makefile:22"),
+        ("slash extensionless file", "src/extensionless:12"),
+        ("line range", "tools/check_review_evidence.py:12-14"),
+    ]:
+        snapshot = fresh()
+        replace_review(
+            snapshot,
+            "Findings: none",
+            f"Findings:\n- major: {location} missing validation",
+        )
+        add(f"Findings {name} path passes", snapshot)
+
+    snapshot = fresh()
+    replace_review(
+        snapshot,
+        "Findings: none",
+        "Findings:\n- major: tools/check_review_evidence.py:12 missing validation\n  on a wrapped continuation line without severity or location",
+    )
+    add("Findings wrapped continuation passes", snapshot)
+
+    snapshot = fresh()
+    replace_review(
+        snapshot,
+        "Findings: none",
+        "Findings:\n  wrapped continuation without a finding entry",
+    )
+    add(
+        "Findings continuation without entry fails",
+        snapshot,
+        "Findings entry lacks severity and file:line",
+    )
+
+    snapshot = fresh()
+    replace_review(
+        snapshot,
+        "Findings: none",
+        "Findings:\n- major: foo:12 missing validation",
+    )
+    add(
+        "Findings extensionless lowercase path without line fails",
+        snapshot,
+        "Findings entry lacks severity and file:line",
+    )
+
+    snapshot = fresh()
+    replace_review(
+        snapshot,
+        "Findings: none",
+        "Findings:\n- major: LICENSE missing line",
+    )
+    add(
+        "Findings path without line fails",
+        snapshot,
+        "Findings entry lacks severity and file:line",
+    )
+
     snapshot = fresh()
     replace_review(snapshot, "Findings: none", "Findings: none.")
     add("Findings none with period passes", snapshot)
@@ -929,6 +1006,51 @@ def check_event_resolution():
     args = SimpleNamespace(pr=None)
     assert common.resolve_pr_number(args, {"pull_request": {"number": 42}}, None) == 42
     count += 1
+    assert (
+        common.resolve_pr_number(
+            args,
+            {"pull_request": {"head": {"sha": "a" * 40}}, "number": 43},
+            None,
+        )
+        == 43
+    )
+    count += 1
+    assert (
+        common.resolve_pr_number(
+            args, {"pull_request": None, "number": "44"}, None
+        )
+        == 44
+    )
+    count += 1
+    assert (
+        common.resolve_pr_number(
+            args, {"merge_group": {"head_ref": "refs/pull/45/head"}}, None
+        )
+        == 45
+    )
+    count += 1
+
+    for bad in (0, -1, "not-a-number"):
+        count += assert_gate_error(
+            lambda bad=bad: common.resolve_pr_number(
+                SimpleNamespace(pr=bad), {}, None
+            ),
+            "--pr must be a positive integer",
+        )
+
+    previous = os.environ.get("REFRAIN_PR_NUMBER")
+    os.environ["REFRAIN_PR_NUMBER"] = "not-a-number"
+    try:
+        count += assert_gate_error(
+            lambda: common.resolve_pr_number(args, {}, None),
+            "REFRAIN_PR_NUMBER must be a positive integer",
+        )
+    finally:
+        if previous is None:
+            os.environ.pop("REFRAIN_PR_NUMBER", None)
+        else:
+            os.environ["REFRAIN_PR_NUMBER"] = previous
+
     event = {
         "merge_group": {
             "head_ref": "refs/heads/gh-readonly-queue/main/pr-321-abcdef",
@@ -978,6 +1100,67 @@ def check_event_resolution():
     assert common.resolve_pr_number(args, event, stub) == 88
     count += 1
 
+    stub = StubClient([{"number": 91, "base": {"ref": "main"}}])
+    event = {
+        "merge_group": {
+            "head_ref": "refs/heads/gh-readonly-queue/main/batch-abc",
+            "head_commit": {"id": "e" * 40},
+            "base_ref": "refs/heads/main",
+        }
+    }
+    assert common.resolve_pr_number(args, event, stub) == 91
+    assert stub.paths == [f"/repos/o/r/commits/{'e' * 40}/pulls"]
+    count += 1
+
+    stub = StubClient([{"number": 0}, {"number": 73, "base": {"ref": "main"}}])
+    event = {
+        "merge_group": {
+            "head_ref": "refs/heads/gh-readonly-queue/main/batch-abc",
+            "head_sha": "1" * 40,
+            "base_ref": "refs/heads/main",
+        }
+    }
+    assert common.resolve_pr_number(args, event, stub) == 73
+    count += 1
+
+    stub = StubClient([{"number": 74, "base": "main"}])
+    assert common.resolve_pr_number(args, event, stub) == 74
+    count += 1
+
+    stub = StubClient({"not": "a list"})
+    count += assert_gate_error(
+        lambda: common.resolve_pr_number(args, event, stub),
+        "GitHub API found no pull request for the merge_group head commit",
+    )
+
+    stub = StubClient(
+        [
+            {"number": 75, "base": {"ref": "main"}},
+            {"number": 76, "base": {"ref": "main"}},
+        ]
+    )
+    count += assert_gate_error(
+        lambda: common.resolve_pr_number(args, event, stub),
+        "merge_group commit maps to multiple pull requests; set REFRAIN_PR_NUMBER",
+    )
+
+    count += assert_gate_error(
+        lambda: common.resolve_pr_number(
+            args,
+            {
+                "merge_group": {
+                    "head_ref": "refs/heads/gh-readonly-queue/main/batch-abc"
+                }
+            },
+            None,
+        ),
+        "merge_group event has no head_ref pull-request suffix or head_sha",
+    )
+    count += assert_gate_error(
+        lambda: common.resolve_pr_number(args, {}, None),
+        "pull request number not found in event payload",
+    )
+
     old = os.environ.get("REFRAIN_PR_NUMBER")
     os.environ["REFRAIN_PR_NUMBER"] = "55"
     try:
@@ -1005,6 +1188,646 @@ def check_event_resolution():
     return count
 
 
+def assert_gate_error(action, needle):
+    try:
+        action()
+    except common.GateInputError as error:
+        if needle not in str(error):
+            raise AssertionError(
+                f"expected {needle!r} in GateInputError, got {str(error)!r}"
+            ) from error
+        return 1
+    raise AssertionError(f"expected GateInputError containing {needle!r}")
+
+
+class FakeResponse:
+    def __init__(self, payload=b"{}"):
+        self.payload = payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        return False
+
+    def read(self, size=-1):
+        if size is None or size < 0:
+            return self.payload
+        return self.payload[:size]
+
+
+class UnreadableHTTPError(urllib.error.HTTPError):
+    def read(self, amount=None):
+        raise OSError("error body unavailable")
+
+
+class StubGitHubClient:
+    def __init__(self, repo="owner/name", token="token", api_url=None):
+        self.repo = repo
+        self.token = token
+        self.api_url = api_url or "https://api.github.com"
+        self.pr_response = {}
+        self.files = []
+        self.reviews = []
+        self.issues = {}
+        self.paths = []
+        self.paginated_paths = []
+
+    def get(self, path, params=None):
+        self.paths.append(path)
+        if path == f"/repos/{self.repo}/pulls/7":
+            return self.pr_response
+        prefix = f"/repos/{self.repo}/issues/"
+        if path.startswith(prefix):
+            number = int(path[len(prefix):])
+            value = self.issues.get(number, {"number": number, "body": ""})
+            if isinstance(value, Exception):
+                raise value
+            return value
+        raise AssertionError(f"unexpected GitHub API path {path}")
+
+    def get_paginated(self, path, params=None):
+        self.paginated_paths.append(path)
+        if path.endswith("/files"):
+            if isinstance(self.files, Exception):
+                raise self.files
+            return self.files
+        if path.endswith("/reviews"):
+            if isinstance(self.reviews, Exception):
+                raise self.reviews
+            return self.reviews
+        raise AssertionError(f"unexpected paginated GitHub API path {path}")
+
+
+def temp_json_path(payload):
+    handle = tempfile.NamedTemporaryFile(
+        mode="w",
+        suffix=".json",
+        prefix="review-gate-test-",
+        delete=False,
+        encoding="utf-8",
+    )
+    try:
+        if isinstance(payload, str):
+            handle.write(payload)
+        else:
+            json.dump(payload, handle)
+    finally:
+        handle.close()
+    return handle.name
+
+
+def check_http_client():
+    count = 0
+    client = common.GitHubClient(
+        "owner/name", "token", api_url="https://api.example/"
+    )
+    assert client.api_url == "https://api.example"
+    count += 1
+
+    with mock.patch.dict(
+        os.environ, {"GITHUB_API_URL": "https://env.example/"}, clear=True
+    ):
+        assert (
+            common.GitHubClient("owner/name", "token").api_url
+            == "https://env.example"
+        )
+    count += 1
+    with mock.patch.dict(os.environ, {}, clear=True):
+        assert (
+            common.GitHubClient("owner/name", "token").api_url
+            == "https://api.github.com"
+        )
+    count += 1
+
+    count += assert_gate_error(
+        lambda: common.GitHubClient("invalid", "token"),
+        "repository must be owner/name",
+    )
+    count += assert_gate_error(
+        lambda: common.GitHubClient("/", "token"),
+        "repository must be owner/name",
+    )
+
+    with mock.patch.object(
+        common.urllib.request,
+        "urlopen",
+        return_value=FakeResponse(b'{"ok": true}'),
+    ) as opened:
+        assert client._get(
+            "/repos/owner/name/pulls/1", {"state": "open"}
+        ) == {"ok": True}
+        request = opened.call_args.args[0]
+        assert (
+            request.full_url
+            == "https://api.example/repos/owner/name/pulls/1?state=open"
+        )
+        assert request.get_header("Authorization") == "Bearer token"
+    count += 1
+
+    http_error = urllib.error.HTTPError(
+        "https://api.example/repos/owner/name/pulls/1",
+        403,
+        "Forbidden",
+        {},
+        io.BytesIO(b"rate limited"),
+    )
+    with mock.patch.object(
+        common.urllib.request, "urlopen", side_effect=http_error
+    ):
+        count += assert_gate_error(
+            lambda: client._get("/repos/owner/name/pulls/1"),
+            "returned HTTP 403: rate limited",
+        )
+
+    unreadable = UnreadableHTTPError(
+        "https://api.example/x", 500, "Server Error", {}, None
+    )
+    with mock.patch.object(
+        common.urllib.request, "urlopen", side_effect=unreadable
+    ):
+        count += assert_gate_error(
+            lambda: client._get("/x"), "returned HTTP 500: "
+        )
+
+    for error in (
+        urllib.error.URLError("dns failure"),
+        TimeoutError("timed out"),
+        OSError("connection reset"),
+    ):
+        with mock.patch.object(
+            common.urllib.request, "urlopen", side_effect=error
+        ):
+            count += assert_gate_error(
+                lambda: client._get("/x"), "GitHub API /x failed:"
+            )
+
+    for payload in (b"{not json", b"\xff\xfe"):
+        with mock.patch.object(
+            common.urllib.request,
+            "urlopen",
+            return_value=FakeResponse(payload),
+        ):
+            count += assert_gate_error(
+                lambda: client._get("/x"), "returned invalid JSON"
+            )
+
+    with mock.patch.object(common, "API_MAX_BYTES", 8):
+        with mock.patch.object(
+            common.urllib.request,
+            "urlopen",
+            return_value=FakeResponse(b"123456789"),
+        ):
+            count += assert_gate_error(
+                lambda: client._get("/x"), "response exceeds size limit"
+            )
+
+    client._get = lambda path, params=None: {"not": "a list"}
+    count += assert_gate_error(
+        lambda: client.get_paginated("/items"), "did not return a list"
+    )
+
+    calls = []
+
+    def multi_page(path, params=None):
+        calls.append((path, dict(params or {})))
+        page = params["page"]
+        if page == 1:
+            return [{"id": index} for index in range(100)]
+        if page == 2:
+            return [{"id": 100}, {"id": 101}]
+        raise AssertionError(f"unexpected page {page}")
+
+    client._get = multi_page
+    items = client.get_paginated("/items", {"state": "all"})
+    assert len(items) == 102
+    assert [call[1]["page"] for call in calls] == [1, 2]
+    assert all(
+        call[1]["per_page"] == 100 and call[1]["state"] == "all"
+        for call in calls
+    )
+    count += 1
+
+    calls = []
+
+    def second_page_short(path, params=None):
+        calls.append(params["page"])
+        if params["page"] == 1:
+            return [{"id": index} for index in range(100)]
+        if params["page"] == 2:
+            return [{"id": index} for index in range(99)]
+        raise AssertionError("short page should stop pagination")
+
+    client._get = second_page_short
+    assert len(client.get_paginated("/items")) == 199
+    assert calls == [1, 2]
+    count += 1
+
+    calls = []
+
+    def first_page_short(path, params=None):
+        calls.append(params["page"])
+        if params["page"] == 1:
+            return [{"id": 1}]
+        raise AssertionError("short first page should stop pagination")
+
+    client._get = first_page_short
+    assert client.get_paginated("/items") == [{"id": 1}]
+    assert calls == [1]
+    count += 1
+
+    calls = []
+
+    def endless_pages(path, params=None):
+        calls.append(params["page"])
+        return [{"id": index} for index in range(100)]
+
+    client._get = endless_pages
+    count += assert_gate_error(
+        lambda: client.get_paginated("/items"),
+        f"exceeded {common.API_MAX_PAGES} pages",
+    )
+    assert len(calls) == common.API_MAX_PAGES == 30
+    return count
+
+
+def check_normalize_snapshot():
+    count = 0
+    count += assert_gate_error(
+        lambda: common.normalize_snapshot([]), "snapshot must be a JSON object"
+    )
+
+    bad = fresh()
+    bad["pull_request"] = None
+    count += assert_gate_error(
+        lambda: common.normalize_snapshot(bad),
+        "snapshot is missing the pull_request object",
+    )
+
+    for number in (0, "1"):
+        bad = fresh()
+        bad["pull_request"]["number"] = number
+        count += assert_gate_error(
+            lambda: common.normalize_snapshot(bad),
+            "snapshot pull_request.number must be a positive integer",
+        )
+
+    for head in ({"sha": "abc"}, {}):
+        bad = fresh()
+        bad["pull_request"]["head"] = head
+        bad["pull_request"].pop("head_sha", None)
+        bad.pop("head_sha", None)
+        count += assert_gate_error(
+            lambda: common.normalize_snapshot(bad),
+            "snapshot head commit must be a 40-character SHA",
+        )
+
+    bad = fresh()
+    bad["pull_request"]["body"] = 7
+    count += assert_gate_error(
+        lambda: common.normalize_snapshot(bad),
+        "snapshot pull_request.body must be a string",
+    )
+
+    bad = fresh()
+    bad["reviews"] = {"id": 1}
+    count += assert_gate_error(
+        lambda: common.normalize_snapshot(bad), "snapshot reviews must be a list"
+    )
+
+    bad = fresh()
+    bad["issues"] = "not a list or object"
+    count += assert_gate_error(
+        lambda: common.normalize_snapshot(bad),
+        "snapshot issues must be a list or object",
+    )
+
+    fallback = {
+        "head_sha": "a" * 40,
+        "changed_files": ["fallback.txt"],
+        "pull_request": {"number": 5, "body": None, "base": {"sha": "b" * 40}},
+        "reviews": [],
+        "issues": {"100": {"body": "issue body"}},
+    }
+    snapshot = common.normalize_snapshot(fallback)
+    assert snapshot.number == 5
+    assert snapshot.head_sha == "a" * 40
+    assert snapshot.body == ""
+    assert snapshot.changed_files == ["fallback.txt"]
+    assert snapshot.issues == [{"body": "issue body", "number": 100}]
+    assert snapshot.base_sha == "b" * 40
+    count += 1
+
+    fallback = {
+        "pull_request": {
+            "number": 6,
+            "head_sha": "c" * 40,
+            "body": "text",
+            "files": [
+                {"path": "path.txt"},
+                {"filename": "filename.txt"},
+                "string.txt",
+                {"bad": 1},
+                "",
+            ],
+        },
+        "reviews": [{"id": 1}],
+        "issues": [{"number": 100}, "ignored"],
+    }
+    snapshot = common.normalize_snapshot(fallback)
+    assert snapshot.head_sha == "c" * 40
+    assert snapshot.changed_files == ["path.txt", "filename.txt", "string.txt"]
+    assert snapshot.issues == [{"number": 100}]
+    count += 1
+
+    fallback = fresh()
+    fallback["pull_request"]["files"] = "not a list"
+    fallback["issues"] = {"abc": {"body": "text"}, "101": "ignored"}
+    snapshot = common.normalize_snapshot(fallback)
+    assert snapshot.changed_files == []
+    assert snapshot.issues == [{"body": "text"}]
+    count += 1
+    return count
+
+
+def check_load_snapshot():
+    count = 0
+    base_args = SimpleNamespace(input=None, pr=7, repo=None, event_path=None)
+    missing_path = "/nonexistent/refrain-review-gate-snapshot.json"
+    args = SimpleNamespace(
+        input=missing_path, pr=None, repo=None, event_path=None
+    )
+    count += assert_gate_error(
+        lambda: common.load_snapshot(args), "cannot read snapshot"
+    )
+
+    malformed_path = temp_json_path("{")
+    try:
+        args = SimpleNamespace(
+            input=malformed_path, pr=None, repo=None, event_path=None
+        )
+        count += assert_gate_error(
+            lambda: common.load_snapshot(args), "cannot read snapshot"
+        )
+    finally:
+        os.unlink(malformed_path)
+
+    valid_path = temp_json_path(fresh())
+    try:
+        args = SimpleNamespace(
+            input=valid_path, pr=None, repo=None, event_path=None
+        )
+        snapshot = common.load_snapshot(args)
+        assert snapshot.number == fresh()["pull_request"]["number"]
+        count += 1
+    finally:
+        os.unlink(valid_path)
+
+    args = SimpleNamespace(input=None, pr=7, repo=None, event_path=None)
+    with mock.patch.dict(os.environ, {}, clear=True):
+        count += assert_gate_error(
+            lambda: common.load_snapshot(args),
+            "GITHUB_TOKEN or GH_TOKEN is required without --input",
+        )
+
+    for repo in ("bad", "owner/name/extra", ""):
+        args = SimpleNamespace(input=None, pr=7, repo=repo, event_path=None)
+        with mock.patch.dict(
+            os.environ, {"GITHUB_TOKEN": "token"}, clear=True
+        ):
+            count += assert_gate_error(
+                lambda: common.load_snapshot(args),
+                "GITHUB_REPOSITORY or --repo must name owner/repository",
+            )
+
+    with mock.patch.dict(
+        os.environ, {"GITHUB_TOKEN": "token"}, clear=True
+    ):
+        count += assert_gate_error(
+            lambda: common.load_snapshot(base_args),
+            "GITHUB_REPOSITORY or --repo must name owner/repository",
+        )
+
+    with mock.patch.dict(os.environ, {}, clear=True):
+        assert common.read_event(None) == {}
+        count += 1
+
+    event_path = temp_json_path({"pull_request": {"number": 9}})
+    try:
+        assert common.read_event(event_path) == {"pull_request": {"number": 9}}
+        count += 1
+        with mock.patch.dict(
+            os.environ, {"GITHUB_EVENT_PATH": event_path}, clear=True
+        ):
+            assert common.read_event(None) == {"pull_request": {"number": 9}}
+            count += 1
+    finally:
+        os.unlink(event_path)
+
+    bad_event = temp_json_path("{")
+    non_object_event = temp_json_path([])
+    try:
+        with mock.patch.dict(
+            os.environ,
+            {"GITHUB_TOKEN": "token", "GITHUB_REPOSITORY": "owner/name"},
+            clear=True,
+        ):
+            for path in (missing_path, bad_event):
+                args = SimpleNamespace(
+                    input=None, pr=None, repo=None, event_path=path
+                )
+                count += assert_gate_error(
+                    lambda: common.load_snapshot(args),
+                    "cannot read GitHub event payload",
+                )
+            args = SimpleNamespace(
+                input=None, pr=None, repo=None, event_path=non_object_event
+            )
+            count += assert_gate_error(
+                lambda: common.load_snapshot(args),
+                "GitHub event payload must be a JSON object",
+            )
+    finally:
+        os.unlink(bad_event)
+        os.unlink(non_object_event)
+
+    env = {"GITHUB_TOKEN": "token", "GITHUB_REPOSITORY": "owner/name"}
+    valid_pr = {
+        "head": {"sha": HEAD},
+        "base": {"sha": "b" * 40},
+        "body": "## Linked issue\n\n#100",
+    }
+
+    stub = StubGitHubClient()
+    stub.pr_response = []
+    with mock.patch.dict(os.environ, env, clear=True):
+        with mock.patch.object(common, "GitHubClient", return_value=stub):
+            count += assert_gate_error(
+                lambda: common.load_snapshot(base_args),
+                "GitHub pull request response was not an object",
+            )
+
+    for pr_response in (
+        {"body": "text", "base": {"sha": "b" * 40}},
+        {"head": {"sha": "not-a-sha"}, "body": "text"},
+    ):
+        stub = StubGitHubClient()
+        stub.pr_response = pr_response
+        with mock.patch.dict(os.environ, env, clear=True):
+            with mock.patch.object(common, "GitHubClient", return_value=stub):
+                count += assert_gate_error(
+                    lambda: common.load_snapshot(base_args),
+                    "snapshot head commit must be a 40-character SHA",
+                )
+
+    stub = StubGitHubClient()
+    stub.pr_response = {"head": {"sha": HEAD}, "body": 7}
+    with mock.patch.dict(os.environ, env, clear=True):
+        with mock.patch.object(common, "GitHubClient", return_value=stub):
+            count += assert_gate_error(
+                lambda: common.load_snapshot(base_args),
+                "GitHub pull request body was not a string",
+            )
+
+    stub = StubGitHubClient()
+    stub.pr_response = valid_pr
+    stub.reviews = {"not": "a list"}
+    with mock.patch.dict(os.environ, env, clear=True):
+        with mock.patch.object(common, "GitHubClient", return_value=stub):
+            count += assert_gate_error(
+                lambda: common.load_snapshot(base_args),
+                "snapshot reviews must be a list",
+            )
+
+    stub = StubGitHubClient()
+    stub.pr_response = valid_pr
+    stub.files = [
+        {"filename": "tools/check_pr_acceptance.py"},
+        {"bad": 1},
+        "ignored-string",
+    ]
+    stub.reviews = [{"id": 1}]
+    stub.issues = {100: {"number": 100, "body": "- [x] criterion"}}
+    with mock.patch.dict(os.environ, env, clear=True):
+        with mock.patch.object(common, "GitHubClient", return_value=stub):
+            snapshot = common.load_snapshot(base_args, require_issues=True)
+    assert snapshot.number == 7
+    assert snapshot.head_sha == HEAD
+    assert snapshot.changed_files == ["tools/check_pr_acceptance.py"]
+    assert snapshot.reviews == [{"id": 1}]
+    assert snapshot.issues == [{"number": 100, "body": "- [x] criterion"}]
+    assert stub.paths == [
+        "/repos/owner/name/pulls/7",
+        "/repos/owner/name/issues/100",
+    ]
+    assert stub.paginated_paths == [
+        "/repos/owner/name/pulls/7/files",
+        "/repos/owner/name/pulls/7/reviews",
+    ]
+    count += 1
+
+    stub = StubGitHubClient()
+    stub.pr_response = valid_pr
+    stub.issues = {100: ["not", "an", "object"]}
+    with mock.patch.dict(os.environ, env, clear=True):
+        with mock.patch.object(common, "GitHubClient", return_value=stub):
+            snapshot = common.load_snapshot(base_args, require_issues=True)
+    assert snapshot.issues == [{"number": 100, "body": ""}]
+    count += 1
+
+    stub = StubGitHubClient()
+    stub.pr_response = valid_pr
+    stub.issues = {
+        100: common.GateInputError(
+            "GitHub API /repos/owner/name/issues/100 returned HTTP 500: boom"
+        )
+    }
+    with mock.patch.dict(os.environ, env, clear=True):
+        with mock.patch.object(common, "GitHubClient", return_value=stub):
+            count += assert_gate_error(
+                lambda: common.load_snapshot(base_args, require_issues=True),
+                "HTTP 500",
+            )
+
+    stub = StubGitHubClient()
+    stub.pr_response = valid_pr
+    stub.issues = {100: common.GateInputError("issue fetch should be skipped")}
+    with mock.patch.dict(os.environ, env, clear=True):
+        with mock.patch.object(common, "GitHubClient", return_value=stub):
+            snapshot = common.load_snapshot(base_args, require_issues=False)
+    assert snapshot.issues == []
+    assert stub.paths == ["/repos/owner/name/pulls/7"]
+    count += 1
+
+    stub = StubGitHubClient()
+    stub.pr_response = {
+        "head": {"sha": HEAD},
+        "base": "not-an-object",
+    }
+    with mock.patch.dict(os.environ, env, clear=True):
+        with mock.patch.object(common, "GitHubClient", return_value=stub):
+            snapshot = common.load_snapshot(base_args)
+    assert snapshot.body == ""
+    assert snapshot.base_sha == ""
+    assert snapshot.changed_files == []
+    count += 1
+
+    stub = StubGitHubClient()
+    stub.pr_response = valid_pr
+    stub.files = common.GateInputError("files request failed")
+    with mock.patch.dict(os.environ, env, clear=True):
+        with mock.patch.object(common, "GitHubClient", return_value=stub):
+            count += assert_gate_error(
+                lambda: common.load_snapshot(base_args), "files request failed"
+            )
+
+    stub = StubGitHubClient()
+    stub.pr_response = valid_pr
+    stub.reviews = common.GateInputError("reviews request failed")
+    with mock.patch.dict(os.environ, env, clear=True):
+        with mock.patch.object(common, "GitHubClient", return_value=stub):
+            count += assert_gate_error(
+                lambda: common.load_snapshot(base_args), "reviews request failed"
+            )
+
+    stub = StubGitHubClient()
+    stub.pr_response = {
+        "head": {"sha": HEAD},
+        "base": {"sha": "b" * 40},
+        "body": "## Linked issue\n\nNo linked issue",
+    }
+    with mock.patch.dict(os.environ, env, clear=True):
+        with mock.patch.object(common, "GitHubClient", return_value=stub):
+            snapshot = common.load_snapshot(base_args, require_issues=True)
+    assert snapshot.issues == []
+    assert stub.paths == ["/repos/owner/name/pulls/7"]
+    count += 1
+
+    stub = StubGitHubClient()
+    stub.pr_response = valid_pr
+    with mock.patch.dict(
+        os.environ,
+        {"GH_TOKEN": "token", "GITHUB_REPOSITORY": "owner/name"},
+        clear=True,
+    ):
+        with mock.patch.object(common, "GitHubClient", return_value=stub):
+            snapshot = common.load_snapshot(base_args)
+    assert snapshot.head_sha == HEAD
+    count += 1
+
+    with mock.patch.dict(os.environ, env, clear=True):
+        with mock.patch.object(
+            common.urllib.request,
+            "urlopen",
+            side_effect=urllib.error.URLError("offline"),
+        ):
+            count += assert_gate_error(
+                lambda: common.load_snapshot(base_args),
+                "GitHub API /repos/owner/name/pulls/7 failed",
+            )
+    return count
+
+
 def main() -> int:
     acceptance_count = check_specs(
         "acceptance", acceptance.validate_acceptance, acceptance_specs()
@@ -1014,10 +1837,15 @@ def main() -> int:
     )
     cli_count = check_cli_and_docs()
     event_count = check_event_resolution()
+    http_count = check_http_client()
+    snapshot_count = check_normalize_snapshot()
+    load_count = check_load_snapshot()
     print(
         "review gates self-test: OK "
         f"({acceptance_count} acceptance cases, {review_count} review cases, "
-        f"{cli_count} CLI/doc cases, {event_count} event-resolution cases)"
+        f"{cli_count} CLI/doc cases, {event_count} event-resolution cases, "
+        f"{http_count} HTTP cases, {snapshot_count} snapshot cases, "
+        f"{load_count} load cases)"
     )
     return 0
 

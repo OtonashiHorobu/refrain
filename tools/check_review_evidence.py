@@ -61,10 +61,17 @@ SEVERITY_RE = re.compile(
 )
 FILE_LINE_RE = re.compile(
     r"(?<![\w.-])"
-    r"(?:(?:[A-Za-z0-9_.-]+/)*(?:Makefile|Dockerfile|CMakeLists\.txt|[A-Za-z0-9_.-]+\.[A-Za-z0-9]+))"
+    r"(?:"
+    r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+"
+    r"|\.[A-Za-z0-9_.-]+"
+    r"|[A-Za-z0-9_-][A-Za-z0-9_.-]*\.[A-Za-z0-9]+"
+    r"|(?i:LICENSE|LICENCE|COPYING|NOTICE|README|CHANGELOG|AUTHORS|CONTRIBUTORS|CODEOWNERS|OWNERS|Makefile|Dockerfile|Containerfile|Justfile|Rakefile|Gemfile|Vagrantfile|Procfile|Brewfile|Pipfile|Podfile|Caddyfile|Taskfile)"
+    r"|[A-Z][A-Z0-9_]*"
+    r")"
     r":\d+(?:-\d+)?"
     r"(?![\w])"
 )
+BULLET_RE = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
 
 
 def _normalize_none(text: str) -> bool:
@@ -78,16 +85,26 @@ def validate_findings(content: str) -> list[str]:
         return ["Findings must be 'none' or list severity with file:line"]
     if _normalize_none(text):
         return []
+    lines = [raw.strip() for raw in text.splitlines() if raw.strip()]
+    entries: list[str] = []
+    if any(BULLET_RE.match(line) for line in lines):
+        for raw in text.splitlines():
+            line = raw.strip()
+            if not line:
+                continue
+            if BULLET_RE.match(line) or not entries:
+                entries.append(line)
+            else:
+                entries[-1] = f"{entries[-1]} {line}"
+    else:
+        entries = [" ".join(lines)]
     failures: list[str] = []
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        has_severity = bool(SEVERITY_RE.search(line))
-        has_location = bool(FILE_LINE_RE.search(line))
+    for entry in entries:
+        has_severity = bool(SEVERITY_RE.search(entry))
+        has_location = bool(FILE_LINE_RE.search(entry))
         if not (has_severity and has_location):
             failures.append(
-                f"Findings entry lacks severity and file:line: {line!r}"
+                f"Findings entry lacks severity and file:line: {entry!r}"
             )
     if not failures:
         return []

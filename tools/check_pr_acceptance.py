@@ -64,7 +64,12 @@ CLOSING_RE = re.compile(
     r"(?:https?://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/|#)(\d+)\b",
     re.IGNORECASE,
 )
-WAIVED_RE = re.compile(r"\bwaived?\b", re.IGNORECASE)
+WAIVED_RE = re.compile(r"\bwaive(?:d)?\b", re.IGNORECASE)
+WAIVER_NEGATION_RE = re.compile(
+    r"(?:\b(?:not|no|never|without|cannot|can't|isn't|aren't|won't)\b|\bnon)"
+    r"[-\s]*(?:\w+[-\s]+){0,3}$",
+    re.IGNORECASE,
+)
 BACKTICK_RE = re.compile(r"`([^`\n]+)`")
 VERDICT_LINE_RE = re.compile(
     r"^(?:#(?P<issue>\d+)\s+)?AC(?P<index>\d+)"
@@ -108,6 +113,15 @@ class Criterion:
 
 def _strip_markup(cell: str) -> str:
     return cell.strip().strip("`*_").strip()
+
+
+def criterion_is_waived(text: str) -> bool:
+    for clause in re.split(r"(?<=[.;!?])\s+|\n", text):
+        for match in WAIVED_RE.finditer(clause):
+            if WAIVER_NEGATION_RE.search(clause[: match.start()]):
+                continue
+            return True
+    return False
 
 
 def issue_criteria_text(issue_body: str) -> str:
@@ -158,7 +172,7 @@ def parse_issue_criteria(issue: dict[str, Any]) -> list[Criterion]:
                 index=index,
                 text=text,
                 checked=checked,
-                waived=bool(WAIVED_RE.search(text)),
+                waived=criterion_is_waived(text),
             )
         )
     return criteria
