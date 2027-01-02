@@ -119,7 +119,9 @@ suite<"app/dynamic-modules"> dynamic_module_tests = [] {
         expect(entry != nullptr);
         expect(loaded.size() == 1U);
         if (entry != nullptr && !loaded.empty()) {
-            expect(entry->factory == loaded.front()->descriptor.factory);
+            expect(entry->factory == nullptr);
+            expect(entry->native_entry ==
+                   loaded.front()->descriptor.native_entry);
             expect(entry->version == loaded.front()->descriptor.version);
             expect(entry->abi == loaded.front()->descriptor.abi);
             expect(loaded.front()->library.has_value());

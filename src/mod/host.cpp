@@ -2382,7 +2382,8 @@ auto host::builtin_validate() -> status {
     const auto declares_provides{!manifest.provides.empty()};
     if (declares_provides && current_mod_selected_provider_ &&
         (current_static_descriptor_ == nullptr ||
-         current_static_descriptor_->factory == nullptr)) {
+         (!current_static_descriptor_->factory &&
+          !current_static_descriptor_->native_entry))) {
         return std::unexpected{fail(
             error_code::unsupported,
             fmt::format("gamepack selects internal mod '{}' as provider but "
@@ -2400,6 +2401,10 @@ auto host::builtin_load(std::uint64_t &handle) -> status {
                                     "builtin loader has no manifest context")};
     }
     const auto descriptor{current_static_descriptor_};
+    if (descriptor && descriptor->native_entry) {
+        return activate_native_entry(handle, descriptor->native_entry,
+                                     dynamic_module_entry_symbol, nullptr);
+    }
     if (descriptor == nullptr || descriptor->factory == nullptr) {
         return status_ok(); // data/content mod: no code to run
     }
@@ -2849,7 +2854,8 @@ auto host::apply_native_submod(std::uint64_t handle, refrain_mod_apply apply,
     current_mod_chain_slots_ = state->chain_slots;
     current_mod_default_slots_ = state->default_slots;
     current_mod_selected_provider_ = state->selected_provider;
-    current_loader_id_ = std::string{native_loader_id};
+    current_loader_id_ =
+        std::string{state->library ? native_loader_id : builtin_loader_id};
     current_loader_sandboxed_ = state->sandboxed;
     current_native_scope_ = &frame;
     current_native_handle_ = handle;
@@ -2882,6 +2888,12 @@ auto host::apply_native_submod(std::uint64_t handle, refrain_mod_apply apply,
     scope_view.submod_id = to_refrain_str(submod_id);
     scope_view.host_core = state->host_core;
     scope_view.host_core_self = state->host_core_self;
+    if (!state->library) {
+        scope_view.capabilities |= REFRAIN_MOD_SCOPE_CAPABILITY_BUILTIN_IMAGE;
+        scope_view.builtin_image = {
+            reinterpret_cast<const std::uint8_t *>(builtin_image_bytes_.data()),
+            builtin_image_bytes_.size()};
+    }
     refrain_status applied_status{REFRAIN_STATUS_OK};
     try {
         applied_status = apply(&scope_view, to_refrain_str(config));
@@ -3190,14 +3202,23 @@ auto host::open_native_instance(std::uint64_t &handle) -> status {
                                       library_path, symbol_name)),
                      entry.path)};
     }
-    auto main_fn{reinterpret_cast<refrain_mod_main_fn>(*symbol)};
+    return activate_native_entry(handle,
+                                 reinterpret_cast<refrain_mod_main_fn>(*symbol),
+                                 symbol_name, std::move(library));
+}
 
+auto host::activate_native_entry(
+    std::uint64_t &handle, refrain_mod_main_fn main_fn,
+    std::string_view symbol_name,
+    std::unique_ptr<platform::dynamic_library> library) -> status {
+    const auto &manifest{*current_manifest_};
+    const auto &entry{*current_candidate_};
     const auto host_core{
         services_.active_provider(REFRAIN_HOST_CORE_SERVICE_ID)};
-    if (!host_core) {
+    if (!host_core || !is_sealed_service(REFRAIN_HOST_CORE_SERVICE_ID)) {
         return std::unexpected{
             fail(error_code::unsupported,
-                 "refrain:host.core is not registered; external mods need the "
+                 "refrain:host.core is not registered; native mods need the "
                  "sealed host runtime provider")};
     }
     const auto *api{static_cast<const provider_api *>(host_core->instance)};
@@ -3207,6 +3228,15 @@ auto host::open_native_instance(std::uint64_t &handle) -> status {
                                     "table")};
     }
 
+    vtable_header header{};
+    std::memcpy(&header, api->vtable, sizeof(header));
+    if (header.struct_size < REFRAIN_HOST_CORE_VTABLE_SIZE ||
+        header.abi_major != REFRAIN_HOST_CORE_ABI_MAJOR ||
+        header.abi_minor < REFRAIN_HOST_CORE_ABI_MINOR) {
+        return std::unexpected{
+            fail(error_code::version_mismatch,
+                 "incompatible refrain:host.core table for native activation")};
+    }
     refrain_mod_init init{};
     init.struct_size = static_cast<std::uint32_t>(sizeof(init));
     init.abi_major = REFRAIN_MOD_ABI_MAJOR;

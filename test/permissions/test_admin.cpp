@@ -405,6 +405,29 @@ default = "deny"
         const auto view{permissions::subject_view{.kind = subject_kind::player,
                                                   .id = player_uuid,
                                                   .profile_name = player_name}};
+        const auto before{read_text(fixture.config_path())};
+        for (const auto &change :
+             {admin->grant("player:Alex", "refrain.command.teleport"),
+              admin->revoke("player:Alex", "refrain.command.teleport")}) {
+            expect(!change);
+            if (!change) {
+                expect(change.error().message.contains("player:<uuid>"));
+            }
+        }
+        expect(read_text(fixture.config_path()) == before);
+        fixture.rewrite(R"([grants]
+"player:Alex" = ["refrain.command.teleport"]
+)");
+        const auto legacy{admin->reload()};
+        expect(!legacy);
+        if (!legacy) {
+            // The chain ABI returns a status; the base logs the migration
+            // advice.
+            expect(legacy.error().code == refrain::error_code::parse_error);
+        }
+        expect(admin->revision() == 1U);
+        expect(admin->explain(view, "refrain.command.teleport", 0).result ==
+               permission_result::allowed);
         fixture.rewrite("[defaults]\nunknown = true\n");
         const auto failed{admin->reload()};
         expect(!failed);

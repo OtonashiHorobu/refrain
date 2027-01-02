@@ -19,6 +19,7 @@
 
 #include <boost/ut.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -224,6 +225,7 @@ struct chain_environment {
         environment->permissions.query =
             [chain_client](
                 const permissions::subject_view &subject, std::string_view node,
+                std::uint32_t op_level,
                 const permissions::context_view &context) -> permission_result {
             const std::string id{subject.id};
             const std::string profile_name{subject.profile_name};
@@ -237,7 +239,7 @@ struct chain_environment {
                 permissions::subject{.kind = subject.kind,
                                      .id = id,
                                      .profile_name = profile_name,
-                                     .op_level = 0},
+                                     .op_level = op_level},
                 node,
                 permissions::context{.world = context.world,
                                      .gamemode = context.gamemode,
@@ -337,6 +339,107 @@ const suite chain_wiring_tests = [] {
             expect(!has_line(fixture.replies, "wrapper provider answered"))
                 << base_line;
         };
+
+    "chain wiring/check forwards the operator level"_test = [] {
+        chain_environment fixture{};
+        constexpr std::string_view operator_policy{R"(
+[defaults]
+default = "deny"
+[op]
+min_level = 2
+nodes = ["refrain.command.gamemode"]
+)"};
+        expect(fixture.base.stage_reload(operator_policy));
+        auto source{fixture.console()};
+        expect(static_cast<bool>(fixture.environment->dispatcher.execute(
+            "permissions reload", source)));
+        fixture.base.clear_queries();
+        fixture.replies.clear();
+        expect(static_cast<bool>(fixture.environment->dispatcher.execute(
+            "permissions check Alice refrain.command.gamemode 2", source)));
+        expect(has_line(fixture.replies, "allowed")) << fixture.replies.front();
+        expect(has_line(fixture.replies, "operator node"))
+            << fixture.replies.front();
+        const auto operator_query =
+            std::ranges::find_if(fixture.base.queries(), [](const auto &query) {
+                return query.node == "refrain.command.gamemode";
+            });
+        expect(operator_query != fixture.base.queries().end());
+        if (operator_query != fixture.base.queries().end()) {
+            expect(operator_query->op_level == 2U);
+        }
+
+        fixture.base.clear_queries();
+        fixture.replies.clear();
+        expect(static_cast<bool>(fixture.environment->dispatcher.execute(
+            "permissions check Alice refrain.command.gamemode", source)));
+        expect(has_line(fixture.replies, "denied")) << fixture.replies.front();
+        const auto default_query =
+            std::ranges::find_if(fixture.base.queries(), [](const auto &query) {
+                return query.node == "refrain.command.gamemode";
+            });
+        expect(default_query != fixture.base.queries().end());
+        if (default_query != fixture.base.queries().end()) {
+            expect(default_query->op_level == 0U);
+        }
+
+        recording_source operator_source{
+            "Alice", server::player_identity_key(fixture.alice.id), true,
+            command::level::gamemode, fixture.replies};
+        expect(fixture.environment->query_permission(
+                   operator_source, "refrain.command.gamemode") ==
+               command::permission_decision::allowed);
+        recording_source guest_source{
+            "Alice", server::player_identity_key(fixture.alice.id), true,
+            command::level::everyone, fixture.replies};
+        expect(fixture.environment->query_permission(
+                   guest_source, "refrain.command.gamemode") ==
+               command::permission_decision::denied);
+    };
+};
+
+/// A single provider with no forwarding chain is authoritative: a
+/// not-handled answer is denied and never falls back to the op ladder.
+const suite provider_authority_tests = [] {
+    "provider authority/not-handled is denied"_test = [] {
+        auto environment{std::make_shared<server::command_environment>()};
+        wrapper_provider wrapper{};
+        const auto parsed{net::uuid::parse(alice_uuid)};
+        expect(parsed.has_value());
+        const auto alice{net::player_identity{
+            .connection = alice_connection,
+            .id = parsed.value_or(net::uuid{}),
+            .name = "Alice",
+            .world = "minecraft:overworld",
+        }};
+        environment->remember_key(server::player_identity_key(alice.id),
+                                  alice_connection, std::string{alice_uuid},
+                                  "Alice", "minecraft:overworld");
+        server::bind_permissions(environment, wrapper.vtable(), wrapper.self());
+        const auto bridge{server::make_command_bridge(environment)};
+        std::vector<std::string> replies{};
+        recording_source owner_source{"Alice",
+                                      server::player_identity_key(alice.id),
+                                      true, command::level::owner, replies};
+        expect(
+            environment->query_permission(owner_source, "com.example.home") ==
+            command::permission_decision::allowed);
+        expect(environment->query_permission(owner_source,
+                                             "refrain.command.help") ==
+               command::permission_decision::denied);
+        expect(!environment->dispatcher.execute("help", owner_source));
+        recording_source ghost_source{"Alice", 12345, true,
+                                      command::level::owner, replies};
+        expect(
+            environment->query_permission(ghost_source, "com.example.home") ==
+            command::permission_decision::denied);
+        const auto feedback{bridge.execute(alice, "help")};
+        expect(feedback.handled);
+        expect(!feedback.success);
+        const auto rendered{net::render_english(feedback.message)};
+        const auto text{rendered ? *rendered : feedback.message.fallback};
+        expect(text.find("refrain.command.help") != std::string::npos) << text;
+    };
 };
 
 /// A dispatcher with one command whose declared fallback is the admin level,

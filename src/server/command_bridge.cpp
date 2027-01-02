@@ -183,9 +183,9 @@ namespace {
         std::move(online)};
 }
 
-/// Fingerprint of the command source a tree is filtered for: the display name
-/// (a policy may grant by profile name), the vanilla ladder level (the
-/// fallback when no provider is active) and the opaque identity key.
+/// Fingerprint of the command source a tree is filtered for: the display name,
+/// the vanilla ladder level (the fallback when no provider is active) and the
+/// opaque identity key.
 [[nodiscard]] auto subject_fingerprint(const command::source &source)
     -> std::uint64_t {
     std::uint64_t hash = core::hash::fnv1a_64(source.name());
@@ -275,9 +275,13 @@ void bind_permissions(std::shared_ptr<command_environment> environment,
             const auto uuid{raw->uuid_for(event.source_key)};
             if (!uuid.has_value()) {
                 // A source the bridge never saw join has no canonical profile
-                // uuid, so the provider cannot identify it. The declared
-                // op-level fallback decides.
-                return refrain::contracts::event_decision{.decided = false};
+                // uuid, so the provider cannot identify it and the permission
+                // is denied instead of falling back to the op-level ladder.
+                return refrain::contracts::event_decision{
+                    .decided = true,
+                    .outcome = std::unexpected{refrain::make_error(
+                        refrain::error_code::permission_denied,
+                        "permission denied")}};
             }
             uuid_text = *uuid;
             who = refrain::permissions::subject::player(uuid_text, event.name,
@@ -496,7 +500,12 @@ auto command_environment::query_permission(const command::source &source,
     if (!permission_query) {
         return command::permission_decision::not_handled;
     }
-    return permission_query(source, node);
+    // With a provider active its answer is authoritative: an unhandled node
+    // is denied rather than falling back to the declared op-level ladder.
+    const auto decision{permission_query(source, node)};
+    return decision == command::permission_decision::not_handled
+               ? command::permission_decision::denied
+               : decision;
 }
 
 namespace {
@@ -707,11 +716,28 @@ void register_permissions_commands_impl(
         auto node{gate(dispatcher.literal(subcommand))};
         auto subject{dispatcher.argument("subject", subject_argument{})};
         auto target{dispatcher.argument("node", command::word_arg())};
-        target.executes([run, subcommand](
-                            command::context &context) -> refrain::result<int> {
-            return run(context, {subcommand, context.string("subject"),
-                                 context.string("node")});
-        });
+        if (std::string_view{subcommand} == "check") {
+            target.executes([run, subcommand](command::context &context)
+                                -> refrain::result<int> {
+                return run(context, {subcommand, context.string("subject"),
+                                     context.string("node")});
+            });
+            auto op_level{
+                dispatcher.argument("op-level", command::integer_arg(0, 4))};
+            op_level.executes([run, subcommand](command::context &context)
+                                  -> refrain::result<int> {
+                const auto level{std::to_string(context.integer("op-level"))};
+                return run(context, {subcommand, context.string("subject"),
+                                     context.string("node"), level});
+            });
+            target.then(op_level);
+        } else {
+            target.executes([run, subcommand](command::context &context)
+                                -> refrain::result<int> {
+                return run(context, {subcommand, context.string("subject"),
+                                     context.string("node")});
+            });
+        }
         subject.then(target);
         node.then(subject);
         permissions.then(node);
@@ -1271,10 +1297,12 @@ auto make_command_bridge(std::shared_ptr<command_environment> environment)
                 if (!permission.node.empty()) {
                     const auto decision{
                         environment->query_permission(source, permission.node)};
+                    // A provider is authoritative, including its unhandled
+                    // answer. Only an environment without a provider falls
+                    // back to the node's declared op-level ladder.
                     const auto denied{
                         decision == command::permission_decision::denied ||
-                        (decision ==
-                             command::permission_decision::not_handled &&
+                        (!environment->permission_query &&
                          !source.has_permission(permission.fallback))};
                     if (denied) {
                         const auto denial{net::make_message(

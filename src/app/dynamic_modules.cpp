@@ -57,20 +57,10 @@ auto load_dynamic_module(std::string_view path)
     -> result<loaded_dynamic_module> {
     auto library{refrain::platform::dynamic_library::load(path)};
     if (!library) {
-        const bool symbol_problem{library.error().message.find(
-                                      "undefined symbol") != std::string::npos};
-        return std::unexpected{make_error(
-            error_code::mod_error,
-            symbol_problem
-                ? fmt::format(
-                      "failed to load dynamic mod module '{}': {}; the module "
-                      "calls a runtime symbol the host executable does not "
-                      "export, so it must be built into the host or listed in "
-                      "another profile's dynamic set until the shared runtime "
-                      "library exists",
-                      path, library.error().message)
-                : fmt::format("failed to load dynamic mod module '{}': {}",
-                              path, library.error().message))};
+        return std::unexpected{
+            make_error(error_code::mod_error,
+                       fmt::format("failed to load dynamic mod module '{}': {}",
+                                   path, library.error().message))};
     }
     auto entry{library->symbol_as<mod::dynamic_module_entry_fn>(
         mod::dynamic_module_entry_symbol)};
@@ -80,42 +70,36 @@ auto load_dynamic_module(std::string_view path)
             fmt::format("dynamic mod module '{}' does not export '{}'", path,
                         mod::dynamic_module_entry_symbol))};
     }
-    const auto *descriptor{(*entry)()};
-    if (descriptor == nullptr) {
+    const mod::dynamic_module_descriptor *descriptor{};
+    try {
+        descriptor = (*entry)();
+    } catch (...) {
         return std::unexpected{make_error(
             error_code::mod_error,
-            fmt::format("dynamic mod module '{}' returned a null descriptor",
-                        path))};
+            fmt::format("dynamic module '{}' descriptor entry threw", path))};
     }
-    if (!mod::is_valid_mod_id(descriptor->id)) {
+    if (!descriptor || descriptor->struct_size < sizeof(*descriptor) ||
+        descriptor->abi == 0 || !descriptor->factory ||
+        descriptor->id.len > mod::max_mod_id_length ||
+        descriptor->version.len > core::semver_detail::k_max_text_length) {
         return std::unexpected{make_error(
             error_code::mod_error,
-            fmt::format("dynamic mod module '{}' declares invalid mod id '{}'",
-                        path, descriptor->id))};
+            fmt::format("invalid dynamic module descriptor in '{}'", path))};
     }
-    if (!refrain::core::semver::parse(descriptor->version)) {
+    const auto id{contracts::as_string_view(descriptor->id)};
+    const auto version_text{contracts::as_string_view(descriptor->version)};
+    if (!mod::is_valid_mod_id(id) || !core::semver::parse(version_text)) {
         return std::unexpected{make_error(
             error_code::mod_error,
-            fmt::format(
-                "dynamic mod '{}' in '{}' declares invalid version '{}'",
-                descriptor->id, path, descriptor->version))};
-    }
-    if (descriptor->abi == 0U) {
-        return std::unexpected{
-            make_error(error_code::mod_error,
-                       fmt::format("dynamic mod '{}' in '{}' declares abi 0",
-                                   descriptor->id, path))};
-    }
-    if (descriptor->factory == nullptr) {
-        return std::unexpected{make_error(
-            error_code::mod_error,
-            fmt::format("dynamic mod '{}' in '{}' exports no factory",
-                        descriptor->id, path))};
+            fmt::format("invalid dynamic module id or version in '{}'", path))};
     }
     loaded_dynamic_module loaded{};
-    loaded.id = std::string{descriptor->id};
-    loaded.path = std::string{path};
-    loaded.descriptor = *descriptor;
+    loaded.id = id;
+    loaded.path = path;
+    loaded.descriptor = {.id = id,
+                         .version = version_text,
+                         .abi = descriptor->abi,
+                         .native_entry = descriptor->factory};
     loaded.library.emplace(std::move(*library));
     return loaded;
 }
@@ -150,7 +134,8 @@ auto load_dynamic_module_list(
             loaded.clear();
             return std::unexpected{std::move(module.error())};
         }
-        if (module->id != record.id) {
+        if (!module->valid() || module->descriptor.factory ||
+            module->descriptor.id != record.id || module->id != record.id) {
             const auto declared{module->id};
             loaded.clear();
             return std::unexpected{make_error(
@@ -177,11 +162,7 @@ auto load_dynamic_module_list(
     // violation; the caller keeps `loaded` mapped instead of unloading a
     // library an entry may already name.
     for (const auto &module : loaded) {
-        auto added{registry.add(
-            mod::static_mod_descriptor{.id = module->descriptor.id,
-                                       .version = module->descriptor.version,
-                                       .abi = module->descriptor.abi,
-                                       .factory = module->descriptor.factory})};
+        auto added{registry.add(module->descriptor)};
         if (!added) {
             return std::unexpected{std::move(added.error())};
         }

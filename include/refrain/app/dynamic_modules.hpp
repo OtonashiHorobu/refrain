@@ -38,11 +38,11 @@ namespace refrain::app {
 struct loaded_dynamic_module {
     std::string id{};
     std::string path{};
-    mod::dynamic_module_descriptor descriptor{};
+    mod::static_mod_descriptor descriptor{};
     std::optional<refrain::platform::dynamic_library> library{};
 
     [[nodiscard]] auto valid() const noexcept -> bool {
-        return descriptor.factory != nullptr && !id.empty();
+        return descriptor.native_entry != nullptr && !id.empty();
     }
 };
 

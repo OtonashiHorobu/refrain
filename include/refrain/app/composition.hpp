@@ -5,6 +5,7 @@
 #pragma once
 
 #include <montage/submod.hpp>
+#include <refrain/app/host_context.hpp>
 #include <refrain/core/config.hpp>
 #include <refrain/mod/discovery.hpp>
 #include <refrain/mod/gamepack.hpp>
@@ -74,6 +75,8 @@ struct server_mods_options {
 /// One loaded server composition: the resolved plan plus the activated host.
 struct server_mods {
     mod::composition composition{};
+    // Constructed after host, destroyed after its activation effects unwind.
+    std::unique_ptr<host_context> context{};
     mod::host host{};
 };
 

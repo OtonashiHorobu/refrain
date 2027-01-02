@@ -120,7 +120,7 @@ REVIEWED_EXEMPTIONS: tuple[ReviewedExemption, ...] = (
     ),
     ReviewedExemption(
         "src/server/server_runtime.cpp",
-        2842,
+        2843,
         "one runtime composition sequence: listener startup, lifecycle "
         "wiring, content reload, callbacks, chunk streaming and watchdog "
         "startup over the shared runtime context",

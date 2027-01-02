@@ -623,11 +623,8 @@ auto edit_grants(std::string_view text, std::string_view subject,
     if (!rule) {
         return std::unexpected{std::move(rule.error())};
     }
-    if (!valid_subject_key(subject)) {
-        return std::unexpected{make_error(
-            error_code::invalid_argument,
-            fmt::format("'{}' is not a configurable permission subject",
-                        subject))};
+    if (auto valid{validate_subject_key(subject)}; !valid) {
+        return std::unexpected{std::move(valid.error())};
     }
     const auto canonical_rule{rule_text(*rule)};
     const auto sections{scan_sections(text)};
