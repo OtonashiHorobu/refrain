@@ -172,7 +172,7 @@ auto lexer::next() -> token {
         if (is_identifier_start(current)) {
             return lex_identifier(current);
         }
-        if (is_digit(current)) {
+        if (is_digit(current) || (current == '-' && is_digit(peek(1)))) {
             return lex_number();
         }
         if (current == '"') {
@@ -284,6 +284,9 @@ auto lexer::lex_number() -> token {
                          start_column};
         }
     } else {
+        if (peek() == '-') {
+            text += advance();
+        }
         while (!at_end() && is_digit(peek())) {
             text += advance();
         }

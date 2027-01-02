@@ -321,21 +321,37 @@ struct integer_info {
 
 [[nodiscard]] auto is_known_attribute(std::string_view name) noexcept -> bool {
     static constexpr std::array names{
-        "since",        "deprecated",
-        "removed",      "breaking",
-        "default",      "unit",
-        "max",          "varint",
-        "varlong",      "fixed",
-        "fixed_bytes",  "optional_varint",
-        "rest",         "fixed_count",
-        "zigzag",       "bits",
-        "sidecar",      "side",
-        "thread",       "borrow",
-        "owned",        "caller_provided",
-        "can_fail",     "hot_path",
-        "sandbox_safe", "network_sync",
-        "on_load_only", "batch",
-        "cancellable",  "schedule",
+        "since",
+        "deprecated",
+        "removed",
+        "breaking",
+        "default",
+        "unit",
+        "range",
+        "max",
+        "varint",
+        "varlong",
+        "fixed",
+        "fixed_bytes",
+        "optional_varint",
+        "rest",
+        "fixed_count",
+        "zigzag",
+        "bits",
+        "sidecar",
+        "side",
+        "thread",
+        "borrow",
+        "owned",
+        "caller_provided",
+        "can_fail",
+        "hot_path",
+        "sandbox_safe",
+        "network_sync",
+        "on_load_only",
+        "batch",
+        "cancellable",
+        "schedule",
     };
     return std::ranges::any_of(names, [name](std::string_view candidate) {
         return candidate == name;
@@ -963,7 +979,8 @@ class analyzer {
             // Duplicate field names would silently produce C structs with
             // duplicate members (compile error) and wrong static_assert
             // layout values. Reject the declaration instead.
-            if (!field_names.insert(field->name).second) {
+            if (!field_names.insert(ridl ? field->name : field->cpp_name())
+                     .second) {
                 error(field->location,
                       std::format("duplicate field '{}' in {} '{}'",
                                   field->name, declaration_kind_name(decl.kind),
@@ -1275,8 +1292,68 @@ class analyzer {
         field.type = std::move(*type);
         validate_attributes(field.attributes, source.location,
                             attribute_scope::field);
+        resolve_constraints(field, source, module_at(current_module).kind);
         apply_wire_attributes(field, module_at(current_module).kind);
         return field;
+    }
+    void resolve_constraints(field_model &field, const field_decl &source,
+                             dialect kind) {
+        const auto *range{find_attribute(field.attributes, "range")};
+        if (kind != dialect::rsc) {
+            if (range) {
+                error(range->location, "#[range] is only valid on RSC fields");
+            }
+            return;
+        }
+        using category = resolved_type::category;
+        const auto &type{field.type.kind == category::optional
+                             ? field.type.arguments.front()
+                             : field.type};
+        const auto integer{type.kind == category::primitive
+                               ? integer_info_of(type.primitive)
+                               : std::nullopt};
+        if (range) {
+            const auto &args{range->arguments};
+            if (!integer || args.size() != 2 ||
+                args[0].kind != attribute_argument_kind::integer ||
+                args[1].kind != attribute_argument_kind::integer) {
+                error(range->location, "#[range] requires an integer field and "
+                                       "two integer bounds");
+                return;
+            }
+            const auto low{args[0].integer};
+            const auto high{args[1].integer};
+            if (low > high || !fits_integer(low, *integer) ||
+                !fits_integer(high, *integer)) {
+                error(range->location,
+                      "#[range] bounds must be ordered and fit the field type");
+                return;
+            }
+            field.bounds = integer_bounds{low, high};
+        }
+        if (!field.default_value) {
+            return;
+        }
+        using literal = attribute_argument_kind;
+        if (integer && source.default_kind == literal::integer) {
+            const auto value{source.default_integer};
+            if (!fits_integer(value, *integer) ||
+                (field.bounds && (value < field.bounds->minimum ||
+                                  value > field.bounds->maximum))) {
+                error(field.location,
+                      "integer default is outside the field range");
+            }
+            field.default_value = std::to_string(value);
+        } else if (type.kind != category::primitive ||
+                   !((type.primitive == primitive_kind::boolean &&
+                      source.default_kind == literal::identifier &&
+                      (*field.default_value == "true" ||
+                       *field.default_value == "false")) ||
+                     (type.primitive == primitive_kind::string &&
+                      source.default_kind == literal::string))) {
+            error(field.location, "expected an integer, boolean or string "
+                                  "default matching the field type");
+        }
     }
 
     /// Resolve `#[varint]`/`#[varlong]`/`#[fixed]`/`#[max]` into the wire
@@ -2661,6 +2738,11 @@ class analyzer {
                 error(attribute.location,
                       std::format("'#[{}]' expects exactly one argument",
                                   attribute.name));
+                continue;
+            }
+            if (attribute.name == "range" && scope != attribute_scope::field) {
+                error(attribute.location,
+                      "#[range] is only valid on RSC fields");
                 continue;
             }
             if (attribute.name == "varint" || attribute.name == "varlong" ||

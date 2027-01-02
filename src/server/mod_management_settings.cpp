@@ -9,8 +9,6 @@
 #include <refrain/core/log.hpp>
 #include <refrain/data/path.hpp>
 
-#include <fmt/format.h>
-
 #include <algorithm>
 #include <array>
 #include <span>
@@ -25,23 +23,11 @@ constexpr std::string_view admin_filename{"mods_admin.toml"};
 
 constexpr refrain::log::logger log_mods{"mods"};
 
-/// Read an optional boolean key. A missing key keeps the safe default (off);
-/// an existing key of the wrong type is a configuration error, because a typo
-/// must not silently enable a hot path.
+/// Read an optional boolean gate. Missing keys keep the safe default (off);
+/// the generated schema has already rejected wrong types and unknown keys.
 [[nodiscard]] auto read_gate(const refrain::core::config::document &document,
-                             std::span<const std::string_view> path,
-                             std::string_view name, std::string_view file,
-                             bool &out) -> refrain::status {
-    using refrain::core::config::value_kind;
-    const auto kind{document.kind_at(path)};
-    if (kind == value_kind::missing) {
-        return refrain::status_ok();
-    }
-    if (kind != value_kind::boolean) {
-        return std::unexpected{refrain::make_error(
-            refrain::error_code::parse_error,
-            fmt::format("{}: {} must be true or false", file, name))};
-    }
+                             std::span<const std::string_view> path, bool &out)
+    -> refrain::status {
     out = document.get_bool_at(path).value_or(out);
     return refrain::status_ok();
 }
@@ -82,24 +68,29 @@ auto load_mod_management_settings(std::string_view config_dir)
     if (!document) {
         return std::unexpected{document.error()};
     }
+    const auto schema{refrain::core::config::runtime_schema("mods_admin")};
+    if (schema != nullptr) {
+        if (auto validated{document->validate(*schema)}; !validated) {
+            return std::unexpected{
+                refrain::make_error(refrain::error_code::parse_error,
+                                    std::move(validated.error()).message)};
+        }
+    }
     constexpr std::array<std::string_view, 2> hot_install_key{"lifecycle",
                                                               "hot_install"};
     constexpr std::array<std::string_view, 2> hot_reload_key{"lifecycle",
                                                              "hot_reload"};
     constexpr std::array<std::string_view, 2> hot_reload_data_key{
         "lifecycle", "hot_reload_data"};
-    if (auto read{read_gate(*document, hot_install_key, "lifecycle.hot_install",
-                            admin_path, settings.hot_install)};
+    if (auto read{read_gate(*document, hot_install_key, settings.hot_install)};
         !read) {
         return std::unexpected{read.error()};
     }
-    if (auto read{read_gate(*document, hot_reload_key, "lifecycle.hot_reload",
-                            admin_path, settings.hot_reload)};
+    if (auto read{read_gate(*document, hot_reload_key, settings.hot_reload)};
         !read) {
         return std::unexpected{read.error()};
     }
     if (auto read{read_gate(*document, hot_reload_data_key,
-                            "lifecycle.hot_reload_data", admin_path,
                             settings.hot_reload_data)};
         !read) {
         return std::unexpected{read.error()};

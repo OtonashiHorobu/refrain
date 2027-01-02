@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <format>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -2318,7 +2319,9 @@ auto emit_reflection(const model &program, std::string_view schema_hash)
                     writer.line(
                         "        refrain::reflect::custom_field{{\"{}\", "
                         "&::{}::{}}}{}",
-                        emit::escape_text(field.name), type, field.name,
+                        emit::escape_text(field.name), type,
+                        module.kind == dialect::rsc ? field.cpp_name()
+                                                    : field.name,
                         index + 1 == decl.fields.size() ? ");" : ",");
                 }
             }
@@ -2383,6 +2386,7 @@ auto emit_metadata(const model &program, std::string_view schema_hash)
     writer.line("#include <array>");
     writer.line("#include <cstddef>");
     writer.line("#include <cstdint>");
+    writer.line("#include <optional>");
     writer.line("#include <span>");
     writer.line("#include <string_view>");
     writer.blank();
@@ -2398,12 +2402,15 @@ auto emit_metadata(const model &program, std::string_view schema_hash)
     writer.line("    std::int64_t value;");
     writer.line("}};");
     writer.blank();
+    writer.line("struct integer_bounds {{ std::int64_t minimum, maximum; }};");
     writer.line("struct field_entry {{");
     writer.line("    std::string_view name;");
     writer.line("    std::string_view type_id;");
     writer.line("    std::uint32_t offset;");
     writer.line("    std::uint32_t size;");
     writer.line("    std::uint32_t flags;");
+    writer.line("    std::optional<std::string_view> default_value{{}};");
+    writer.line("    std::optional<integer_bounds> bounds{{}};");
     writer.line("}};");
     writer.blank();
     writer.line("struct type_entry {{");
@@ -2513,11 +2520,38 @@ auto emit_metadata(const model &program, std::string_view schema_hash)
                             "{}_fields{{",
                             decl.fields.size(), prefix);
                 for (const auto &field : decl.fields) {
+                    std::string constraints;
+                    if (module.kind == dialect::rsc &&
+                        (field.bounds || field.default_value)) {
+                        constraints = ", ";
+                        if (field.default_value) {
+                            constraints +=
+                                "std::string_view{\"" +
+                                emit::escape_text(*field.default_value) +
+                                "\", " +
+                                std::to_string(field.default_value->size()) +
+                                "}";
+                        } else {
+                            constraints += "std::nullopt";
+                        }
+                        if (field.bounds) {
+                            const auto number = [](std::int64_t n) {
+                                return n == std::numeric_limits<
+                                                std::int64_t>::min()
+                                           ? std::string{"INT64_MIN"}
+                                           : std::to_string(n);
+                            };
+                            constraints += ", integer_bounds{" +
+                                           number(field.bounds->minimum) +
+                                           ", " +
+                                           number(field.bounds->maximum) + "}";
+                        }
+                    }
                     writer.line(
-                        "    field_entry{{\"{}\" , \"{}\", {}, {}, 0}},",
+                        "    field_entry{{\"{}\" , \"{}\", {}, {}, 0{}}},",
                         emit::escape_text(field.name),
                         emit::escape_text(type_id_of(field.type)),
-                        field.abi_offset, field.abi_size);
+                        field.abi_offset, field.abi_size, constraints);
                 }
                 writer.line("}};");
                 detail_arrays.push_back(prefix + "_fields");

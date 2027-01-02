@@ -31,29 +31,6 @@ namespace data = refrain::data;
                       fmt::format("mods policy: '{}': {}", path, message));
 }
 
-[[nodiscard]] auto
-reject_unknown_keys(const config::document &document,
-                    std::span<const std::string_view> path_component,
-                    std::span<const std::string_view> allowed,
-                    std::string_view table_name, std::string_view file)
-    -> status {
-    auto keys{document.keys_at(path_component)};
-    if (!keys) {
-        return std::unexpected{policy_error(
-            file, fmt::format("[{}]: {}", table_name, keys.error().message))};
-    }
-    for (const auto &key : *keys) {
-        const auto known{std::find(allowed.begin(), allowed.end(), key) !=
-                         allowed.end()};
-        if (!known) {
-            return std::unexpected{
-                policy_error(file, fmt::format("[{}] has unknown key '{}'",
-                                               table_name, key))};
-        }
-    }
-    return status_ok();
-}
-
 [[nodiscard]] auto policy_bool(const config::document &document,
                                std::span<const std::string_view> path,
                                std::string_view name, std::string_view file)
@@ -96,12 +73,6 @@ reject_unknown_keys(const config::document &document,
     if (kind != config::value_kind::table) {
         return std::unexpected{
             policy_error(file, "[signature] must be a table")};
-    }
-    constexpr std::array<std::string_view, 2> allowed{"require", "policy"};
-    if (auto known{
-            reject_unknown_keys(document, path, allowed, "signature", file)};
-        !known) {
-        return known;
     }
     constexpr std::array<std::string_view, 2> require_path{"signature",
                                                            "require"};
@@ -182,13 +153,6 @@ reject_unknown_keys(const config::document &document,
     if (kind != config::value_kind::table) {
         return std::unexpected{policy_error(file, "[install] must be a table")};
     }
-    constexpr std::array<std::string_view, 3> allowed{
-        "allow_downgrade", "replace_same_version", "keep_signer_pin"};
-    if (auto known{
-            reject_unknown_keys(document, path, allowed, "install", file)};
-        !known) {
-        return known;
-    }
     const std::array<std::pair<std::string_view, bool *>, 3> switches{{
         {"allow_downgrade", &policy.allow_downgrade},
         {"replace_same_version", &policy.replace_same_version},
@@ -227,14 +191,6 @@ reject_unknown_keys(const config::document &document,
         if (id.empty()) {
             return std::unexpected{
                 policy_error(file, "[rotation] has an empty mod id")};
-        }
-        const std::array<std::string_view, 2> allowed{"old_key_id",
-                                                      "new_key_id"};
-        const std::array<std::string_view, 2> rotation_path{"rotation", id};
-        if (auto known{reject_unknown_keys(document, rotation_path, allowed,
-                                           "rotation", file)};
-            !known) {
-            return known;
         }
         const std::array<std::string_view, 3> old_path{"rotation", id,
                                                        "old_key_id"};
@@ -292,20 +248,11 @@ auto load_install_policy(std::string_view path)
             policy_error(path, std::move(document.error()).message)};
     }
 
-    auto root_keys{document->keys_at({})};
-    if (!root_keys) {
-        return std::unexpected{
-            policy_error(path, fmt::format("cannot list the document root: {}",
-                                           root_keys.error().message))};
-    }
-    constexpr std::array<std::string_view, 4> allowed{"signature", "trust",
-                                                      "install", "rotation"};
-    for (const auto &key : *root_keys) {
-        if (std::find(allowed.begin(), allowed.end(), key) == allowed.end()) {
-            return std::unexpected{policy_error(
-                path, fmt::format("unknown top-level table '{}' (expected "
-                                  "signature, trust, install or rotation)",
-                                  key))};
+    const auto schema{config::runtime_schema("mods")};
+    if (schema != nullptr) {
+        if (auto validated{document->validate(*schema)}; !validated) {
+            return std::unexpected{
+                policy_error(path, std::move(validated.error()).message)};
         }
     }
 

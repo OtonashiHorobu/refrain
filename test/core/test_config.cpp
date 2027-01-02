@@ -425,7 +425,8 @@ name = "x"
 
     "config/store mounts namespaces and isolates keys"_test = [] {
         const auto root{make_temp_dir()};
-        write_text_file(root / "network.toml", "port = 25565\nmotd = \"hi\"\n");
+        write_text_file(root / "network.toml",
+                        "port = 25565\nbind_host = \"hi\"\n");
         write_text_file(root / "world.toml", "level_name = \"world\"\n");
         config::store store;
         expect(static_cast<bool>(store.mount(
@@ -443,8 +444,9 @@ name = "x"
         expect(network->name() == "network");
         expect(network->contains("port"));
         expect(network->get_int64("port", 0) == 25565);
-        expect(network->get_string("motd", "") == "hi");
-        expect(network->get_strings("motd") == (std::vector<std::string>{}));
+        expect(network->get_string("bind_host", "") == "hi");
+        expect(network->get_strings("bind_host") ==
+               (std::vector<std::string>{}));
         expect(network->kind("port") == config::value_kind::integer);
         expect(network->kind("missing") == config::value_kind::missing);
         expect(!network->contains("level_name"));
@@ -672,8 +674,8 @@ name = "x"
                std::string::npos);
 
         // A parent leaf and its descendants cannot coexist.
-        expect(static_cast<bool>(store.set_string("world", "status", "x")));
-        auto conflict{store.set_string("world", "status.motd", "y")};
+        expect(static_cast<bool>(store.set_string("world", "level_name", "x")));
+        auto conflict{store.set_string("world", "level_name.motd", "y")};
         expect(!conflict);
         expect(conflict.error().code == refrain::error_code::invalid_argument);
 
@@ -720,7 +722,7 @@ name = "x"
     "config/store keeps views immutable across writes and reloads"_test = [] {
         const auto dir{make_temp_dir()};
         const auto path{(dir / "network.toml").string()};
-        write_text_file(path, "port = 25565\nmotd = \"alpha\"\n");
+        write_text_file(path, "port = 25565\nbind_host = \"alpha\"\n");
         config::store store;
         expect(
             static_cast<bool>(store.mount({.name = "network", .path = path})));
@@ -745,16 +747,16 @@ name = "x"
         expect(second->get_int64("port", 0) == 25565);
 
         expect(static_cast<bool>(refrain::core::io::atomic_write_text(
-            path, "port = 25567\nmotd = \"beta\"\n")));
+            path, "port = 25567\nbind_host = \"beta\"\n")));
         expect(static_cast<bool>(store.reload("network")));
         const auto after_reload{store.module("network")};
         expect(static_cast<bool>(after_reload));
         if (after_reload) {
             expect(after_reload->get_int64("port", 0) == 25567);
-            expect(after_reload->get_string("motd", "") == "beta");
+            expect(after_reload->get_string("bind_host", "") == "beta");
         }
-        expect(first->get_string("motd", "") == "alpha");
-        expect(second->get_string("motd", "") == "alpha");
+        expect(first->get_string("bind_host", "") == "alpha");
+        expect(second->get_string("bind_host", "") == "alpha");
         expect(first->get_int64("port", 0) == 25565);
 
         std::error_code error;
@@ -807,9 +809,9 @@ name = "x"
             const auto network_path{(dir / "network.toml").string()};
             const auto world_path{(dir / "world.toml").string()};
             expect(static_cast<bool>(refrain::core::io::atomic_write_text(
-                network_path, "port = 25565\nmotd = \"alpha\"\n")));
+                network_path, "port = 25565\nbind_host = \"alpha\"\n")));
             expect(static_cast<bool>(refrain::core::io::atomic_write_text(
-                world_path, "version = 0\n")));
+                world_path, "level_name = \"seed\"\n")));
 
             config::store store;
             expect(static_cast<bool>(
@@ -837,14 +839,15 @@ name = "x"
                             break;
                         }
                         const auto port{network->get_int64("port", -1)};
-                        const auto motd{network->get_string("motd", "")};
+                        const auto host{network->get_string("bind_host", "")};
                         const auto network_intact{
-                            (port == -1 && motd.empty()) ||
-                            (port == 25565 && motd == "alpha") ||
-                            (port == 25566 && motd == "beta")};
-                        const auto version{world->get_int64("version", -1)};
-                        const auto world_intact{version == -1 ||
-                                                (version >= 0 && version <= 2)};
+                            (port == -1 && host.empty()) ||
+                            (port == 25565 && host == "alpha") ||
+                            (port == 25566 && host == "beta")};
+                        const auto level{world->get_string("level_name", "")};
+                        const auto world_intact{
+                            level.empty() || level == "seed" || level == "a" ||
+                            level == "b" || level == "c"};
                         const auto names{store.names()};
                         const auto mounted_path{store.path("network")};
                         if (!network_intact || !world_intact ||
@@ -862,9 +865,10 @@ name = "x"
             workers.emplace_back([&] {
                 for (auto iteration = 0; iteration < reloader_iterations;
                      ++iteration) {
-                    const auto text{iteration % 2 == 0
-                                        ? "port = 25565\nmotd = \"alpha\"\n"
-                                        : "port = 25566\nmotd = \"beta\"\n"};
+                    const auto text{
+                        iteration % 2 == 0
+                            ? "port = 25565\nbind_host = \"alpha\"\n"
+                            : "port = 25566\nbind_host = \"beta\"\n"};
                     if (!refrain::core::io::atomic_write_text(network_path,
                                                               text)) {
                         consistent.store(false);
@@ -884,9 +888,10 @@ name = "x"
             workers.emplace_back([&] {
                 auto iteration = 0;
                 while (!done.load()) {
-                    auto status{store.set_int64("world", "version",
-                                                iteration % 3,
-                                                config::layer::override)};
+                    static constexpr std::array values{"a", "b", "c"};
+                    auto status{store.set_string("world", "level_name",
+                                                 values[iteration % 3],
+                                                 config::layer::override)};
                     if (!status) {
                         consistent.store(false);
                         break;
@@ -1267,6 +1272,401 @@ unknown = 1
             expect(cleared->get_int64("edited", 0) == 11);
         }
     };
+
+    "config/runtime schemas accept valid and default documents for every namespace"_test =
+        [] {
+            struct valid_case {
+                std::string_view name;
+                std::string_view text;
+            };
+            const std::array valid{
+                valid_case{
+                    "host",
+                    "banner = \"custom\"\n[logging]\nlevel = \"debug\"\n"},
+                valid_case{"runtime", "watchdog_timeout_ms = 2500\n"
+                                      "generation_min_credits = 2\n"
+                                      "generation_max_credits = 4\n"},
+                valid_case{"network", "bind_host = \"127.0.0.1\"\n"
+                                      "port = 25566\n"
+                                      "online_mode = false\n"
+                                      "compression_threshold = -1\n"
+                                      "view_distance = 12\n"
+                                      "simulation_distance = 8\n"
+                                      "max_connections = 100\n"
+                                      "[status]\n"
+                                      "enabled = true\n"
+                                      "motd = \"Hello\"\n"
+                                      "max_players = 50\n"
+                                      "[broadcast]\n"
+                                      "info_bytes_per_tick = 1024\n"
+                                      "[chunk_stream]\n"
+                                      "max_connection_backlog = 16\n"},
+                valid_case{"world", "path = \"save\"\n"
+                                    "level_name = \"overworld\"\n"
+                                    "allow_nether = false\n"},
+                valid_case{"storage", "zstd_level = 5\n"
+                                      "zstd_near_level = 2\n"
+                                      "zstd_mid_level = 4\n"
+                                      "zstd_far_level = 10\n"
+                                      "zstd_near_radius = 1\n"
+                                      "zstd_mid_radius = 4\n"
+                                      "autosave_interval_ticks = 1200\n"
+                                      "compact_interval_ticks = 1\n"
+                                      "store_compact_interval_ticks = 2\n"
+                                      "compact_min_bytes = 4096\n"
+                                      "compact_garbage_percent = 20\n"},
+                valid_case{"permissions",
+                           "[defaults]\n"
+                           "default = \"deny\"\n"
+                           "nodes = [\"refrain.command.help\"]\n"
+                           "[op]\n"
+                           "min_level = 2\n"
+                           "nodes = [\"refrain.command.op\"]\n"
+                           "[ops]\n"
+                           "players = [\"alice\"]\n"
+                           "[grants]\n"
+                           "alice = [\"refrain.command.help\"]\n"
+                           "[groups]\n"
+                           "admins = [\"bob\"]\n"
+                           "[contexts]\n"
+                           "creative = { gamemode = \"creative\" }\n"
+                           "[context_grants.creative]\n"
+                           "alice = [\"refrain.command.gamemode\"]\n"},
+                valid_case{"mods", "[signature]\n"
+                                   "require = true\n"
+                                   "policy = \"strict\"\n"
+                                   "[install]\n"
+                                   "allow_downgrade = true\n"
+                                   "replace_same_version = true\n"
+                                   "keep_signer_pin = true\n"
+                                   "[trust]\n"
+                                   "\"key-a\" = \"base64-anchor\"\n"
+                                   "[rotation.primary]\n"
+                                   "old_key_id = \"old\"\n"
+                                   "new_key_id = \"new\"\n"},
+                valid_case{"mods_admin", "[lifecycle]\n"
+                                         "hot_install = true\n"
+                                         "hot_reload = true\n"
+                                         "hot_reload_data = true\n"
+                                         "[admin]\n"
+                                         "operators = [\"alice\"]\n"},
+            };
+            for (const auto &entry : valid) {
+                const auto schema{config::runtime_schema(entry.name)};
+                expect(static_cast<bool>(schema)) << entry.name;
+                if (!schema) {
+                    continue;
+                }
+                const auto parsed{
+                    config::document::parse_text(entry.text, entry.name)};
+                expect(static_cast<bool>(parsed)) << entry.name;
+                if (!parsed) {
+                    continue;
+                }
+                expect(static_cast<bool>(parsed->validate(*schema)))
+                    << entry.name;
+
+                const auto defaults{
+                    config::document::parse_text("", entry.name)};
+                expect(static_cast<bool>(defaults)) << entry.name;
+                if (defaults) {
+                    expect(static_cast<bool>(defaults->validate(*schema)))
+                        << entry.name;
+                }
+            }
+            expect(config::runtime_schema("unknown") == nullptr);
+            expect(config::generated_schema(
+                       "schema/server/"
+                       "config.rsc#refrain::server::config::network") !=
+                   nullptr);
+            expect(config::generated_schema("schema/server/config.rsc") ==
+                   nullptr);
+            expect(config::generated_schema(
+                       "schema/server/"
+                       "config.rsc#refrain::server::config::absent") ==
+                   nullptr);
+        };
+
+    "config/runtime schemas reject unknown fields with their full path"_test =
+        [] {
+            struct unknown_case {
+                std::string_view name;
+                std::string_view text;
+                std::string_view field;
+            };
+            const std::array unknown{
+                unknown_case{"host", "unknown_key = true\n", "unknown_key"},
+                unknown_case{"runtime", "unknown_key = 1\n", "unknown_key"},
+                unknown_case{"network", "[status]\nunknown_key = true\n",
+                             "status.unknown_key"},
+                unknown_case{"world", "unknown_key = 1\n", "unknown_key"},
+                unknown_case{"storage", "unknown_key = 1\n", "unknown_key"},
+                unknown_case{"permissions",
+                             "[op]\nmin_level = 1\nunknown_key = true\n",
+                             "op.unknown_key"},
+                unknown_case{"mods", "[signature]\nunknown_key = true\n",
+                             "signature.unknown_key"},
+                unknown_case{"mods_admin", "[lifecycle]\nunknown_key = true\n",
+                             "lifecycle.unknown_key"},
+            };
+            for (const auto &entry : unknown) {
+                const auto schema{config::runtime_schema(entry.name)};
+                expect(static_cast<bool>(schema)) << entry.name;
+                if (!schema) {
+                    continue;
+                }
+                const auto parsed{
+                    config::document::parse_text(entry.text, entry.name)};
+                expect(static_cast<bool>(parsed)) << entry.name;
+                if (!parsed) {
+                    continue;
+                }
+                const auto validated{parsed->validate(*schema)};
+                expect(!validated) << entry.name;
+                if (validated) {
+                    continue;
+                }
+                expect(validated.error().code ==
+                       refrain::error_code::invalid_argument)
+                    << entry.name;
+                const auto expected{"config '" + std::string{entry.name} +
+                                    "': " + std::string{entry.field} +
+                                    ": unknown field"};
+                expect(validated.error().message.find(expected) !=
+                       std::string::npos)
+                    << entry.name << ": " << validated.error().message;
+            }
+        };
+
+    "config/runtime schemas report missing required fields"_test = [] {
+        const auto schema{config::runtime_schema("mods")};
+        expect(static_cast<bool>(schema));
+        if (!schema) {
+            return;
+        }
+        const auto parsed{config::document::parse_text(
+            "[rotation.primary]\nold_key_id = \"old\"\n", "mods.toml")};
+        expect(static_cast<bool>(parsed));
+        if (!parsed) {
+            return;
+        }
+        const auto validated{parsed->validate(*schema)};
+        expect(!validated);
+        if (!validated) {
+            expect(validated.error().code ==
+                   refrain::error_code::invalid_argument);
+            expect(validated.error().message.find(
+                       "config 'mods.toml': rotation.primary.new_key_id: "
+                       "missing required field") != std::string::npos)
+                << validated.error().message;
+        }
+    };
+
+    "config/runtime schemas reject out-of-range values"_test = [] {
+        struct range_case {
+            std::string_view name;
+            std::string_view text;
+            std::string_view field;
+            std::string_view range;
+        };
+        const std::array cases{
+            range_case{"runtime", "generation_min_credits = 0\n",
+                       "generation_min_credits", "[1, 4294967295]"},
+            range_case{"runtime", "generation_max_credits = 0\n",
+                       "generation_max_credits", "[1, 4294967295]"},
+            range_case{"storage", "zstd_level = 20\n", "zstd_level", "[1, 19]"},
+            range_case{"storage", "compact_garbage_percent = 101\n",
+                       "compact_garbage_percent", "[0, 100]"},
+            range_case{"network", "port = 65536\n", "port", "[0, 65535]"},
+            range_case{"network", "view_distance = 1\n", "view_distance",
+                       "[2, 32]"},
+            range_case{"network", "auth_timeout_ms = 0\n", "auth_timeout_ms",
+                       "[1, 60000]"},
+            range_case{"network", "login_timeout_ms = 999\n",
+                       "login_timeout_ms", "[1000, 600000]"},
+            range_case{"permissions", "[op]\nmin_level = 5\n", "op.min_level",
+                       "[0, 4]"},
+        };
+        for (const auto &entry : cases) {
+            const auto schema{config::runtime_schema(entry.name)};
+            expect(static_cast<bool>(schema)) << entry.name;
+            if (!schema) {
+                continue;
+            }
+            const auto parsed{
+                config::document::parse_text(entry.text, entry.name)};
+            expect(static_cast<bool>(parsed)) << entry.name;
+            if (!parsed) {
+                continue;
+            }
+            const auto validated{parsed->validate(*schema)};
+            expect(!validated) << entry.name << ": " << entry.field;
+            if (validated) {
+                continue;
+            }
+            expect(validated.error().code ==
+                   refrain::error_code::invalid_argument)
+                << entry.name;
+            expect(validated.error().message.find(
+                       "config '" + std::string{entry.name} +
+                       "': " + std::string{entry.field} + ": integer ") !=
+                   std::string::npos)
+                << validated.error().message;
+            expect(validated.error().message.find(
+                       "outside the allowed range") != std::string::npos)
+                << validated.error().message;
+            expect(validated.error().message.find(entry.range) !=
+                   std::string::npos)
+                << validated.error().message;
+        }
+    };
+
+    "config/runtime schemas reject type mismatches in scalar and map fields"_test =
+        [] {
+            struct type_case {
+                std::string_view name;
+                std::string_view text;
+                std::string_view field;
+            };
+            const std::array cases{
+                type_case{"host", "banner = 1\n", "banner"},
+                type_case{"world", "allow_nether = \"yes\"\n", "allow_nether"},
+                type_case{"mods", "[signature]\nrequire = 1\n",
+                          "signature.require"},
+                type_case{"mods_admin", "[lifecycle]\nhot_install = 1\n",
+                          "lifecycle.hot_install"},
+                type_case{"permissions", "[grants]\nalice = 7\n",
+                          "grants.alice"},
+                type_case{"mods",
+                          "[rotation.primary]\nold_key_id = 7\n"
+                          "new_key_id = \"new\"\n",
+                          "rotation.primary.old_key_id"},
+            };
+            for (const auto &entry : cases) {
+                const auto schema{config::runtime_schema(entry.name)};
+                expect(static_cast<bool>(schema)) << entry.name;
+                if (!schema) {
+                    continue;
+                }
+                const auto parsed{
+                    config::document::parse_text(entry.text, entry.name)};
+                expect(static_cast<bool>(parsed)) << entry.name;
+                if (!parsed) {
+                    continue;
+                }
+                const auto validated{parsed->validate(*schema)};
+                expect(!validated) << entry.name << ": " << entry.field;
+                if (validated) {
+                    continue;
+                }
+                expect(validated.error().message.find(
+                           "config '" + std::string{entry.name} +
+                           "': " + std::string{entry.field} + ": expected ") !=
+                       std::string::npos)
+                    << validated.error().message;
+            }
+        };
+
+    "config/store rejects invalid runtime configuration before publishing it"_test =
+        [] {
+            const auto root{make_temp_dir()};
+            const auto path{root / "network.toml"};
+            const auto path_string{path.string()};
+
+            write_text_file(path, "mystery = 1\n");
+            config::store unknown_store;
+            expect(static_cast<bool>(
+                unknown_store.mount({.name = "network", .path = path_string})));
+            const auto unknown{unknown_store.load_all()};
+            expect(!unknown);
+            if (!unknown) {
+                expect(unknown.error().code ==
+                       refrain::error_code::invalid_argument);
+                expect(unknown.error().message.find(
+                           "config '" + path_string +
+                           "': mystery: unknown field") != std::string::npos)
+                    << unknown.error().message;
+            }
+
+            write_text_file(path, "port = 70000\n");
+            config::store range_store;
+            expect(static_cast<bool>(
+                range_store.mount({.name = "network", .path = path_string})));
+            const auto out_of_range{range_store.load_all()};
+            expect(!out_of_range);
+            if (!out_of_range) {
+                expect(out_of_range.error().code ==
+                       refrain::error_code::invalid_argument);
+                expect(out_of_range.error().message.find(
+                           "config '" + path_string +
+                           "': port: integer 70000 is outside the allowed "
+                           "range [0, 65535]") != std::string::npos)
+                    << out_of_range.error().message;
+            }
+
+            write_text_file(path, "bind_host = \"127.0.0.1\"\nport = 25566\n"
+                                  "[status]\nmax_players = 50\n");
+            config::store store;
+            expect(static_cast<bool>(
+                store.mount({.name = "network", .path = path_string})));
+            expect(static_cast<bool>(store.load_all()));
+
+            const auto bad_port{store.set_int64("network", "port", 70000)};
+            expect(!bad_port);
+            if (!bad_port) {
+                expect(bad_port.error().code ==
+                       refrain::error_code::invalid_argument);
+                expect(bad_port.error().message.find(
+                           "config '" + path_string +
+                           "': port: integer 70000 is outside the allowed "
+                           "range [0, 65535]") != std::string::npos)
+                    << bad_port.error().message;
+            }
+            const auto bad_status{
+                store.set_int64("network", "status.max_players", -1)};
+            expect(!bad_status);
+            if (!bad_status) {
+                expect(bad_status.error().message.find(
+                           "status.max_players: integer -1 is outside the "
+                           "allowed range [0, 1000000]") != std::string::npos)
+                    << bad_status.error().message;
+            }
+            const auto bad_key{store.set_string("network", "mystery", "x")};
+            expect(!bad_key);
+            if (!bad_key) {
+                expect(bad_key.error().message.find("mystery: unknown field") !=
+                       std::string::npos)
+                    << bad_key.error().message;
+            }
+            const auto observed{store.module("network")};
+            expect(static_cast<bool>(observed));
+            if (observed) {
+                expect(observed->get_int64("port", 0) == 25566);
+                expect(observed->get_int64("status.max_players", 0) == 50);
+                expect(!observed->contains("mystery"));
+            }
+            expect(store.set_int64("network", "port", 25567).has_value());
+
+            auto overlay{config::document::parse_text("mystery = true\n",
+                                                      "overlay.toml")};
+            expect(static_cast<bool>(overlay));
+            if (overlay) {
+                const auto applied{store.apply_document("network", *overlay)};
+                expect(!applied);
+                if (!applied) {
+                    expect(
+                        applied.error().message.find(
+                            "config 'overlay.toml': mystery: unknown field") !=
+                        std::string::npos)
+                        << applied.error().message;
+                }
+            }
+            const auto after{store.module("network")};
+            expect(static_cast<bool>(after));
+            if (after) {
+                expect(after->get_int64("port", 0) == 25567);
+            }
+        };
 };
 
 } // namespace

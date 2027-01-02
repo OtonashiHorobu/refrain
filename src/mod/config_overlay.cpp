@@ -5,11 +5,9 @@
 #include <refrain/mod/config_overlay.hpp>
 
 #include <refrain/data/checksum.hpp>
-#include <refrain/metadata.hpp>
 
 #include <algorithm>
 #include <array>
-#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -73,189 +71,6 @@ auto load_config_layer_file(config_layer_kind kind, std::string_view path)
 }
 
 namespace {
-
-[[nodiscard]] auto integer_range(std::string_view type)
-    -> std::optional<std::pair<std::int64_t, std::int64_t>> {
-    using limits = std::pair<std::int64_t, std::int64_t>;
-    if (type == "u8") {
-        return limits{0, 255};
-    }
-    if (type == "u16") {
-        return limits{0, 65535};
-    }
-    if (type == "u32") {
-        return limits{0, 4294967295LL};
-    }
-    if (type == "u64") {
-        return limits{0, std::numeric_limits<std::int64_t>::max()};
-    }
-    if (type == "i8") {
-        return limits{-128, 127};
-    }
-    if (type == "i16") {
-        return limits{-32768, 32767};
-    }
-    if (type == "i32") {
-        return limits{-2147483648LL, 2147483647LL};
-    }
-    if (type == "i64") {
-        return limits{std::numeric_limits<std::int64_t>::min(),
-                      std::numeric_limits<std::int64_t>::max()};
-    }
-    return std::nullopt;
-}
-
-[[nodiscard]] auto find_type(std::string_view id)
-    -> const metadata::type_entry * {
-    for (const auto &type : metadata::types) {
-        if (type.id == id) {
-            return &type;
-        }
-    }
-    return nullptr;
-}
-
-/// Resolve a configuration schema reference. A generated C++ type id is used
-/// directly; otherwise the reference is a schema resource path such as
-/// `schema/storage/chunk.rsc` and must name exactly one generated type.
-[[nodiscard]] auto find_schema_type(std::string_view reference)
-    -> const metadata::type_entry * {
-    if (const auto *type{find_type(reference)}; type != nullptr) {
-        return type;
-    }
-#if defined(REFRAIN_METADATA_HAS_SCHEMA_SOURCES)
-    const auto selector{reference.find('#')};
-    if (selector != std::string_view::npos) {
-        const auto path{reference.substr(0, selector)};
-        const auto type_id{reference.substr(selector + 1)};
-        if (path.empty() || type_id.empty()) {
-            return nullptr;
-        }
-        for (const auto &source : metadata::schema_sources) {
-            if (source.path == path && source.type_id == type_id) {
-                return find_type(type_id);
-            }
-        }
-        return nullptr;
-    }
-    const metadata::type_entry *match{nullptr};
-    for (const auto &source : metadata::schema_sources) {
-        if (source.path != reference) {
-            continue;
-        }
-        if (match != nullptr) {
-            return nullptr;
-        }
-        match = find_type(source.type_id);
-    }
-    return match;
-#else
-    return nullptr;
-#endif
-}
-
-[[nodiscard]] auto is_wrapped_type(std::string_view type,
-                                   std::string_view wrapper,
-                                   std::string_view &inner) -> bool {
-    if (!type.starts_with(wrapper) || !type.ends_with('>')) {
-        return false;
-    }
-    inner = type.substr(wrapper.size(), type.size() - wrapper.size() - 1);
-    return !inner.empty();
-}
-
-/// Translate a generated metadata type id into a configuration schema node.
-/// Unsupported field types become `unsupported` nodes so leaving the field
-/// out stays valid while supplying it reports the full field path.
-[[nodiscard]] auto schema_for_type(std::string_view id, std::size_t depth)
-    -> core::config::schema_ptr {
-    using namespace core::config;
-    if (depth > 16) {
-        return make_unsupported_schema(std::string{id} + " (nesting limit)");
-    }
-    if (id == "bool") {
-        return make_boolean_schema();
-    }
-    if (id == "f32" || id == "f64") {
-        return make_floating_schema();
-    }
-    if (id == "string") {
-        return make_string_schema();
-    }
-    if (id == "identifier") {
-        return make_string_schema(string_format::identifier);
-    }
-    if (id == "uuid") {
-        return make_string_schema(string_format::uuid);
-    }
-    if (const auto range{integer_range(id)}; range.has_value()) {
-        return make_integer_schema(range->first, range->second);
-    }
-    std::string_view inner{};
-    if (is_wrapped_type(id, "array<", inner) ||
-        is_wrapped_type(id, "slice<", inner) ||
-        is_wrapped_type(id, "repeated<", inner)) {
-        return make_array_schema(schema_for_type(inner, depth + 1));
-    }
-    if (is_wrapped_type(id, "optional<", inner)) {
-        return schema_for_type(inner, depth + 1);
-    }
-    if (id.starts_with("map<") || id.starts_with("either<") ||
-        id.starts_with("holder<") || id.starts_with("result<") ||
-        id.starts_with("handle:") || id == "bytes" || id == "opaque_ptr" ||
-        id == "mut_bytes") {
-        return make_unsupported_schema(std::string{id});
-    }
-    const auto *type{find_schema_type(id)};
-    if (type == nullptr) {
-        return make_unsupported_schema(std::string{id});
-    }
-    if (type->kind == 1 || type->kind == 2) {
-        // An enumeration accepts exactly its declared values; flags are a
-        // non-negative bitmask bounded by the declared underlying width.
-        if (type->kind == 1 && !type->values.empty()) {
-            std::vector<std::int64_t> allowed{};
-            allowed.reserve(type->values.size());
-            for (const auto &value : type->values) {
-                allowed.push_back(value.value);
-            }
-            return make_enum_schema(std::move(allowed));
-        }
-        if (type->kind == 2) {
-            switch (type->size) {
-            case 1:
-                return make_integer_schema(0, 255);
-            case 2:
-                return make_integer_schema(0, 65535);
-            case 4:
-                return make_integer_schema(0, 4294967295LL);
-            case 8:
-                return make_integer_schema(
-                    0, std::numeric_limits<std::int64_t>::max());
-            default:
-                return make_integer_schema(
-                    0, std::numeric_limits<std::int64_t>::max());
-            }
-        }
-        return make_integer_schema();
-    }
-    std::vector<schema_field> fields{};
-    fields.reserve(type->fields.size());
-    for (const auto &field : type->fields) {
-        auto field_schema{schema_for_type(field.type_id, depth + 1)};
-        const bool optional{
-            std::string_view{field.type_id}.starts_with("optional<")};
-        const bool required{!optional &&
-                            field_schema->kind !=
-                                core::config::schema_kind::unsupported};
-        fields.push_back(schema_field{
-            .name = std::string{field.name},
-            .type = std::move(field_schema),
-            .required = required,
-        });
-    }
-    return make_table_schema(std::move(fields));
-}
 
 [[nodiscard]] auto layer_failure(config_layer_kind kind,
                                  const core::config::document &document,
@@ -378,8 +193,10 @@ struct layer_entry {
                         "schema",
                         id))};
             }
-            const auto expected{schema_for_type(descriptor.config_schema, 0)};
-            if (expected->kind == core::config::schema_kind::unsupported) {
+            const auto expected{
+                core::config::generated_schema(descriptor.config_schema)};
+            if (expected == nullptr ||
+                expected->kind == core::config::schema_kind::unsupported) {
                 return std::unexpected{layer_failure(
                     kind, document,
                     fmt::format("submods.{}.config: configuration schema '{}' "
@@ -428,7 +245,7 @@ auto validate_config_schema_reference(std::string_view reference) -> status {
             make_error(error_code::invalid_argument,
                        "configuration schema reference is empty")};
     }
-    if (find_schema_type(reference) == nullptr) {
+    if (core::config::generated_schema(reference) == nullptr) {
         return std::unexpected{make_error(
             error_code::invalid_argument,
             fmt::format("configuration schema '{}' is not a generated type id "

@@ -40,6 +40,7 @@ struct attribute_argument {
     /// arguments (the only spelling RSC attributes accept).
     std::optional<std::string> name;
     std::string text;
+    std::int64_t integer{};
 };
 
 struct attribute {
@@ -62,6 +63,8 @@ struct field_decl {
     std::string name;
     bool out{false}; ///< RIDL method parameter direction
     std::optional<std::string> default_value;
+    attribute_argument_kind default_kind{attribute_argument_kind::identifier};
+    std::int64_t default_integer{};
     std::string documentation;
     source_location location;
 };

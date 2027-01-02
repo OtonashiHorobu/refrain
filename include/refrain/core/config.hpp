@@ -11,6 +11,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -42,6 +43,7 @@ enum class schema_kind : std::uint8_t {
     string,
     array,
     table,
+    map,
     any,
     unsupported,
 };
@@ -65,6 +67,10 @@ struct schema_field {
     std::string name{};
     schema_ptr type{};
     bool required{false};
+    /// Serialized default declared by the schema (for example "5000" for an
+    /// integer field or "info" for a string field). Empty when the schema
+    /// declares no default.
+    std::optional<std::string> default_value{};
 };
 
 /// Recursive validation schema for a configuration table or value.
@@ -95,7 +101,25 @@ struct schema {
 [[nodiscard]] auto make_array_schema(schema_ptr element) -> schema_ptr;
 [[nodiscard]] auto make_table_schema(std::vector<schema_field> fields)
     -> schema_ptr;
+/// Map schema whose values are validated against `value`; keys are arbitrary
+/// strings (the only key type TOML tables can express).
+[[nodiscard]] auto make_map_schema(schema_ptr value) -> schema_ptr;
 [[nodiscard]] auto make_unsupported_schema(std::string type) -> schema_ptr;
+
+/// Translate a generated metadata type reference into a validation schema.
+///
+/// `reference` is either a generated C++ type id or a schema resource path
+/// (`schema/...rsc`, optionally `path#<type-id>` when the file declares more
+/// than one type). Returns null when the reference does not name a generated
+/// type.
+[[nodiscard]] auto generated_schema(std::string_view reference) -> schema_ptr;
+
+/// Schema of one generated runtime configuration namespace (`host`,
+/// `runtime`, `network`, `world`, `storage`, `permissions`, `mods` or
+/// `mods_admin`). Returns null for any other name. Fields with a schema
+/// default are accepted when omitted; integer fields carry the declared
+/// bounds.
+[[nodiscard]] auto runtime_schema(std::string_view name) -> schema_ptr;
 
 /// Parsed TOML document (engine settings, gamepack manifests, mod
 /// manifests).

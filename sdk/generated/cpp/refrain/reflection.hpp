@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: 05e2c291dc8de7e7
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_REFLECTION_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_REFLECTION_HPP
@@ -33,6 +33,7 @@
 #include <refrain/schema/protocol/777/status_clientbound.hpp>
 #include <refrain/schema/protocol/777/status_serverbound.hpp>
 #include <refrain/schema/protocol/777/wire.hpp>
+#include <refrain/schema/server/config.hpp>
 #include <refrain/schema/server/submods.hpp>
 #include <refrain/schema/storage/chunk.hpp>
 
@@ -2779,6 +2780,224 @@ template <> struct custom_traits<::refrain::protocol::v777::wire::wire_vec3i> {
         refrain::reflect::custom_field{"x", &::refrain::protocol::v777::wire::wire_vec3i::x},
         refrain::reflect::custom_field{"y", &::refrain::protocol::v777::wire::wire_vec3i::y},
         refrain::reflect::custom_field{"z", &::refrain::protocol::v777::wire::wire_vec3i::z});
+};
+
+/// Generated RSC struct 'refrain::server::config::log_options'.
+template <> struct custom_traits<::refrain::server::config::log_options> {
+    static constexpr std::string_view type_name = "refrain::server::config::log_options";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"level", &::refrain::server::config::log_options::level});
+};
+
+/// Generated RSC struct 'refrain::server::config::host'.
+template <> struct custom_traits<::refrain::server::config::host> {
+    static constexpr std::string_view type_name = "refrain::server::config::host";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"banner", &::refrain::server::config::host::banner},
+        refrain::reflect::custom_field{"logging", &::refrain::server::config::host::logging});
+};
+
+/// Generated RSC struct 'refrain::server::config::runtime'.
+template <> struct custom_traits<::refrain::server::config::runtime> {
+    static constexpr std::string_view type_name = "refrain::server::config::runtime";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"watchdog_timeout_ms", &::refrain::server::config::runtime::watchdog_timeout_ms},
+        refrain::reflect::custom_field{"generation_min_credits", &::refrain::server::config::runtime::generation_min_credits},
+        refrain::reflect::custom_field{"generation_max_credits", &::refrain::server::config::runtime::generation_max_credits});
+};
+
+/// Generated RSC struct 'refrain::server::config::world'.
+template <> struct custom_traits<::refrain::server::config::world> {
+    static constexpr std::string_view type_name = "refrain::server::config::world";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"path", &::refrain::server::config::world::path},
+        refrain::reflect::custom_field{"level_name", &::refrain::server::config::world::level_name},
+        refrain::reflect::custom_field{"allow_nether", &::refrain::server::config::world::allow_nether});
+};
+
+/// Generated RSC struct 'refrain::server::config::storage'.
+template <> struct custom_traits<::refrain::server::config::storage> {
+    static constexpr std::string_view type_name = "refrain::server::config::storage";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"zstd_level", &::refrain::server::config::storage::zstd_level},
+        refrain::reflect::custom_field{"zstd_near_level", &::refrain::server::config::storage::zstd_near_level},
+        refrain::reflect::custom_field{"zstd_mid_level", &::refrain::server::config::storage::zstd_mid_level},
+        refrain::reflect::custom_field{"zstd_far_level", &::refrain::server::config::storage::zstd_far_level},
+        refrain::reflect::custom_field{"zstd_near_radius", &::refrain::server::config::storage::zstd_near_radius},
+        refrain::reflect::custom_field{"zstd_mid_radius", &::refrain::server::config::storage::zstd_mid_radius},
+        refrain::reflect::custom_field{"autosave_interval_ticks", &::refrain::server::config::storage::autosave_interval_ticks},
+        refrain::reflect::custom_field{"compact_interval_ticks", &::refrain::server::config::storage::compact_interval_ticks},
+        refrain::reflect::custom_field{"store_compact_interval_ticks", &::refrain::server::config::storage::store_compact_interval_ticks},
+        refrain::reflect::custom_field{"compact_min_bytes", &::refrain::server::config::storage::compact_min_bytes},
+        refrain::reflect::custom_field{"compact_garbage_percent", &::refrain::server::config::storage::compact_garbage_percent});
+};
+
+/// Generated RSC struct 'refrain::server::config::status_options'.
+template <> struct custom_traits<::refrain::server::config::status_options> {
+    static constexpr std::string_view type_name = "refrain::server::config::status_options";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"enabled", &::refrain::server::config::status_options::enabled},
+        refrain::reflect::custom_field{"motd", &::refrain::server::config::status_options::motd},
+        refrain::reflect::custom_field{"max_players", &::refrain::server::config::status_options::max_players});
+};
+
+/// Generated RSC struct 'refrain::server::config::broadcast_options'.
+template <> struct custom_traits<::refrain::server::config::broadcast_options> {
+    static constexpr std::string_view type_name = "refrain::server::config::broadcast_options";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"info_bytes_per_tick", &::refrain::server::config::broadcast_options::info_bytes_per_tick},
+        refrain::reflect::custom_field{"queued_info_bytes", &::refrain::server::config::broadcast_options::queued_info_bytes},
+        refrain::reflect::custom_field{"visibility_pairs_per_tick", &::refrain::server::config::broadcast_options::visibility_pairs_per_tick},
+        refrain::reflect::custom_field{"spawns_per_tick", &::refrain::server::config::broadcast_options::spawns_per_tick});
+};
+
+/// Generated RSC struct 'refrain::server::config::stream_options'.
+template <> struct custom_traits<::refrain::server::config::stream_options> {
+    static constexpr std::string_view type_name = "refrain::server::config::stream_options";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"max_connection_backlog", &::refrain::server::config::stream_options::max_connection_backlog},
+        refrain::reflect::custom_field{"max_total_backlog", &::refrain::server::config::stream_options::max_total_backlog});
+};
+
+/// Generated RSC struct 'refrain::server::config::network'.
+template <> struct custom_traits<::refrain::server::config::network> {
+    static constexpr std::string_view type_name = "refrain::server::config::network";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"bind_host", &::refrain::server::config::network::bind_host},
+        refrain::reflect::custom_field{"port", &::refrain::server::config::network::port},
+        refrain::reflect::custom_field{"online_mode", &::refrain::server::config::network::online_mode},
+        refrain::reflect::custom_field{"prevent_proxy_connections", &::refrain::server::config::network::prevent_proxy_connections},
+        refrain::reflect::custom_field{"enforce_secure_profile", &::refrain::server::config::network::enforce_secure_profile},
+        refrain::reflect::custom_field{"compression_threshold", &::refrain::server::config::network::compression_threshold},
+        refrain::reflect::custom_field{"view_distance", &::refrain::server::config::network::view_distance},
+        refrain::reflect::custom_field{"simulation_distance", &::refrain::server::config::network::simulation_distance},
+        refrain::reflect::custom_field{"entity_tracking_range", &::refrain::server::config::network::entity_tracking_range},
+        refrain::reflect::custom_field{"transport_instance", &::refrain::server::config::network::transport_instance},
+        refrain::reflect::custom_field{"protocol_instance", &::refrain::server::config::network::protocol_instance},
+        refrain::reflect::custom_field{"session_server", &::refrain::server::config::network::session_server},
+        refrain::reflect::custom_field{"auth_timeout_ms", &::refrain::server::config::network::auth_timeout_ms},
+        refrain::reflect::custom_field{"rate_limit", &::refrain::server::config::network::rate_limit},
+        refrain::reflect::custom_field{"player_idle_timeout", &::refrain::server::config::network::player_idle_timeout},
+        refrain::reflect::custom_field{"teleport_confirmation", &::refrain::server::config::network::teleport_confirmation},
+        refrain::reflect::custom_field{"login_timeout_ms", &::refrain::server::config::network::login_timeout_ms},
+        refrain::reflect::custom_field{"max_connections", &::refrain::server::config::network::max_connections},
+        refrain::reflect::custom_field{"pre_play_buffer_bytes", &::refrain::server::config::network::pre_play_buffer_bytes},
+        refrain::reflect::custom_field{"max_inbound_packets", &::refrain::server::config::network::max_inbound_packets},
+        refrain::reflect::custom_field{"max_inbound_bytes", &::refrain::server::config::network::max_inbound_bytes},
+        refrain::reflect::custom_field{"max_inbound_packets_total", &::refrain::server::config::network::max_inbound_packets_total},
+        refrain::reflect::custom_field{"max_inbound_bytes_total", &::refrain::server::config::network::max_inbound_bytes_total},
+        refrain::reflect::custom_field{"max_connection_tasks", &::refrain::server::config::network::max_connection_tasks},
+        refrain::reflect::custom_field{"max_connection_task_bytes", &::refrain::server::config::network::max_connection_task_bytes},
+        refrain::reflect::custom_field{"connection_task_drain_ms", &::refrain::server::config::network::connection_task_drain_ms},
+        refrain::reflect::custom_field{"resource_pack_directory", &::refrain::server::config::network::resource_pack_directory},
+        refrain::reflect::custom_field{"resource_pack_base_url", &::refrain::server::config::network::resource_pack_base_url},
+        refrain::reflect::custom_field{"resource_pack_host", &::refrain::server::config::network::resource_pack_host},
+        refrain::reflect::custom_field{"resource_pack_required", &::refrain::server::config::network::resource_pack_required},
+        refrain::reflect::custom_field{"resource_pack_prompt", &::refrain::server::config::network::resource_pack_prompt},
+        refrain::reflect::custom_field{"resource_pack_description", &::refrain::server::config::network::resource_pack_description},
+        refrain::reflect::custom_field{"resource_pack_format", &::refrain::server::config::network::resource_pack_format},
+        refrain::reflect::custom_field{"resource_pack_min_format", &::refrain::server::config::network::resource_pack_min_format},
+        refrain::reflect::custom_field{"resource_pack_max_format", &::refrain::server::config::network::resource_pack_max_format},
+        refrain::reflect::custom_field{"resource_pack_max_archive_bytes", &::refrain::server::config::network::resource_pack_max_archive_bytes},
+        refrain::reflect::custom_field{"resource_pack_max_content_bytes", &::refrain::server::config::network::resource_pack_max_content_bytes},
+        refrain::reflect::custom_field{"status", &::refrain::server::config::network::status},
+        refrain::reflect::custom_field{"broadcast", &::refrain::server::config::network::broadcast},
+        refrain::reflect::custom_field{"chunk_stream", &::refrain::server::config::network::chunk_stream});
+};
+
+/// Generated RSC struct 'refrain::server::config::permission_defaults'.
+template <> struct custom_traits<::refrain::server::config::permission_defaults> {
+    static constexpr std::string_view type_name = "refrain::server::config::permission_defaults";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"default", &::refrain::server::config::permission_defaults::default_},
+        refrain::reflect::custom_field{"nodes", &::refrain::server::config::permission_defaults::nodes});
+};
+
+/// Generated RSC struct 'refrain::server::config::operator_rules'.
+template <> struct custom_traits<::refrain::server::config::operator_rules> {
+    static constexpr std::string_view type_name = "refrain::server::config::operator_rules";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"min_level", &::refrain::server::config::operator_rules::min_level},
+        refrain::reflect::custom_field{"nodes", &::refrain::server::config::operator_rules::nodes});
+};
+
+/// Generated RSC struct 'refrain::server::config::operator_list'.
+template <> struct custom_traits<::refrain::server::config::operator_list> {
+    static constexpr std::string_view type_name = "refrain::server::config::operator_list";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"players", &::refrain::server::config::operator_list::players});
+};
+
+/// Generated RSC struct 'refrain::server::config::permissions'.
+template <> struct custom_traits<::refrain::server::config::permissions> {
+    static constexpr std::string_view type_name = "refrain::server::config::permissions";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"defaults", &::refrain::server::config::permissions::defaults},
+        refrain::reflect::custom_field{"op", &::refrain::server::config::permissions::op},
+        refrain::reflect::custom_field{"ops", &::refrain::server::config::permissions::ops},
+        refrain::reflect::custom_field{"grants", &::refrain::server::config::permissions::grants},
+        refrain::reflect::custom_field{"groups", &::refrain::server::config::permissions::groups},
+        refrain::reflect::custom_field{"contexts", &::refrain::server::config::permissions::contexts},
+        refrain::reflect::custom_field{"context_grants", &::refrain::server::config::permissions::context_grants});
+};
+
+/// Generated RSC struct 'refrain::server::config::signature_options'.
+template <> struct custom_traits<::refrain::server::config::signature_options> {
+    static constexpr std::string_view type_name = "refrain::server::config::signature_options";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"require", &::refrain::server::config::signature_options::require},
+        refrain::reflect::custom_field{"policy", &::refrain::server::config::signature_options::policy});
+};
+
+/// Generated RSC struct 'refrain::server::config::install_options'.
+template <> struct custom_traits<::refrain::server::config::install_options> {
+    static constexpr std::string_view type_name = "refrain::server::config::install_options";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"allow_downgrade", &::refrain::server::config::install_options::allow_downgrade},
+        refrain::reflect::custom_field{"replace_same_version", &::refrain::server::config::install_options::replace_same_version},
+        refrain::reflect::custom_field{"keep_signer_pin", &::refrain::server::config::install_options::keep_signer_pin});
+};
+
+/// Generated RSC struct 'refrain::server::config::key_rotation'.
+template <> struct custom_traits<::refrain::server::config::key_rotation> {
+    static constexpr std::string_view type_name = "refrain::server::config::key_rotation";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"old_key_id", &::refrain::server::config::key_rotation::old_key_id},
+        refrain::reflect::custom_field{"new_key_id", &::refrain::server::config::key_rotation::new_key_id});
+};
+
+/// Generated RSC struct 'refrain::server::config::mods'.
+template <> struct custom_traits<::refrain::server::config::mods> {
+    static constexpr std::string_view type_name = "refrain::server::config::mods";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"signature", &::refrain::server::config::mods::signature},
+        refrain::reflect::custom_field{"install", &::refrain::server::config::mods::install},
+        refrain::reflect::custom_field{"trust", &::refrain::server::config::mods::trust},
+        refrain::reflect::custom_field{"rotation", &::refrain::server::config::mods::rotation});
+};
+
+/// Generated RSC struct 'refrain::server::config::lifecycle_options'.
+template <> struct custom_traits<::refrain::server::config::lifecycle_options> {
+    static constexpr std::string_view type_name = "refrain::server::config::lifecycle_options";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"hot_install", &::refrain::server::config::lifecycle_options::hot_install},
+        refrain::reflect::custom_field{"hot_reload", &::refrain::server::config::lifecycle_options::hot_reload},
+        refrain::reflect::custom_field{"hot_reload_data", &::refrain::server::config::lifecycle_options::hot_reload_data});
+};
+
+/// Generated RSC struct 'refrain::server::config::legacy_admin'.
+template <> struct custom_traits<::refrain::server::config::legacy_admin> {
+    static constexpr std::string_view type_name = "refrain::server::config::legacy_admin";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"operators", &::refrain::server::config::legacy_admin::operators});
+};
+
+/// Generated RSC struct 'refrain::server::config::mods_admin'.
+template <> struct custom_traits<::refrain::server::config::mods_admin> {
+    static constexpr std::string_view type_name = "refrain::server::config::mods_admin";
+    static constexpr auto fields = std::make_tuple(
+        refrain::reflect::custom_field{"lifecycle", &::refrain::server::config::mods_admin::lifecycle},
+        refrain::reflect::custom_field{"admin", &::refrain::server::config::mods_admin::admin});
 };
 
 /// Generated RSC struct 'refrain::server::submods::console_config'.
