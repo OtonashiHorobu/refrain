@@ -1001,11 +1001,10 @@ min_level = 1           # vanilla ladder level that counts as an operator
 nodes = ["refrain.mods.admin"]
 
 [ops]
-players = ["<uuid>", "Notch"]   # player identities that count as operators
+players = ["069a79f4-44e9-4726-a5be-fca90e38aaf5"]   # account uuids that count as operators
 
 [grants]
 "player:069a79f4-44e9-4726-a5be-fca90e38aaf5" = ["refrain.command.*", "!refrain.command.stop"]
-"player:Notch" = ["@moderators"]
 "plugin:com.example.mymod" = ["refrain.world.edit"]
 
 [groups]
@@ -1015,8 +1014,10 @@ moderators = ["refrain.permissions.admin"]
 Rules resolve in this order: the console holds every node; a matching deny
 denies; a matching grant allows; an operator's `[op].nodes` set allows; a grant
 in `[defaults].nodes` allows; `[defaults].default` decides. An operator is a
-player listed in `[ops].players` (canonical lowercase uuid or profile name) or
+player whose canonical lowercase account uuid is listed in `[ops].players` or
 one at or above `[op].min_level` on the vanilla ladder supplied in the query.
+Profile names are mutable and are rejected in `[ops].players`, `[grants]` and
+`[context_grants]`; use the account uuid instead.
 `[defaults].nodes` is the public surface every subject holds; it is how the
 built-in command tree keeps `/help` and `/list` available on a fresh install
 while management commands stay grant-only. A grant joins a group with `@name`;

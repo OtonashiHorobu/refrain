@@ -1100,7 +1100,7 @@ void initialize_mod_management(
         rt.command_environment->permissions.query =
             [permission_client](
                 const refrain::permissions::subject_view &subject,
-                std::string_view node,
+                std::string_view node, std::uint32_t op_level,
                 const refrain::permissions::context_view &context)
             -> refrain::services::permissions::permission_result {
             const std::string id{subject.id};
@@ -1115,7 +1115,7 @@ void initialize_mod_management(
                                                     .id = id,
                                                     .profile_name =
                                                         profile_name,
-                                                    .op_level = 0};
+                                                    .op_level = op_level};
             const refrain::permissions::context query_context{
                 .world = context.world,
                 .gamemode = context.gamemode,
@@ -2248,7 +2248,8 @@ start_console([[maybe_unused]] runtime_context &rt,
                              .stop = rt.state->stop.get(),
                              .mods = &*rt.mods_management,
                              .permissions =
-                                 &rt.command_environment->permissions},
+                                 &rt.command_environment->permissions,
+                             .commands = rt.command_environment.get()},
         rt.metrics);
     // The console submod registered its command on the composition scope when
     // the composition was mounted; its handler reads this callback at dispatch

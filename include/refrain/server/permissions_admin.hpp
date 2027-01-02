@@ -123,7 +123,7 @@ struct permissions_admin_state {
     /// service.
     std::function<services::permissions::permission_result(
         const permissions::subject_view &, std::string_view node,
-        const permissions::context_view &)>
+        std::uint32_t op_level, const permissions::context_view &)>
         query{};
     /// Audit sink. Empty writes the formatted record through the
     /// `permissions-audit` logger.

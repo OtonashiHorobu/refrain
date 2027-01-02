@@ -325,10 +325,11 @@ const suite offline_subject_tests = [] {
             const auto policy{fixture.provider.admin()->snapshot().value};
             fixture.state.query =
                 [policy](const permissions::subject_view &subject,
-                         std::string_view node,
+                         std::string_view node, std::uint32_t op_level,
                          const permissions::context_view &context)
                 -> refrain::services::permissions::permission_result {
-                return permissions::evaluate(policy, subject, node, 0, context);
+                return permissions::evaluate(policy, subject, node, op_level,
+                                             context);
             };
             const std::string_view tokens[]{"check", online_name,
                                             "refrain.command.teleport"};

@@ -11,6 +11,7 @@
 
 #include <fmt/format.h>
 
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -32,8 +33,8 @@ using refrain::services::permissions::subject_kind;
 constexpr refrain::log::logger log_audit{"permissions-audit"};
 
 constexpr std::string_view usage_text{
-    "usage: permissions check <subject> <node> | grant <subject> <node> | "
-    "revoke <subject> <node> | groups | reload"};
+    "usage: permissions check <subject> <node> [<op-level>] | grant <subject> "
+    "<node> | revoke <subject> <node> | groups | reload"};
 
 [[nodiscard]] auto
 elapsed_ms(const std::chrono::steady_clock::time_point &started)
@@ -301,15 +302,27 @@ void write_audit(const permissions_admin_state &state,
     return state.admin == nullptr ? 0U : state.admin->revision();
 }
 
-/// `permissions check <subject> <node>`.
+/// `permissions check <subject> <node> [<op-level>]`.
 [[nodiscard]] auto run_check(const permissions_admin_state &state,
                              std::span<const std::string_view> tokens)
     -> permissions_command_report {
     permissions_command_report report{};
-    if (tokens.size() != 3) {
+    if (tokens.size() != 3 && tokens.size() != 4) {
         report.ok = false;
-        report.error = "usage: permissions check <subject> <node>";
+        report.error = "usage: permissions check <subject> <node> [<op-level>]";
         return report;
+    }
+    std::uint32_t op_level{0};
+    if (tokens.size() == 4) {
+        const auto text{tokens[3]};
+        const auto parsed{
+            std::from_chars(text.data(), text.data() + text.size(), op_level)};
+        if (text.empty() || parsed.ec != std::errc{} ||
+            parsed.ptr != text.data() + text.size() || op_level > 4) {
+            report.ok = false;
+            report.error = "the operator level must be an integer from 0 to 4";
+            return report;
+        }
     }
     auto subject{resolve_subject(state, tokens[1])};
     if (!subject) {
@@ -340,12 +353,13 @@ void write_audit(const permissions_admin_state &state,
     auto answer{permission_result::not_handled};
     auto have_answer{false};
     if (state.query) {
-        answer = state.query(subject->view(), node, context);
+        answer = state.query(subject->view(), node, op_level, context);
         have_answer = true;
     }
     permissions::decision_explanation explanation{};
     if (state.admin != nullptr) {
-        explanation = state.admin->explain(subject->view(), node, 0, context);
+        explanation =
+            state.admin->explain(subject->view(), node, op_level, context);
         if (!have_answer) {
             answer = explanation.result;
             have_answer = true;

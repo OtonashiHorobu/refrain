@@ -677,19 +677,15 @@ watchdog_timeout_ms = 5000
 a dot-separated lowercase path such as `refrain.command.gamemode` or
 `refrain.mods.admin`; a rule may end in `.*` to cover a namespace and may start
 with `!` to deny, and a deny wins over every grant. Subjects are
-`player:<uuid>` (a profile name also matches as a fallback and warns at load),
-`entity:<uuid>` and `plugin:<mod id>`; a grant may list `@<group>` to join a
-group declared in `[groups]`.
+`player:<uuid>`, `entity:<uuid>` and `plugin:<mod id>`; a grant may list
+`@<group>` to join a group declared in `[groups]`.
 
 Profile names are mutable. Online mode identifies an account by its profile
 uuid, and a player who renames releases the old name for another account to
-claim. A name-keyed entry (`player:<profile name>` in `[grants]` or a profile
-name in `[ops].players`) follows the name, so a rename can transfer the grant
-or the operator status to the account that claims the old name.
-
-The resolver keeps the name fallback for compatibility and loading the policy
-writes one warning for each name-keyed entry, naming the entry and recommending
-the uuid form. Prefer the canonical lowercase profile uuid in online mode. The
+claim. The policy therefore identifies accounts only by canonical lowercase
+profile uuid: a `player:<profile name>` key in `[grants]` or `[context_grants]`
+and a profile name in `[ops].players` are rejected with an error naming the
+uuid replacement, so a rename cannot transfer a grant or operator status. The
 join log line `player joined with id <uuid> as <name>` prints the profile uuid
 of a joining player, and `permissions grant <name> <node>` resolves an online
 name to that uuid before it writes the entry.
@@ -709,8 +705,8 @@ nodes = ["*"]           # nodes every operator holds
 
 [ops]
 # Players treated as operators, by canonical lowercase profile uuid. A profile
-# name is accepted for compatibility and warns at load. The server console
-# always holds every node.
+# name is rejected because it can move to another account after a rename. The
+# server console always holds every node.
 players = []
 
 [grants]
@@ -848,27 +844,24 @@ override can reach it.
 
 | Command | Effect |
 |---|---|
-| `permissions check <subject> <node>` | Answer allowed, denied or not-handled for one subject and node, name the deciding rule set (console, grant, deny, group, context, operator, public default or fallback) and print the player's world and game mode context; a node a chain wrapper decided is reported as such with the base resolver's own answer |
+| `permissions check <subject> <node> [<op-level>]` | Answer allowed, denied or not-handled for one subject and node, name the deciding rule set (console, grant, deny, group, context, operator, public default or fallback) and print the player's world and game mode context; an optional operator ladder level from 0 to 4 (default 0) is passed to the policy query and explanation; a node a chain wrapper decided is reported as such with the base resolver's own answer |
 | `permissions grant <subject> <node>` | Add one rule to the subject's `[grants]` entry, write the configuration file and report the new revision |
 | `permissions revoke <subject> <node>` | Remove one rule from the subject's `[grants]` entry, write the configuration file and report the new revision |
 | `permissions groups` | List every `[groups]` entry with its rules and the subjects that joined it; a membership contributed by `[context_grants]` is listed with its context |
 | `permissions reload` | Re-read `config/permissions.toml` and every chain wrapper, and report the old and new revision |
 
 A `<subject>` is `console`, a player name, or one configured subject key:
-`player:<uuid>`, `player:<profile name>`, `entity:<uuid>` or `plugin:<mod id>`.
+`player:<uuid>`, `entity:<uuid>` or `plugin:<mod id>`. An explicit
+`player:<profile name>` key is rejected with an error naming the uuid form.
 A name resolves to the canonical account uuid: first through a live session,
 then, on a server running with online mode disabled, through the deterministic
-offline profile the login would create. A `player:<profile name>` key is
-canonicalised the same way, so a change follows the account instead of the
-mutable name; a name that resolves through the offline profile does not
-authenticate anything, it only names the account a change targets. `grant`
-refuses a subject whose name does not resolve to an account, so a new rule never
-targets a mutable profile name; `revoke` still accepts the literal
-`player:<profile name>` key, and prefers it when the policy holds one, so a
-legacy name-keyed rule can be removed. An
-online-mode server cannot map a name to an account without the account, so a
-player who is not online is addressed by `player:<uuid>` there, and an unknown
-bare name is an error. A `<node>` is a rule: a concrete node, a namespace
+offline profile the login would create. A name that resolves through the
+offline profile does not authenticate anything, it only names the account a
+change targets. Changes refuse a subject whose name does not resolve to an
+account, so a rule never targets a mutable profile name. An online-mode server
+cannot map a name to an account without the account, so a player who is not
+online is addressed by `player:<uuid>` there, and an unknown bare name is an
+error. A `<node>` is a rule: a concrete node, a namespace
 wildcard such as `refrain.command.*`, a bare `*`, or one of those prefixed with
 `!` for an explicit deny. Granting a rule that is already present and revoking
 one that is absent report the unchanged revision and write nothing.

@@ -8,6 +8,7 @@
 #include <refrain/core/log.hpp>
 #include <refrain/core/schedule.hpp>
 #include <refrain/net/server.hpp>
+#include <refrain/server/command_bridge.hpp>
 #include <refrain/server/maintenance_service.hpp>
 #include <refrain/sim/world.hpp>
 
@@ -49,7 +50,7 @@ void print_console_help() {
         "gamemode <mode> [name], heal [name], food [name] <level>, "
         "damage [name] <amount>, xp [name] <points>, "
         "dig <x> <y> <z>, place <x> <y> <z> <block>, "
-        "give [name] <item> <count>, inv [name], "
+        "give <targets> <item> [count], inv [name], "
         "spawn <type> <x> <y> <z>, entities, kill <entity-id>, palette-gc, "
         "storage, time query|set|add|pause|resume, "
         "weather clear|rain|thunder [duration], schedules, "
@@ -59,7 +60,8 @@ void print_console_help() {
         "[confirm]|uninstall <id>[@version] [confirm]|reload "
         "<id>[@version]|reload-data|trust [list|pin <id>|clear <id>]; install, "
         "uninstall and trust changes need confirm, --dry-run reports without "
-        "changing state; permissions check|grant|revoke <subject> <node>, "
+        "changing state; permissions check <subject> <node> [<op-level>], "
+        "permissions grant|revoke <subject> <node>, "
         "permissions groups, permissions reload");
 }
 
@@ -373,6 +375,34 @@ void console_commands::execute(std::string_view line,
         log_server.info("stopping the server");
         dependencies_.stop->store(true, std::memory_order_release);
         return;
+    }
+    if (!line.empty()) {
+        const auto words{split_console_line(line)};
+        // Console `give` has no separate implementation: it runs through the
+        // same registered executor and permission filter as the in-game
+        // command.
+        if (!words.empty() && words.front() == "give") {
+            if (dependencies_.commands == nullptr) {
+                log_server.warn("the command dispatcher is unavailable");
+                return;
+            }
+            bool replied{false};
+            command::console_source source{
+                command::level::owner,
+                [&replied](const command::message &feedback) {
+                    replied = true;
+                    const auto rendered{
+                        net::render_english(net_message(feedback))};
+                    log_server.info("{}",
+                                    rendered ? *rendered : feedback.fallback);
+                }};
+            auto result{
+                dependencies_.commands->dispatcher.execute(line, source)};
+            if (!result && !replied) {
+                log_server.warn("{}", result.error().message);
+            }
+            return;
+        }
     }
     // Permission administration is backed by the permission service, not the
     // world, and a console test may construct the command set without a world.
@@ -900,28 +930,6 @@ void console_commands::execute(std::string_view line,
         }
         log_server.info("{} gained {} experience and is at level {}",
                         selected->name, points, *level);
-        return;
-    }
-    if ((tokens.size() == 3 || tokens.size() == 4) && tokens[0] == "give") {
-        const bool named{tokens.size() == 4};
-        const auto selected{select_player(world, named ? tokens[1] : "")};
-        if (!selected) {
-            log_server.warn("no player is connected");
-            return;
-        }
-        std::uint32_t count{0};
-        if (!parse_number(tokens[named ? 3 : 2], count) || count == 0) {
-            log_server.warn("give expects a positive count");
-            return;
-        }
-        const auto item{tokens[named ? 2 : 1]};
-        auto added{world.add_item(selected->connection, item, count)};
-        if (!added) {
-            log_server.warn("failed to give {} to {}: {}", item, selected->name,
-                            added.error().message);
-            return;
-        }
-        log_server.info("{} received {} x{}", selected->name, item, count);
         return;
     }
     if (tokens.size() == 5 && tokens[0] == "spawn") {
