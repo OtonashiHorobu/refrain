@@ -591,6 +591,8 @@ lines outside that block. Then run the checker locally before pushing:
 
 ## See also
 
+- [Schema language specification](spec/schema.md) for the grammar, version
+  rules, diagnostics and conformance examples.
 - [Architecture](architecture.md) for the layer boundaries and the contract
   model these generated headers implement.
 - [Mods and gamepacks](modding.md) for how a provider implements a service and
