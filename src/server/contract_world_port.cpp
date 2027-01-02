@@ -290,14 +290,6 @@ class contract_world_port final : public world_port {
         // handle instead of opening the directory themselves.
         auto storage{storage_provider().open_world(make_storage_config(path))};
         if (!storage) {
-            if (storage.error() ==
-                services::storage::storage_error::already_open) {
-                return std::unexpected{make_error(
-                    error_code::already_exists,
-                    fmt::format("refrain:storage world '{}' is already open or "
-                                "locked by another process",
-                                path))};
-            }
             return std::unexpected{
                 annotate_failure(storage.error(), "storage", "open_world")};
         }

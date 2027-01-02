@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -777,6 +778,49 @@ struct scratch_identity {
 
 } // namespace
 
+namespace {
+
+/// A scratch world lock whose sidecar is removed when the attempt ends. The
+/// kernel lock is released by closing the handle before unlinking so the same
+/// teardown works on Windows; a failed acquisition has no owner to clean up.
+class scratch_lock {
+  public:
+    scratch_lock() = default;
+    explicit scratch_lock(std::unique_ptr<locked_world> world)
+        : world_{std::move(world)} {}
+    scratch_lock(const scratch_lock &) = delete;
+    auto operator=(const scratch_lock &) -> scratch_lock & = delete;
+    scratch_lock(scratch_lock &&) noexcept = default;
+    auto operator=(scratch_lock &&) noexcept -> scratch_lock & = default;
+    ~scratch_lock() {
+        if (!world_) {
+            return;
+        }
+        const auto sidecar{world_->root + ".rwf.lock"};
+        world_.reset();
+        std::error_code error;
+        static_cast<void>(fs::remove(fs::path{sidecar}, error));
+    }
+
+    [[nodiscard]] auto operator*() const -> const locked_world & {
+        return *world_;
+    }
+
+  private:
+    std::unique_ptr<locked_world> world_;
+};
+
+[[nodiscard]] auto acquire_scratch(std::string_view path)
+    -> result<scratch_lock> {
+    auto acquired{locked_world::acquire(path, false)};
+    if (!acquired) {
+        return std::unexpected{acquired.error()};
+    }
+    return scratch_lock{std::make_unique<locked_world>(std::move(*acquired))};
+}
+
+} // namespace
+
 auto palette_maintenance_marker_path(std::string_view world_root)
     -> std::string {
     auto paths{describe_root(world_root)};
@@ -828,16 +872,16 @@ auto locked_world::recover() const -> result<bool> {
     if (!*marker) {
         return false;
     }
-    auto scratch{locked_world::acquire((**marker).temp, false)};
+    auto scratch{acquire_scratch((**marker).temp)};
     if (!scratch) {
         return std::unexpected{scratch.error()};
     }
-    auto saved{locked_world::acquire((**marker).backup, false)};
+    auto saved{acquire_scratch((**marker).backup)};
     if (!saved) {
         return std::unexpected{saved.error()};
     }
     if (auto recovered{
-            recover_marker(*paths, **marker, *this, *scratch, *saved)};
+            recover_marker(*paths, **marker, *this, **scratch, **saved)};
         !recovered) {
         return std::unexpected{recovered.error()};
     }
@@ -927,11 +971,11 @@ auto locked_world::rebuild(const palette_maintenance_options &options) const
                                    paths->root));
     }
 
-    auto scratch{locked_world::acquire(temp, false)};
+    auto scratch{acquire_scratch(temp)};
     if (!scratch) {
         return std::unexpected{scratch.error()};
     }
-    auto saved{locked_world::acquire(backup, false)};
+    auto saved{acquire_scratch(backup)};
     if (!saved) {
         return std::unexpected{saved.error()};
     }
@@ -953,7 +997,7 @@ auto locked_world::rebuild(const palette_maintenance_options &options) const
 
     // 4. Rebuild through the Anvil round-trip. The source is opened briefly by
     // `anvil::rebuild_palette` and closed before the swap.
-    auto rebuilt{anvil::rebuild_locked(*this, *scratch, false, options.threads,
+    auto rebuilt{anvil::rebuild_locked(*this, **scratch, false, options.threads,
                                        options.zstd_level)};
     if (!rebuilt) {
         if (auto cleanup{rollback_scratch(*paths, temp)}; !cleanup) {

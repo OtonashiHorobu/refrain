@@ -238,7 +238,7 @@ auto run_world_compact(const world_compact_options &options) -> int {
     if (!require_directory(options.path, "world path")) {
         return 2;
     }
-    auto store{world::world_store::open_read_only(options.path)};
+    auto store{world::world_store::open(options.path)};
     if (!store) {
         return report_error(store.error());
     }

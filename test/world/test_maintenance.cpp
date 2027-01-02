@@ -6,6 +6,7 @@
 #include <refrain/data/json.hpp>
 #include <refrain/data/nbt.hpp>
 #include <refrain/platform/process.hpp>
+#include <refrain/platform/random_access_file.hpp>
 #include <refrain/world/anvil.hpp>
 #include <refrain/world/maintenance.hpp>
 #include <refrain/world/store.hpp>
@@ -169,6 +170,18 @@ void write_marker(const std::string &root, std::string_view phase,
     return io::exists(world::palette_maintenance_marker_path(root));
 }
 
+[[nodiscard]] auto has_scratch_lock_sidecars(const std::string &root) -> bool {
+    for (unsigned attempt{0}; attempt < 2; ++attempt) {
+        if (io::exists(world::palette_maintenance_temp_path(root, attempt) +
+                       ".rwf.lock") ||
+            io::exists(world::palette_maintenance_backup_path(root, attempt) +
+                       ".rwf.lock")) {
+            return true;
+        }
+    }
+    return false;
+}
+
 [[nodiscard]] auto same_digests(const std::string &left,
                                 const std::string &right) -> bool {
     auto before{world::anvil::scan_world(left)};
@@ -226,6 +239,7 @@ void write_marker(const std::string &root, std::string_view phase,
         expect(!marker_exists(root));
         expect(!io::exists(world::palette_maintenance_temp_path(root, 0)));
         expect(!io::exists(world::palette_maintenance_backup_path(root, 0)));
+        expect(!has_scratch_lock_sidecars(root));
 
         expect(same_digests(before_root, root));
         const auto after_digest{world::anvil::scan_world(root)};
@@ -366,6 +380,7 @@ void write_marker(const std::string &root, std::string_view phase,
         auto recovered{world::recover_palette_maintenance(planned)};
         expect(recovered.has_value() && *recovered);
         expect(!marker_exists(planned));
+        expect(!has_scratch_lock_sidecars(planned));
         expect(static_cast<bool>(world::world_store::open(planned)));
         auto again{world::recover_palette_maintenance(planned)};
         expect(again.has_value() && !*again);
@@ -383,6 +398,7 @@ void write_marker(const std::string &root, std::string_view phase,
         expect(rebuilding_recovered.has_value() && *rebuilding_recovered);
         expect(!io::exists(partial));
         expect(!marker_exists(rebuilding));
+        expect(!has_scratch_lock_sidecars(rebuilding));
         expect(static_cast<bool>(world::world_store::open(rebuilding)));
     };
 
@@ -402,6 +418,7 @@ void write_marker(const std::string &root, std::string_view phase,
         expect(!io::exists(temp));
         expect(!io::exists(backup));
         expect(!marker_exists(root));
+        expect(!has_scratch_lock_sidecars(root));
         auto store{world::world_store::open(root)};
         expect(static_cast<bool>(store));
         store = {};
@@ -433,6 +450,7 @@ void write_marker(const std::string &root, std::string_view phase,
         expect(promoted_recovered.has_value() && *promoted_recovered);
         expect(!io::exists(promoted_backup));
         expect(!marker_exists(promoted));
+        expect(!has_scratch_lock_sidecars(promoted));
         expect(static_cast<bool>(world::world_store::open(promoted)));
 
         // R,!B,!T: the swap completed and only the marker is left.
@@ -444,6 +462,7 @@ void write_marker(const std::string &root, std::string_view phase,
         auto finished_recovered{world::recover_palette_maintenance(finished)};
         expect(finished_recovered.has_value() && *finished_recovered);
         expect(!marker_exists(finished));
+        expect(!has_scratch_lock_sidecars(finished));
         expect(static_cast<bool>(world::world_store::open(finished)));
 
         // R,!B,T with an incomplete temp: discard the temp, keep the source.
@@ -459,6 +478,7 @@ void write_marker(const std::string &root, std::string_view phase,
         expect(incomplete_recovered.has_value() && *incomplete_recovered);
         expect(!io::exists(incomplete_temp));
         expect(!marker_exists(incomplete));
+        expect(!has_scratch_lock_sidecars(incomplete));
         expect(static_cast<bool>(world::world_store::open(incomplete)));
 
         // !R,B,!T: the temp was lost; restore the backup.
@@ -477,6 +497,7 @@ void write_marker(const std::string &root, std::string_view phase,
         expect(io::exists(restore));
         expect(!io::exists(restore_backup));
         expect(!marker_exists(restore));
+        expect(!has_scratch_lock_sidecars(restore));
         expect(static_cast<bool>(world::world_store::open(restore)));
 
         // !R,!B,T: the only recoverable copy is the complete temp.
@@ -493,6 +514,7 @@ void write_marker(const std::string &root, std::string_view phase,
         expect(io::exists(only_temp));
         expect(!io::exists(only_temp_path));
         expect(!marker_exists(only_temp));
+        expect(!has_scratch_lock_sidecars(only_temp));
         expect(static_cast<bool>(world::world_store::open(only_temp)));
     };
 
@@ -515,6 +537,7 @@ void write_marker(const std::string &root, std::string_view phase,
         expect(!io::exists(backup));
         expect(!io::exists(temp));
         expect(!marker_exists(root));
+        expect(!has_scratch_lock_sidecars(root));
     };
 
     "world/maintenance ambiguous swap fails closed"_test = [] {
@@ -536,7 +559,46 @@ void write_marker(const std::string &root, std::string_view phase,
         expect(io::exists(backup));
         expect(io::exists(temp));
         expect(marker_exists(root));
+        expect(!has_scratch_lock_sidecars(root));
     };
+
+    "world/maintenance releases scratch locks after partial acquisition"_test =
+        [] {
+            const temp_directory directory;
+            const auto root{directory.sub("world")};
+            expect(create_world(root, true));
+            const auto temp{world::palette_maintenance_temp_path(root, 0)};
+            const auto backup{world::palette_maintenance_backup_path(root, 0)};
+            expect(static_cast<bool>(io::create_directories(backup)));
+            {
+                auto held{refrain::platform::file::random_access_file::open(
+                    backup + ".rwf.lock",
+                    refrain::platform::file::open_mode::read_write,
+                    {.create = true, .lock = true})};
+                expect(held.has_value());
+                if (!held) {
+                    return;
+                }
+                write_marker(root, "planned", temp, backup);
+                auto recovered{world::recover_palette_maintenance(root)};
+                expect(!recovered);
+                if (!recovered) {
+                    expect(recovered.error().code ==
+                           refrain::error_code::already_exists);
+                }
+                expect(!io::exists(temp + ".rwf.lock"));
+                expect(io::exists(backup + ".rwf.lock"));
+                expect(marker_exists(root));
+            }
+            std::error_code error;
+            fs::remove_all(fs::path{backup}, error);
+            expect(!error);
+            auto recovered{world::recover_palette_maintenance(root)};
+            expect(recovered.has_value() && *recovered);
+            expect(!marker_exists(root));
+            expect(!has_scratch_lock_sidecars(root));
+            expect(static_cast<bool>(world::world_store::open(root)));
+        };
 
     "world/maintenance reports a prior crash recovery"_test = [] {
         const temp_directory directory;
@@ -552,6 +614,7 @@ void write_marker(const std::string &root, std::string_view phase,
             expect(report->entries_after < report->entries_before);
         }
         expect(!marker_exists(root));
+        expect(!has_scratch_lock_sidecars(root));
     };
 
     "world/maintenance read-only parent fails without damage"_test = [] {
@@ -588,6 +651,7 @@ void write_marker(const std::string &root, std::string_view phase,
         expect(!error);
         expect(static_cast<bool>(world::world_store::open(root)));
         expect(!marker_exists(root));
+        expect(!has_scratch_lock_sidecars(root));
 #endif
     };
 };
