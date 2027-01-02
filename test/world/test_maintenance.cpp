@@ -200,7 +200,8 @@ void write_marker(const std::string &root, std::string_view phase,
 }
 
 [[maybe_unused]] const suite tests = [] {
-    "world/maintenance rebuilds the palette in place"_test = [] {
+    boost::ut::tag("slow") /
+        "world/maintenance rebuilds the palette in place"_test = [] {
         const temp_directory directory;
         const auto root{directory.sub("world")};
         expect(create_world(root, true));
