@@ -508,6 +508,8 @@ changing the call method or its request layout bumps the major version.
 
 ## See also
 
+- [Schema language specification](spec/schema.md) for the grammar, version
+  rules, diagnostics and conformance examples.
 - [Architecture](architecture.md) for the layer boundaries and the contract
   model these generated headers implement.
 - [Mods and gamepacks](modding.md) for how a provider implements a service and

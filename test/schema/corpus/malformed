@@ -1,0 +1,1 @@
+module sample; version 1; packet "bad\q" = 0x { id: u32; }

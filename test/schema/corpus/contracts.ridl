@@ -1,0 +1,22 @@
+module sample::contracts; version 1.2.3-rc.1+dev;
+import sample::base;
+handle<slot>;
+flags options : u32 { fast, safe = 0x8, }
+callback visitor = fn(in slot item) -> bool;
+/// Tick payload.
+///  Local only.
+#[batch] event tick { dispatch = parallel; slice<u32> values; }
+extension codec : 1.0.0 {
+    extends = "sample:runner"; capability = "codec";
+    fn encode(#[tag] in sample::base::data value, out bytes buffer);
+}
+service runner : 2.3.4+build {
+    side = server; thread = worker; scope = per_world;
+    composition = chain; isolatable = false;
+    provides = ["sample:runner"]; requires = ["sample:base>=1.0.0"];
+    capabilities = ["codec"]; extensions = [codec];
+    emits = [tick]; consumes = [sample::base::ready,];
+    /// Read an entry.
+    #[schedule(interval=2, phase=pre_tick)]
+    fn read(slot key, out u32 count) -> result<slice<u8>, error>;
+}
