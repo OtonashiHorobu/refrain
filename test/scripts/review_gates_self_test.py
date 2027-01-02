@@ -1873,6 +1873,134 @@ def check_load_snapshot():
     return count
 
 
+def ceiling_fixture(tmpdir, name, source):
+    path = os.path.join(tmpdir, name)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(source)
+    return path
+
+
+def ceiling_source(entries):
+    lines = ["REVIEWED_EXEMPTIONS = ["]
+    for path, maximum in entries:
+        lines.append("    ReviewedExemption(")
+        lines.append("        %r," % path)
+        lines.append("        %d," % maximum)
+        lines.append("        \"fixture rationale\",")
+        lines.append("    ),")
+    lines.append("]")
+    return "\n".join(lines) + "\n"
+
+
+def ceiling_snapshot(extra_files):
+    snapshot = fresh()
+    files = snapshot["pull_request"]["files"]
+    for name in extra_files:
+        files.append({"filename": name})
+    return snapshot
+
+
+CEILING_GUARD = "tools/check_file_size.py"
+CEILING_BLOCK = (
+    "File-size:\n"
+    "  Tier: independent\n"
+    "  Paths: src/net/server.cpp\n"
+    "  Why: the net dispatcher is one state machine and splitting it would "
+    "scatter the write-order invariants\n"
+    "  Owner: net lead\n"
+)
+
+
+def check_ceiling_evidence():
+    count = 0
+    base = ceiling_source([("src/net/server.cpp", 5655)])
+    raised = ceiling_source([("src/net/server.cpp", 5700)])
+    lowered = ceiling_source([("src/net/server.cpp", 5500)])
+    with tempfile.TemporaryDirectory() as tmp:
+        base_file = ceiling_fixture(tmp, "base.py", base)
+        raised_file = ceiling_fixture(tmp, "raised.py", raised)
+        lowered_file = ceiling_fixture(tmp, "lowered.py", lowered)
+        env_raise = {
+            "REFRAIN_CEILING_BASE_FILE": base_file,
+            "REFRAIN_CEILING_HEAD_FILE": raised_file,
+        }
+        env_lower = {
+            "REFRAIN_CEILING_BASE_FILE": base_file,
+            "REFRAIN_CEILING_HEAD_FILE": lowered_file,
+        }
+
+        # A ceiling raise without the File-size block fails.
+        snapshot = ceiling_snapshot([CEILING_GUARD])
+        result = run_cli("check_review_evidence.py", snapshot, env_raise)
+        if result.returncode != 1 or "file-size justification block" not in (
+            result.stdout + result.stderr
+        ).lower():
+            raise AssertionError(
+                f"ceiling raise without block must fail: rc={result.returncode} "
+                f"out={result.stdout} err={result.stderr}"
+            )
+        count += 1
+
+        # A justified independent raise passes.
+        snapshot = ceiling_snapshot([CEILING_GUARD])
+        set_review_body(snapshot, review_body(snapshot) + "\n" + CEILING_BLOCK)
+        result = run_cli("check_review_evidence.py", snapshot, env_raise)
+        if result.returncode != 0:
+            raise AssertionError(
+                f"justified independent raise must pass: rc={result.returncode} "
+                f"out={result.stdout} err={result.stderr}"
+            )
+        count += 1
+
+        # Lowering a ceiling needs no block.
+        snapshot = ceiling_snapshot([CEILING_GUARD])
+        result = run_cli("check_review_evidence.py", snapshot, env_lower)
+        if result.returncode != 0:
+            raise AssertionError(
+                f"ceiling lowering must pass: rc={result.returncode}"
+            )
+        count += 1
+
+        # A block that does not name every changed path fails.
+        snapshot = ceiling_snapshot([CEILING_GUARD])
+        set_review_body(
+            snapshot,
+            review_body(snapshot) + "\n"
+            + CEILING_BLOCK.replace("src/net/server.cpp", "src/other.cpp"),
+        )
+        result = run_cli("check_review_evidence.py", snapshot, env_raise)
+        if result.returncode != 1 or "does not name" not in (
+            result.stdout + result.stderr
+        ).lower():
+            raise AssertionError(
+                f"block missing the path must fail: rc={result.returncode}"
+            )
+        count += 1
+
+        # A tier that is not an independent review fails.
+        snapshot = ceiling_snapshot([CEILING_GUARD])
+        set_review_body(
+            snapshot,
+            review_body(snapshot) + "\n"
+            + CEILING_BLOCK.replace("Tier: independent", "Tier: self"),
+        )
+        result = run_cli("check_review_evidence.py", snapshot, env_raise)
+        if result.returncode != 1 or "tier must be independent" not in (
+            result.stdout + result.stderr
+        ).lower():
+            raise AssertionError(f"non-independent tier must fail: rc={result.returncode}")
+        count += 1
+
+        # A PR that does not touch the guard ignores the ceiling env.
+        result = run_cli("check_review_evidence.py", fresh(), env_raise)
+        if result.returncode != 0:
+            raise AssertionError(
+                f"non-guard PR must ignore ceilings: rc={result.returncode}"
+            )
+        count += 1
+    return count
+
+
 def main() -> int:
     acceptance_count = check_specs(
         "acceptance", acceptance.validate_acceptance, acceptance_specs()
@@ -1885,12 +2013,13 @@ def main() -> int:
     http_count = check_http_client()
     snapshot_count = check_normalize_snapshot()
     load_count = check_load_snapshot()
+    ceiling_count = check_ceiling_evidence()
     print(
         "review gates self-test: OK "
         f"({acceptance_count} acceptance cases, {review_count} review cases, "
         f"{cli_count} CLI/doc cases, {event_count} event-resolution cases, "
         f"{http_count} HTTP cases, {snapshot_count} snapshot cases, "
-        f"{load_count} load cases)"
+        f"{load_count} load cases, {ceiling_count} ceiling cases)"
     )
     return 0
 
