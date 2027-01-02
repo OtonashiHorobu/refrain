@@ -1318,6 +1318,82 @@ The server owns the viewport: it streams `view_distance` chunks around the
 player and tells the client to unload the chunks that leave that square, so a
 client with a larger render distance still sees only the server viewport.
 
+## Persistence and recovery
+
+### Autosave and backups
+
+The default recovery point objective (RPO) for dirty chunks is one autosave
+interval: 6,000 ticks, or five minutes at 20 ticks per second, plus time to
+finish the write. Set `autosave_interval_ticks` in `storage.toml` or pass
+`--autosave-interval-ticks`; zero disables periodic saves. A crash can lose
+changes since the last successful commit. Slow ticks, a full writer queue
+or repeated I/O failures can extend that window without a fixed limit.
+A queued snapshot is not a commit. Run the console `storage` command to see
+whether autosave is healthy, and check the storage log for skipped saves and
+failures; correct disk space or permission errors before retrying.
+
+Use the console `save` command to drain the writer and flush dirty chunks.
+Wait for `saved all dirty chunks`, then stop the server cleanly and check
+for shutdown errors. Copy or snapshot the entire world directory while it
+is closed. Keep metadata, palettes, dimensions, players and auxiliary stores
+together: a live file copy or a single region can mix revisions. Keep the
+matching configuration, mods and data packs separately. Test a restore in
+a fresh directory before relying on the backup.
+
+### Palette maintenance
+
+Back up first. Budget roughly twice the world size for the original and
+rebuilt worlds combined, plus room for the intermediate Anvil export and
+any backups. This is an estimate, not a ceiling. With the server stopped,
+`refrain-tools world palette-gc --from rwf-world --to compact-world` writes
+a separate world. Check the result before switching paths.
+
+The console `palette-gc` command instead drains writes, pauses simulation
+and swaps in a rebuilt sibling directory. Reserve a quiet maintenance
+window for the entire rebuild and reload. If the store cannot reopen, the
+server stops. After an interruption, preserve the sibling directories and
+`<world>.palette-maintenance.json` alongside the world. Opening the store
+uses that marker to finish or roll back the swap; do not delete it or run
+another writer during recovery.
+
+### Crash recovery
+
+An RWF region with a readable header selects the newest readable index
+slot. Losing the latest slot can roll that region back independently of
+others. If the world fails to open or reports damage, stop all writers and
+preserve the failed state before attempting recovery.
+
+1. Run `refrain-tools world fsck rwf-world` offline. Resolve any pending
+   palette swap at its original location before moving the world.
+2. On a working copy, `refrain-tools world fsck rwf-copy --repair` can
+   rebuild damaged region indexes from surviving records. A chunk may
+   revert to older data or be missing. Run `world fsck` again and inspect
+   the result before serving it.
+3. If the store cannot open, metadata or auxiliary records are damaged, or
+   salvage is incomplete, restore the last verified whole-world backup.
+   In the worst case, allow for a full scan, restore and recheck. Downtime
+   depends on world size and disk speed. Changes since the backup may be
+   lost; without a backup, unreadable records may be unrecoverable.
+
+### World generation cache
+
+Directory snapshots are read in place. For ZIP snapshots, use a trusted,
+writable local data directory without symbolic links, separate for each
+server account. The server creates an owner-private `.refrain-worldgen`
+directory beside the ZIP. Processes on the same host serialize publication
+by the full BLAKE3 digest of the archive. A miss stages the ZIP (up to
+256 MiB) and its extracted files (up to 1 GiB total, 512 MiB per entry).
+A lock wait can time out after 60 seconds. No system temporary directory
+is used as a fallback.
+
+A matching `.ready` marker and data directory allow reuse without checking
+every file. A missing or invalid marker starts a new generation without
+replacing paths held by readers. After 16 unusable generations for one
+digest, materialization fails. Old digests and generations remain on disk.
+The cache is disposable: to reclaim space or recover from damaged files,
+stop every server using the cache and remove `.refrain-worldgen` offline.
+Keep the source ZIP, not the cache, in backups.
+
 ## World conversion
 
 ```bash
@@ -1346,10 +1422,6 @@ build/Release/bin/refrain-tools world import --from vanilla-world --to rwf-world
 ```
 
 Export writes the vanilla Anvil layout expected by the matching DataVersion.
-
-`world palette-gc` rewrites a closed world into a sibling directory with a
-compacted palette and swaps it in; the source world is left untouched if the
-rebuild fails.
 
 ## World data version migration
 

@@ -18,8 +18,14 @@ namespace refrain::worldgen {
 /// Returns a directory that contains the `<namespace>/worldgen` and
 /// `<namespace>/tags` trees. A directory is returned unchanged; a missing one
 /// fails with the command that generates the snapshot. A `.zip` archive is
-/// extracted once under the system temporary directory; a marker file makes
-/// retries idempotent.
+/// cached beside the archive under an owner-private `.refrain-worldgen`
+/// directory keyed by the full archive digest. Published paths stay valid
+/// until offline cleanup. The archive parent must be trusted and writable.
+/// Concurrent callers may run: publication for one digest serializes on a
+/// lock in that digest's store, while different digests and data directories
+/// do not block one another. A failed publication removes its staging tree;
+/// sixteen unusable generations for one digest fail with limit_exceeded and
+/// name the store to remove offline.
 [[nodiscard]] auto materialize_worldgen_data(std::string_view path)
     -> result<std::string>;
 
