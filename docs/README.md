@@ -21,6 +21,8 @@ built yet.
   hardening, release archives, local iteration and benchmarking.
 - [Testing](testing.md) — unit suites, additional configurations, CI checks,
   fuzz smokes, protocol bot and load tools, soak baselines and acceptance.
+- [Version migration](version-migration.md) — verify target artifacts, compare
+  releases, regenerate data and test world conversion before cutover.
 - [Commands](commands.md) — the in-game command framework: typed argument
   parsers, client command tree and completion, permissions, how to add a
   command and the 26.3 coverage list.
