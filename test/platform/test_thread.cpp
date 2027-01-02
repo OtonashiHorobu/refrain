@@ -67,7 +67,10 @@ using namespace boost::ut;
         expect(::sched_getcpu() == static_cast<int>(cpu));
         static_cast<void>(::sched_setaffinity(0, sizeof(original), &original));
 #else
-        static_cast<void>(refrain::platform::set_current_thread_affinity({}));
+        // Non-Linux POSIX platforms have no thread-affinity interface; the
+        // best-effort hint must report failure instead of succeeding silently.
+        expect(!refrain::platform::set_current_thread_affinity({0U, 1U}));
+        expect(!refrain::platform::set_current_thread_affinity({}));
 #endif
     };
 
