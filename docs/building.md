@@ -57,6 +57,35 @@ Binaries are written to `build/Release/bin/`. The build directory is
 `build/Release/` for the `conan-release` preset; other configurations require a
 matching Conan preset.
 
+## Continuous integration and supervised test jobs
+
+`scripts/ci.sh` runs the policy checks, Conan install, CMake configure and
+build, tests and smokes. From a normal shell it performs the full
+build-then-test workflow:
+
+```bash
+scripts/ci.sh --offline
+```
+
+A supervised test runner sets `REFRAIN_WORK_SLOT_HELD` for its whole process
+tree and reserves local CPU tokens for the duration of the command. Starting a
+build inside that tree would bypass per-translation-unit scheduling, so
+`scripts/ci.sh` refuses to start Conan, CMake or a compiler when
+`REFRAIN_WORK_SLOT_HELD` is set unless `--skip-build` or `--policy-only` is
+given. The refusal happens before any build tool runs.
+
+Build outside the supervised runner, then run the test and smoke stages inside
+it:
+
+```bash
+cmake --build --preset conan-release
+scripts/ci.sh --offline --skip-build --skip-configure
+```
+
+Both `--skip-build` and `--policy-only` are allowed inside a supervised job.
+`--policy-only` runs the fast policy gates together with the shell regression
+test `test/scripts/ci_nested_build_guard.sh`, which can also be run directly.
+
 ## Game data
 
 The worldgen datapack, the tracked tables, the reports and the protocol registry
