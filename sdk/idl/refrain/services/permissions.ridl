@@ -20,7 +20,7 @@
 // modding guide; the contract only carries values.
 
 module refrain::services::permissions;
-version 1.0.0;
+version 1.1.0;
 
 import refrain::core;
 
@@ -90,7 +90,11 @@ struct permission_query {
 
 /// Errors of the resolver operations that can fail. Zero is success, so the
 /// enum starts at one.
-#[error_domain(id=12, fallback=unavailable)]
+#[error_domain(id=12, fallback=unavailable,
+    io_error=unavailable,
+    not_found=unavailable,
+    stale=unavailable,
+    unsupported=unavailable)]
 enum permission_error : u32 {
     invalid_argument = 1,
     parse_error = 2,
@@ -98,7 +102,7 @@ enum permission_error : u32 {
     unavailable = 4,
 }
 
-service permissions : 1.0.0 {
+service permissions : 1.1.0 {
     side = server;
     thread = any;
     composition = chain;

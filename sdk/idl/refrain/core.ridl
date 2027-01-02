@@ -10,7 +10,7 @@
 // `refrain-tools schema gen`.
 
 module refrain::core;
-version 1.0.0;
+version 1.1.0;
 
 /// Opaque host-side handles. The tag is the C++ handle type.
 handle<player>;

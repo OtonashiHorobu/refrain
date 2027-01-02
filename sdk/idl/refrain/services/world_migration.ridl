@@ -24,7 +24,7 @@
 // opened and must finish before the storage provider opens the same directory.
 
 module refrain::services::world_migration;
-version 1.0.0;
+version 1.1.0;
 
 /// Failure classes the caller can act on. Every value starts at 1 so that a
 /// zero status is success on the ABI.
@@ -97,7 +97,7 @@ struct world_migration_report {
     bool dry_run;
 }
 
-service world_migration : 1.0.0 {
+service world_migration : 1.1.0 {
     side = server;
     thread = any;
     provides = [ "refrain:world.migration" ];

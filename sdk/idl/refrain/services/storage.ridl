@@ -7,7 +7,7 @@
 // second first-party provider behind the same contract.
 
 module refrain::services::storage;
-version 1.0.0;
+version 1.1.0;
 
 import refrain::core;
 import refrain::host::core;
@@ -88,7 +88,7 @@ struct storage_capabilities {
     bool in_process_store;
 }
 
-service storage : 2.0.0 {
+service storage : 2.1.0 {
     side = server;
     thread = io;
     provides = [ "refrain:storage" ];

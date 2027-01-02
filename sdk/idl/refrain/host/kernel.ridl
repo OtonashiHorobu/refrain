@@ -12,7 +12,7 @@
 // only for the duration of the callback.
 
 module refrain::host::kernel;
-version 1.1.0;
+version 1.2.0;
 
 import refrain::core;
 
@@ -42,7 +42,7 @@ callback event_callback = fn(opaque_ptr userdata, opaque_ptr payload, u64 size)
 handle<job>;
 handle<subscription>;
 
-service kernel : 1.2.0 {
+service kernel : 1.3.0 {
     side = both;
     thread = any;
     composition = sealed;

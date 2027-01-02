@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: eec49579f2be44bc
+// Schema hash: 978ef42b4c41252f
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_HOST_METADATA_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_HOST_METADATA_HPP
@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
 #include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
@@ -43,6 +44,12 @@ inline constexpr ::refrain::core::error_domain<metadata_error, 3, 3> metadata_er
         {::refrain::error_code::not_found, static_cast<::refrain_status>(metadata_error::not_found)},
     }
 };
+[[nodiscard]] constexpr auto operator==(const ::refrain::error &failure, metadata_error value) noexcept -> bool {
+    return failure.code == metadata_error_domain.code(value);
+}
+[[nodiscard]] constexpr auto operator==(metadata_error value, const ::refrain::error &failure) noexcept -> bool {
+    return failure == value;
+}
 
 enum class type_kind : std::uint32_t { // enum 'type_kind'
     structure = 0,
@@ -115,7 +122,7 @@ static_assert(offsetof(contract_info, method_count) == 56);
 
 inline constexpr std::string_view service_id = "refrain:host.metadata";
 inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 1;
+inline constexpr std::uint32_t abi_minor = 2;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::both;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::any;
@@ -148,38 +155,42 @@ class provider final {
         return static_cast<std::uint32_t>(table_->type_count(self_));
     }
 
-    [[nodiscard]] auto type_at(std::uint32_t index) const -> std::expected<::refrain::host::metadata::type_info, ::refrain::host::metadata::metadata_error> {
+    [[nodiscard]] auto type_at(std::uint32_t index) const -> ::refrain::result<::refrain::host::metadata::type_info> {
         ::refrain_host_metadata_type_info value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->type_at(self_, index, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::metadata::metadata_error>(code));
+            auto failure = ::refrain::host::metadata::metadata_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
 
-    [[nodiscard]] auto type_find(std::string_view id) const -> std::expected<::refrain::host::metadata::type_info, ::refrain::host::metadata::metadata_error> {
+    [[nodiscard]] auto type_find(std::string_view id) const -> ::refrain::result<::refrain::host::metadata::type_info> {
         ::refrain_host_metadata_type_info value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->type_find(self_, ::refrain::contracts::to_borrowed(id), &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::metadata::metadata_error>(code));
+            auto failure = ::refrain::host::metadata::metadata_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
 
-    [[nodiscard]] auto field_at(std::string_view type_id, std::uint32_t index) const -> std::expected<::refrain::host::metadata::field_info, ::refrain::host::metadata::metadata_error> {
+    [[nodiscard]] auto field_at(std::string_view type_id, std::uint32_t index) const -> ::refrain::result<::refrain::host::metadata::field_info> {
         ::refrain_host_metadata_field_info value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->field_at(self_, ::refrain::contracts::to_borrowed(type_id), index, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::metadata::metadata_error>(code));
+            auto failure = ::refrain::host::metadata::metadata_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
 
-    [[nodiscard]] auto enum_value_at(std::string_view type_id, std::uint32_t index) const -> std::expected<::refrain::host::metadata::enum_value_info, ::refrain::host::metadata::metadata_error> {
+    [[nodiscard]] auto enum_value_at(std::string_view type_id, std::uint32_t index) const -> ::refrain::result<::refrain::host::metadata::enum_value_info> {
         ::refrain_host_metadata_enum_value_info value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->enum_value_at(self_, ::refrain::contracts::to_borrowed(type_id), index, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::metadata::metadata_error>(code));
+            auto failure = ::refrain::host::metadata::metadata_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
@@ -188,11 +199,12 @@ class provider final {
         return static_cast<std::uint32_t>(table_->contract_count(self_));
     }
 
-    [[nodiscard]] auto contract_at(std::uint32_t index) const -> std::expected<::refrain::host::metadata::contract_info, ::refrain::host::metadata::metadata_error> {
+    [[nodiscard]] auto contract_at(std::uint32_t index) const -> ::refrain::result<::refrain::host::metadata::contract_info> {
         ::refrain_host_metadata_contract_info value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->contract_at(self_, index, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::metadata::metadata_error>(code));
+            auto failure = ::refrain::host::metadata::metadata_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }

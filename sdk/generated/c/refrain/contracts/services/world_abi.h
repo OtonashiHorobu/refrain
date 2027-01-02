@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: eec49579f2be44bc
+// Schema hash: 978ef42b4c41252f
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_WORLD_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_WORLD_ABI_H
@@ -358,7 +358,7 @@ struct refrain_services_world_palette_maintenance_report {
 
 #define REFRAIN_SERVICES_WORLD_SERVICE_ID "refrain:world"
 #define REFRAIN_SERVICES_WORLD_ABI_MAJOR 1u
-#define REFRAIN_SERVICES_WORLD_ABI_MINOR 6u
+#define REFRAIN_SERVICES_WORLD_ABI_MINOR 7u
 #define REFRAIN_SERVICES_WORLD_ABI_PATCH 0u
 #define REFRAIN_SERVICES_WORLD_SIDE REFRAIN_SIDE_SERVER
 #define REFRAIN_SERVICES_WORLD_THREAD REFRAIN_THREAD_SIM

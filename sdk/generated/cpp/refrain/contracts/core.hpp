@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: eec49579f2be44bc
+// Schema hash: 978ef42b4c41252f
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_CORE_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_CORE_HPP
@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
 #include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
@@ -61,6 +62,12 @@ inline constexpr ::refrain::core::error_domain<core_error, 8, 9> core_error_doma
         {::refrain::error_code::version_mismatch, static_cast<::refrain_status>(core_error::version_mismatch)},
     }
 };
+[[nodiscard]] constexpr auto operator==(const ::refrain::error &failure, core_error value) noexcept -> bool {
+    return failure.code == core_error_domain.code(value);
+}
+[[nodiscard]] constexpr auto operator==(core_error value, const ::refrain::error &failure) noexcept -> bool {
+    return failure == value;
+}
 
 enum class chunk_status : std::uint32_t { // enum 'chunk_status'
     empty = 0,

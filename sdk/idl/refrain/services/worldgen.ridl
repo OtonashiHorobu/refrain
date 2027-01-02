@@ -7,7 +7,7 @@
 // provided chunk buffers; the world provider owns chunk allocation.
 
 module refrain::services::worldgen;
-version 1.0.0;
+version 1.1.0;
 
 import refrain::core;
 
@@ -43,7 +43,7 @@ struct generate_outcome {
     u64 elapsed_us;
 }
 
-service worldgen : 1.0.0 {
+service worldgen : 1.1.0 {
     side = server;
     thread = worker;
     provides = [ "refrain:worldgen" ];

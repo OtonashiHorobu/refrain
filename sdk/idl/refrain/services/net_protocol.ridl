@@ -9,7 +9,7 @@
 // through the service vtable.
 
 module refrain::services::net_protocol;
-version 1.0.0;
+version 1.1.0;
 
 import refrain::core;
 
@@ -130,7 +130,7 @@ extension broadcast_codec : 1.0.0 {
         -> result<void, protocol_error>;
 }
 
-service net_protocol : 2.2.0 {
+service net_protocol : 2.3.0 {
     side = server;
     thread = net;
     composition = instanced;

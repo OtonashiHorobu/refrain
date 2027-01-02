@@ -9,7 +9,7 @@
 // All strings are borrowed process-lifetime views into the generated tables.
 
 module refrain::host::metadata;
-version 1.0.0;
+version 1.1.0;
 
 import refrain::core;
 
@@ -59,7 +59,7 @@ struct contract_info {
     u32 method_count;
 }
 
-service metadata : 1.1.0 {
+service metadata : 1.2.0 {
     side = both;
     thread = any;
     composition = sealed;

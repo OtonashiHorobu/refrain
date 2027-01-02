@@ -6,7 +6,7 @@
 
 #include <schema/emitter_common.hpp>
 
-#include <refrain/core/error_domain.hpp>
+#include <refrain/contracts/auth_error.hpp>
 #include <refrain/core/schedule.hpp>
 #include <refrain/core/semver.hpp>
 

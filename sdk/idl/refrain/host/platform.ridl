@@ -11,7 +11,7 @@
 // between threads without their own synchronization.
 
 module refrain::host::platform;
-version 1.0.0;
+version 1.1.0;
 
 import refrain::core;
 
@@ -42,7 +42,7 @@ flags file_open_flags : u32 {
 handle<file>;
 handle<map>;
 
-service platform : 1.1.0 {
+service platform : 1.2.0 {
     side = both;
     thread = any;
     composition = sealed;

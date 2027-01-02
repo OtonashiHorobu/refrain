@@ -432,7 +432,9 @@ default = "deny"
         const auto failed{admin->reload()};
         expect(!failed);
         if (!failed) {
-            expect(failed.error().code == refrain::error_code::parse_error);
+            expect(
+                failed.error() ==
+                refrain::services::permissions::permission_error::parse_error);
         }
         expect(admin->revision() == 1U);
         expect(admin->explain(view, "refrain.command.teleport", 0).result ==

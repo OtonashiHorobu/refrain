@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: eec49579f2be44bc
+// Schema hash: 978ef42b4c41252f
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_HOOKS_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_HOOKS_HPP
@@ -24,6 +24,7 @@
 #include <refrain/core/event.hpp>
 #include <functional>
 #include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::hooks {

@@ -134,17 +134,8 @@ constexpr std::uint64_t max_config_bytes{1ULL * 1024ULL * 1024ULL};
 
 /// Contract status code for one resolver error.
 [[nodiscard]] auto reload_status(const refrain::error &error) -> std::uint32_t {
-    switch (error.code) {
-    case error_code::parse_error:
-        return REFRAIN_SERVICES_PERMISSIONS_PERMISSION_ERROR_PARSE_ERROR;
-    case error_code::io_error:
-    case error_code::not_found:
-    case error_code::stale:
-    case error_code::unsupported:
-        return REFRAIN_SERVICES_PERMISSIONS_PERMISSION_ERROR_UNAVAILABLE;
-    default:
-        return REFRAIN_SERVICES_PERMISSIONS_PERMISSION_ERROR_INVALID_ARGUMENT;
-    }
+    return refrain::services::permissions::permission_error_domain.status(
+        error);
 }
 
 /// The published policy plus the raw text it was built from. The text lets a

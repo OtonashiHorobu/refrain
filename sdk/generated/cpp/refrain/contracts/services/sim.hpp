@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: eec49579f2be44bc
+// Schema hash: 978ef42b4c41252f
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_SIM_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_SIM_HPP
@@ -26,6 +26,7 @@
 #include <refrain/core/event.hpp>
 #include <functional>
 #include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
 #include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
@@ -60,6 +61,12 @@ inline constexpr ::refrain::core::error_domain<sim_error, 8, 5> sim_error_domain
         {::refrain::error_code::io_error, static_cast<::refrain_status>(sim_error::io_error)},
     }
 };
+[[nodiscard]] constexpr auto operator==(const ::refrain::error &failure, sim_error value) noexcept -> bool {
+    return failure.code == sim_error_domain.code(value);
+}
+[[nodiscard]] constexpr auto operator==(sim_error value, const ::refrain::error &failure) noexcept -> bool {
+    return failure == value;
+}
 
 /// Outcome of one use of an inventory stack.
 enum class damage_result : std::uint8_t { // enum 'damage_result'
@@ -379,7 +386,7 @@ static_assert(offsetof(inventory_item, enchantments) == 48);
 
 inline constexpr std::string_view service_id = "refrain:sim";
 inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 4;
+inline constexpr std::uint32_t abi_minor = 5;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::server;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::sim;
@@ -410,26 +417,29 @@ class provider final {
 
     /// Open a sim world over the given store. The provider never opens the
     /// level directory itself; the store was opened once by the runtime.
-    [[nodiscard]] auto open_world(const ::refrain::services::sim::sim_config &config) const -> std::expected<::refrain::services::sim::sim_world, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto open_world(const ::refrain::services::sim::sim_config &config) const -> ::refrain::result<::refrain::services::sim::sim_world> {
         const auto abi_config = ::refrain::contracts::with_struct_size(config);
         ::refrain_services_sim_handle_sim_world value{};
         if (const auto code = table_->open_world(self_, &abi_config, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return ::refrain::services::sim::sim_world{value};
     }
 
-    [[nodiscard]] auto close_world(::refrain::services::sim::sim_world world) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto close_world(::refrain::services::sim::sim_world world) const -> ::refrain::result<void> {
         if (const auto code = table_->close_world(self_, world.raw()); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Advance exactly one tick.
-    [[nodiscard]] auto tick(::refrain::services::sim::sim_world world) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto tick(::refrain::services::sim::sim_world world) const -> ::refrain::result<void> {
         if (const auto code = table_->tick(self_, world.raw()); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -446,20 +456,22 @@ class provider final {
     /// Apply a batch of block mutations and publish one `block_changed` event
     /// per applied change. Returns the number of changes that modified the
     /// world; a change that writes the current state is skipped.
-    [[nodiscard]] auto set_blocks(::refrain::services::sim::sim_world world, std::span<const ::refrain::core::block_change> changes) const -> std::expected<std::uint32_t, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto set_blocks(::refrain::services::sim::sim_world world, std::span<const ::refrain::core::block_change> changes) const -> ::refrain::result<std::uint32_t> {
         ::uint32_t value{};
         if (const auto code = table_->set_blocks(self_, world.raw(), refrain_core_slice_block_change{changes.data(), static_cast<std::uint64_t>(changes.size())}, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return static_cast<std::uint32_t>(value);
     }
 
     /// Spawn an entity at the given feet position and publish
     /// `entity_spawned`. The id is allocated in ascending order.
-    [[nodiscard]] auto spawn_entity(::refrain::services::sim::sim_world world, std::string_view type, double x, double y, double z) const -> std::expected<std::uint64_t, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto spawn_entity(::refrain::services::sim::sim_world world, std::string_view type, double x, double y, double z) const -> ::refrain::result<std::uint64_t> {
         ::uint64_t value{};
         if (const auto code = table_->spawn_entity(self_, world.raw(), ::refrain::contracts::to_borrowed(type), x, y, z, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return static_cast<std::uint64_t>(value);
     }
@@ -489,11 +501,12 @@ class provider final {
     /// One player record by index, in ascending entity id order. The name and
     /// the profile uuid are borrowed for the duration of the call, like the
     /// level projection's level name.
-    [[nodiscard]] auto player_at(::refrain::services::sim::sim_world world, std::uint32_t index) const -> std::expected<::refrain::services::sim::player_info, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto player_at(::refrain::services::sim::sim_world world, std::uint32_t index) const -> ::refrain::result<::refrain::services::sim::player_info> {
         ::refrain_services_sim_player_info value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->player_at(self_, world.raw(), index, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
@@ -501,11 +514,12 @@ class provider final {
     /// One player record by connection. The write calls are connection
     /// addressed because a packet names a connection, not a table index; this
     /// is the read a caller uses to refresh one record after a write.
-    [[nodiscard]] auto player_by_connection(::refrain::services::sim::sim_world world, std::uint64_t connection) const -> std::expected<::refrain::services::sim::player_info, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto player_by_connection(::refrain::services::sim::sim_world world, std::uint64_t connection) const -> ::refrain::result<::refrain::services::sim::player_info> {
         ::refrain_services_sim_player_info value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->player_by_connection(self_, world.raw(), connection, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
@@ -513,11 +527,12 @@ class provider final {
     /// Register a player record and allocate its entity id. Fails with
     /// `invalid_argument` for an empty name or a connection that already owns
     /// a player.
-    [[nodiscard]] auto add_player(::refrain::services::sim::sim_world world, const ::refrain::services::sim::player_registration &record) const -> std::expected<std::uint64_t, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto add_player(::refrain::services::sim::sim_world world, const ::refrain::services::sim::player_registration &record) const -> ::refrain::result<std::uint64_t> {
         const auto abi_record = ::refrain::contracts::with_struct_size(record);
         ::uint64_t value{};
         if (const auto code = table_->add_player(self_, world.raw(), &abi_record, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return static_cast<std::uint64_t>(value);
     }
@@ -530,44 +545,49 @@ class provider final {
 
     /// Set position and rotation in one call, the way a movement packet
     /// updates both at once. Velocity is left untouched.
-    [[nodiscard]] auto set_player_transform(::refrain::services::sim::sim_world world, std::uint64_t connection, double x, double y, double z, float yaw, float pitch) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto set_player_transform(::refrain::services::sim::sim_world world, std::uint64_t connection, double x, double y, double z, float yaw, float pitch) const -> ::refrain::result<void> {
         if (const auto code = table_->set_player_transform(self_, world.raw(), connection, x, y, z, yaw, pitch); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Set position and clear velocity and the ground flag, the teleport
     /// semantics the console move command uses.
-    [[nodiscard]] auto set_player_position(::refrain::services::sim::sim_world world, std::uint64_t connection, double x, double y, double z) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto set_player_position(::refrain::services::sim::sim_world world, std::uint64_t connection, double x, double y, double z) const -> ::refrain::result<void> {
         if (const auto code = table_->set_player_position(self_, world.raw(), connection, x, y, z); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Replace the view distance the provider keeps for the player.
-    [[nodiscard]] auto set_player_view_distance(::refrain::services::sim::sim_world world, std::uint64_t connection, std::int32_t distance) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto set_player_view_distance(::refrain::services::sim::sim_world world, std::uint64_t connection, std::int32_t distance) const -> ::refrain::result<void> {
         if (const auto code = table_->set_player_view_distance(self_, world.raw(), connection, distance); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Move by a relative offset with the provider's collision response.
     /// Returns false when the move was fully blocked.
-    [[nodiscard]] auto move_player(::refrain::services::sim::sim_world world, std::uint64_t connection, double dx, double dy, double dz) const -> std::expected<bool, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto move_player(::refrain::services::sim::sim_world world, std::uint64_t connection, double dx, double dy, double dz) const -> ::refrain::result<bool> {
         ::uint8_t value{};
         if (const auto code = table_->move_player(self_, world.raw(), connection, dx, dy, dz, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return (value != 0);
     }
 
     /// Make the player jump when it stands on the ground.
-    [[nodiscard]] auto jump(::refrain::services::sim::sim_world world, std::uint64_t connection) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto jump(::refrain::services::sim::sim_world world, std::uint64_t connection) const -> ::refrain::result<void> {
         if (const auto code = table_->jump(self_, world.raw(), connection); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -578,137 +598,154 @@ class provider final {
     }
 
     /// Set the spawn point the provider respawns players at.
-    [[nodiscard]] auto set_spawn_point(::refrain::services::sim::sim_world world, double x, double y, double z, float yaw, float pitch) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto set_spawn_point(::refrain::services::sim::sim_world world, double x, double y, double z, float yaw, float pitch) const -> ::refrain::result<void> {
         if (const auto code = table_->set_spawn_point(self_, world.raw(), x, y, z, yaw, pitch); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Set the difficulty level (0 peaceful .. 3 hard).
-    [[nodiscard]] auto set_difficulty(::refrain::services::sim::sim_world world, std::uint32_t value) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto set_difficulty(::refrain::services::sim::sim_world world, std::uint32_t value) const -> ::refrain::result<void> {
         if (const auto code = table_->set_difficulty(self_, world.raw(), value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
-    [[nodiscard]] auto set_hardcore(::refrain::services::sim::sim_world world, bool value) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto set_hardcore(::refrain::services::sim::sim_world world, bool value) const -> ::refrain::result<void> {
         if (const auto code = table_->set_hardcore(self_, world.raw(), static_cast<std::uint8_t>(value)); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
-    [[nodiscard]] auto set_player_on_ground(::refrain::services::sim::sim_world world, std::uint64_t connection, bool value) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto set_player_on_ground(::refrain::services::sim::sim_world world, std::uint64_t connection, bool value) const -> ::refrain::result<void> {
         if (const auto code = table_->set_player_on_ground(self_, world.raw(), connection, static_cast<std::uint8_t>(value)); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
-    [[nodiscard]] auto set_player_health(::refrain::services::sim::sim_world world, std::uint64_t connection, float health) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto set_player_health(::refrain::services::sim::sim_world world, std::uint64_t connection, float health) const -> ::refrain::result<void> {
         if (const auto code = table_->set_player_health(self_, world.raw(), connection, health); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
-    [[nodiscard]] auto set_player_game_mode(::refrain::services::sim::sim_world world, std::uint64_t connection, std::uint32_t mode) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto set_player_game_mode(::refrain::services::sim::sim_world world, std::uint64_t connection, std::uint32_t mode) const -> ::refrain::result<void> {
         if (const auto code = table_->set_player_game_mode(self_, world.raw(), connection, mode); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
-    [[nodiscard]] auto set_player_input(::refrain::services::sim::sim_world world, std::uint64_t connection, std::uint8_t flags) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto set_player_input(::refrain::services::sim::sim_world world, std::uint64_t connection, std::uint8_t flags) const -> ::refrain::result<void> {
         if (const auto code = table_->set_player_input(self_, world.raw(), connection, flags); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
-    [[nodiscard]] auto set_player_flying(::refrain::services::sim::sim_world world, std::uint64_t connection, bool value) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto set_player_flying(::refrain::services::sim::sim_world world, std::uint64_t connection, bool value) const -> ::refrain::result<void> {
         if (const auto code = table_->set_player_flying(self_, world.raw(), connection, static_cast<std::uint8_t>(value)); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
-    [[nodiscard]] auto set_player_selected_slot(::refrain::services::sim::sim_world world, std::uint64_t connection, std::uint8_t slot) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto set_player_selected_slot(::refrain::services::sim::sim_world world, std::uint64_t connection, std::uint8_t slot) const -> ::refrain::result<void> {
         if (const auto code = table_->set_player_selected_slot(self_, world.raw(), connection, slot); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Apply one damage hit and report whether it changed health.
-    [[nodiscard]] auto damage_player(::refrain::services::sim::sim_world world, std::uint64_t connection, std::uint32_t source, float amount, std::uint64_t attacker) const -> std::expected<bool, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto damage_player(::refrain::services::sim::sim_world world, std::uint64_t connection, std::uint32_t source, float amount, std::uint64_t attacker) const -> ::refrain::result<bool> {
         ::uint8_t value{};
         if (const auto code = table_->damage_player(self_, world.raw(), connection, source, amount, attacker, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return (value != 0);
     }
 
     /// Respawn one dead player at the given position.
-    [[nodiscard]] auto respawn_player(::refrain::services::sim::sim_world world, std::uint64_t connection, double x, double y, double z, float yaw, float pitch) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto respawn_player(::refrain::services::sim::sim_world world, std::uint64_t connection, double x, double y, double z, float yaw, float pitch) const -> ::refrain::result<void> {
         if (const auto code = table_->respawn_player(self_, world.raw(), connection, x, y, z, yaw, pitch); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Number of inventory slots the player record holds.
-    [[nodiscard]] auto player_inventory_count(::refrain::services::sim::sim_world world, std::uint64_t connection) const -> std::expected<std::uint32_t, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto player_inventory_count(::refrain::services::sim::sim_world world, std::uint64_t connection) const -> ::refrain::result<std::uint32_t> {
         ::uint32_t value{};
         if (const auto code = table_->player_inventory_count(self_, world.raw(), connection, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return static_cast<std::uint32_t>(value);
     }
 
     /// One inventory stack by slot index.
-    [[nodiscard]] auto player_inventory_at(::refrain::services::sim::sim_world world, std::uint64_t connection, std::uint32_t index, ::refrain::services::sim::inventory_item &entry) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto player_inventory_at(::refrain::services::sim::sim_world world, std::uint64_t connection, std::uint32_t index, ::refrain::services::sim::inventory_item &entry) const -> ::refrain::result<void> {
         ::refrain::contracts::init_struct(entry);
         if (const auto code = table_->player_inventory_at(self_, world.raw(), connection, index, &entry); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Replace one inventory stack by slot index.
-    [[nodiscard]] auto set_player_inventory_at(::refrain::services::sim::sim_world world, std::uint64_t connection, std::uint32_t index, const ::refrain::services::sim::inventory_item &entry) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto set_player_inventory_at(::refrain::services::sim::sim_world world, std::uint64_t connection, std::uint32_t index, const ::refrain::services::sim::inventory_item &entry) const -> ::refrain::result<void> {
         const auto abi_entry = ::refrain::contracts::with_struct_size(entry);
         if (const auto code = table_->set_player_inventory_at(self_, world.raw(), connection, index, &abi_entry); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Add items to the player's inventory.
-    [[nodiscard]] auto add_item(::refrain::services::sim::sim_world world, std::uint64_t connection, std::string_view item, std::uint32_t count) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto add_item(::refrain::services::sim::sim_world world, std::uint64_t connection, std::string_view item, std::uint32_t count) const -> ::refrain::result<void> {
         if (const auto code = table_->add_item(self_, world.raw(), connection, ::refrain::contracts::to_borrowed(item), count); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Remove plain items from the player's inventory; returns false when the
     /// inventory cannot supply the whole count.
-    [[nodiscard]] auto remove_item(::refrain::services::sim::sim_world world, std::uint64_t connection, std::string_view item, std::uint32_t count) const -> std::expected<bool, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto remove_item(::refrain::services::sim::sim_world world, std::uint64_t connection, std::string_view item, std::uint32_t count) const -> ::refrain::result<bool> {
         ::uint8_t value{};
         if (const auto code = table_->remove_item(self_, world.raw(), connection, ::refrain::contracts::to_borrowed(item), count, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return (value != 0);
     }
 
     /// Apply one use to the stack in `index` and report the damage outcome.
-    [[nodiscard]] auto damage_item(::refrain::services::sim::sim_world world, std::uint64_t connection, std::uint32_t index, std::uint32_t amount) const -> std::expected<::refrain::services::sim::damage_result, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto damage_item(::refrain::services::sim::sim_world world, std::uint64_t connection, std::uint32_t index, std::uint32_t amount) const -> ::refrain::result<::refrain::services::sim::damage_result> {
         ::refrain_services_sim_damage_result value{};
         if (const auto code = table_->damage_item(self_, world.raw(), connection, index, amount, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return static_cast<::refrain::services::sim::damage_result>(value);
     }
@@ -717,9 +754,10 @@ class provider final {
     /// and durability match the content tables. A provider that owns its item
     /// model leaves the slot empty, which means the call does not apply to it
     /// rather than that the call failed.
-    [[nodiscard]] auto set_item_table(::refrain::services::sim::sim_world world, std::span<const ::refrain::services::sim::item_rule> entries) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto set_item_table(::refrain::services::sim::sim_world world, std::span<const ::refrain::services::sim::item_rule> entries) const -> ::refrain::result<void> {
         if (const auto code = table_->set_item_table(self_, world.raw(), refrain_services_sim_slice_item_rule{entries.data(), static_cast<std::uint64_t>(entries.size())}); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -727,29 +765,32 @@ class provider final {
     /// Optional. Install a serialized block-light table for this world. The
     /// payload is the provider-independent form produced by the simulation's
     /// light table serializer.
-    [[nodiscard]] auto set_block_light_table(::refrain::services::sim::sim_world world, std::span<const std::uint8_t> payload) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto set_block_light_table(::refrain::services::sim::sim_world world, std::span<const std::uint8_t> payload) const -> ::refrain::result<void> {
         if (const auto code = table_->set_block_light_table(self_, world.raw(), ::refrain::contracts::to_borrowed(payload)); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Validate one reported movement and return the authoritative pose.
-    [[nodiscard]] auto submit_player_move(::refrain::services::sim::sim_world world, std::uint64_t connection, double x, double y, double z, float yaw, float pitch, bool on_ground) const -> std::expected<::refrain::services::sim::player_move_result, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto submit_player_move(::refrain::services::sim::sim_world world, std::uint64_t connection, double x, double y, double z, float yaw, float pitch, bool on_ground) const -> ::refrain::result<::refrain::services::sim::player_move_result> {
         ::refrain_services_sim_player_move_result value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->submit_player_move(self_, world.raw(), connection, x, y, z, yaw, pitch, static_cast<std::uint8_t>(on_ground), &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
 
     /// One player record by entity id.
-    [[nodiscard]] auto player_by_entity(::refrain::services::sim::sim_world world, std::uint64_t entity_id) const -> std::expected<::refrain::services::sim::player_info, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto player_by_entity(::refrain::services::sim::sim_world world, std::uint64_t entity_id) const -> ::refrain::result<::refrain::services::sim::player_info> {
         ::refrain_services_sim_player_info value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->player_by_entity(self_, world.raw(), entity_id, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
@@ -757,18 +798,20 @@ class provider final {
     /// Set hunger points and clamp saturation to the new level. Fails with
     /// `invalid_argument` outside 0..20 and `not_found` when the connection
     /// owns no player.
-    [[nodiscard]] auto set_player_food(::refrain::services::sim::sim_world world, std::uint64_t connection, std::int32_t food_level) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto set_player_food(::refrain::services::sim::sim_world world, std::uint64_t connection, std::int32_t food_level) const -> ::refrain::result<void> {
         if (const auto code = table_->set_player_food(self_, world.raw(), connection, food_level); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Add experience points and return the resulting experience level.
-    [[nodiscard]] auto add_player_experience(::refrain::services::sim::sim_world world, std::uint64_t connection, std::int32_t points) const -> std::expected<std::int32_t, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto add_player_experience(::refrain::services::sim::sim_world world, std::uint64_t connection, std::int32_t points) const -> ::refrain::result<std::int32_t> {
         ::int32_t value{};
         if (const auto code = table_->add_player_experience(self_, world.raw(), connection, points, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return static_cast<std::int32_t>(value);
     }
@@ -780,32 +823,35 @@ class provider final {
 
     /// One live entity by index in ascending entity id order. The type string
     /// is borrowed for the duration of the call.
-    [[nodiscard]] auto entity_at(::refrain::services::sim::sim_world world, std::uint32_t index) const -> std::expected<::refrain::services::sim::entity_info, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto entity_at(::refrain::services::sim::sim_world world, std::uint32_t index) const -> ::refrain::result<::refrain::services::sim::entity_info> {
         ::refrain_services_sim_entity_info value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->entity_at(self_, world.raw(), index, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
 
     /// Block mutations applied since the previous call, in application order.
-    [[nodiscard]] auto take_block_edits(::refrain::services::sim::sim_world world) const -> std::expected<::refrain::services::sim::block_edit_batch, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto take_block_edits(::refrain::services::sim::sim_world world) const -> ::refrain::result<::refrain::services::sim::block_edit_batch> {
         ::refrain_services_sim_block_edit_batch value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->take_block_edits(self_, world.raw(), &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
 
     /// Light sections changed since the previous call, in ascending column
     /// position and section order.
-    [[nodiscard]] auto take_light_changes(::refrain::services::sim::sim_world world) const -> std::expected<::refrain::services::sim::light_change_batch, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto take_light_changes(::refrain::services::sim::sim_world world) const -> ::refrain::result<::refrain::services::sim::light_change_batch> {
         ::refrain_services_sim_light_change_batch value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->take_light_changes(self_, world.raw(), &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
@@ -813,9 +859,10 @@ class provider final {
     /// Optional. Install the listener receiving the events this world
     /// publishes: tick, block change, entity spawn and entity removal. A null
     /// listener clears the previous one.
-    [[nodiscard]] auto set_event_listener(::refrain::services::sim::sim_world world, ::refrain::services::sim::sim_event_listener listener, void * userdata) const -> std::expected<void, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto set_event_listener(::refrain::services::sim::sim_world world, ::refrain::services::sim::sim_event_listener listener, void * userdata) const -> ::refrain::result<void> {
         if (const auto code = table_->set_event_listener(self_, world.raw(), static_cast<refrain_services_sim_sim_event_listener>(listener), userdata); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -823,11 +870,12 @@ class provider final {
     /// What this provider declares about the live aggregate behind its open
     /// worlds. The runtime asks the provider instead of inferring the answer
     /// from a provider id; the answer is stable for the provider's lifetime.
-    [[nodiscard]] auto capabilities() const -> std::expected<::refrain::services::sim::sim_capabilities, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto capabilities() const -> ::refrain::result<::refrain::services::sim::sim_capabilities> {
         ::refrain_services_sim_sim_capabilities value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->capabilities(self_, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
@@ -838,11 +886,12 @@ class provider final {
     /// The aggregate stays alive until `close_world` returns for that handle,
     /// and the provider keeps sole ownership of it. A provider whose state is
     /// private or out of process leaves this slot empty.
-    [[nodiscard]] auto acquire_aggregate(::refrain::services::sim::sim_world world) const -> std::expected<::refrain::services::sim::sim_aggregate, ::refrain::services::sim::sim_error> {
+    [[nodiscard]] auto acquire_aggregate(::refrain::services::sim::sim_world world) const -> ::refrain::result<::refrain::services::sim::sim_aggregate> {
         ::refrain_services_sim_sim_aggregate value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->acquire_aggregate(self_, world.raw(), &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::sim::sim_error>(code));
+            auto failure = ::refrain::services::sim::sim_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }

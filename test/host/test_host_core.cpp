@@ -243,16 +243,25 @@ const suite host_core_tests = [] {
         const auto missing{api.config_get_i64("demo", "missing")};
         expect(!missing.has_value());
         expect(missing.error() == core::host_error::not_found);
-
-        const auto message{api.last_error_message()};
-        expect(message.has_value());
-        expect(*message == "no such key");
-        const auto failure{
-            core::host_error_domain.failure(missing.error(), *message)};
-        expect(api.config_get_i64("demo", "answer").has_value());
-        expect(failure.message == "no such key");
-        expect(core::host_error_domain.status(failure) ==
+        expect(missing.error().code ==
+               core::host_error_domain.code(core::host_error::not_found));
+        expect(missing.error().message == "no such key");
+        expect(core::host_error_domain.status(missing.error()) ==
                REFRAIN_HOST_CORE_HOST_ERROR_NOT_FOUND);
+
+        // The ABI reports detail through a borrowed last-error pointer. The
+        // generated wrapper copies it before returning, so a later failure
+        // overwrites the host slot without changing the earlier error value.
+        core::provider_ref ref{};
+        ref.vtable = &fake.some_vtable;
+        ref.self = &fake;
+        ref.abi_major = 1;
+        const auto sealed{api.register_provider("sealed", {}, ref)};
+        expect(!sealed.has_value());
+        expect(sealed.error() == core::host_error::permission_denied);
+        expect(sealed.error().message == "sealed service");
+        expect(missing.error().message == "no such key");
+        expect(api.config_get_i64("demo", "answer").has_value());
     };
 
     "host/core query and register provider"_test = [] {

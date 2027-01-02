@@ -783,7 +783,8 @@ const suite lua_loader_tests = [] {
             auto loaded{host.load(*plan, image)};
             expect(!loaded);
             if (!loaded) {
-                expect(loaded.error().code == error_code::unsupported);
+                expect(loaded.error() ==
+                       loader_abi::mod_loader_error::unsupported);
                 // The refusal names the loader, the mod and the missing
                 // runtime instead of leaving the operator with a bare code.
                 expect(loaded.error().message.find("lua") != std::string::npos);
@@ -998,7 +999,8 @@ const suite wasm_loader_installed_tests = [] {
             auto loaded{host.load(*plan, std::span<const std::byte>{})};
             expect(!loaded);
             if (!loaded) {
-                expect(loaded.error().code == error_code::not_found);
+                expect(loaded.error() ==
+                       loader_abi::mod_loader_error::not_found);
                 expect(loaded.error().message.find("scripts/missing.wasm") !=
                        std::string::npos);
                 expect(loaded.error().message.find("wasm") !=
@@ -1039,7 +1041,8 @@ const suite wasm_loader_installed_tests = [] {
             auto loaded{host.load(*plan, std::span<const std::byte>{})};
             expect(!loaded);
             if (!loaded) {
-                expect(loaded.error().code == error_code::invalid_argument);
+                expect(loaded.error() ==
+                       loader_abi::mod_loader_error::invalid_argument);
                 expect(loaded.error().message.find("not a valid module") !=
                        std::string::npos);
             }
@@ -1073,7 +1076,8 @@ const suite wasm_loader_installed_tests = [] {
         auto loaded{host.load(*plan, std::span<const std::byte>{})};
         expect(!loaded);
         if (!loaded) {
-            expect(loaded.error().code == error_code::permission_denied);
+            expect(loaded.error() ==
+                   loader_abi::mod_loader_error::sandbox_violation);
             expect(loaded.error().message.find("module budget") !=
                    std::string::npos)
                 << loaded.error().message;
@@ -1109,7 +1113,8 @@ const suite wasm_loader_installed_tests = [] {
         if (!loaded) {
             // The refusal is the sandbox policy: the guest asked for an import
             // the loader does not expose.
-            expect(loaded.error().code == error_code::permission_denied);
+            expect(loaded.error() ==
+                   loader_abi::mod_loader_error::sandbox_violation);
             expect(loaded.error().message.find("host import") !=
                    std::string::npos)
                 << loaded.error().message;
@@ -1157,7 +1162,8 @@ const suite wasm_loader_installed_tests = [] {
         auto loaded{host.load(*plan, std::span<const std::byte>{})};
         expect(!loaded);
         if (!loaded) {
-            expect(loaded.error().code == error_code::permission_denied);
+            expect(loaded.error() ==
+                   loader_abi::mod_loader_error::sandbox_violation);
             expect(loaded.error().message.find("instruction budget") !=
                    std::string::npos)
                 << loaded.error().message;
@@ -1195,7 +1201,8 @@ const suite wasm_loader_installed_tests = [] {
         auto loaded{host.load(*plan, std::span<const std::byte>{})};
         expect(!loaded);
         if (!loaded) {
-            expect(loaded.error().code == error_code::permission_denied);
+            expect(loaded.error() ==
+                   loader_abi::mod_loader_error::sandbox_violation);
             expect(loaded.error().message.find("memory budget") !=
                    std::string::npos)
                 << loaded.error().message;
@@ -1511,7 +1518,8 @@ const suite wasm_loader_call_tests = [] {
             auto loaded{host.load(*plan, std::span<const std::byte>{})};
             expect(!loaded);
             if (!loaded) {
-                expect(loaded.error().code == error_code::permission_denied);
+                expect(loaded.error() ==
+                       loader_abi::mod_loader_error::sandbox_violation);
                 expect(loaded.error().message.find("refrain.config_get") !=
                        std::string::npos)
                     << loaded.error().message;
@@ -1790,7 +1798,8 @@ const suite wasm_loader_call_tests = [] {
         auto loaded{host.load(*plan, std::span<const std::byte>{})};
         expect(!loaded);
         if (!loaded) {
-            expect(loaded.error().code == error_code::permission_denied);
+            expect(loaded.error() ==
+                   loader_abi::mod_loader_error::sandbox_violation);
             const auto &message{loaded.error().message};
             // The guest name bytes never reach the operator-facing message raw.
             expect(message.find('\n') == std::string::npos) << message;

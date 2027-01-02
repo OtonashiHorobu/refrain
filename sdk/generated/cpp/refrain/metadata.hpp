@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: eec49579f2be44bc
+// Schema hash: 978ef42b4c41252f
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_METADATA_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_METADATA_HPP
@@ -3338,14 +3338,14 @@ inline constexpr std::array<event_entry, 13> events{
     event_entry{"refrain:event/refrain/services/hooks/command_intercept", "refrain::services::hooks", 0xd35603b2f653e8b3ULL, 2, "around", false, false, 48, "1.0.0"},
     event_entry{"refrain:event/refrain/services/hooks/movement_transform", "refrain::services::hooks", 0xcdf3062e81cb5987ULL, 3, "pipeline", false, false, 48, "1.0.0"},
     event_entry{"refrain:event/refrain/services/hooks/teleport_transform", "refrain::services::hooks", 0x6d0cdfbe536a5d91ULL, 3, "pipeline", false, false, 80, "1.0.0"},
-    event_entry{"refrain:event/refrain/services/net_session/menu_opened", "refrain::services::net_session", 0xa91d4a6475644df2ULL, 0, "emit", false, false, 24, "1.0.0"},
-    event_entry{"refrain:event/refrain/services/net_session/menu_closed", "refrain::services::net_session", 0x4c199e0f991d9763ULL, 0, "emit", false, false, 16, "1.0.0"},
-    event_entry{"refrain:event/refrain/services/net_session/menu_slot_changed", "refrain::services::net_session", 0x7821eb4a3cf00260ULL, 0, "emit", false, false, 32, "1.0.0"},
-    event_entry{"refrain:event/refrain/services/net_session/menu_clicked", "refrain::services::net_session", 0x2e6c36a831df39a8ULL, 0, "emit", false, false, 64, "1.0.0"},
-    event_entry{"refrain:event/refrain/services/sim/tick_event", "refrain::services::sim", 0x66bfb309ee05273aULL, 0, "emit", false, false, 8, "1.0.0"},
-    event_entry{"refrain:event/refrain/services/sim/block_changed", "refrain::services::sim", 0xd6414cf41965c306ULL, 0, "emit", false, false, 20, "1.0.0"},
-    event_entry{"refrain:event/refrain/services/sim/entity_spawned", "refrain::services::sim", 0x001789c64fa4b85aULL, 0, "emit", false, false, 48, "1.0.0"},
-    event_entry{"refrain:event/refrain/services/sim/entity_removed", "refrain::services::sim", 0xa8d216d1efdcebd0ULL, 0, "emit", false, false, 8, "1.0.0"},
+    event_entry{"refrain:event/refrain/services/net_session/menu_opened", "refrain::services::net_session", 0xa91d4a6475644df2ULL, 0, "emit", false, false, 24, "1.1.0"},
+    event_entry{"refrain:event/refrain/services/net_session/menu_closed", "refrain::services::net_session", 0x4c199e0f991d9763ULL, 0, "emit", false, false, 16, "1.1.0"},
+    event_entry{"refrain:event/refrain/services/net_session/menu_slot_changed", "refrain::services::net_session", 0x7821eb4a3cf00260ULL, 0, "emit", false, false, 32, "1.1.0"},
+    event_entry{"refrain:event/refrain/services/net_session/menu_clicked", "refrain::services::net_session", 0x2e6c36a831df39a8ULL, 0, "emit", false, false, 64, "1.1.0"},
+    event_entry{"refrain:event/refrain/services/sim/tick_event", "refrain::services::sim", 0x66bfb309ee05273aULL, 0, "emit", false, false, 8, "1.1.0"},
+    event_entry{"refrain:event/refrain/services/sim/block_changed", "refrain::services::sim", 0xd6414cf41965c306ULL, 0, "emit", false, false, 20, "1.1.0"},
+    event_entry{"refrain:event/refrain/services/sim/entity_spawned", "refrain::services::sim", 0x001789c64fa4b85aULL, 0, "emit", false, false, 48, "1.1.0"},
+    event_entry{"refrain:event/refrain/services/sim/entity_removed", "refrain::services::sim", 0xa8d216d1efdcebd0ULL, 0, "emit", false, false, 8, "1.1.0"},
 };
 
 [[nodiscard]] inline constexpr auto event_by_type(std::uint64_t type) noexcept
@@ -3369,30 +3369,30 @@ inline constexpr std::array<event_entry, 13> events{
 }
 
 inline constexpr std::array<contract_entry, 21> contracts{
-    contract_entry{"refrain:host.core", 1, 3, 0, "eec49579f2be44bc", 16, "global", false},
-    contract_entry{"refrain:host.kernel", 1, 2, 0, "eec49579f2be44bc", 8, "global", false},
-    contract_entry{"refrain:host.metadata", 1, 1, 0, "eec49579f2be44bc", 8, "global", false},
-    contract_entry{"refrain:host.platform", 1, 1, 0, "eec49579f2be44bc", 12, "global", false},
-    contract_entry{"refrain:data.packs", 1, 0, 0, "eec49579f2be44bc", 4, "global", true},
-    contract_entry{"refrain:mod.loader", 1, 3, 0, "eec49579f2be44bc", 5, "instanced", true},
-    contract_entry{"refrain:net.protocol", 2, 2, 0, "eec49579f2be44bc", 14, "instanced", true},
-    contract_entry{"refrain:net.session", 1, 1, 0, "eec49579f2be44bc", 6, "global", true},
-    contract_entry{"refrain:net.translator", 1, 0, 0, "eec49579f2be44bc", 2, "global", true},
-    contract_entry{"refrain:permissions", 1, 0, 0, "eec49579f2be44bc", 5, "global", true},
-    contract_entry{"refrain:runtime", 2, 1, 0, "eec49579f2be44bc", 1, "global", true},
-    contract_entry{"refrain:script.host", 1, 2, 0, "eec49579f2be44bc", 1, "global", false},
-    contract_entry{"refrain:session.lifecycle", 1, 1, 0, "eec49579f2be44bc", 3, "instanced", true},
-    contract_entry{"refrain:session.status", 1, 1, 0, "eec49579f2be44bc", 1, "instanced", true},
-    contract_entry{"refrain:session.tab", 1, 1, 0, "eec49579f2be44bc", 1, "instanced", true},
-    contract_entry{"refrain:sim", 1, 4, 0, "eec49579f2be44bc", 49, "global", true},
-    contract_entry{"refrain:storage", 2, 0, 0, "eec49579f2be44bc", 9, "global", true},
-    contract_entry{"refrain:transport", 1, 2, 0, "eec49579f2be44bc", 9, "instanced", true},
-    contract_entry{"refrain:world", 1, 6, 0, "eec49579f2be44bc", 57, "per_world", true},
-    contract_entry{"refrain:world.migration", 1, 0, 0, "eec49579f2be44bc", 3, "global", true},
-    contract_entry{"refrain:worldgen", 1, 0, 0, "eec49579f2be44bc", 4, "global", true},
+    contract_entry{"refrain:host.core", 1, 4, 0, "978ef42b4c41252f", 16, "global", false},
+    contract_entry{"refrain:host.kernel", 1, 3, 0, "978ef42b4c41252f", 8, "global", false},
+    contract_entry{"refrain:host.metadata", 1, 2, 0, "978ef42b4c41252f", 8, "global", false},
+    contract_entry{"refrain:host.platform", 1, 2, 0, "978ef42b4c41252f", 12, "global", false},
+    contract_entry{"refrain:data.packs", 1, 1, 0, "978ef42b4c41252f", 4, "global", true},
+    contract_entry{"refrain:mod.loader", 1, 4, 0, "978ef42b4c41252f", 5, "instanced", true},
+    contract_entry{"refrain:net.protocol", 2, 3, 0, "978ef42b4c41252f", 14, "instanced", true},
+    contract_entry{"refrain:net.session", 1, 2, 0, "978ef42b4c41252f", 6, "global", true},
+    contract_entry{"refrain:net.translator", 1, 1, 0, "978ef42b4c41252f", 2, "global", true},
+    contract_entry{"refrain:permissions", 1, 1, 0, "978ef42b4c41252f", 5, "global", true},
+    contract_entry{"refrain:runtime", 2, 2, 0, "978ef42b4c41252f", 1, "global", true},
+    contract_entry{"refrain:script.host", 1, 3, 0, "978ef42b4c41252f", 1, "global", false},
+    contract_entry{"refrain:session.lifecycle", 1, 1, 0, "978ef42b4c41252f", 3, "instanced", true},
+    contract_entry{"refrain:session.status", 1, 1, 0, "978ef42b4c41252f", 1, "instanced", true},
+    contract_entry{"refrain:session.tab", 1, 1, 0, "978ef42b4c41252f", 1, "instanced", true},
+    contract_entry{"refrain:sim", 1, 5, 0, "978ef42b4c41252f", 49, "global", true},
+    contract_entry{"refrain:storage", 2, 1, 0, "978ef42b4c41252f", 9, "global", true},
+    contract_entry{"refrain:transport", 1, 3, 0, "978ef42b4c41252f", 9, "instanced", true},
+    contract_entry{"refrain:world", 1, 7, 0, "978ef42b4c41252f", 57, "per_world", true},
+    contract_entry{"refrain:world.migration", 1, 1, 0, "978ef42b4c41252f", 3, "global", true},
+    contract_entry{"refrain:worldgen", 1, 1, 0, "978ef42b4c41252f", 4, "global", true},
 };
 
-inline constexpr std::string_view schema_hash = "eec49579f2be44bc";
+inline constexpr std::string_view schema_hash = "978ef42b4c41252f";
 
 } // namespace refrain::metadata
 

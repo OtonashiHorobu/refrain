@@ -11,62 +11,6 @@
 #include <source_location>
 #include <string_view>
 
-namespace refrain::net {
-/// Typed failure categories of the authentication service.
-///
-/// Authentication has a dedicated error segment. Local codes are the stable
-/// ordinals below plus one, reserving zero for success. Append new reasons.
-enum class auth_error : std::uint8_t {
-    /// The caller supplied an unusable name, hash, IP or session-server URL.
-    invalid_argument,
-    /// The requested transport/crypto is not compiled into this build.
-    unsupported,
-    /// DNS, connect, send or receive failed before an HTTP status arrived.
-    transport_failure,
-    /// TLS setup or certificate verification failed (the request was not
-    /// sent, or its response was not trusted).
-    tls_failure,
-    /// The request exceeded its deadline.
-    timeout,
-    /// The session server answered 204: the client has not joined this server.
-    not_joined,
-    /// The session server answered 5xx or another unexpected HTTP status; the
-    /// status is named in the error message.
-    remote_error,
-    /// The session server answered 200 with a body that is not a valid
-    /// profile for the protocol.
-    malformed_response,
-};
-
-[[nodiscard]] constexpr auto auth_reason_name(auth_error reason) noexcept
-    -> std::string_view {
-    switch (reason) {
-    case auth_error::invalid_argument:
-        return "invalid_argument";
-    case auth_error::unsupported:
-        return "unsupported";
-    case auth_error::transport_failure:
-        return "transport_failure";
-    case auth_error::tls_failure:
-        return "tls_failure";
-    case auth_error::timeout:
-        return "timeout";
-    case auth_error::not_joined:
-        return "not_joined";
-    case auth_error::remote_error:
-        return "remote_error";
-    case auth_error::malformed_response:
-        return "malformed_response";
-    }
-    return "unknown";
-}
-
-[[nodiscard]] constexpr auto auth_code(auth_error reason) noexcept
-    -> error_code {
-    return segmented_error(auth_error_segment, std::to_underlying(reason) + 1U);
-}
-} // namespace refrain::net
-
 namespace refrain::core {
 
 /// Each contract supplies its own exact statuses and optional kernel aliases.
@@ -137,6 +81,25 @@ template <typename E, std::size_t N, std::size_t M> struct error_domain {
         return status(failure.code);
     }
 
+    /// Kernel alias declared for a local status, or unknown when the
+    /// contract names none or maps several kernel codes to the same status.
+    [[nodiscard]] constexpr auto alias_code(E value) const noexcept
+        -> error_code {
+        error_code found{error_code::unknown};
+        bool seen{false};
+        for (const auto &alias : aliases) {
+            if (alias.status != static_cast<std::uint32_t>(value)) {
+                continue;
+            }
+            if (seen) {
+                return error_code::unknown;
+            }
+            found = alias.code;
+            seen = true;
+        }
+        return found;
+    }
+
     /// Copy a borrowed diagnostic before the next call invalidates it.
     [[nodiscard]] auto failure(
         E value, std::string_view detail = {},
@@ -147,6 +110,27 @@ template <typename E, std::size_t N, std::size_t M> struct error_domain {
                 return make_error(
                     segmented_error(segment, static_cast<std::uint32_t>(value)),
                     detail.empty() ? item.name : detail, location);
+            }
+        }
+        return make_error(error_code::unknown,
+                          detail.empty() ? "unknown contract status" : detail,
+                          location);
+    }
+
+    /// Rebuild a contract error from a raw ABI status. A local status or a
+    /// segmented code of this domain selects the matching entry; anything
+    /// else becomes an unknown error carrying the supplied diagnostic.
+    [[nodiscard]] auto from_status(
+        std::uint32_t source, std::string_view detail = {},
+        std::source_location location = std::source_location::current()) const
+        -> error {
+        std::uint32_t local{source};
+        if (error_segment(static_cast<error_code>(source)) == segment) {
+            local = local_error(static_cast<error_code>(source));
+        }
+        for (const auto &item : entries) {
+            if (static_cast<std::uint32_t>(item.value) == local) {
+                return failure(item.value, detail, location);
             }
         }
         return make_error(error_code::unknown,

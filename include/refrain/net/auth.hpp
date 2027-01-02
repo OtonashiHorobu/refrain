@@ -4,8 +4,8 @@
 
 #pragma once
 
+#include <refrain/contracts/auth_error.hpp>
 #include <refrain/core/error.hpp>
-#include <refrain/core/error_domain.hpp>
 #include <refrain/net/base.hpp>
 
 #include <chrono>

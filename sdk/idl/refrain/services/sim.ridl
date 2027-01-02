@@ -19,7 +19,7 @@
 // projection rather than subscribing to a change per player.
 
 module refrain::services::sim;
-version 1.0.0;
+version 1.1.0;
 
 import refrain::core;
 import refrain::services::storage;
@@ -269,7 +269,7 @@ struct inventory_item {
     slice<inventory_enchantment> enchantments;
 }
 
-service sim : 1.4.0 {
+service sim : 1.5.0 {
     side = server;
     thread = sim;
     provides = [ "refrain:sim" ];

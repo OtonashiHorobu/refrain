@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: eec49579f2be44bc
+// Schema hash: 978ef42b4c41252f
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLDGEN_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLDGEN_HPP
@@ -22,6 +22,7 @@
 #include <string_view>
 #include <refrain/contracts/core.hpp>
 #include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
 #include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
@@ -46,6 +47,12 @@ inline constexpr ::refrain::core::error_domain<worldgen_error, 4, 3> worldgen_er
         {::refrain::error_code::cancelled, static_cast<::refrain_status>(worldgen_error::cancelled)},
     }
 };
+[[nodiscard]] constexpr auto operator==(const ::refrain::error &failure, worldgen_error value) noexcept -> bool {
+    return failure.code == worldgen_error_domain.code(value);
+}
+[[nodiscard]] constexpr auto operator==(worldgen_error value, const ::refrain::error &failure) noexcept -> bool {
+    return failure == value;
+}
 
 /// Generator stages, mirroring the vanilla chunk status pipeline.
 enum class gen_stage : std::uint32_t { // enum 'gen_stage'
@@ -88,7 +95,7 @@ static_assert(offsetof(generate_outcome, elapsed_us) == 16);
 
 inline constexpr std::string_view service_id = "refrain:worldgen";
 inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 0;
+inline constexpr std::uint32_t abi_minor = 1;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::server;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::worker;
@@ -118,45 +125,49 @@ class provider final {
     }
 
     /// World-level setup; called once before any generation job is submitted.
-    [[nodiscard]] auto configure(const ::refrain::services::worldgen::worldgen_config &config) const -> std::expected<void, ::refrain::services::worldgen::worldgen_error> {
+    [[nodiscard]] auto configure(const ::refrain::services::worldgen::worldgen_config &config) const -> ::refrain::result<void> {
         const auto abi_config = ::refrain::contracts::with_struct_size(config);
         if (const auto code = table_->configure(self_, &abi_config); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::worldgen::worldgen_error>(code));
+            auto failure = ::refrain::services::worldgen::worldgen_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Generate all stages up to `full` for one chunk column.
-    [[nodiscard]] auto generate_chunk(::refrain::core::gen_ctx ctx, const ::refrain::core::chunk_pos &pos, ::refrain::core::chunk_buffer &buffer) const -> std::expected<::refrain::services::worldgen::generate_outcome, ::refrain::services::worldgen::worldgen_error> {
+    [[nodiscard]] auto generate_chunk(::refrain::core::gen_ctx ctx, const ::refrain::core::chunk_pos &pos, ::refrain::core::chunk_buffer &buffer) const -> ::refrain::result<::refrain::services::worldgen::generate_outcome> {
         const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
         ::refrain::contracts::init_struct(buffer);
         ::refrain_services_worldgen_generate_outcome value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->generate_chunk(self_, ctx.raw(), &abi_pos, &buffer, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::worldgen::worldgen_error>(code));
+            auto failure = ::refrain::services::worldgen::worldgen_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
 
     /// Advance one chunk to a specific stage (status-driven parallel pipeline).
-    [[nodiscard]] auto generate_stage(::refrain::core::gen_ctx ctx, const ::refrain::core::chunk_pos &pos, ::refrain::services::worldgen::gen_stage target, ::refrain::core::chunk_buffer &buffer) const -> std::expected<::refrain::services::worldgen::generate_outcome, ::refrain::services::worldgen::worldgen_error> {
+    [[nodiscard]] auto generate_stage(::refrain::core::gen_ctx ctx, const ::refrain::core::chunk_pos &pos, ::refrain::services::worldgen::gen_stage target, ::refrain::core::chunk_buffer &buffer) const -> ::refrain::result<::refrain::services::worldgen::generate_outcome> {
         const auto abi_pos = ::refrain::contracts::with_struct_size(pos);
         ::refrain::contracts::init_struct(buffer);
         ::refrain_services_worldgen_generate_outcome value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->generate_stage(self_, ctx.raw(), &abi_pos, static_cast<refrain_services_worldgen_gen_stage>(target), &buffer, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::worldgen::worldgen_error>(code));
+            auto failure = ::refrain::services::worldgen::worldgen_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
 
     /// Structure placement query used by the session/chunk-streaming layer.
-    [[nodiscard]] auto locate_structure(::refrain::core::gen_ctx ctx, const ::refrain::core::chunk_pos &origin, std::uint32_t structure_id) const -> std::expected<::refrain::core::block_pos, ::refrain::services::worldgen::worldgen_error> {
+    [[nodiscard]] auto locate_structure(::refrain::core::gen_ctx ctx, const ::refrain::core::chunk_pos &origin, std::uint32_t structure_id) const -> ::refrain::result<::refrain::core::block_pos> {
         const auto abi_origin = ::refrain::contracts::with_struct_size(origin);
         ::refrain_core_block_pos value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->locate_structure(self_, ctx.raw(), &abi_origin, structure_id, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::worldgen::worldgen_error>(code));
+            auto failure = ::refrain::services::worldgen::worldgen_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }

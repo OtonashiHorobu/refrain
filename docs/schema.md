@@ -117,6 +117,23 @@ annotated `#[schedule(interval=N, phase=pre_tick|post_tick)]` must take no
 parameters and return `void` or `result<void, E>`; the generator emits a
 descriptor table that the host scheduler runs on the tick grid.
 
+An error enumeration carries `#[error_domain(...)]` to bind its values to a
+segmented contract error code. The attribute is valid only on a RIDL `u32`
+enum, and every entry status must be in `1..65535`. It requires unique named
+arguments `id` and `fallback`: `id` is the contract segment in `2..32767` and
+must be unique across all contracts, and `fallback` names one of the enum
+entries. Every other argument maps a source error name to an enum entry: the
+source is either a kernel error name from `invalid_argument` through
+`limit_exceeded` or an `auth_<reason>` name for the eight authentication
+reasons. Each target value must name an enum entry, and providing any
+`auth_<reason>` alias requires mapping all eight authentication reasons. An
+enum entry whose name matches a kernel error name automatically maps that
+kernel error to itself unless an explicit alias overrides it; any unmapped
+kernel error, including `unknown`, maps to `fallback`. The generated domain
+exposes the segment, entry table, fallback, alias table, `code`, `status`,
+`alias_code`, `failure` and `from_status` helpers, and compares an error value
+against an enum value by the segment and local status.
+
 Events are declared at module scope. Their fields are limited to scalars,
 `string`, `bytes` and `slice<scalar>`. An event annotated `#[batch]` carries
 exactly one `slice<scalar>` field. The generator emits a deterministic layout,
@@ -441,34 +458,34 @@ version produced.
 
 | Contract | Version | Composition |
 |---|---|---|
-| `refrain:data.packs` | 1.0.0 | exclusive |
-| `refrain:mod.loader` | 1.3.0 | instanced |
-| `refrain:script.host` | 1.2.0 | sealed |
-| `refrain:net.protocol` | 2.2.0 | instanced |
-| `refrain:net.session` | 1.1.0 | exclusive |
-| `refrain:net.translator` | 1.0.0 | exclusive |
-| `refrain:permissions` | 1.0.0 | chain |
-| `refrain:runtime` | 2.1.0 | exclusive |
+| `refrain:data.packs` | 1.1.0 | exclusive |
+| `refrain:mod.loader` | 1.4.0 | instanced |
+| `refrain:script.host` | 1.3.0 | sealed |
+| `refrain:net.protocol` | 2.3.0 | instanced |
+| `refrain:net.session` | 1.2.0 | exclusive |
+| `refrain:net.translator` | 1.1.0 | exclusive |
+| `refrain:permissions` | 1.1.0 | chain |
+| `refrain:runtime` | 2.2.0 | exclusive |
 | `refrain:session.lifecycle` | 1.1.0 | instanced |
 | `refrain:session.status` | 1.1.0 | instanced |
 | `refrain:session.tab` | 1.1.0 | instanced |
-| `refrain:sim` | 1.4.0 | exclusive |
-| `refrain:storage` | 2.0.0 | exclusive |
-| `refrain:transport` | 1.2.0 | instanced |
-| `refrain:worldgen` | 1.0.0 | exclusive |
-| `refrain:world.migration` | 1.0.0 | exclusive |
-| `refrain:world` | 1.6.0 | exclusive |
-| `refrain:host.core` | 1.2.0 | sealed |
-| `refrain:host.kernel` | 1.2.0 | sealed |
-| `refrain:host.metadata` | 1.1.0 | sealed |
-| `refrain:host.platform` | 1.1.0 | sealed |
+| `refrain:sim` | 1.5.0 | exclusive |
+| `refrain:storage` | 2.1.0 | exclusive |
+| `refrain:transport` | 1.3.0 | instanced |
+| `refrain:worldgen` | 1.1.0 | exclusive |
+| `refrain:world.migration` | 1.1.0 | exclusive |
+| `refrain:world` | 1.7.0 | exclusive |
+| `refrain:host.core` | 1.4.0 | sealed |
+| `refrain:host.kernel` | 1.3.0 | sealed |
+| `refrain:host.metadata` | 1.2.0 | sealed |
+| `refrain:host.platform` | 1.2.0 | sealed |
 
 `refrain:data.packs` is deprecated as a runtime dependency. The first-party
 server reads its configured data roots directly and does not resolve the
 service; the contract remains published for out-of-tree providers, and new
 in-tree code must not call it.
 
-The shared primitives module `refrain:core` is at 1.0.0; it declares no
+The shared primitives module `refrain:core` is at 1.1.0; it declares no
 service, so it has no composition mode.
 
 `refrain:permissions` is the first contract with `composition = chain`. Its

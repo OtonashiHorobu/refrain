@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: eec49579f2be44bc
+// Schema hash: 978ef42b4c41252f
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_RUNTIME_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_RUNTIME_HPP
@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
 #include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
@@ -43,6 +44,12 @@ inline constexpr ::refrain::core::error_domain<runtime_error, 3, 3> runtime_erro
         {::refrain::error_code::io_error, static_cast<::refrain_status>(runtime_error::io_error)},
     }
 };
+[[nodiscard]] constexpr auto operator==(const ::refrain::error &failure, runtime_error value) noexcept -> bool {
+    return failure.code == runtime_error_domain.code(value);
+}
+[[nodiscard]] constexpr auto operator==(runtime_error value, const ::refrain::error &failure) noexcept -> bool {
+    return failure == value;
+}
 
 /// Process-wide runtime configuration assembled by the host from the parsed
 /// CLI. Strings are borrowed for the duration of `run`; the provider copies
@@ -84,7 +91,7 @@ static_assert(offsetof(runtime_config, config_dir) == 184);
 
 inline constexpr std::string_view service_id = "refrain:runtime";
 inline constexpr std::uint32_t abi_major = 2;
-inline constexpr std::uint32_t abi_minor = 1;
+inline constexpr std::uint32_t abi_minor = 2;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::server;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::main;
@@ -120,11 +127,12 @@ class provider final {
     /// rejects before the tick loop starts (for example an invalid config);
     /// once the loop owns the process, the exit code is the authoritative
     /// result.
-    [[nodiscard]] auto run(const ::refrain::services::runtime::runtime_config &config) const -> std::expected<std::int32_t, ::refrain::services::runtime::runtime_error> {
+    [[nodiscard]] auto run(const ::refrain::services::runtime::runtime_config &config) const -> ::refrain::result<std::int32_t> {
         const auto abi_config = ::refrain::contracts::with_struct_size(config);
         ::int32_t value{};
         if (const auto code = table_->run(self_, &abi_config, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::runtime::runtime_error>(code));
+            auto failure = ::refrain::services::runtime::runtime_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return static_cast<std::int32_t>(value);
     }

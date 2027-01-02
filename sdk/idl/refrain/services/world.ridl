@@ -10,7 +10,7 @@
 // settings; per-block cross-plugin calls are intentionally absent.
 
 module refrain::services::world;
-version 1.0.0;
+version 1.1.0;
 
 import refrain::core;
 import refrain::services::storage;
@@ -247,7 +247,7 @@ struct palette_maintenance_report {
     bool recovered;
 }
 
-service world : 1.6.0 {
+service world : 1.7.0 {
     side = server;
     thread = sim;
     scope = per_world;

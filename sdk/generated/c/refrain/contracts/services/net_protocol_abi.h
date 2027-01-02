@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: eec49579f2be44bc
+// Schema hash: 978ef42b4c41252f
 
 #ifndef REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_NET_PROTOCOL_ABI_H
 #define REFRAIN_GENERATED_C_REFRAIN_CONTRACTS_SERVICES_NET_PROTOCOL_ABI_H
@@ -216,7 +216,7 @@ typedef struct refrain_services_net_protocol_broadcast_codec_vtable {
 
 #define REFRAIN_SERVICES_NET_PROTOCOL_SERVICE_ID "refrain:net.protocol"
 #define REFRAIN_SERVICES_NET_PROTOCOL_ABI_MAJOR 2u
-#define REFRAIN_SERVICES_NET_PROTOCOL_ABI_MINOR 2u
+#define REFRAIN_SERVICES_NET_PROTOCOL_ABI_MINOR 3u
 #define REFRAIN_SERVICES_NET_PROTOCOL_ABI_PATCH 0u
 #define REFRAIN_SERVICES_NET_PROTOCOL_SIDE REFRAIN_SIDE_SERVER
 #define REFRAIN_SERVICES_NET_PROTOCOL_THREAD REFRAIN_THREAD_NET

@@ -8,7 +8,7 @@
 // explicitly and remains outside the MIT host.
 
 module refrain::services::net_translator;
-version 1.0.0;
+version 1.1.0;
 
 import refrain::core;
 
@@ -45,7 +45,7 @@ struct translation_result {
     bytes payload;
 }
 
-service net_translator : 1.0.0 {
+service net_translator : 1.1.0 {
     side = server;
     thread = worker;
     composition = exclusive;

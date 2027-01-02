@@ -17,7 +17,7 @@
 // two states under separate locks.
 
 module refrain::services::net_session;
-version 1.0.0;
+version 1.1.0;
 
 import refrain::core;
 
@@ -108,7 +108,7 @@ event menu_clicked {
     string carried_item;
 }
 
-service net_session : 1.1.0 {
+service net_session : 1.2.0 {
     side = server;
     thread = any;
     composition = exclusive;

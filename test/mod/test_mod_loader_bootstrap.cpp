@@ -10,6 +10,7 @@
 // loader provider while the process runs.
 
 #include <refrain/contracts/abi.hpp>
+#include <refrain/contracts/services/mod_loader.hpp>
 #include <refrain/contracts/services/mod_loader_abi.h>
 #include <refrain/core/config.hpp>
 #include <refrain/core/io.hpp>
@@ -803,7 +804,8 @@ const suite loader_bootstrap_tests = [] {
         auto loaded{host.load(*plan, image)};
         expect(!loaded);
         if (!loaded) {
-            expect(loaded.error().code == error_code::permission_denied);
+            expect(loaded.error() == refrain::services::mod_loader::
+                                         mod_loader_error::permission_denied);
             expect(loaded.error().message.find("com.example.other") !=
                    std::string::npos);
             expect(loaded.error().message.find("declares no loader") !=
@@ -838,7 +840,8 @@ const suite loader_bootstrap_tests = [] {
         auto loaded{host.load(*plan, image)};
         expect(!loaded);
         if (!loaded) {
-            expect(loaded.error().code == error_code::already_exists);
+            expect(loaded.error() == refrain::services::mod_loader::
+                                         mod_loader_error::already_exists);
             expect(loaded.error().message.find(fixture_loader_id) !=
                    std::string::npos);
         }
@@ -881,7 +884,8 @@ const suite loader_bootstrap_tests = [] {
         auto loaded{host.load(*plan, image)};
         expect(!loaded);
         if (!loaded) {
-            expect(loaded.error().code == error_code::permission_denied);
+            expect(loaded.error() == refrain::services::mod_loader::
+                                         mod_loader_error::permission_denied);
             expect(loaded.error().message.find(
                        "refrain.test.loader.impostor") != std::string::npos);
             expect(loaded.error().message.find(fixture_mod_id) !=
@@ -915,7 +919,8 @@ const suite loader_bootstrap_tests = [] {
         auto loaded{host.load(*plan, image)};
         expect(!loaded);
         if (!loaded) {
-            expect(loaded.error().code == error_code::permission_denied);
+            expect(loaded.error() == refrain::services::mod_loader::
+                                         mod_loader_error::permission_denied);
             expect(loaded.error().message.find("native") != std::string::npos);
             expect(loaded.error().message.find("reserved") !=
                    std::string::npos);
@@ -983,7 +988,8 @@ const suite loader_bootstrap_tests = [] {
         auto loaded{host.load(*plan, image)};
         expect(!loaded);
         if (!loaded) {
-            expect(loaded.error().code == error_code::permission_denied);
+            expect(loaded.error() == refrain::services::mod_loader::
+                                         mod_loader_error::permission_denied);
             expect(loaded.error().message.find("sandboxed") !=
                    std::string::npos);
             expect(loaded.error().message.find("can never become a loader") !=
@@ -1090,7 +1096,9 @@ const suite loader_bootstrap_tests = [] {
         auto staged{host.stage_composition(*next, *resolver)};
         expect(!staged);
         if (!staged) {
-            expect(staged.error().code == error_code::unsupported);
+            expect(
+                staged.error() ==
+                refrain::services::mod_loader::mod_loader_error::unsupported);
             expect(staged.error().message.find("staged") != std::string::npos);
             expect(staged.error().message.find("bootstrap composition") !=
                    std::string::npos);
@@ -1140,7 +1148,8 @@ const suite loader_bootstrap_tests = [] {
         auto loaded{host.load(*plan, resolver)};
         expect(!loaded);
         if (!loaded) {
-            expect(loaded.error().code == error_code::permission_denied);
+            expect(loaded.error() == refrain::services::mod_loader::
+                                         mod_loader_error::permission_denied);
             expect(loaded.error().message.find("installed package") !=
                    std::string::npos);
             expect(loaded.error().message.find("install policy") !=

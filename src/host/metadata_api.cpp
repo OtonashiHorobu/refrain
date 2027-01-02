@@ -21,6 +21,12 @@ namespace abi = refrain::host::abi;
 namespace meta = refrain::metadata;
 namespace api = refrain::host::metadata;
 
+[[nodiscard]] constexpr auto error_status(api::metadata_error error) noexcept
+    -> refrain_status {
+    return static_cast<refrain_status>(api::metadata_error_domain.status(
+        api::metadata_error_domain.code(error)));
+}
+
 [[nodiscard]] auto find_type(std::string_view id) -> const meta::type_entry * {
     for (const auto &type : meta::types) {
         if (type.id == id) {
@@ -47,11 +53,10 @@ auto host_type_count(void * /*self*/) -> std::uint32_t {
 auto host_type_at(void * /*self*/, std::uint32_t index, api::type_info *out)
     -> refrain_status {
     if (out == nullptr) {
-        return static_cast<refrain_status>(
-            api::metadata_error::invalid_argument);
+        return error_status(api::metadata_error::invalid_argument);
     }
     if (index >= meta::types.size()) {
-        return static_cast<refrain_status>(api::metadata_error::not_found);
+        return error_status(api::metadata_error::not_found);
     }
     fill_type(meta::types[index], *out);
     return REFRAIN_STATUS_OK;
@@ -60,12 +65,11 @@ auto host_type_at(void * /*self*/, std::uint32_t index, api::type_info *out)
 auto host_type_find(void * /*self*/, refrain_str id, api::type_info *out)
     -> refrain_status {
     if (out == nullptr) {
-        return static_cast<refrain_status>(
-            api::metadata_error::invalid_argument);
+        return error_status(api::metadata_error::invalid_argument);
     }
     const auto *type{find_type(abi::to_view(id))};
     if (type == nullptr) {
-        return static_cast<refrain_status>(api::metadata_error::not_found);
+        return error_status(api::metadata_error::not_found);
     }
     fill_type(*type, *out);
     return REFRAIN_STATUS_OK;
@@ -74,12 +78,11 @@ auto host_type_find(void * /*self*/, refrain_str id, api::type_info *out)
 auto host_field_at(void * /*self*/, refrain_str type_id, std::uint32_t index,
                    api::field_info *out) -> refrain_status {
     if (out == nullptr) {
-        return static_cast<refrain_status>(
-            api::metadata_error::invalid_argument);
+        return error_status(api::metadata_error::invalid_argument);
     }
     const auto *type{find_type(abi::to_view(type_id))};
     if (type == nullptr || index >= type->fields.size()) {
-        return static_cast<refrain_status>(api::metadata_error::not_found);
+        return error_status(api::metadata_error::not_found);
     }
     const auto &field{type->fields[index]};
     out->struct_size = static_cast<std::uint32_t>(sizeof(*out));
@@ -95,12 +98,11 @@ auto host_enum_value_at(void * /*self*/, refrain_str type_id,
                         std::uint32_t index, api::enum_value_info *out)
     -> refrain_status {
     if (out == nullptr) {
-        return static_cast<refrain_status>(
-            api::metadata_error::invalid_argument);
+        return error_status(api::metadata_error::invalid_argument);
     }
     const auto *type{find_type(abi::to_view(type_id))};
     if (type == nullptr || index >= type->values.size()) {
-        return static_cast<refrain_status>(api::metadata_error::not_found);
+        return error_status(api::metadata_error::not_found);
     }
     const auto &value{type->values[index]};
     out->struct_size = static_cast<std::uint32_t>(sizeof(*out));
@@ -116,11 +118,10 @@ auto host_contract_count(void * /*self*/) -> std::uint32_t {
 auto host_contract_at(void * /*self*/, std::uint32_t index,
                       api::contract_info *out) -> refrain_status {
     if (out == nullptr) {
-        return static_cast<refrain_status>(
-            api::metadata_error::invalid_argument);
+        return error_status(api::metadata_error::invalid_argument);
     }
     if (index >= meta::contracts.size()) {
-        return static_cast<refrain_status>(api::metadata_error::not_found);
+        return error_status(api::metadata_error::not_found);
     }
     const auto &contract{meta::contracts[index]};
     out->struct_size = static_cast<std::uint32_t>(sizeof(*out));

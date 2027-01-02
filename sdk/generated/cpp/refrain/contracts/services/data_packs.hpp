@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: eec49579f2be44bc
+// Schema hash: 978ef42b4c41252f
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_DATA_PACKS_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_DATA_PACKS_HPP
@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
 #include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
@@ -56,6 +57,12 @@ inline constexpr ::refrain::core::error_domain<pack_error, 5, 5> pack_error_doma
         {::refrain::error_code::io_error, static_cast<::refrain_status>(pack_error::io_error)},
     }
 };
+[[nodiscard]] constexpr auto operator==(const ::refrain::error &failure, pack_error value) noexcept -> bool {
+    return failure.code == pack_error_domain.code(value);
+}
+[[nodiscard]] constexpr auto operator==(pack_error value, const ::refrain::error &failure) noexcept -> bool {
+    return failure == value;
+}
 
 namespace detail {
 struct pack_tag;
@@ -98,7 +105,7 @@ static_assert(offsetof(pack_info, file_count) == 56);
 
 inline constexpr std::string_view service_id = "refrain:data.packs";
 inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 0;
+inline constexpr std::uint32_t abi_minor = 1;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::both;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::main;
@@ -129,19 +136,21 @@ class provider final {
 
     /// Mount a pack and return its metadata. Only callable while the registry
     /// is still open (on_load phase).
-    [[nodiscard]] auto mount(const ::refrain::services::data_packs::pack_source &source) const -> std::expected<::refrain::services::data_packs::pack_info, ::refrain::services::data_packs::pack_error> {
+    [[nodiscard]] auto mount(const ::refrain::services::data_packs::pack_source &source) const -> ::refrain::result<::refrain::services::data_packs::pack_info> {
         const auto abi_source = ::refrain::contracts::with_struct_size(source);
         ::refrain_services_data_packs_pack_info value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->mount(self_, &abi_source, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::data_packs::pack_error>(code));
+            auto failure = ::refrain::services::data_packs::pack_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return value;
     }
 
-    [[nodiscard]] auto unmount(::refrain::services::data_packs::pack handle) const -> std::expected<void, ::refrain::services::data_packs::pack_error> {
+    [[nodiscard]] auto unmount(::refrain::services::data_packs::pack handle) const -> ::refrain::result<void> {
         if (const auto code = table_->unmount(self_, handle.raw()); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::data_packs::pack_error>(code));
+            auto failure = ::refrain::services::data_packs::pack_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -152,10 +161,11 @@ class provider final {
     }
 
     /// Borrowed resource bytes; valid until the next registry mutation.
-    [[nodiscard]] auto read_resource(::refrain::services::data_packs::pack handle, std::string_view name) const -> std::expected<std::span<const std::uint8_t>, ::refrain::services::data_packs::pack_error> {
+    [[nodiscard]] auto read_resource(::refrain::services::data_packs::pack handle, std::string_view name) const -> ::refrain::result<std::span<const std::uint8_t>> {
         ::refrain_bytes value{};
         if (const auto code = table_->read_resource(self_, handle.raw(), ::refrain::contracts::to_borrowed(name), &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::services::data_packs::pack_error>(code));
+            auto failure = ::refrain::services::data_packs::pack_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return ::refrain::contracts::as_bytes(value);
     }

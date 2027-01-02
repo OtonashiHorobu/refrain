@@ -13,7 +13,7 @@
 // contracts is future work.
 
 module refrain::services::runtime;
-version 1.0.0;
+version 1.1.0;
 
 import refrain::core;
 
@@ -70,7 +70,7 @@ struct runtime_config {
     string config_dir;
 }
 
-service runtime : 2.1.0 {
+service runtime : 2.2.0 {
     side = server;
     thread = main;
     provides = [ "refrain:runtime" ];

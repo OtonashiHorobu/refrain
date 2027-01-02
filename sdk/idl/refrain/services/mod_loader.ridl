@@ -14,7 +14,7 @@
 // behalf of its guest.
 
 module refrain::services::mod_loader;
-version 1.2.0;
+version 1.3.0;
 
 import refrain::core;
 
@@ -115,7 +115,7 @@ struct mod_load_request {
     mod_entry_manifest manifest;
 }
 
-service mod_loader : 1.3.0 {
+service mod_loader : 1.4.0 {
     side = server;
     thread = main;
     composition = instanced;

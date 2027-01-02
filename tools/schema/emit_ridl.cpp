@@ -40,7 +40,8 @@ struct ridl_context {
 [[nodiscard]] auto vtable_signature(const model &program,
                                     const method_model &method) -> std::string;
 [[nodiscard]] auto cpp_method_definition(const model &program,
-                                         const method_model &method)
+                                         const method_model &method,
+                                         const decl_model *service = nullptr)
     -> std::string;
 
 [[nodiscard]] auto module_name(const model &program, std::uint32_t module_index)
@@ -867,6 +868,17 @@ void topo_visit(const model &program, std::uint32_t module_index,
         }
         writer.line("    }}");
         writer.line("}};");
+        writer.line("[[nodiscard]] constexpr auto operator==(const "
+                    "::refrain::error &failure, {} value) noexcept -> bool {{",
+                    decl.name);
+        writer.line("    return failure.code == {}_domain.code(value);",
+                    decl.name);
+        writer.line("}}");
+        writer.line("[[nodiscard]] constexpr auto operator==({} value, const "
+                    "::refrain::error &failure) noexcept -> bool {{",
+                    decl.name);
+        writer.line("    return failure == value;");
+        writer.line("}}");
     }
     writer.blank();
     return writer.take();
@@ -1320,13 +1332,11 @@ void emit_service_query_slot(code_writer &writer, const decl_model &decl) {
     }
     std::string return_type;
     if (method.can_fail) {
-        const auto error{cpp_type(program, method.error_type)};
         if (method.result_type.is_void()) {
-            return_type = "std::expected<void, " + error + ">";
+            return_type = "::refrain::result<void>";
         } else {
-            return_type = "std::expected<" +
-                          cpp_type(program, method.result_type) + ", " + error +
-                          ">";
+            return_type = "::refrain::result<" +
+                          cpp_type(program, method.result_type) + ">";
         }
     } else {
         return_type = cpp_type(program, method.result_type);
@@ -1442,8 +1452,38 @@ void emit_service_query_slot(code_writer &writer, const decl_model &decl) {
     std::unreachable();
 }
 
+[[nodiscard]] auto service_has_last_error_message(const decl_model &service)
+    -> bool {
+    return std::ranges::any_of(service.methods, [](const method_model &method) {
+        return method.name == "last_error_message" && method.can_fail &&
+               !method.result_type.is_void();
+    });
+}
+
+void emit_cpp_method_failure(code_writer &writer, const method_model &method,
+                             const decl_model *service,
+                             const std::string &error) {
+    writer.line("            auto failure = {}_domain.from_status(code);",
+                error);
+    if (service != nullptr && method.name != "last_error_message" &&
+        service_has_last_error_message(*service)) {
+        writer.line("            ::refrain_str detail{{}};");
+        writer.line("            if (table_->last_error_message(self_, "
+                    "&detail) == REFRAIN_STATUS_OK) {{");
+        writer.line("                const auto text = "
+                    "::refrain::contracts::as_string_view(detail);");
+        writer.line("                if (!text.empty()) {{");
+        writer.line("                    failure.message.assign(text.data(), "
+                    "text.size());");
+        writer.line("                }}");
+        writer.line("            }}");
+    }
+    writer.line("            return std::unexpected{{failure}};");
+}
+
 [[nodiscard]] auto cpp_method_definition(const model &program,
-                                         const method_model &method)
+                                         const method_model &method,
+                                         const decl_model *service)
     -> std::string {
     code_writer writer;
     writer.blank();
@@ -1476,9 +1516,7 @@ void emit_service_query_slot(code_writer &writer, const decl_model &decl) {
             writer.line("        if (const auto code = table_->{}({}); "
                         "code != REFRAIN_STATUS_OK) {{",
                         method.name, arguments);
-            writer.line(
-                "            return std::unexpected(static_cast<{}>(code));",
-                error);
+            emit_cpp_method_failure(writer, method, service, error);
             writer.line("        }}");
             writer.line("        return {{}};");
         } else {
@@ -1493,9 +1531,7 @@ void emit_service_query_slot(code_writer &writer, const decl_model &decl) {
             writer.line("        if (const auto code = table_->{}({}, &value); "
                         "code != REFRAIN_STATUS_OK) {{",
                         method.name, arguments);
-            writer.line(
-                "            return std::unexpected(static_cast<{}>(code));",
-                error);
+            emit_cpp_method_failure(writer, method, service, error);
             writer.line("        }}");
             writer.line(
                 "        return {};",
@@ -1859,10 +1895,23 @@ void emit_service_query_slot(code_writer &writer, const decl_model &decl) {
         writer.line("#include <functional>");
     }
     writer.line("#include <refrain/core/error.hpp>");
-    if (std::ranges::any_of(module.declarations, [](const decl_model &decl) {
+    writer.line("#include <refrain/error.hpp>");
+    const auto has_error_domain{
+        std::ranges::any_of(module.declarations, [](const decl_model &decl) {
             return decl.error_segment != 0;
-        })) {
+        })};
+    if (has_error_domain) {
         writer.line("#include <refrain/core/error_domain.hpp>");
+    }
+    const auto has_auth_alias{
+        std::ranges::any_of(module.declarations, [](const decl_model &decl) {
+            return std::ranges::any_of(
+                decl.error_aliases, [](const auto &alias) {
+                    return alias.first.starts_with("auth_");
+                });
+        })};
+    if (has_auth_alias) {
+        writer.line("#include <refrain/contracts/auth_error.hpp>");
     }
     writer.line("#include <refrain/core/schedule.hpp>");
     writer.blank();
@@ -2058,7 +2107,7 @@ void emit_service_query_slot(code_writer &writer, const decl_model &decl) {
         writer.line("        return self_;");
         writer.line("    }}");
         for (const auto &method : decl.methods) {
-            writer.raw(cpp_method_definition(program, method));
+            writer.raw(cpp_method_definition(program, method, &decl));
         }
         if (!decl.extension_points.empty()) {
             writer.line("    using service_vtable = ::{}_vtable;", prefix);

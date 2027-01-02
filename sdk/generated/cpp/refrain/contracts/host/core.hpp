@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: eec49579f2be44bc
+// Schema hash: 978ef42b4c41252f
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_HOST_CORE_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_HOST_CORE_HPP
@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <refrain/core/error.hpp>
+#include <refrain/error.hpp>
 #include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
@@ -75,6 +76,12 @@ inline constexpr ::refrain::core::error_domain<host_error, 13, 12> host_error_do
         {::refrain::error_code::stale, static_cast<::refrain_status>(host_error::stale)},
     }
 };
+[[nodiscard]] constexpr auto operator==(const ::refrain::error &failure, host_error value) noexcept -> bool {
+    return failure.code == host_error_domain.code(value);
+}
+[[nodiscard]] constexpr auto operator==(host_error value, const ::refrain::error &failure) noexcept -> bool {
+    return failure == value;
+}
 
 namespace detail {
 struct registration_tag;
@@ -148,7 +155,7 @@ static_assert(offsetof(provider_handle, epoch) == 48);
 
 inline constexpr std::string_view service_id = "refrain:host.core";
 inline constexpr std::uint32_t abi_major = 1;
-inline constexpr std::uint32_t abi_minor = 3;
+inline constexpr std::uint32_t abi_minor = 4;
 inline constexpr std::uint32_t abi_patch = 0;
 inline constexpr ::refrain::contracts::side_kind side = ::refrain::contracts::side_kind::both;
 inline constexpr ::refrain::contracts::thread_kind thread = ::refrain::contracts::thread_kind::any;
@@ -199,26 +206,50 @@ class provider final {
     /// native mod may read any mounted namespace, while a sandboxed guest is
     /// restricted by the host import layer. The string is borrowed until the
     /// next call on the same thread.
-    [[nodiscard]] auto config_get_i64(std::string_view ns, std::string_view key) const -> std::expected<std::int64_t, ::refrain::host::core::host_error> {
+    [[nodiscard]] auto config_get_i64(std::string_view ns, std::string_view key) const -> ::refrain::result<std::int64_t> {
         ::int64_t value{};
         if (const auto code = table_->config_get_i64(self_, ::refrain::contracts::to_borrowed(ns), ::refrain::contracts::to_borrowed(key), &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::core::host_error>(code));
+            auto failure = ::refrain::host::core::host_error_domain.from_status(code);
+            ::refrain_str detail{};
+            if (table_->last_error_message(self_, &detail) == REFRAIN_STATUS_OK) {
+                const auto text = ::refrain::contracts::as_string_view(detail);
+                if (!text.empty()) {
+                    failure.message.assign(text.data(), text.size());
+                }
+            }
+            return std::unexpected{failure};
         }
         return static_cast<std::int64_t>(value);
     }
 
-    [[nodiscard]] auto config_get_bool(std::string_view ns, std::string_view key) const -> std::expected<bool, ::refrain::host::core::host_error> {
+    [[nodiscard]] auto config_get_bool(std::string_view ns, std::string_view key) const -> ::refrain::result<bool> {
         ::uint8_t value{};
         if (const auto code = table_->config_get_bool(self_, ::refrain::contracts::to_borrowed(ns), ::refrain::contracts::to_borrowed(key), &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::core::host_error>(code));
+            auto failure = ::refrain::host::core::host_error_domain.from_status(code);
+            ::refrain_str detail{};
+            if (table_->last_error_message(self_, &detail) == REFRAIN_STATUS_OK) {
+                const auto text = ::refrain::contracts::as_string_view(detail);
+                if (!text.empty()) {
+                    failure.message.assign(text.data(), text.size());
+                }
+            }
+            return std::unexpected{failure};
         }
         return (value != 0);
     }
 
-    [[nodiscard]] auto config_get_string(std::string_view ns, std::string_view key) const -> std::expected<std::string_view, ::refrain::host::core::host_error> {
+    [[nodiscard]] auto config_get_string(std::string_view ns, std::string_view key) const -> ::refrain::result<std::string_view> {
         ::refrain_str value{};
         if (const auto code = table_->config_get_string(self_, ::refrain::contracts::to_borrowed(ns), ::refrain::contracts::to_borrowed(key), &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::core::host_error>(code));
+            auto failure = ::refrain::host::core::host_error_domain.from_status(code);
+            ::refrain_str detail{};
+            if (table_->last_error_message(self_, &detail) == REFRAIN_STATUS_OK) {
+                const auto text = ::refrain::contracts::as_string_view(detail);
+                if (!text.empty()) {
+                    failure.message.assign(text.data(), text.size());
+                }
+            }
+            return std::unexpected{failure};
         }
         return ::refrain::contracts::as_string_view(value);
     }
@@ -235,11 +266,19 @@ class provider final {
     /// 
     /// Errors: `not_found` when the instance has no active provider, `stale`
     /// while the instance is quiescing for a staged replacement.
-    [[nodiscard]] auto query_service(std::string_view service, std::string_view instance) const -> std::expected<::refrain::host::core::provider_ref, ::refrain::host::core::host_error> {
+    [[nodiscard]] auto query_service(std::string_view service, std::string_view instance) const -> ::refrain::result<::refrain::host::core::provider_ref> {
         ::refrain_host_core_provider_ref value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->query_service(self_, ::refrain::contracts::to_borrowed(service), ::refrain::contracts::to_borrowed(instance), &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::core::host_error>(code));
+            auto failure = ::refrain::host::core::host_error_domain.from_status(code);
+            ::refrain_str detail{};
+            if (table_->last_error_message(self_, &detail) == REFRAIN_STATUS_OK) {
+                const auto text = ::refrain::contracts::as_string_view(detail);
+                if (!text.empty()) {
+                    failure.message.assign(text.data(), text.size());
+                }
+            }
+            return std::unexpected{failure};
         }
         return value;
     }
@@ -250,19 +289,35 @@ class provider final {
     /// During a native submod `apply` the registration is recorded as an
     /// effect of that activation and its provider slot is removed when the
     /// activation stops or rolls back.
-    [[nodiscard]] auto register_provider(std::string_view service, std::string_view instance, const ::refrain::host::core::provider_ref &ref) const -> std::expected<void, ::refrain::host::core::host_error> {
+    [[nodiscard]] auto register_provider(std::string_view service, std::string_view instance, const ::refrain::host::core::provider_ref &ref) const -> ::refrain::result<void> {
         const auto abi_ref = ::refrain::contracts::with_struct_size(ref);
         if (const auto code = table_->register_provider(self_, ::refrain::contracts::to_borrowed(service), ::refrain::contracts::to_borrowed(instance), &abi_ref); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::core::host_error>(code));
+            auto failure = ::refrain::host::core::host_error_domain.from_status(code);
+            ::refrain_str detail{};
+            if (table_->last_error_message(self_, &detail) == REFRAIN_STATUS_OK) {
+                const auto text = ::refrain::contracts::as_string_view(detail);
+                if (!text.empty()) {
+                    failure.message.assign(text.data(), text.size());
+                }
+            }
+            return std::unexpected{failure};
         }
         return {};
     }
 
     /// Allocate a host-owned block. The caller releases it with `free`.
-    [[nodiscard]] auto alloc(std::uint64_t size, std::uint64_t alignment) const -> std::expected<std::span<std::uint8_t>, ::refrain::host::core::host_error> {
+    [[nodiscard]] auto alloc(std::uint64_t size, std::uint64_t alignment) const -> ::refrain::result<std::span<std::uint8_t>> {
         ::refrain_mut_bytes value{};
         if (const auto code = table_->alloc(self_, size, alignment, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::core::host_error>(code));
+            auto failure = ::refrain::host::core::host_error_domain.from_status(code);
+            ::refrain_str detail{};
+            if (table_->last_error_message(self_, &detail) == REFRAIN_STATUS_OK) {
+                const auto text = ::refrain::contracts::as_string_view(detail);
+                if (!text.empty()) {
+                    failure.message.assign(text.data(), text.size());
+                }
+            }
+            return std::unexpected{failure};
         }
         return std::span<std::uint8_t>{value.data, static_cast<std::size_t>(value.len)};
     }
@@ -272,10 +327,11 @@ class provider final {
     }
 
     /// Thread-local diagnostic for the last failed host call on this thread.
-    [[nodiscard]] auto last_error_message() const -> std::expected<std::string_view, ::refrain::host::core::host_error> {
+    [[nodiscard]] auto last_error_message() const -> ::refrain::result<std::string_view> {
         ::refrain_str value{};
         if (const auto code = table_->last_error_message(self_, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::core::host_error>(code));
+            auto failure = ::refrain::host::core::host_error_domain.from_status(code);
+            return std::unexpected{failure};
         }
         return ::refrain::contracts::as_string_view(value);
     }
@@ -292,11 +348,19 @@ class provider final {
     /// Errors: `not_found` when the instance has no active provider (never
     /// active or retired), `stale` while the instance is quiescing for a
     /// staged replacement.
-    [[nodiscard]] auto query_service_handle(std::string_view service, std::string_view instance) const -> std::expected<::refrain::host::core::provider_handle, ::refrain::host::core::host_error> {
+    [[nodiscard]] auto query_service_handle(std::string_view service, std::string_view instance) const -> ::refrain::result<::refrain::host::core::provider_handle> {
         ::refrain_host_core_provider_handle value{};
         ::refrain::contracts::init_struct(value);
         if (const auto code = table_->query_service_handle(self_, ::refrain::contracts::to_borrowed(service), ::refrain::contracts::to_borrowed(instance), &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::core::host_error>(code));
+            auto failure = ::refrain::host::core::host_error_domain.from_status(code);
+            ::refrain_str detail{};
+            if (table_->last_error_message(self_, &detail) == REFRAIN_STATUS_OK) {
+                const auto text = ::refrain::contracts::as_string_view(detail);
+                if (!text.empty()) {
+                    failure.message.assign(text.data(), text.size());
+                }
+            }
+            return std::unexpected{failure};
         }
         return value;
     }
@@ -309,9 +373,17 @@ class provider final {
     /// re-query and use the new table instead of the one it cached. The
     /// generation identifies a slot of one service instance, so the caller
     /// passes the same `service` and `instance` it queried with.
-    [[nodiscard]] auto validate_handle(std::string_view service, std::string_view instance, std::uint64_t generation) const -> std::expected<void, ::refrain::host::core::host_error> {
+    [[nodiscard]] auto validate_handle(std::string_view service, std::string_view instance, std::uint64_t generation) const -> ::refrain::result<void> {
         if (const auto code = table_->validate_handle(self_, ::refrain::contracts::to_borrowed(service), ::refrain::contracts::to_borrowed(instance), generation); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::core::host_error>(code));
+            auto failure = ::refrain::host::core::host_error_domain.from_status(code);
+            ::refrain_str detail{};
+            if (table_->last_error_message(self_, &detail) == REFRAIN_STATUS_OK) {
+                const auto text = ::refrain::contracts::as_string_view(detail);
+                if (!text.empty()) {
+                    failure.message.assign(text.data(), text.size());
+                }
+            }
+            return std::unexpected{failure};
         }
         return {};
     }
@@ -321,10 +393,18 @@ class provider final {
     /// host invokes `cleanup(context)` when the effect is released early or
     /// when the activation stops, in last-in-first-out order; a failed
     /// cleanup is recorded and quarantines the activation.
-    [[nodiscard]] auto register_effect(::refrain::host::core::effect_cleanup cleanup, void * context) const -> std::expected<::refrain::host::core::registration, ::refrain::host::core::host_error> {
+    [[nodiscard]] auto register_effect(::refrain::host::core::effect_cleanup cleanup, void * context) const -> ::refrain::result<::refrain::host::core::registration> {
         ::refrain_host_core_handle_registration value{};
         if (const auto code = table_->register_effect(self_, static_cast<refrain_host_core_effect_cleanup>(cleanup), context, &value); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::core::host_error>(code));
+            auto failure = ::refrain::host::core::host_error_domain.from_status(code);
+            ::refrain_str detail{};
+            if (table_->last_error_message(self_, &detail) == REFRAIN_STATUS_OK) {
+                const auto text = ::refrain::contracts::as_string_view(detail);
+                if (!text.empty()) {
+                    failure.message.assign(text.data(), text.size());
+                }
+            }
+            return std::unexpected{failure};
         }
         return ::refrain::host::core::registration{value};
     }
@@ -336,9 +416,17 @@ class provider final {
     /// `permission_denied` and stays live for retry; an unknown or already
     /// released handle reports `stale`. A failed cleanup is recorded and
     /// quarantines the activation.
-    [[nodiscard]] auto release_effect(::refrain::host::core::registration handle) const -> std::expected<void, ::refrain::host::core::host_error> {
+    [[nodiscard]] auto release_effect(::refrain::host::core::registration handle) const -> ::refrain::result<void> {
         if (const auto code = table_->release_effect(self_, handle.raw()); code != REFRAIN_STATUS_OK) {
-            return std::unexpected(static_cast<::refrain::host::core::host_error>(code));
+            auto failure = ::refrain::host::core::host_error_domain.from_status(code);
+            ::refrain_str detail{};
+            if (table_->last_error_message(self_, &detail) == REFRAIN_STATUS_OK) {
+                const auto text = ::refrain::contracts::as_string_view(detail);
+                if (!text.empty()) {
+                    failure.message.assign(text.data(), text.size());
+                }
+            }
+            return std::unexpected{failure};
         }
         return {};
     }
