@@ -15,6 +15,8 @@ version 1.0.0;
 
 import refrain::core;
 
+#[error_domain(id=6, fallback=internal,
+    version_mismatch=unsupported)]
 enum platform_error : u32 {
     invalid_argument = 1,
     not_found = 2,

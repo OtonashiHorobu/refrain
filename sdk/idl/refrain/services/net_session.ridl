@@ -23,6 +23,8 @@ import refrain::core;
 
 handle<session_menu>;
 
+#[error_domain(id=10, fallback=unavailable,
+    already_exists=already_open)]
 enum session_error : u32 {
     invalid_argument = 1,
     not_joined = 2,

@@ -9,6 +9,7 @@
 #include <refrain/contracts/abi.h>
 #include <refrain/contracts/abi.hpp>
 #include <refrain/contracts/services/data_packs_abi.h>
+#include <refrain/contracts/services/data_packs.hpp>
 #include <refrain/core/error.hpp>
 #include <refrain/core/io.hpp>
 #include <refrain/data/builtin_image.hpp>
@@ -45,10 +46,6 @@ constexpr std::uint32_t pack_already_mounted{
 
 /// Status rows for the codes the `refrain:data.packs` contract distinguishes;
 /// anything else is a malformed pack.
-constexpr abi::status_entry pack_statuses[]{
-    {refrain::error_code::not_found, pack_not_found},
-    {refrain::error_code::io_error, pack_io_error},
-};
 
 class provider_impl {
   public:
@@ -119,8 +116,8 @@ class provider_impl {
         }
         auto bytes{found->second.pack->read(contracts::as_string_view(name))};
         if (!bytes) {
-            return abi::to_status(bytes.error(), pack_statuses,
-                                  pack_invalid_format);
+            return refrain::services::data_packs::pack_error_domain.status(
+                bytes.error().code);
         }
         // Contract: borrowed bytes stay valid until the next registry mutation.
         // Keeping one cache buffer per mount gives exactly that lifetime.
@@ -174,8 +171,8 @@ class provider_impl {
         if (refrain::core::io::is_directory(path)) {
             auto opened{data::open_dir_pack(path, std::string{path})};
             if (!opened) {
-                return abi::to_status(opened.error(), pack_statuses,
-                                      pack_invalid_format);
+                return refrain::services::data_packs::pack_error_domain.status(
+                    opened.error().code);
             }
             pack = std::move(*opened);
         } else {
@@ -184,8 +181,8 @@ class provider_impl {
             // invalid_format.
             auto zip{data::open_zip_pack(path, std::string{path})};
             if (!zip) {
-                return abi::to_status(zip.error(), pack_statuses,
-                                      pack_invalid_format);
+                return refrain::services::data_packs::pack_error_domain.status(
+                    zip.error().code);
             }
             pack = std::move(*zip);
         }

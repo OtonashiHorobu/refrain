@@ -257,25 +257,7 @@ auto to_string(auth_error reason) noexcept -> std::string_view {
 }
 
 auto to_error_code(auth_error reason) noexcept -> error_code {
-    switch (reason) {
-    case auth_error::invalid_argument:
-        return error_code::invalid_argument;
-    case auth_error::unsupported:
-        return error_code::unsupported;
-    case auth_error::transport_failure:
-        return error_code::io_error;
-    case auth_error::tls_failure:
-        return error_code::permission_denied;
-    case auth_error::timeout:
-        return error_code::timeout;
-    case auth_error::not_joined:
-        return error_code::not_found;
-    case auth_error::remote_error:
-        return error_code::unknown;
-    case auth_error::malformed_response:
-        return error_code::parse_error;
-    }
-    return error_code::unknown;
+    return segmented_error(auth_error_segment, std::to_underlying(reason) + 1U);
 }
 
 auto make_auth_error(auth_error reason, std::string_view detail,
@@ -289,26 +271,15 @@ auto make_auth_error(auth_error reason, std::string_view detail,
 }
 
 auto auth_error_of(const error &failure) noexcept -> std::optional<auth_error> {
-    switch (failure.code) {
-    case error_code::invalid_argument:
-        return auth_error::invalid_argument;
-    case error_code::unsupported:
-        return auth_error::unsupported;
-    case error_code::io_error:
-        return auth_error::transport_failure;
-    case error_code::permission_denied:
-        return auth_error::tls_failure;
-    case error_code::timeout:
-        return auth_error::timeout;
-    case error_code::not_found:
-        return auth_error::not_joined;
-    case error_code::unknown:
-        return auth_error::remote_error;
-    case error_code::parse_error:
-        return auth_error::malformed_response;
-    default:
+    if (error_segment(failure.code) != auth_error_segment) {
         return std::nullopt;
     }
+    const auto local{local_error(failure.code)};
+    if (local == 0 ||
+        local > std::to_underlying(auth_error::malformed_response) + 1U) {
+        return std::nullopt;
+    }
+    return static_cast<auth_error>(local - 1U);
 }
 
 auto offline_profile(std::string_view name) -> result<profile> {
@@ -489,10 +460,15 @@ struct response_sink {
     return make_auth_error(auth_error::transport_failure, text);
 }
 
-[[nodiscard]] auto setup_error(error failure) -> error {
-    const auto reason{
-        auth_error_of(failure).value_or(auth_error::transport_failure)};
-    return make_auth_error(reason, failure.message);
+[[nodiscard]] auto setup_error(const error &failure) -> error {
+    // Curl setup reports kernel errors, not session-server responses.
+    auto reason{auth_error::transport_failure};
+    if (failure.code == error_code::invalid_argument) {
+        reason = auth_error::invalid_argument;
+    } else if (failure.code == error_code::unsupported) {
+        reason = auth_error::unsupported;
+    }
+    return make_auth_error(reason, failure.message, failure.location);
 }
 
 class curl_transport final : public http_transport {

@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: aa61f3addfc0471c
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_NET_SESSION_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_NET_SESSION_HPP
@@ -24,6 +24,7 @@
 #include <refrain/core/event.hpp>
 #include <functional>
 #include <refrain/core/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::net_session {
@@ -36,6 +37,24 @@ enum class session_error : std::uint32_t { // enum 'session_error'
     not_found = 5,
     already_open = 6,
     unsupported = 7,
+};
+
+inline constexpr ::refrain::core::error_domain<session_error, 7, 5> session_error_domain{
+    10U, {
+        {session_error::invalid_argument, "session_error::invalid_argument"},
+        {session_error::not_joined, "session_error::not_joined"},
+        {session_error::unavailable, "session_error::unavailable"},
+        {session_error::malformed_profile, "session_error::malformed_profile"},
+        {session_error::not_found, "session_error::not_found"},
+        {session_error::already_open, "session_error::already_open"},
+        {session_error::unsupported, "session_error::unsupported"},
+    }, session_error::unavailable, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(session_error::unavailable)},
+        {::refrain::error_code::already_exists, static_cast<::refrain_status>(session_error::already_open)},
+        {::refrain::error_code::invalid_argument, static_cast<::refrain_status>(session_error::invalid_argument)},
+        {::refrain::error_code::not_found, static_cast<::refrain_status>(session_error::not_found)},
+        {::refrain::error_code::unsupported, static_cast<::refrain_status>(session_error::unsupported)},
+    }
 };
 
 namespace detail {

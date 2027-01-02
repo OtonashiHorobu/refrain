@@ -26,6 +26,9 @@ import refrain::services::storage;
 
 handle<sim_world>;
 
+#[error_domain(id=15, fallback=internal,
+    already_exists=already_open,
+    invalid_argument=invalid_handle)]
 enum sim_error : u32 {
     invalid_handle = 1,
     already_open = 2,

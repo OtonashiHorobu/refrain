@@ -28,6 +28,12 @@ version 1.0.0;
 
 /// Failure classes the caller can act on. Every value starts at 1 so that a
 /// zero status is success on the ABI.
+#[error_domain(id=19, fallback=migration_failed,
+    unsupported=unsupported_version,
+    invalid_argument=invalid_request,
+    not_found=io_error,
+    parse_error=corrupt_world,
+    version_mismatch=corrupt_world)]
 enum world_migration_error : u32 {
     /// The source or target version lies outside the provider's window.
     unsupported_version = 1,

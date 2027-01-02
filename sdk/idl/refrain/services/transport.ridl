@@ -15,6 +15,7 @@ version 1.0.0;
 
 import refrain::core;
 
+#[error_domain(id=17, fallback=io_error)]
 enum transport_error : u32 {
     invalid_argument = 1,
     not_found = 2,

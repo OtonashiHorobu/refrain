@@ -20,6 +20,7 @@ handle<storage_world>;
 
 /// Error codes shared by all services. Zero is reserved for success
 /// (REFRAIN_STATUS_OK), so this enum starts at 1.
+#[error_domain(id=2, fallback=invalid_argument)]
 enum core_error : u32 {
     invalid_argument = 1,
     not_found = 2,

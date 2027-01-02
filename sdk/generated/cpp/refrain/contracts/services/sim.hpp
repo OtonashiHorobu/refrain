@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: aa61f3addfc0471c
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_SIM_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_SIM_HPP
@@ -26,6 +26,7 @@
 #include <refrain/core/event.hpp>
 #include <functional>
 #include <refrain/core/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::sim {
@@ -39,6 +40,25 @@ enum class sim_error : std::uint32_t { // enum 'sim_error'
     out_of_bounds = 6,
     invalid_argument = 7,
     storage_unavailable = 8,
+};
+
+inline constexpr ::refrain::core::error_domain<sim_error, 8, 5> sim_error_domain{
+    15U, {
+        {sim_error::invalid_handle, "sim_error::invalid_handle"},
+        {sim_error::already_open, "sim_error::already_open"},
+        {sim_error::not_found, "sim_error::not_found"},
+        {sim_error::io_error, "sim_error::io_error"},
+        {sim_error::internal, "sim_error::internal"},
+        {sim_error::out_of_bounds, "sim_error::out_of_bounds"},
+        {sim_error::invalid_argument, "sim_error::invalid_argument"},
+        {sim_error::storage_unavailable, "sim_error::storage_unavailable"},
+    }, sim_error::internal, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(sim_error::internal)},
+        {::refrain::error_code::already_exists, static_cast<::refrain_status>(sim_error::already_open)},
+        {::refrain::error_code::invalid_argument, static_cast<::refrain_status>(sim_error::invalid_handle)},
+        {::refrain::error_code::not_found, static_cast<::refrain_status>(sim_error::not_found)},
+        {::refrain::error_code::io_error, static_cast<::refrain_status>(sim_error::io_error)},
+    }
 };
 
 /// Outcome of one use of an inventory stack.

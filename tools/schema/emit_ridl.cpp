@@ -840,6 +840,29 @@ void topo_visit(const model &program, std::uint32_t module_index,
             "}}",
             decl.name, underlying);
     }
+    if (decl.error_segment != 0) {
+        writer.blank();
+        writer.line("inline constexpr ::refrain::core::error_domain<{}, {}, "
+                    "{}> {}_domain{{",
+                    decl.name, decl.entries.size(),
+                    decl.error_aliases.size() + 1, decl.name);
+        writer.line("    {}U, {{", decl.error_segment);
+        for (const auto &entry : decl.entries) {
+            writer.line(R"(        {{{0}::{1}, "{0}::{1}"}},)", decl.name,
+                        entry.name);
+        }
+        writer.line("    }}, {}::{}, {{", decl.name, decl.error_fallback);
+        writer.line("        {{::refrain::error_code::unknown, "
+                    "static_cast<::refrain_status>({}::{})}},",
+                    decl.name, decl.error_fallback);
+        for (const auto &[source, target] : decl.error_aliases) {
+            writer.line("        {{::refrain::error_code::{}, "
+                        "static_cast<::refrain_status>({}::{})}},",
+                        source, decl.name, target);
+        }
+        writer.line("    }}");
+        writer.line("}};");
+    }
     writer.blank();
     return writer.take();
 }
@@ -1831,6 +1854,11 @@ void emit_service_query_slot(code_writer &writer, const decl_model &decl) {
         writer.line("#include <functional>");
     }
     writer.line("#include <refrain/core/error.hpp>");
+    if (std::ranges::any_of(module.declarations, [](const decl_model &decl) {
+            return decl.error_segment != 0;
+        })) {
+        writer.line("#include <refrain/core/error_domain.hpp>");
+    }
     writer.line("#include <refrain/core/schedule.hpp>");
     writer.blank();
     writer.line("namespace {} {{", emit::cpp_namespace(module.name));

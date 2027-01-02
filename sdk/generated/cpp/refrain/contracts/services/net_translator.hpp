@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: aa61f3addfc0471c
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_NET_TRANSLATOR_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_NET_TRANSLATOR_HPP
@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <refrain/core/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::net_translator {
@@ -29,6 +30,18 @@ enum class translation_error : std::uint32_t { // enum 'translation_error'
     unsupported = 1,
     malformed_packet = 2,
     internal = 3,
+};
+
+inline constexpr ::refrain::core::error_domain<translation_error, 3, 3> translation_error_domain{
+    11U, {
+        {translation_error::unsupported, "translation_error::unsupported"},
+        {translation_error::malformed_packet, "translation_error::malformed_packet"},
+        {translation_error::internal, "translation_error::internal"},
+    }, translation_error::internal, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(translation_error::internal)},
+        {::refrain::error_code::parse_error, static_cast<::refrain_status>(translation_error::malformed_packet)},
+        {::refrain::error_code::unsupported, static_cast<::refrain_status>(translation_error::unsupported)},
+    }
 };
 
 using translator_descriptor = ::refrain_services_net_translator_translator_descriptor;

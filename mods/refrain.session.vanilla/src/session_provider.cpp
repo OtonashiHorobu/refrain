@@ -89,7 +89,8 @@ void publish_bytes(session_state &state, std::uint64_t type,
 
 auto offline_error(const refrain::error &error)
     -> refrain_services_net_session_session_error {
-    if (error.code == refrain::error_code::invalid_argument) {
+    if (refrain::net::auth_error_of(error) ==
+        refrain::net::auth_error::invalid_argument) {
         return REFRAIN_SERVICES_NET_SESSION_SESSION_ERROR_INVALID_ARGUMENT;
     }
     return REFRAIN_SERVICES_NET_SESSION_SESSION_ERROR_UNAVAILABLE;

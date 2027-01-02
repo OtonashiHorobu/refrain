@@ -35,6 +35,7 @@ enum mod_loader_unload : u8 {
 }
 
 /// Loader failures. Zero is success, so entries start at 1.
+#[error_domain(id=8, fallback=internal)]
 enum mod_loader_error : u32 {
     invalid_argument = 1,
     not_found = 2,

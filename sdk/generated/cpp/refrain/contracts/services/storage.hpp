@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: aa61f3addfc0471c
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_STORAGE_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_STORAGE_HPP
@@ -23,6 +23,7 @@
 #include <refrain/contracts/core.hpp>
 #include <refrain/contracts/host/core.hpp>
 #include <refrain/core/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::storage {
@@ -35,6 +36,25 @@ enum class storage_error : std::uint32_t { // enum 'storage_error'
     version_mismatch = 5,
     read_only = 6,
     already_open = 7,
+};
+
+inline constexpr ::refrain::core::error_domain<storage_error, 7, 6> storage_error_domain{
+    16U, {
+        {storage_error::open_failed, "storage_error::open_failed"},
+        {storage_error::not_found, "storage_error::not_found"},
+        {storage_error::corrupt_data, "storage_error::corrupt_data"},
+        {storage_error::io_error, "storage_error::io_error"},
+        {storage_error::version_mismatch, "storage_error::version_mismatch"},
+        {storage_error::read_only, "storage_error::read_only"},
+        {storage_error::already_open, "storage_error::already_open"},
+    }, storage_error::open_failed, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(storage_error::open_failed)},
+        {::refrain::error_code::parse_error, static_cast<::refrain_status>(storage_error::corrupt_data)},
+        {::refrain::error_code::already_exists, static_cast<::refrain_status>(storage_error::already_open)},
+        {::refrain::error_code::not_found, static_cast<::refrain_status>(storage_error::not_found)},
+        {::refrain::error_code::io_error, static_cast<::refrain_status>(storage_error::io_error)},
+        {::refrain::error_code::version_mismatch, static_cast<::refrain_status>(storage_error::version_mismatch)},
+    }
 };
 
 using world_open_config = ::refrain_services_storage_world_open_config;

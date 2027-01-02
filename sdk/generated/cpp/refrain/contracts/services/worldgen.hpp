@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: aa61f3addfc0471c
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLDGEN_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLDGEN_HPP
@@ -22,6 +22,7 @@
 #include <string_view>
 #include <refrain/contracts/core.hpp>
 #include <refrain/core/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::worldgen {
@@ -31,6 +32,19 @@ enum class worldgen_error : std::uint32_t { // enum 'worldgen_error'
     cancelled = 2,
     provider_unavailable = 3,
     internal = 4,
+};
+
+inline constexpr ::refrain::core::error_domain<worldgen_error, 4, 3> worldgen_error_domain{
+    20U, {
+        {worldgen_error::invalid_config, "worldgen_error::invalid_config"},
+        {worldgen_error::cancelled, "worldgen_error::cancelled"},
+        {worldgen_error::provider_unavailable, "worldgen_error::provider_unavailable"},
+        {worldgen_error::internal, "worldgen_error::internal"},
+    }, worldgen_error::internal, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(worldgen_error::internal)},
+        {::refrain::error_code::invalid_argument, static_cast<::refrain_status>(worldgen_error::invalid_config)},
+        {::refrain::error_code::cancelled, static_cast<::refrain_status>(worldgen_error::cancelled)},
+    }
 };
 
 /// Generator stages, mirroring the vanilla chunk status pipeline.

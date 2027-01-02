@@ -20,6 +20,9 @@ enum protocol_edition : u32 {
     custom = 3,
 }
 
+#[error_domain(id=9, fallback=malformed_packet,
+    version_mismatch=unsupported_version,
+    limit_exceeded=frame_too_large)]
 enum protocol_error : u32 {
     frame_too_large = 1,
     malformed_packet = 2,

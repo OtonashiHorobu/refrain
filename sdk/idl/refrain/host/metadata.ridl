@@ -13,6 +13,7 @@ version 1.0.0;
 
 import refrain::core;
 
+#[error_domain(id=5, fallback=internal)]
 enum metadata_error : u32 {
     invalid_argument = 1,
     not_found = 2,

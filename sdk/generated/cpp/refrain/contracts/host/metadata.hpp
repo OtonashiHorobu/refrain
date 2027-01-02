@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: aa61f3addfc0471c
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_HOST_METADATA_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_HOST_METADATA_HPP
@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <refrain/core/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::host::metadata {
@@ -29,6 +30,18 @@ enum class metadata_error : std::uint32_t { // enum 'metadata_error'
     invalid_argument = 1,
     not_found = 2,
     internal = 3,
+};
+
+inline constexpr ::refrain::core::error_domain<metadata_error, 3, 3> metadata_error_domain{
+    5U, {
+        {metadata_error::invalid_argument, "metadata_error::invalid_argument"},
+        {metadata_error::not_found, "metadata_error::not_found"},
+        {metadata_error::internal, "metadata_error::internal"},
+    }, metadata_error::internal, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(metadata_error::internal)},
+        {::refrain::error_code::invalid_argument, static_cast<::refrain_status>(metadata_error::invalid_argument)},
+        {::refrain::error_code::not_found, static_cast<::refrain_status>(metadata_error::not_found)},
+    }
 };
 
 enum class type_kind : std::uint32_t { // enum 'type_kind'

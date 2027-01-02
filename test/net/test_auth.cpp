@@ -112,21 +112,25 @@ suite auth_tests = [] {
         expect(transport.last.url.empty());
     };
 
-    "auth/timeout and TLS failures keep their typed category"_test = [] {
-        // The transport reports a deadline or a certificate failure through
-        // `make_auth_error`; the login handler distinguishes them from a
-        // client that has not joined. No network is involved.
+    "auth/reasons round trip independently of kernel codes"_test = [] {
+        using enum net::auth_error;
         for (const auto reason :
-             {net::auth_error::timeout, net::auth_error::tls_failure,
-              net::auth_error::transport_failure}) {
+             {invalid_argument, unsupported, transport_failure, tls_failure,
+              timeout, not_joined, remote_error, malformed_response}) {
             const auto error{net::make_auth_error(reason, "synthetic failure")};
             expect(net::auth_error_of(error) == reason);
             expect(error.code == net::to_error_code(reason));
+            expect(error.message ==
+                   std::string{net::to_string(reason)} + ": synthetic failure");
         }
-        expect(net::to_error_code(net::auth_error::timeout) ==
-               refrain::error_code::timeout);
-        expect(net::to_error_code(net::auth_error::tls_failure) ==
-               refrain::error_code::permission_denied);
+        for (const auto code :
+             {refrain::error_code::timeout,
+              refrain::error_code::permission_denied,
+              refrain::error_code::not_found,
+              refrain::segmented_error(refrain::auth_error_segment, 257)}) {
+            expect(
+                !net::auth_error_of(refrain::make_error(code, "not_joined")));
+        }
     };
 
     "auth/offline profile is deterministic and has no properties"_test = [] {

@@ -30,6 +30,9 @@ import refrain::services::mod_loader;
 /// distinguish a caller mistake (`invalid_argument`, `not_found`) from guest
 /// misbehaviour (`budget_exceeded`, `deadline_exceeded`, `guest_trapped`) and
 /// the state a trapped instance enters (`quarantined`).
+#[error_domain(id=14, fallback=internal,
+    timeout=deadline_exceeded,
+    limit_exceeded=budget_exceeded)]
 enum script_error : u32 {
     invalid_argument = 1,
     not_found = 2,

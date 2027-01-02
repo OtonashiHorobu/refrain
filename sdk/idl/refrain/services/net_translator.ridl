@@ -12,6 +12,8 @@ version 1.0.0;
 
 import refrain::core;
 
+#[error_domain(id=11, fallback=internal,
+    parse_error=malformed_packet)]
 enum translation_error : u32 {
     unsupported = 1,
     malformed_packet = 2,

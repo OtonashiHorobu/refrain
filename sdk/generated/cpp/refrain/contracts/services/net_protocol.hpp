@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: aa61f3addfc0471c
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_NET_PROTOCOL_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_NET_PROTOCOL_HPP
@@ -22,6 +22,7 @@
 #include <string_view>
 #include <refrain/contracts/core.hpp>
 #include <refrain/core/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::net_protocol {
@@ -39,6 +40,20 @@ enum class protocol_error : std::uint32_t { // enum 'protocol_error'
     unknown_packet = 3,
     unsupported_version = 4,
     compression_failed = 5,
+};
+
+inline constexpr ::refrain::core::error_domain<protocol_error, 5, 3> protocol_error_domain{
+    9U, {
+        {protocol_error::frame_too_large, "protocol_error::frame_too_large"},
+        {protocol_error::malformed_packet, "protocol_error::malformed_packet"},
+        {protocol_error::unknown_packet, "protocol_error::unknown_packet"},
+        {protocol_error::unsupported_version, "protocol_error::unsupported_version"},
+        {protocol_error::compression_failed, "protocol_error::compression_failed"},
+    }, protocol_error::malformed_packet, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(protocol_error::malformed_packet)},
+        {::refrain::error_code::version_mismatch, static_cast<::refrain_status>(protocol_error::unsupported_version)},
+        {::refrain::error_code::limit_exceeded, static_cast<::refrain_status>(protocol_error::frame_too_large)},
+    }
 };
 
 enum class protocol_event : std::uint32_t { // enum 'protocol_event'

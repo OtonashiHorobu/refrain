@@ -38,20 +38,6 @@ constexpr refrain::log::logger log_datafix{"world-datafix"};
 
 /// Status rows for the failure classes the contract distinguishes; every other
 /// error is an internal failure.
-constexpr abi::status_entry migration_statuses[]{
-    {refrain::error_code::unsupported,
-     REFRAIN_SERVICES_WORLD_MIGRATION_WORLD_MIGRATION_ERROR_UNSUPPORTED_VERSION},
-    {refrain::error_code::invalid_argument,
-     REFRAIN_SERVICES_WORLD_MIGRATION_WORLD_MIGRATION_ERROR_INVALID_REQUEST},
-    {refrain::error_code::not_found,
-     REFRAIN_SERVICES_WORLD_MIGRATION_WORLD_MIGRATION_ERROR_IO_ERROR},
-    {refrain::error_code::io_error,
-     REFRAIN_SERVICES_WORLD_MIGRATION_WORLD_MIGRATION_ERROR_IO_ERROR},
-    {refrain::error_code::parse_error,
-     REFRAIN_SERVICES_WORLD_MIGRATION_WORLD_MIGRATION_ERROR_CORRUPT_WORLD},
-    {refrain::error_code::version_mismatch,
-     REFRAIN_SERVICES_WORLD_MIGRATION_WORLD_MIGRATION_ERROR_CORRUPT_WORLD},
-};
 
 struct world_migration_provider {
     static auto capabilities(
@@ -83,9 +69,8 @@ struct world_migration_provider {
                               "{} to {}: {}",
                               from_version, to_version,
                               planned.error().message);
-            return abi::to_status(
-                planned.error(), migration_statuses,
-                REFRAIN_SERVICES_WORLD_MIGRATION_WORLD_MIGRATION_ERROR_MIGRATION_FAILED);
+            return refrain::services::world_migration::world_migration_error_domain.status(
+                planned.error().code);
         }
         out->from_version = planned->from_version;
         out->to_version = planned->to_version;
@@ -121,9 +106,8 @@ struct world_migration_provider {
                               "{} failed: {}",
                               path, request->from_version, request->to_version,
                               report.error().message);
-            return abi::to_status(
-                report.error(), migration_statuses,
-                REFRAIN_SERVICES_WORLD_MIGRATION_WORLD_MIGRATION_ERROR_MIGRATION_FAILED);
+            return refrain::services::world_migration::world_migration_error_domain.status(
+                report.error().code);
         }
         out->from_version = report->from_version;
         out->to_version = report->to_version;

@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: aa61f3addfc0471c
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_DATA_PACKS_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_DATA_PACKS_HPP
@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <refrain/core/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::data_packs {
@@ -38,6 +39,22 @@ enum class pack_error : std::uint32_t { // enum 'pack_error'
     version_mismatch = 3,
     io_error = 4,
     already_mounted = 5,
+};
+
+inline constexpr ::refrain::core::error_domain<pack_error, 5, 5> pack_error_domain{
+    7U, {
+        {pack_error::not_found, "pack_error::not_found"},
+        {pack_error::invalid_format, "pack_error::invalid_format"},
+        {pack_error::version_mismatch, "pack_error::version_mismatch"},
+        {pack_error::io_error, "pack_error::io_error"},
+        {pack_error::already_mounted, "pack_error::already_mounted"},
+    }, pack_error::invalid_format, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(pack_error::invalid_format)},
+        {::refrain::error_code::already_exists, static_cast<::refrain_status>(pack_error::already_mounted)},
+        {::refrain::error_code::not_found, static_cast<::refrain_status>(pack_error::not_found)},
+        {::refrain::error_code::version_mismatch, static_cast<::refrain_status>(pack_error::version_mismatch)},
+        {::refrain::error_code::io_error, static_cast<::refrain_status>(pack_error::io_error)},
+    }
 };
 
 namespace detail {

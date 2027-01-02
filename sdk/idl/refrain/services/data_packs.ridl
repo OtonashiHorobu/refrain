@@ -24,6 +24,8 @@ enum pack_kind : u32 {
 }
 
 /// Pack errors. Zero is success, so entries start at 1.
+#[error_domain(id=7, fallback=invalid_format,
+    already_exists=already_mounted)]
 enum pack_error : u32 {
     not_found = 1,
     invalid_format = 2,

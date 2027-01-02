@@ -16,6 +16,7 @@
 
 #include <refrain/contracts/abi.hpp>
 #include <refrain/contracts/services/world_abi.h>
+#include <refrain/contracts/services/world.hpp>
 
 #include <refrain/core/error.hpp>
 #include <refrain/host/abi_bridge.hpp>
@@ -43,20 +44,8 @@ namespace abi = refrain::host::abi;
 
 /// Status rows for the codes the `refrain:world` contract distinguishes;
 /// every other error is an internal failure.
-constexpr abi::status_entry world_statuses[]{
-    {refrain::error_code::not_found,
-     REFRAIN_SERVICES_WORLD_WORLD_ERROR_CHUNK_NOT_LOADED},
-    {refrain::error_code::invalid_argument,
-     REFRAIN_SERVICES_WORLD_WORLD_ERROR_OUT_OF_BOUNDS},
-    {refrain::error_code::unsupported,
-     REFRAIN_SERVICES_WORLD_WORLD_ERROR_NOT_IMPLEMENTED},
-    {refrain::error_code::already_exists,
-     REFRAIN_SERVICES_WORLD_WORLD_ERROR_ALREADY_EXISTS},
-};
-
 auto world_failure(const refrain::error &error) -> refrain_status {
-    return abi::to_status(error, world_statuses,
-                          REFRAIN_SERVICES_WORLD_WORLD_ERROR_INTERNAL);
+    return refrain::services::world::world_error_domain.status(error.code);
 }
 
 constexpr auto chunk_of(std::int32_t value) noexcept -> std::int32_t {

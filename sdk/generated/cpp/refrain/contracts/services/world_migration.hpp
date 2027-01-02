@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: aa61f3addfc0471c
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_MIGRATION_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_MIGRATION_HPP
@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <refrain/core/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::world_migration {
@@ -38,6 +39,24 @@ enum class world_migration_error : std::uint32_t { // enum 'world_migration_erro
     corrupt_world = 4,
     /// A migration step failed after the world was validated.
     migration_failed = 5,
+};
+
+inline constexpr ::refrain::core::error_domain<world_migration_error, 5, 7> world_migration_error_domain{
+    19U, {
+        {world_migration_error::unsupported_version, "world_migration_error::unsupported_version"},
+        {world_migration_error::invalid_request, "world_migration_error::invalid_request"},
+        {world_migration_error::io_error, "world_migration_error::io_error"},
+        {world_migration_error::corrupt_world, "world_migration_error::corrupt_world"},
+        {world_migration_error::migration_failed, "world_migration_error::migration_failed"},
+    }, world_migration_error::migration_failed, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(world_migration_error::migration_failed)},
+        {::refrain::error_code::unsupported, static_cast<::refrain_status>(world_migration_error::unsupported_version)},
+        {::refrain::error_code::invalid_argument, static_cast<::refrain_status>(world_migration_error::invalid_request)},
+        {::refrain::error_code::not_found, static_cast<::refrain_status>(world_migration_error::io_error)},
+        {::refrain::error_code::parse_error, static_cast<::refrain_status>(world_migration_error::corrupt_world)},
+        {::refrain::error_code::version_mismatch, static_cast<::refrain_status>(world_migration_error::corrupt_world)},
+        {::refrain::error_code::io_error, static_cast<::refrain_status>(world_migration_error::io_error)},
+    }
 };
 
 /// Source versions one provider accepts and the version it upgrades them to.

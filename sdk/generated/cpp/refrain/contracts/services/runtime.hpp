@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: aa61f3addfc0471c
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_RUNTIME_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_RUNTIME_HPP
@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <refrain/core/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::runtime {
@@ -29,6 +30,18 @@ enum class runtime_error : std::uint32_t { // enum 'runtime_error'
     invalid_config = 1,
     io_error = 2,
     internal = 3,
+};
+
+inline constexpr ::refrain::core::error_domain<runtime_error, 3, 3> runtime_error_domain{
+    13U, {
+        {runtime_error::invalid_config, "runtime_error::invalid_config"},
+        {runtime_error::io_error, "runtime_error::io_error"},
+        {runtime_error::internal, "runtime_error::internal"},
+    }, runtime_error::internal, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(runtime_error::internal)},
+        {::refrain::error_code::invalid_argument, static_cast<::refrain_status>(runtime_error::invalid_config)},
+        {::refrain::error_code::io_error, static_cast<::refrain_status>(runtime_error::io_error)},
+    }
 };
 
 /// Process-wide runtime configuration assembled by the host from the parsed

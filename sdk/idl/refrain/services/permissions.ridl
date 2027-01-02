@@ -90,6 +90,7 @@ struct permission_query {
 
 /// Errors of the resolver operations that can fail. Zero is success, so the
 /// enum starts at one.
+#[error_domain(id=12, fallback=unavailable)]
 enum permission_error : u32 {
     invalid_argument = 1,
     parse_error = 2,

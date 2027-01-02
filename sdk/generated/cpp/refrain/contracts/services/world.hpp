@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: aa61f3addfc0471c
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_WORLD_HPP
@@ -24,6 +24,7 @@
 #include <refrain/contracts/services/sim.hpp>
 #include <refrain/contracts/services/storage.hpp>
 #include <refrain/core/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::world {
@@ -37,6 +38,25 @@ enum class world_error : std::uint32_t { // enum 'world_error'
     open_failed = 6,
     storage_unavailable = 7,
     already_exists = 8,
+};
+
+inline constexpr ::refrain::core::error_domain<world_error, 8, 5> world_error_domain{
+    18U, {
+        {world_error::chunk_not_loaded, "world_error::chunk_not_loaded"},
+        {world_error::out_of_bounds, "world_error::out_of_bounds"},
+        {world_error::not_implemented, "world_error::not_implemented"},
+        {world_error::internal, "world_error::internal"},
+        {world_error::already_open, "world_error::already_open"},
+        {world_error::open_failed, "world_error::open_failed"},
+        {world_error::storage_unavailable, "world_error::storage_unavailable"},
+        {world_error::already_exists, "world_error::already_exists"},
+    }, world_error::internal, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(world_error::internal)},
+        {::refrain::error_code::not_found, static_cast<::refrain_status>(world_error::chunk_not_loaded)},
+        {::refrain::error_code::invalid_argument, static_cast<::refrain_status>(world_error::out_of_bounds)},
+        {::refrain::error_code::unsupported, static_cast<::refrain_status>(world_error::not_implemented)},
+        {::refrain::error_code::already_exists, static_cast<::refrain_status>(world_error::already_exists)},
+    }
 };
 
 /// Kind of residency ticket held on a chunk column.

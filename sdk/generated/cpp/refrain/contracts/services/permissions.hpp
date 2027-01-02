@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: aa61f3addfc0471c
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_PERMISSIONS_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_PERMISSIONS_HPP
@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <refrain/core/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::permissions {
@@ -50,6 +51,20 @@ enum class permission_error : std::uint32_t { // enum 'permission_error'
     parse_error = 2,
     not_initialized = 3,
     unavailable = 4,
+};
+
+inline constexpr ::refrain::core::error_domain<permission_error, 4, 4> permission_error_domain{
+    12U, {
+        {permission_error::invalid_argument, "permission_error::invalid_argument"},
+        {permission_error::parse_error, "permission_error::parse_error"},
+        {permission_error::not_initialized, "permission_error::not_initialized"},
+        {permission_error::unavailable, "permission_error::unavailable"},
+    }, permission_error::unavailable, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(permission_error::unavailable)},
+        {::refrain::error_code::invalid_argument, static_cast<::refrain_status>(permission_error::invalid_argument)},
+        {::refrain::error_code::parse_error, static_cast<::refrain_status>(permission_error::parse_error)},
+        {::refrain::error_code::not_initialized, static_cast<::refrain_status>(permission_error::not_initialized)},
+    }
 };
 
 /// One key/value pair of the extensible query context.

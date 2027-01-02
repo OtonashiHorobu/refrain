@@ -12,6 +12,9 @@ version 1.0.0;
 import refrain::core;
 import refrain::host::core;
 
+#[error_domain(id=16, fallback=open_failed,
+    parse_error=corrupt_data,
+    already_exists=already_open)]
 enum storage_error : u32 {
     open_failed = 1,
     not_found = 2,

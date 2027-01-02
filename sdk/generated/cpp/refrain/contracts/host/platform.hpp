@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: aa61f3addfc0471c
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_HOST_PLATFORM_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_HOST_PLATFORM_HPP
@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <refrain/core/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::host::platform {
@@ -36,6 +37,32 @@ enum class platform_error : std::uint32_t { // enum 'platform_error'
     read_only = 8,
     limit_exceeded = 9,
     internal = 10,
+};
+
+inline constexpr ::refrain::core::error_domain<platform_error, 10, 10> platform_error_domain{
+    6U, {
+        {platform_error::invalid_argument, "platform_error::invalid_argument"},
+        {platform_error::not_found, "platform_error::not_found"},
+        {platform_error::permission_denied, "platform_error::permission_denied"},
+        {platform_error::io_error, "platform_error::io_error"},
+        {platform_error::out_of_memory, "platform_error::out_of_memory"},
+        {platform_error::unsupported, "platform_error::unsupported"},
+        {platform_error::already_exists, "platform_error::already_exists"},
+        {platform_error::read_only, "platform_error::read_only"},
+        {platform_error::limit_exceeded, "platform_error::limit_exceeded"},
+        {platform_error::internal, "platform_error::internal"},
+    }, platform_error::internal, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(platform_error::internal)},
+        {::refrain::error_code::version_mismatch, static_cast<::refrain_status>(platform_error::unsupported)},
+        {::refrain::error_code::invalid_argument, static_cast<::refrain_status>(platform_error::invalid_argument)},
+        {::refrain::error_code::not_found, static_cast<::refrain_status>(platform_error::not_found)},
+        {::refrain::error_code::permission_denied, static_cast<::refrain_status>(platform_error::permission_denied)},
+        {::refrain::error_code::io_error, static_cast<::refrain_status>(platform_error::io_error)},
+        {::refrain::error_code::out_of_memory, static_cast<::refrain_status>(platform_error::out_of_memory)},
+        {::refrain::error_code::unsupported, static_cast<::refrain_status>(platform_error::unsupported)},
+        {::refrain::error_code::already_exists, static_cast<::refrain_status>(platform_error::already_exists)},
+        {::refrain::error_code::limit_exceeded, static_cast<::refrain_status>(platform_error::limit_exceeded)},
+    }
 };
 
 enum class file_open_flags : std::uint32_t { // flags 'file_open_flags'

@@ -8,6 +8,7 @@
 
 #include <refrain/core/schedule.hpp>
 #include <refrain/core/semver.hpp>
+#include <refrain/error.hpp>
 
 #include <algorithm>
 #include <array>
@@ -336,6 +337,7 @@ struct integer_info {
         "sandbox_safe", "network_sync",
         "on_load_only", "batch",
         "cancellable",  "schedule",
+        "error_domain",
     };
     return std::ranges::any_of(names, [name](std::string_view candidate) {
         return candidate == name;
@@ -894,6 +896,10 @@ class analyzer {
                 error(decl.location, "'flags' is only valid in RIDL schemas");
             }
             resolve_enum(decl);
+            if (const auto *domain{
+                    find_attribute(decl.attributes, "error_domain")}) {
+                resolve_error_domain(decl, *domain, ridl);
+            }
             break;
         case declaration_kind::handle:
             if (!ridl) {
@@ -1772,6 +1778,71 @@ class analyzer {
         return false;
     }
 
+    void resolve_error_domain(decl_model &decl, const attribute &domain,
+                              bool ridl) {
+        if (!ridl || decl.kind != declaration_kind::enumeration ||
+            decl.underlying != "u32") {
+            error(domain.location, "error_domain requires a RIDL u32 enum");
+            return;
+        }
+        std::set<std::string> targets;
+        for (const auto &entry : decl.entries) {
+            if (entry.value.value_or(0) <= 0 ||
+                *entry.value > max_local_error) {
+                error(entry.location,
+                      "contract error status must be in 1..65535");
+            }
+            targets.insert(entry.name);
+        }
+        // Use the same append-only names as kernel diagnostics. An explicit
+        // alias wins over an exact match (for example, an invalid handle).
+        std::set<std::string_view> sources;
+        for (auto n = std::to_underlying(error_code::invalid_argument);
+             n <= std::to_underlying(error_code::limit_exceeded); ++n) {
+            sources.insert(to_string(static_cast<error_code>(n)));
+        }
+        std::set<std::string> seen;
+        for (const auto &arg : domain.arguments) {
+            if (!arg.name || !seen.insert(*arg.name).second) {
+                error(domain.location,
+                      "error_domain requires unique named arguments");
+                continue;
+            }
+            if (*arg.name == "id") {
+                const auto *end{arg.text.data() + arg.text.size()};
+                const auto parsed{
+                    std::from_chars(arg.text.data(), end, decl.error_segment)};
+                if (arg.kind != attribute_argument_kind::integer ||
+                    parsed.ec != std::errc{} || parsed.ptr != end ||
+                    decl.error_segment < first_contract_segment ||
+                    decl.error_segment > max_error_segment) {
+                    error(domain.location,
+                          "error_domain id must be in 2..32767");
+                } else if (!error_segments_.insert(decl.error_segment).second) {
+                    error(domain.location, "duplicate error_domain id");
+                }
+            } else if (arg.kind != attribute_argument_kind::identifier ||
+                       !targets.contains(arg.text)) {
+                error(domain.location,
+                      "unknown error_domain target: " + arg.text);
+            } else if (*arg.name == "fallback") {
+                decl.error_fallback = arg.text;
+            } else if (!sources.contains(*arg.name)) {
+                error(domain.location, "unknown kernel error: " + *arg.name);
+            } else {
+                decl.error_aliases.emplace_back(*arg.name, arg.text);
+            }
+        }
+        if (!seen.contains("id") || !seen.contains("fallback")) {
+            error(domain.location, "error_domain requires id and fallback");
+        }
+        for (const auto &entry : decl.entries) {
+            if (sources.contains(entry.name) && !seen.contains(entry.name)) {
+                decl.error_aliases.emplace_back(entry.name, entry.name);
+            }
+        }
+    }
+
     void resolve_enum(decl_model &decl) {
         const auto info{integer_info_of(decl.underlying)};
         if (!info.has_value()) {
@@ -2632,6 +2703,14 @@ class analyzer {
                       std::format("unknown attribute '#[{}]'", attribute.name));
                 continue;
             }
+            if (attribute.name == "error_domain") {
+                if (scope != attribute_scope::declaration ||
+                    declaration_type != declaration_kind::enumeration) {
+                    error(attribute.location,
+                          "error_domain is only valid on enum declarations");
+                }
+                continue;
+            }
             // RIDL event attributes: `#[batch]`/`#[cancellable]` are
             // event-declaration only and take no arguments. `#[schedule]` is
             // method-only; its arguments are validated with the method
@@ -2986,6 +3065,7 @@ class analyzer {
     std::map<std::string, decl_ref> extension_ids_;
     std::map<std::string, size_align> layouts_;
     std::map<std::uint32_t, std::set<std::int64_t>> packet_ids_;
+    std::set<std::uint16_t> error_segments_;
     std::set<std::string> layout_stack_;
     std::set<std::string> data_cycle_done_;
     std::set<std::string> data_cycle_stack_;

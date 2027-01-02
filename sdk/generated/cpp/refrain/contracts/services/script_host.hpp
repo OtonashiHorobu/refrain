@@ -6,7 +6,7 @@
 // Source of truth: RSC/RIDL schemas (schema/, sdk/idl/).
 // Regenerate with: refrain-tools schema gen
 // Schema format: v1
-// Schema hash: b879c5815cdeaa23
+// Schema hash: aa61f3addfc0471c
 
 #ifndef REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_SCRIPT_HOST_HPP
 #define REFRAIN_GENERATED_CPP_REFRAIN_CONTRACTS_SERVICES_SCRIPT_HOST_HPP
@@ -22,6 +22,7 @@
 #include <string_view>
 #include <refrain/contracts/services/mod_loader.hpp>
 #include <refrain/core/error.hpp>
+#include <refrain/core/error_domain.hpp>
 #include <refrain/core/schedule.hpp>
 
 namespace refrain::services::script_host {
@@ -46,6 +47,28 @@ enum class script_error : std::uint32_t { // enum 'script_error'
     /// instance runs no further guest code and is released by unloading it.
     quarantined = 8,
     internal = 9,
+};
+
+inline constexpr ::refrain::core::error_domain<script_error, 9, 7> script_error_domain{
+    14U, {
+        {script_error::invalid_argument, "script_error::invalid_argument"},
+        {script_error::not_found, "script_error::not_found"},
+        {script_error::permission_denied, "script_error::permission_denied"},
+        {script_error::unsupported, "script_error::unsupported"},
+        {script_error::budget_exceeded, "script_error::budget_exceeded"},
+        {script_error::deadline_exceeded, "script_error::deadline_exceeded"},
+        {script_error::guest_trapped, "script_error::guest_trapped"},
+        {script_error::quarantined, "script_error::quarantined"},
+        {script_error::internal, "script_error::internal"},
+    }, script_error::internal, {
+        {::refrain::error_code::unknown, static_cast<::refrain_status>(script_error::internal)},
+        {::refrain::error_code::timeout, static_cast<::refrain_status>(script_error::deadline_exceeded)},
+        {::refrain::error_code::limit_exceeded, static_cast<::refrain_status>(script_error::budget_exceeded)},
+        {::refrain::error_code::invalid_argument, static_cast<::refrain_status>(script_error::invalid_argument)},
+        {::refrain::error_code::not_found, static_cast<::refrain_status>(script_error::not_found)},
+        {::refrain::error_code::permission_denied, static_cast<::refrain_status>(script_error::permission_denied)},
+        {::refrain::error_code::unsupported, static_cast<::refrain_status>(script_error::unsupported)},
+    }
 };
 
 /// One callback invocation.
