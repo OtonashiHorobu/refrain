@@ -438,11 +438,8 @@ class provider_impl final : public permissions::admin {
             .kind = static_cast<subject_kind>(query->subject.kind),
             .id = abi::to_view(query->subject.id),
             .profile_name = abi::to_view(query->subject.profile_name)};
-        // Values above the vanilla ladder cannot widen an operator rule
-        // further than level 4 already does, so clamp instead of rejecting.
-        const auto op_level{std::min<std::uint32_t>(query->op_level, 4)};
         return permissions::evaluate(snapshot->policy, subject,
-                                     abi::to_view(query->node), op_level,
+                                     abi::to_view(query->node), query->op_level,
                                      *context);
     }
 
@@ -993,11 +990,6 @@ class provider_impl final : public permissions::admin {
         if (!parsed_rule) {
             return std::unexpected{std::move(parsed_rule.error())};
         }
-        if (!permissions::valid_subject_key(subject)) {
-            return std::unexpected{make_error(
-                error_code::invalid_argument,
-                "the permission subject is not a configurable identity")};
-        }
         const auto committed{policy_.load(std::memory_order_acquire)};
         auto edited{permissions::edit_grants(committed->source_text, subject,
                                              rule, add)};
@@ -1122,6 +1114,11 @@ class provider_impl final : public permissions::admin {
         }
         if (query->subject.kind >
             static_cast<std::uint32_t>(subject_kind::plugin)) {
+            return false;
+        }
+        if (query->subject.kind ==
+                static_cast<std::uint32_t>(subject_kind::player) &&
+            !permissions::is_uuid(abi::to_view(query->subject.id))) {
             return false;
         }
         if (query->context.extra.len > permissions::max_context_entries) {
